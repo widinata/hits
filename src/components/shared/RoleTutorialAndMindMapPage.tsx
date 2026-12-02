@@ -1,0 +1,421 @@
+import React, { useEffect, useState } from 'react';
+import {
+  ArrowRight,
+  BookOpenCheck,
+  CheckCircle2,
+  Compass,
+  Lightbulb,
+  Network,
+  Printer,
+  Shield,
+  UserCheck,
+  Users,
+  GraduationCap,
+} from 'lucide-react';
+import { ROLE_GUIDES } from '../../data/roleGuidesData';
+import type { RoleCode } from '../../domain/types';
+import { BalineseBrandLockup, BalineseOrnamentDivider } from './BalineseBrandLockup';
+
+const ROLE_ICON_MAP: Record<RoleCode, React.ComponentType<{ className?: string }>> = {
+  siswa: GraduationCap,
+  admin_industri: UserCheck,
+  guru: Users,
+  super_admin: Shield,
+};
+
+export const RoleTutorialAndMindMapPage: React.FC<{
+  defaultRole?: RoleCode;
+  activeUserRole?: RoleCode;
+  onNavigateTab?: (tabId: string) => void;
+}> = ({ defaultRole = 'siswa', activeUserRole, onNavigateTab }) => {
+  const [selectedRole, setSelectedRole] = useState<RoleCode>(defaultRole);
+  const [selectedBranchId, setSelectedBranchId] = useState<string>(
+    ROLE_GUIDES[defaultRole].branches[0]?.id ?? ''
+  );
+
+  useEffect(() => {
+    setSelectedRole(defaultRole);
+    setSelectedBranchId(ROLE_GUIDES[defaultRole].branches[0]?.id ?? '');
+  }, [defaultRole]);
+
+  const guide = ROLE_GUIDES[selectedRole];
+  const canNavigateInRole = Boolean(onNavigateTab && activeUserRole === selectedRole);
+  const activeBranch =
+    guide.branches.find((b) => b.id === selectedBranchId) ?? guide.branches[0];
+
+  const handleSelectRole = (role: RoleCode) => {
+    setSelectedRole(role);
+    setSelectedBranchId(ROLE_GUIDES[role].branches[0]?.id ?? '');
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Print-only Kop Surat */}
+      <div className="hidden print:block mb-4">
+        <BalineseBrandLockup variant="print" />
+      </div>
+
+      {/* Header + Role Tabs */}
+      <section className="bg-white border border-[#E7E0D3] rounded-2xl p-5 sm:p-6 space-y-5">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div>
+            <div className="flex items-center gap-2 text-xs font-semibold text-[#9A6B16]">
+              <Compass className="w-4 h-4" aria-hidden="true" />
+              <span>Pusat Dokumentasi &amp; Alur Kerja · SMK Negeri 1 Kubutambahan</span>
+            </div>
+            <h1 className="text-xl sm:text-2xl font-bold text-[#112238] mt-1">
+              Tutorial &amp; Mind Map Setiap Peran
+            </h1>
+            <p className="text-xs sm:text-sm text-slate-600 mt-1 max-w-2xl">
+              Peta alur kerja visual (Mind Map) dan panduan langkah demi langkah penggunaan
+              SimaPraktik Program HITS untuk Siswa, Mentor Industri, Guru Pembimbing, dan
+              Super Admin.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-[#112238] hover:bg-[#1B3352] rounded-lg self-start lg:self-center shrink-0 min-h-[40px] print:hidden"
+          >
+            <Printer className="w-3.5 h-3.5 text-[#E6C77A]" aria-hidden="true" />
+            Cetak Panduan &amp; Mind Map
+          </button>
+        </div>
+
+        {/* Role Selector Tabs */}
+        <div
+          role="tablist"
+          aria-label="Pilih peran untuk tutorial dan mind map"
+          className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 print:hidden"
+        >
+          {(['siswa', 'admin_industri', 'guru', 'super_admin'] as RoleCode[]).map(
+            (roleKey) => {
+              const spec = ROLE_GUIDES[roleKey];
+              const Icon = ROLE_ICON_MAP[roleKey];
+              const isSelected = selectedRole === roleKey;
+              return (
+                <button
+                  key={roleKey}
+                  type="button"
+                  role="tab"
+                  aria-selected={isSelected}
+                  onClick={() => handleSelectRole(roleKey)}
+                  className={`flex items-center gap-2.5 px-3.5 py-3 rounded-xl text-left border transition-colors min-h-[54px] ${
+                    isSelected
+                      ? 'bg-[#112238] text-white border-[#112238] shadow-xs'
+                      : 'bg-[#FAF8F4] text-[#112238] border-[#E7E0D3] hover:bg-[#F3ECE0]'
+                  }`}
+                >
+                  <div
+                    className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                      isSelected ? 'bg-[#1D3656] text-[#F2D58B]' : 'bg-white text-[#9A6B16] border border-[#E7E0D3]'
+                    }`}
+                  >
+                    <Icon className="w-4 h-4" aria-hidden="true" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold truncate">{spec.shortTitle}</div>
+                    <div
+                      className={`text-[11px] truncate ${
+                        isSelected ? 'text-[#E6C77A]' : 'text-slate-500'
+                      }`}
+                    >
+                      {activeUserRole === roleKey ? 'Peran Anda Saat Ini' : 'Lihat Alur Peran'}
+                    </div>
+                  </div>
+                </button>
+              );
+            }
+          )}
+        </div>
+
+        {/* Active Role Summary Banner */}
+        <div className="rounded-xl bg-[#FAF8F4] border border-[#E7E0D3] p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-bold text-[#112238]">{guide.roleTitle}</h2>
+            <p className="text-xs text-slate-700 mt-0.5">{guide.primaryGoal}</p>
+          </div>
+          {!canNavigateInRole && activeUserRole && (
+            <span className="text-[11px] font-medium text-[#8A5D12] shrink-0">
+              Sedang meninjau panduan peran lain ({guide.shortTitle})
+            </span>
+          )}
+        </div>
+      </section>
+
+      {/* SECTION 1: INTERACTIVE VISUAL MIND MAP */}
+      <section className="bg-white border border-[#E7E0D3] rounded-2xl p-5 sm:p-6 space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Network className="w-4 h-4 text-[#B6862C]" aria-hidden="true" />
+            <h2 className="text-base font-bold text-[#112238]">
+              Mind Map Sistem — {guide.shortTitle}
+            </h2>
+          </div>
+          <span className="text-xs text-slate-600">
+            Klik cabang untuk menyoroti fokus modul &amp; daftar aktivitas
+          </span>
+        </div>
+
+        {/* Radial Hub & 4-Branch Mind Map Canvas */}
+        <div className="rounded-2xl bg-[#FAF8F4] border border-[#E7E0D3] p-4 sm:p-6">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
+            {/* Left 2 Branches (Branches 0 & 2) */}
+            <div className="lg:col-span-4 space-y-4">
+              {[guide.branches[0], guide.branches[2]].map((branch) => {
+                if (!branch) return null;
+                const isActive = activeBranch?.id === branch.id;
+                return (
+                  <button
+                    key={branch.id}
+                    type="button"
+                    onClick={() => setSelectedBranchId(branch.id)}
+                    className={`w-full text-left rounded-xl p-4 border transition-all bg-white ${
+                      isActive
+                        ? 'border-[#112238] ring-2 ring-[#C99A3B]/45 shadow-sm'
+                        : 'border-[#E7E0D3] hover:border-[#C99A3B]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className="text-xs font-bold"
+                        style={{ color: branch.accentHex }}
+                      >
+                        {branch.title}
+                      </span>
+                      <span className="text-[11px] font-mono text-slate-500">
+                        {branch.nodes.length} simpul
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-600 mt-0.5">{branch.subtitle}</p>
+                    <ul className="mt-2.5 space-y-1.5">
+                      {branch.nodes.map((node) => (
+                        <li
+                          key={node}
+                          className="flex items-start gap-2 text-xs text-slate-800"
+                        >
+                          <span
+                            className="w-1.5 h-1.5 rounded-full mt-1.5 shrink-0"
+                            style={{ backgroundColor: branch.accentHex }}
+                          />
+                          <span>{node}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Center Node with SVG Mind Map Connectors */}
+            <div className="lg:col-span-4 flex flex-col items-center justify-center py-2">
+              <div className="hidden lg:block w-full mb-2" aria-hidden="true">
+                <svg viewBox="0 0 320 44" className="w-full h-11 overflow-visible">
+                  <path
+                    d="M 10 22 C 80 22, 100 36, 160 36 C 220 36, 240 22, 310 22"
+                    fill="none"
+                    stroke="#C99A3B"
+                    strokeWidth="1.5"
+                    strokeDasharray="4 3"
+                  />
+                  <circle cx="10" cy="22" r="4" fill={guide.branches[0]?.accentHex ?? '#15803D'} />
+                  <circle cx="310" cy="22" r="4" fill={guide.branches[1]?.accentHex ?? '#B6862C'} />
+                  <circle cx="160" cy="36" r="4.5" fill="#112238" />
+                </svg>
+              </div>
+
+              <div className="w-full max-w-[260px] rounded-2xl bg-[#112238] text-white p-5 text-center border-2 border-[#C99A3B] shadow-md">
+                <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[#E6C77A]">
+                  Pusat Peta Alur
+                </p>
+                <h3 className="text-lg font-bold mt-1 leading-snug">
+                  {guide.mindMapCenterTitle}
+                </h3>
+                <p className="text-xs text-slate-300 mt-1">
+                  {guide.mindMapCenterSubtitle}
+                </p>
+                <BalineseOrnamentDivider tone="gold" className="my-3" />
+                <p className="text-[11px] text-[#F2D58B] leading-relaxed">
+                  {guide.tagline}
+                </p>
+                {canNavigateInRole && activeBranch && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigateTab?.(activeBranch.targetTab)}
+                    className="mt-3 w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#112238] bg-[#F2D58B] hover:bg-[#E6C77A] rounded-lg transition-colors"
+                  >
+                    Buka Cabang Terpilih
+                    <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+
+              <div className="hidden lg:block w-full mt-2" aria-hidden="true">
+                <svg viewBox="0 0 320 44" className="w-full h-11 overflow-visible">
+                  <path
+                    d="M 10 22 C 80 22, 100 8, 160 8 C 220 8, 240 22, 310 22"
+                    fill="none"
+                    stroke="#C99A3B"
+                    strokeWidth="1.5"
+                    strokeDasharray="4 3"
+                  />
+                  <circle cx="10" cy="22" r="4" fill={guide.branches[2]?.accentHex ?? '#1D4ED8'} />
+                  <circle cx="310" cy="22" r="4" fill={guide.branches[3]?.accentHex ?? '#112238'} />
+                  <circle cx="160" cy="8" r="4.5" fill="#112238" />
+                </svg>
+              </div>
+            </div>
+
+            {/* Right 2 Branches (Branches 1 & 3) */}
+            <div className="lg:col-span-4 space-y-4">
+              {[guide.branches[1], guide.branches[3]].map((branch) => {
+                if (!branch) return null;
+                const isActive = activeBranch?.id === branch.id;
+                return (
+                  <button
+                    key={branch.id}
+                    type="button"
+                    onClick={() => setSelectedBranchId(branch.id)}
+                    className={`w-full text-left rounded-xl p-4 border transition-all bg-white ${
+                      isActive
+                        ? 'border-[#112238] ring-2 ring-[#C99A3B]/45 shadow-sm'
+                        : 'border-[#E7E0D3] hover:border-[#C99A3B]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className="text-xs font-bold"
+                        style={{ color: branch.accentHex }}
+                      >
+                        {branch.title}
+                      </span>
+                      <span className="text-[11px] font-mono text-slate-500">
+                        {branch.nodes.length} simpul
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-600 mt-0.5">{branch.subtitle}</p>
+                    <ul className="mt-2.5 space-y-1.5">
+                      {branch.nodes.map((node) => (
+                        <li
+                          key={node}
+                          className="flex items-start gap-2 text-xs text-slate-800"
+                        >
+                          <span
+                            className="w-1.5 h-1.5 rounded-full mt-1.5 shrink-0"
+                            style={{ backgroundColor: branch.accentHex }}
+                          />
+                          <span>{node}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* SECTION 2: STEP-BY-STEP ROLE TUTORIAL */}
+      <section className="bg-white border border-[#E7E0D3] rounded-2xl p-5 sm:p-6 space-y-5">
+        <div className="flex items-center gap-2">
+          <BookOpenCheck className="w-4 h-4 text-[#B6862C]" aria-hidden="true" />
+          <h2 className="text-base font-bold text-[#112238]">
+            Tutorial Langkah demi Langkah — {guide.shortTitle}
+          </h2>
+        </div>
+
+        <div className="space-y-4">
+          {guide.tutorials.map((step) => (
+            <article
+              key={step.stepNumber}
+              className="rounded-xl border border-[#E7E0D3] bg-[#FAF8F4]/70 p-4 sm:p-5 space-y-3"
+            >
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="flex items-center gap-3">
+                  <span className="w-8 h-8 rounded-lg bg-[#112238] text-[#F2D58B] font-mono text-xs font-bold flex items-center justify-center shrink-0 tabular-nums">
+                    {String(step.stepNumber).padStart(2, '0')}
+                  </span>
+                  <div>
+                    <h3 className="text-sm sm:text-base font-bold text-[#112238]">
+                      {step.title}
+                    </h3>
+                    <p className="text-xs text-slate-600">{step.summary}</p>
+                  </div>
+                </div>
+                {canNavigateInRole && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigateTab?.(step.targetTab)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#112238] bg-white border border-[#D8CEBC] hover:bg-[#F2EDE2] rounded-lg self-start sm:self-center shrink-0 print:hidden"
+                  >
+                    <span>{step.targetLabel}</span>
+                    <ArrowRight className="w-3.5 h-3.5 text-[#9A6B16]" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+
+              <ul className="space-y-1.5 pl-1">
+                {step.details.map((line) => (
+                  <li
+                    key={line}
+                    className="flex items-start gap-2 text-xs sm:text-sm text-slate-800 leading-relaxed"
+                  >
+                    <CheckCircle2
+                      className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5"
+                      aria-hidden="true"
+                    />
+                    <span>{line}</span>
+                  </li>
+                ))}
+              </ul>
+
+              <div className="flex items-start gap-2 rounded-lg bg-white border border-[#E7E0D3] px-3.5 py-2.5 text-xs text-slate-700">
+                <Lightbulb
+                  className="w-4 h-4 text-[#B6862C] shrink-0 mt-0.5"
+                  aria-hidden="true"
+                />
+                <span>
+                  <span className="font-semibold text-[#112238]">Tips:</span> {step.tip}
+                </span>
+              </div>
+            </article>
+          ))}
+        </div>
+      </section>
+
+      {/* SECTION 3: TRIANGLE INTEGRATION OVERVIEW */}
+      <section className="bg-[#112238] text-slate-100 rounded-2xl p-5 sm:p-6 border border-[#1E3554]">
+        <h2 className="text-sm font-bold text-[#F2D58B]">
+          Siklus Integrasi Program HITS (Triangle System)
+        </h2>
+        <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+          <div className="rounded-xl bg-[#182E4B] border border-[#274368] p-3.5">
+            <div className="font-bold text-white">1. Siswa Praktik</div>
+            <p className="text-slate-300 mt-1 leading-relaxed">
+              Check-in GPS &amp; QR sesuai jadwal shift lokasi, lalu menulis jurnal + link bukti foto.
+            </p>
+          </div>
+          <div className="rounded-xl bg-[#182E4B] border border-[#274368] p-3.5">
+            <div className="font-bold text-white">2. Admin Tempat Praktik</div>
+            <p className="text-slate-300 mt-1 leading-relaxed">
+              Memvalidasi kehadiran &amp; jarak, memberi nilai kompetensi 1–5, serta bintang mentor pada jurnal.
+            </p>
+          </div>
+          <div className="rounded-xl bg-[#182E4B] border border-[#274368] p-3.5">
+            <div className="font-bold text-white">3. Guru Pembimbing</div>
+            <p className="text-slate-300 mt-1 leading-relaxed">
+              Memantau tren grafik, memberi evaluasi akhir &amp; bintang guru, menangani warning, dan mencetak rekap.
+            </p>
+          </div>
+          <div className="rounded-xl bg-[#182E4B] border border-[#274368] p-3.5">
+            <div className="font-bold text-white">4. Super Admin Sekolah</div>
+            <p className="text-slate-300 mt-1 leading-relaxed">
+              Mengelola akun &amp; penempatan, mengaudit seluruh perubahan data, menguji peran uji coba, dan backup tahunan.
+            </p>
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+};

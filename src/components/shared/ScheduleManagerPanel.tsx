@@ -1,0 +1,1303 @@
+import React, { useMemo, useState } from 'react';
+import {
+  ArrowLeftRight,
+  Building2,
+  Calendar,
+  Clock,
+  Download,
+  Edit3,
+  Flag,
+  Plus,
+  Sparkles,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import { useAppStore } from '../../context/AppStore';
+import { HOSPITALITY_TASK_ROLE_PRESETS } from '../../data/seedData';
+import {
+  generateMonthlyLocationScheduleRows,
+  generateMonthlyScheduleTemplateCsv,
+  parseMonthlyScheduleCsv,
+  type ParsedMonthlyScheduleRow,
+} from '../../domain/rules';
+import type {
+  ActivityLog,
+  LocationShift,
+  PracticeLocation,
+  PracticeSchedule,
+  Student,
+  StudentPlacement,
+} from '../../domain/types';
+import { Modal } from './Modal';
+import type { FeedbackBanner } from './ToastBanner';
+
+const SHIFT_PRESETS = [
+  { name: 'Shift 1 (Morning)', start: '07:00', end: '15:00' },
+  { name: 'Shift 2 (Afternoon)', start: '14:00', end: '22:00' },
+  { name: 'Shift 3 (Night Audit)', start: '22:00', end: '06:00' },
+  { name: 'Middle Shift', start: '10:00', end: '18:00' },
+];
+
+const WEEKDAY_OPTIONS = [
+  { iso: 1, label: 'Sen' },
+  { iso: 2, label: 'Sel' },
+  { iso: 3, label: 'Rab' },
+  { iso: 4, label: 'Kam' },
+  { iso: 5, label: 'Jum' },
+  { iso: 6, label: 'Sab' },
+  { iso: 7, label: 'Min' },
+];
+
+export const ScheduleManagerPanel: React.FC<{
+  students: Student[];
+  placements: StudentPlacement[];
+  schedules: PracticeSchedule[];
+  locations?: PracticeLocation[];
+  locationShifts?: LocationShift[];
+  activityLogs?: ActivityLog[];
+  allowedStudentIds?: Set<string>;
+  lockedLocationId?: string;
+  title?: string;
+  onFeedback: (fb: FeedbackBanner) => void;
+}> = ({
+  students,
+  placements,
+  schedules,
+  locations,
+  locationShifts,
+  activityLogs,
+  allowedStudentIds,
+  lockedLocationId,
+  title = 'Pemetaan Jadwal Bulanan & Shift Harian',
+  onFeedback,
+}) => {
+  const {
+    db,
+    today,
+    importMonthlySchedules,
+    updateDailySchedule,
+    swapDailyShifts,
+    saveLocationShift,
+    deleteLocationShift,
+  } = useAppStore();
+
+  const resolvedLocations = locations ?? db.practiceLocations;
+  const resolvedLocationShifts = locationShifts ?? db.locationShifts;
+  const resolvedLogs = activityLogs ?? db.activityLogs;
+
+  const [monthFilter, setMonthFilter] = useState<string>(today.slice(0, 7));
+  const [locationFilter, setLocationFilter] = useState<string>(lockedLocationId ?? 'all');
+  const [studentFilter, setStudentFilter] = useState<string>('all');
+
+  // Location Shift Config State
+  const [shiftPanelOpen, setShiftPanelOpen] = useState<boolean>(false);
+  const [shiftLocId, setShiftLocId] = useState<string>(
+    lockedLocationId || resolvedLocations[0]?.id || ''
+  );
+  const [newShiftName, setNewShiftName] = useState<string>('');
+  const [newShiftStart, setNewShiftStart] = useState<string>('07:00');
+  const [newShiftEnd, setNewShiftEnd] = useState<string>('15:00');
+  const [newShiftDesc, setNewShiftDesc] = useState<string>('');
+
+  // Monthly Generator Modal State
+  const [genOpen, setGenOpen] = useState<boolean>(false);
+  const [genLocId, setGenLocId] = useState<string>(
+    lockedLocationId || resolvedLocations[0]?.id || ''
+  );
+  const [genStudentId, setGenStudentId] = useState<string>('all_in_location');
+  const [genMonth, setGenMonth] = useState<string>(today.slice(0, 7));
+  const [genShiftId, setGenShiftId] = useState<string>('');
+  const [genOffDays, setGenOffDays] = useState<number[]>([7]);
+  const [genTaskRole, setGenTaskRole] = useState<string>(HOSPITALITY_TASK_ROLE_PRESETS[0]);
+
+  // CSV Upload Preview State
+  const [uploadFileName, setUploadFileName] = useState<string>('');
+  const [parsedRows, setParsedRows] = useState<ParsedMonthlyScheduleRow[]>([]);
+  const [parseErrors, setParseErrors] = useState<string[]>([]);
+
+  // Edit Shift Modal State
+  const [editTarget, setEditTarget] = useState<PracticeSchedule | null>(null);
+  const [editShiftName, setEditShiftName] = useState('Shift 1 (Morning)');
+  const [editStart, setEditStart] = useState('07:00');
+  const [editEnd, setEditEnd] = useState('15:00');
+  const [editTaskRole, setEditTaskRole] = useState('Front Office / Receptionist');
+  const [editHoliday, setEditHoliday] = useState(false);
+  const [editReason, setEditReason] = useState('');
+
+  // Swap Shift Modal State
+  const [swapModalOpen, setSwapModalOpen] = useState(false);
+  const [swapIdA, setSwapIdA] = useState<string>('');
+  const [swapIdB, setSwapIdB] = useState<string>('');
+  const [swapReason, setSwapReason] = useState<string>('');
+
+  // Map student -> active placement -> location
+  const activePlacementByStudent = useMemo(() => {
+    const map = new Map<string, StudentPlacement>();
+    for (const p of placements) {
+      if (p.status === 'Aktif' || !map.has(p.studentId)) {
+        map.set(p.studentId, p);
+      }
+    }
+    return map;
+  }, [placements]);
+
+  const placementById = useMemo(() => {
+    const map = new Map<string, StudentPlacement>();
+    for (const p of placements) map.set(p.id, p);
+    return map;
+  }, [placements]);
+
+  const locationSummaryCards = useMemo(() => {
+    const activeLocs = lockedLocationId
+      ? resolvedLocations.filter((l) => l.id === lockedLocationId)
+      : resolvedLocations;
+
+    return activeLocs.map((loc) => {
+      const assignedStudents = students.filter((stu) => {
+        if (allowedStudentIds && !allowedStudentIds.has(stu.id)) return false;
+        const plc = activePlacementByStudent.get(stu.id);
+        return plc?.locationId === loc.id && plc.status === 'Aktif';
+      });
+      const shifts = resolvedLocationShifts.filter((s) => s.locationId === loc.id);
+      return {
+        location: loc,
+        students: assignedStudents,
+        shiftCount: shifts.length,
+      };
+    });
+  }, [
+    resolvedLocations,
+    lockedLocationId,
+    students,
+    allowedStudentIds,
+    activePlacementByStudent,
+    resolvedLocationShifts,
+  ]);
+
+  const effectiveLocationFilter = lockedLocationId ?? locationFilter;
+
+  const filteredStudentsForSelect = useMemo(() => {
+    return students.filter((s) => {
+      if (allowedStudentIds && !allowedStudentIds.has(s.id)) return false;
+      if (effectiveLocationFilter !== 'all') {
+        const plc = activePlacementByStudent.get(s.id);
+        return plc?.locationId === effectiveLocationFilter;
+      }
+      return true;
+    });
+  }, [students, allowedStudentIds, effectiveLocationFilter, activePlacementByStudent]);
+
+  const scopedSchedules = useMemo(() => {
+    return schedules
+      .filter((s) => {
+        if (allowedStudentIds && !allowedStudentIds.has(s.studentId)) return false;
+        const plc =
+          placementById.get(s.placementId) ?? activePlacementByStudent.get(s.studentId);
+        if (effectiveLocationFilter !== 'all' && plc?.locationId !== effectiveLocationFilter) {
+          return false;
+        }
+        if (monthFilter && !s.date.startsWith(monthFilter)) return false;
+        if (studentFilter !== 'all' && s.studentId !== studentFilter) return false;
+        return true;
+      })
+      .sort((a, b) => a.date.localeCompare(b.date) || a.studentId.localeCompare(b.studentId));
+  }, [
+    schedules,
+    allowedStudentIds,
+    placementById,
+    activePlacementByStudent,
+    effectiveLocationFilter,
+    monthFilter,
+    studentFilter,
+  ]);
+
+  const swappableList = useMemo(() => {
+    return schedules
+      .filter((s) => !allowedStudentIds || allowedStudentIds.has(s.studentId))
+      .sort((a, b) => a.date.localeCompare(b.date) || a.studentId.localeCompare(b.studentId));
+  }, [schedules, allowedStudentIds]);
+
+  const activeLocationShifts = useMemo(
+    () => resolvedLocationShifts.filter((s) => s.locationId === shiftLocId),
+    [resolvedLocationShifts, shiftLocId]
+  );
+
+  const genLocationShifts = useMemo(
+    () => resolvedLocationShifts.filter((s) => s.locationId === genLocId),
+    [resolvedLocationShifts, genLocId]
+  );
+
+  const genLocationStudents = useMemo(() => {
+    return students.filter((stu) => {
+      if (allowedStudentIds && !allowedStudentIds.has(stu.id)) return false;
+      const plc = activePlacementByStudent.get(stu.id);
+      return plc?.locationId === genLocId && plc.status === 'Aktif';
+    });
+  }, [students, allowedStudentIds, activePlacementByStudent, genLocId]);
+
+  const editShiftChoices = useMemo(() => {
+    if (!editTarget) return SHIFT_PRESETS;
+    const plc =
+      placementById.get(editTarget.placementId) ??
+      activePlacementByStudent.get(editTarget.studentId);
+    const locShifts = plc
+      ? resolvedLocationShifts.filter((s) => s.locationId === plc.locationId)
+      : [];
+    if (locShifts.length > 0) {
+      return locShifts.map((s) => ({
+        name: s.shiftName,
+        start: s.startTime,
+        end: s.endTime,
+      }));
+    }
+    return SHIFT_PRESETS;
+  }, [editTarget, placementById, activePlacementByStudent, resolvedLocationShifts]);
+
+  const flaggedScheduleLogs = useMemo(() => {
+    return resolvedLogs
+      .filter(
+        (l) => l.isFlagged && (l.module === 'Jadwal' || l.module === 'Penempatan')
+      )
+      .slice(0, 10);
+  }, [resolvedLogs]);
+
+  const handleDownloadTemplate = () => {
+    const csv = generateMonthlyScheduleTemplateCsv(
+      filteredStudentsForSelect.length > 0 ? filteredStudentsForSelect : students,
+      placements,
+      monthFilter || today.slice(0, 7),
+      resolvedLocations
+    );
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `template-jadwal-hits-${monthFilter || today.slice(0, 7)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    onFeedback({
+      ok: true,
+      message: 'Template jadwal bulanan (CSV) beserta kolom Tempat Praktik berhasil diunduh.',
+    });
+  };
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadFileName(file.name);
+    const reader = new FileReader();
+    reader.onload = () => {
+      const content = typeof reader.result === 'string' ? reader.result : '';
+      const result = parseMonthlyScheduleCsv(
+        content,
+        students,
+        placements,
+        allowedStudentIds
+      );
+      setParsedRows(result.validRows);
+      setParseErrors(result.errors);
+      if (result.validRows.length === 0 && result.errors.length > 0) {
+        onFeedback({ ok: false, message: result.errors[0] });
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
+
+  const handleApplyUpload = async () => {
+    const res = await importMonthlySchedules(parsedRows, uploadFileName);
+    onFeedback({ ok: res.ok, message: res.message });
+    if (res.ok) {
+      setParsedRows([]);
+      setParseErrors([]);
+      setUploadFileName('');
+    }
+  };
+
+  const handleAddLocationShift = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!shiftLocId || !newShiftName.trim()) {
+      onFeedback({ ok: false, message: 'Pilih tempat praktik dan isi nama shift.' });
+      return;
+    }
+    const res = await saveLocationShift({
+      locationId: shiftLocId,
+      shiftName: newShiftName.trim(),
+      startTime: newShiftStart,
+      endTime: newShiftEnd,
+      description: newShiftDesc.trim() || undefined,
+    });
+    onFeedback({ ok: res.ok, message: res.message });
+    if (res.ok) {
+      setNewShiftName('');
+      setNewShiftDesc('');
+    }
+  };
+
+  const handleGenerateMonthly = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const chosenShift =
+      genLocationShifts.find((s) => s.id === genShiftId) ?? genLocationShifts[0];
+    if (!chosenShift) {
+      onFeedback({
+        ok: false,
+        message: 'Belum ada shift terdaftar di lokasi ini. Tambahkan shift lokasi terlebih dahulu.',
+      });
+      return;
+    }
+    const targets =
+      genStudentId === 'all_in_location'
+        ? genLocationStudents
+        : genLocationStudents.filter((s) => s.id === genStudentId);
+
+    if (targets.length === 0) {
+      onFeedback({
+        ok: false,
+        message: 'Tidak ada siswa aktif di tempat praktik yang dipilih.',
+      });
+      return;
+    }
+
+    const allRows: ParsedMonthlyScheduleRow[] = [];
+    for (const stu of targets) {
+      const plc = activePlacementByStudent.get(stu.id);
+      if (!plc) continue;
+      const rows = generateMonthlyLocationScheduleRows({
+        studentId: stu.id,
+        studentName: stu.name,
+        placementId: plc.id,
+        yearMonth: genMonth,
+        shiftName: chosenShift.shiftName,
+        startTime: chosenShift.startTime,
+        endTime: chosenShift.endTime,
+        taskRole: genTaskRole,
+        holidayWeekdays: genOffDays,
+      });
+      allRows.push(...rows);
+    }
+
+    const locName = resolvedLocations.find((l) => l.id === genLocId)?.name ?? genLocId;
+    const res = await importMonthlySchedules(
+      allRows,
+      `generator-${locName.toLowerCase().replace(/\s+/g, '-')}-${genMonth}`
+    );
+    onFeedback({ ok: res.ok, message: res.message });
+    if (res.ok) setGenOpen(false);
+  };
+
+  const openEditModal = (sch: PracticeSchedule) => {
+    setEditTarget(sch);
+    setEditShiftName(sch.shiftName);
+    setEditStart(sch.startTime === '00:00' ? '07:00' : sch.startTime);
+    setEditEnd(sch.endTime === '00:00' ? '15:00' : sch.endTime);
+    setEditTaskRole(sch.taskRole ?? HOSPITALITY_TASK_ROLE_PRESETS[0]);
+    setEditHoliday(Boolean(sch.isHoliday));
+    setEditReason('');
+  };
+
+  const openSwapModal = (preselectId?: string) => {
+    const first = preselectId || scopedSchedules[0]?.id || swappableList[0]?.id || '';
+    const second =
+      swappableList.find((s) => s.id !== first)?.id || swappableList[1]?.id || '';
+    setSwapIdA(first);
+    setSwapIdB(second);
+    setSwapReason('');
+    setSwapModalOpen(true);
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editTarget) return;
+    const res = await updateDailySchedule({
+      scheduleId: editTarget.id,
+      shiftName: editShiftName,
+      startTime: editStart,
+      endTime: editEnd,
+      taskRole: editTaskRole,
+      isHoliday: editHoliday,
+      reason: editReason,
+    });
+    onFeedback({ ok: res.ok, message: res.message });
+    if (res.ok) setEditTarget(null);
+  };
+
+  const handleConfirmSwap = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const res = await swapDailyShifts(swapIdA, swapIdB, swapReason);
+    onFeedback({ ok: res.ok, message: res.message });
+    if (res.ok) setSwapModalOpen(false);
+  };
+
+  return (
+    <div className="space-y-5">
+      {/* Header & Actions */}
+      <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-bold text-slate-900">{title}</h2>
+            <p className="text-xs text-slate-600 mt-0.5">
+              Peta jadwal siswa per tempat praktik terdaftar beserta pedoman shift 1 bulan
+              (hari praktik &amp; libur) sebagai acuan absensi masuk dan keluar.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => setShiftPanelOpen((v) => !v)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-800 border border-slate-300 bg-white hover:bg-slate-50 rounded-lg min-h-[40px]"
+            >
+              <Clock className="w-3.5 h-3.5" aria-hidden="true" />
+              Daftar Shift Lokasi ({resolvedLocationShifts.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setGenLocId(
+                  lockedLocationId ||
+                    (effectiveLocationFilter !== 'all'
+                      ? effectiveLocationFilter
+                      : resolvedLocations[0]?.id || '')
+                );
+                setGenShiftId('');
+                setGenOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-800 border border-slate-300 bg-white hover:bg-slate-50 rounded-lg min-h-[40px]"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-blue-700" aria-hidden="true" />
+              Susun Jadwal 1 Bulan
+            </button>
+            <button
+              type="button"
+              onClick={handleDownloadTemplate}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-800 border border-slate-300 bg-white hover:bg-slate-50 rounded-lg min-h-[40px]"
+            >
+              <Download className="w-3.5 h-3.5" aria-hidden="true" />
+              Template CSV
+            </button>
+            <label className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg cursor-pointer min-h-[40px]">
+              <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+              Upload CSV
+              <input
+                type="file"
+                accept=".csv,.txt"
+                onChange={handleFileChange}
+                className="sr-only"
+              />
+            </label>
+            <button
+              type="button"
+              onClick={() => openSwapModal()}
+              disabled={swappableList.length < 2}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-800 border border-slate-300 bg-white hover:bg-slate-50 rounded-lg min-h-[40px] disabled:opacity-50"
+            >
+              <ArrowLeftRight className="w-3.5 h-3.5" aria-hidden="true" />
+              Tukar Shift
+            </button>
+          </div>
+        </div>
+
+        {/* Sebaran Siswa per Tempat Praktik */}
+        {locationSummaryCards.length > 0 && (
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            {locationSummaryCards.map(({ location: loc, students: locStus, shiftCount }) => {
+              const isSelected = effectiveLocationFilter === loc.id;
+              return (
+                <button
+                  key={loc.id}
+                  type="button"
+                  disabled={Boolean(lockedLocationId)}
+                  onClick={() => {
+                    if (lockedLocationId) return;
+                    setLocationFilter((prev) => (prev === loc.id ? 'all' : loc.id));
+                    setStudentFilter('all');
+                  }}
+                  className={`text-left p-3.5 rounded-xl border transition-colors ${
+                    isSelected
+                      ? 'border-blue-600 bg-blue-50/70'
+                      : 'border-slate-200 bg-slate-50/60 hover:bg-slate-50'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
+                      <Building2 className="w-3.5 h-3.5 text-blue-700 shrink-0" aria-hidden="true" />
+                      <span>{loc.name}</span>
+                    </div>
+                    <span className="font-mono text-[11px] font-semibold text-blue-700 whitespace-nowrap">
+                      {locStus.length} siswa · {shiftCount} shift
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-600 mt-1 line-clamp-2">
+                    {locStus.length > 0
+                      ? locStus.map((s) => s.name).join(', ')
+                      : 'Belum ada siswa aktif'}
+                  </p>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Daftar Shift per Tempat Praktik Panel */}
+        {shiftPanelOpen && (
+          <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">
+                  Daftar Shift Terdaftar per Tempat Praktik
+                </h3>
+                <p className="text-xs text-slate-600">
+                  Jam shift ini menjadi pedoman validasi absen masuk dan absen keluar siswa.
+                </p>
+              </div>
+              {!lockedLocationId && (
+                <select
+                  aria-label="Pilih tempat praktik untuk pengaturan shift"
+                  value={shiftLocId}
+                  onChange={(e) => setShiftLocId(e.target.value)}
+                  className="px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
+                >
+                  {resolvedLocations.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {l.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+              {activeLocationShifts.map((sh) => (
+                <div
+                  key={sh.id}
+                  className="bg-white border border-slate-200 rounded-lg p-3 flex items-start justify-between gap-2"
+                >
+                  <div>
+                    <div className="text-xs font-semibold text-slate-900">{sh.shiftName}</div>
+                    <div className="text-xs font-mono font-semibold text-blue-700 mt-0.5 tabular-nums">
+                      {sh.startTime} – {sh.endTime}
+                    </div>
+                    {sh.description && (
+                      <div className="text-[11px] text-slate-500 mt-0.5">{sh.description}</div>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    aria-label={`Hapus shift ${sh.shiftName}`}
+                    onClick={async () => {
+                      const res = await deleteLocationShift(sh.id);
+                      onFeedback({ ok: res.ok, message: res.message });
+                    }}
+                    className="p-1.5 text-slate-400 hover:text-red-700 rounded"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            <form
+              onSubmit={handleAddLocationShift}
+              className="grid grid-cols-1 sm:grid-cols-12 gap-2 pt-2 border-t border-slate-200"
+            >
+              <input
+                type="text"
+                placeholder="Nama shift (mis. Shift Banquet)"
+                aria-label="Nama shift lokasi baru"
+                value={newShiftName}
+                onChange={(e) => setNewShiftName(e.target.value)}
+                className="sm:col-span-4 px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+              />
+              <input
+                type="time"
+                aria-label="Jam masuk shift lokasi"
+                value={newShiftStart}
+                onChange={(e) => setNewShiftStart(e.target.value)}
+                className="sm:col-span-2 px-2.5 py-2 text-xs font-mono border border-slate-300 rounded-lg bg-white"
+              />
+              <input
+                type="time"
+                aria-label="Jam pulang shift lokasi"
+                value={newShiftEnd}
+                onChange={(e) => setNewShiftEnd(e.target.value)}
+                className="sm:col-span-2 px-2.5 py-2 text-xs font-mono border border-slate-300 rounded-lg bg-white"
+              />
+              <input
+                type="text"
+                placeholder="Keterangan singkat..."
+                aria-label="Keterangan shift lokasi"
+                value={newShiftDesc}
+                onChange={(e) => setNewShiftDesc(e.target.value)}
+                className="sm:col-span-2 px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+              />
+              <button
+                type="submit"
+                className="sm:col-span-2 inline-flex items-center justify-center gap-1 px-3 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg"
+              >
+                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                Tambah Shift
+              </button>
+            </form>
+          </div>
+        )}
+
+        {/* CSV Upload Preview Box */}
+        {(parsedRows.length > 0 || parseErrors.length > 0) && (
+          <div className="bg-slate-50 border border-slate-200 rounded-lg p-4 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="text-xs text-slate-800">
+                File: <span className="font-mono font-semibold">{uploadFileName}</span> ·{' '}
+                <span className="font-semibold text-emerald-700">
+                  {parsedRows.length} baris valid
+                </span>
+                {parseErrors.length > 0 && (
+                  <span className="font-semibold text-red-700 ml-2">
+                    · {parseErrors.length} baris bermasalah
+                  </span>
+                )}
+              </div>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setParsedRows([]);
+                    setParseErrors([]);
+                    setUploadFileName('');
+                  }}
+                  className="px-3 py-1.5 text-xs font-semibold text-slate-700 border border-slate-300 bg-white rounded-lg"
+                >
+                  Batal
+                </button>
+                {parsedRows.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleApplyUpload}
+                    className="px-3.5 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg"
+                  >
+                    Terapkan {parsedRows.length} Jadwal Upload
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {parseErrors.length > 0 && (
+              <ul className="text-xs text-red-700 space-y-1 list-disc pl-4">
+                {parseErrors.slice(0, 5).map((err, idx) => (
+                  <li key={idx}>{err}</li>
+                ))}
+              </ul>
+            )}
+
+            {parsedRows.length > 0 && (
+              <div className="overflow-x-auto border border-slate-200 rounded-lg bg-white">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
+                      <th className="py-2 px-3">Tanggal</th>
+                      <th className="py-2 px-3">Siswa</th>
+                      <th className="py-2 px-3">Shift</th>
+                      <th className="py-2 px-3">Jam</th>
+                      <th className="py-2 px-3">Peran Tugas</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {parsedRows.slice(0, 6).map((r, i) => (
+                      <tr key={`${r.studentId}-${r.date}-${i}`}>
+                        <td className="py-2 px-3 font-mono tabular-nums">{r.date}</td>
+                        <td className="py-2 px-3 font-medium text-slate-900">{r.studentName}</td>
+                        <td className="py-2 px-3">{r.isHoliday ? 'Libur' : r.shiftName}</td>
+                        <td className="py-2 px-3 font-mono tabular-nums">
+                          {r.isHoliday ? '—' : `${r.startTime}–${r.endTime}`}
+                        </td>
+                        <td className="py-2 px-3">{r.isHoliday ? '—' : r.taskRole}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Filters */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+          <div>
+            <label htmlFor="sch-loc" className="block text-xs font-semibold text-slate-700 mb-1">
+              Filter Tempat Praktik Terdaftar
+            </label>
+            <select
+              id="sch-loc"
+              value={effectiveLocationFilter}
+              disabled={Boolean(lockedLocationId)}
+              onChange={(e) => {
+                setLocationFilter(e.target.value);
+                setStudentFilter('all');
+              }}
+              className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white disabled:bg-slate-100"
+            >
+              {!lockedLocationId && (
+                <option value="all">Semua Tempat Praktik ({resolvedLocations.length})</option>
+              )}
+              {resolvedLocations.map((l) => (
+                <option key={l.id} value={l.id}>
+                  {l.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="sch-month" className="block text-xs font-semibold text-slate-700 mb-1">
+              Filter Bulan Jadwal
+            </label>
+            <input
+              id="sch-month"
+              type="month"
+              value={monthFilter}
+              onChange={(e) => setMonthFilter(e.target.value)}
+              className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg bg-white"
+            />
+          </div>
+          <div>
+            <label htmlFor="sch-student" className="block text-xs font-semibold text-slate-700 mb-1">
+              Filter Siswa HITS
+            </label>
+            <select
+              id="sch-student"
+              value={studentFilter}
+              onChange={(e) => setStudentFilter(e.target.value)}
+              className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+            >
+              <option value="all">
+                Semua Siswa ({filteredStudentsForSelect.length})
+              </option>
+              {filteredStudentsForSelect.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name} ({s.nis})
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+      </section>
+
+      {/* Schedule Table */}
+      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+        <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
+          <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+            <Calendar className="w-4 h-4 text-slate-600" aria-hidden="true" />
+            Daftar Shift Praktik Harian ({scopedSchedules.length} entri)
+          </div>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                <th className="py-3 px-4">Tanggal</th>
+                <th className="py-3 px-4">Siswa</th>
+                <th className="py-3 px-4">Tempat Praktik</th>
+                <th className="py-3 px-4">Shift &amp; Jam (Masuk–Keluar)</th>
+                <th className="py-3 px-4">Peran Tugas</th>
+                <th className="py-3 px-4">Status</th>
+                <th className="py-3 px-4 text-right">Aksi</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 text-sm">
+              {scopedSchedules.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="py-6 px-4 text-center text-xs text-slate-500">
+                    Tidak ada jadwal pada bulan/tempat/filter ini. Gunakan Susun Jadwal 1 Bulan
+                    atau Upload CSV untuk menambahkan jadwal.
+                  </td>
+                </tr>
+              ) : (
+                scopedSchedules.map((sch) => {
+                  const stu = students.find((s) => s.id === sch.studentId);
+                  const plc =
+                    placementById.get(sch.placementId) ??
+                    activePlacementByStudent.get(sch.studentId);
+                  const loc = resolvedLocations.find((l) => l.id === plc?.locationId);
+                  return (
+                    <tr key={sch.id} className="hover:bg-slate-50">
+                      <td className="py-3 px-4 font-mono tabular-nums text-xs text-slate-900 whitespace-nowrap">
+                        {sch.date}
+                        {sch.date === today && (
+                          <span className="ml-2 text-blue-700 font-sans font-semibold">
+                            Hari Ini
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-3 px-4 font-medium text-slate-900 whitespace-nowrap">
+                        {stu?.name ?? sch.studentId}
+                      </td>
+                      <td className="py-3 px-4 text-xs text-slate-700 whitespace-nowrap">
+                        {loc?.name ?? 'Belum ditempatkan'}
+                      </td>
+                      <td className="py-3 px-4 text-xs text-slate-700 whitespace-nowrap">
+                        {sch.isHoliday ? (
+                          'Jadwal Libur / Off Duty'
+                        ) : (
+                          <>
+                            <span className="font-medium text-slate-900">{sch.shiftName}</span>{' '}
+                            <span className="font-mono tabular-nums text-slate-600">
+                              ({sch.startTime}–{sch.endTime})
+                            </span>
+                          </>
+                        )}
+                      </td>
+                      <td className="py-3 px-4 text-xs text-slate-700">
+                        {sch.isHoliday ? '—' : sch.taskRole ?? 'Front Office / Receptionist'}
+                      </td>
+                      <td className="py-3 px-4 text-xs font-semibold">
+                        <span className={sch.isHoliday ? 'text-slate-500' : 'text-emerald-700'}>
+                          {sch.isHoliday ? 'Libur' : 'Praktik'}
+                        </span>
+                      </td>
+                      <td className="py-3 px-4 text-right whitespace-nowrap space-x-2">
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(sch)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50 rounded-lg"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" aria-hidden="true" />
+                          Edit Shift
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openSwapModal(sch.id)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded-lg"
+                        >
+                          Tukar
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Histori Perubahan Jadwal & Data Praktik Ditandai */}
+      {flaggedScheduleLogs.length > 0 && (
+        <section className="bg-amber-50/50 border border-amber-200 rounded-xl p-4 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-bold text-amber-900">
+              <Flag className="w-3.5 h-3.5 text-amber-700" aria-hidden="true" />
+              Histori Perubahan Data Praktik &amp; Jadwal (Ditandai)
+            </div>
+            <span className="text-[11px] text-amber-800 font-mono">
+              {flaggedScheduleLogs.length} catatan terbaru
+            </span>
+          </div>
+          <div className="divide-y divide-amber-200/70">
+            {flaggedScheduleLogs.map((log) => (
+              <div
+                key={log.id}
+                className="py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+              >
+                <div>
+                  <span className="inline-flex items-center px-2 py-0.5 rounded bg-amber-100 text-amber-900 font-semibold mr-2">
+                    {log.flagLabel || 'Perubahan Data Praktik'}
+                  </span>
+                  <span className="font-semibold text-slate-900">
+                    {log.userName} ({log.userRole})
+                  </span>
+                  <span className="text-slate-700"> · {log.action}</span>
+                  {(log.beforeData || log.afterData) && (
+                    <span className="block text-[11px] text-slate-600 mt-0.5">
+                      {log.beforeData ? `Sebelum: ${log.beforeData} → ` : ''}
+                      {log.afterData ? `Sesudah: ${log.afterData}` : ''}
+                      {log.reason ? ` (${log.reason})` : ''}
+                    </span>
+                  )}
+                </div>
+                <span className="font-mono text-[11px] text-slate-500 whitespace-nowrap">
+                  {log.timestamp.replace('T', ' ')}
+                </span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Modal: Susun Jadwal 1 Bulan */}
+      <Modal
+        open={genOpen}
+        onClose={() => setGenOpen(false)}
+        title="Susun Jadwal 1 Bulan Berdasarkan Shift Lokasi"
+        subtitle="Menghasilkan jadwal harian 1 bulan penuh (hari praktik & hari libur) yang menjadi pedoman absen masuk dan keluar siswa."
+      >
+        <form onSubmit={handleGenerateMonthly} className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="gen-loc" className="block text-xs font-semibold text-slate-700 mb-1">
+                Tempat Praktik
+              </label>
+              <select
+                id="gen-loc"
+                value={genLocId}
+                disabled={Boolean(lockedLocationId)}
+                onChange={(e) => {
+                  setGenLocId(e.target.value);
+                  setGenStudentId('all_in_location');
+                  setGenShiftId('');
+                }}
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white disabled:bg-slate-100"
+              >
+                {resolvedLocations.map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="gen-month" className="block text-xs font-semibold text-slate-700 mb-1">
+                Bulan Jadwal
+              </label>
+              <input
+                id="gen-month"
+                type="month"
+                value={genMonth}
+                onChange={(e) => setGenMonth(e.target.value)}
+                className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="gen-stu" className="block text-xs font-semibold text-slate-700 mb-1">
+                Target Siswa
+              </label>
+              <select
+                id="gen-stu"
+                value={genStudentId}
+                onChange={(e) => setGenStudentId(e.target.value)}
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+              >
+                <option value="all_in_location">
+                  Semua Siswa di Lokasi Ini ({genLocationStudents.length})
+                </option>
+                {genLocationStudents.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name} ({s.className})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="gen-shift" className="block text-xs font-semibold text-slate-700 mb-1">
+                Shift Terdaftar di Lokasi
+              </label>
+              <select
+                id="gen-shift"
+                value={genShiftId || genLocationShifts[0]?.id || ''}
+                onChange={(e) => setGenShiftId(e.target.value)}
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+              >
+                {genLocationShifts.length === 0 ? (
+                  <option value="">Belum ada shift di lokasi ini</option>
+                ) : (
+                  genLocationShifts.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.shiftName} ({s.startTime}–{s.endTime})
+                    </option>
+                  ))
+                )}
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <span className="block text-xs font-semibold text-slate-700 mb-1.5">
+              Hari Libur Mingguan (Off Duty)
+            </span>
+            <div className="flex flex-wrap gap-2">
+              {WEEKDAY_OPTIONS.map((wd) => {
+                const checked = genOffDays.includes(wd.iso);
+                return (
+                  <label
+                    key={wd.iso}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs cursor-pointer ${
+                      checked
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-white text-slate-700 border-slate-300'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() =>
+                        setGenOffDays((prev) =>
+                          prev.includes(wd.iso)
+                            ? prev.filter((d) => d !== wd.iso)
+                            : [...prev, wd.iso]
+                        )
+                      }
+                      className="sr-only"
+                    />
+                    {wd.label}
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor="gen-task" className="block text-xs font-semibold text-slate-700 mb-1">
+              Peran Tugas Praktik Default
+            </label>
+            <select
+              id="gen-task"
+              value={genTaskRole}
+              onChange={(e) => setGenTaskRole(e.target.value)}
+              className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+            >
+              {HOSPITALITY_TASK_ROLE_PRESETS.map((r) => (
+                <option key={r} value={r}>
+                  {r}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setGenOpen(false)}
+              className="px-4 py-2 text-xs font-semibold text-slate-700 border border-slate-300 rounded-lg"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg"
+            >
+              Terbitkan Jadwal 1 Bulan
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Modal: Edit Daily Shift */}
+      <Modal
+        open={Boolean(editTarget)}
+        onClose={() => setEditTarget(null)}
+        title="Edit Jadwal Shift Harian"
+        subtitle={
+          editTarget
+            ? `${students.find((s) => s.id === editTarget.studentId)?.name ?? editTarget.studentId} · Tanggal ${editTarget.date}`
+            : undefined
+        }
+      >
+        <form onSubmit={handleSaveEdit} className="space-y-4">
+          <label className="flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={editHoliday}
+              onChange={(e) => setEditHoliday(e.target.checked)}
+              className="w-4 h-4 accent-blue-700"
+            />
+            Tandai sebagai Hari Libur / Off Duty
+          </label>
+
+          {!editHoliday && (
+            <>
+              <div>
+                <label htmlFor="ed-shift" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Nama Shift Lokasi
+                </label>
+                <select
+                  id="ed-shift"
+                  value={editShiftName}
+                  onChange={(e) => {
+                    const name = e.target.value;
+                    setEditShiftName(name);
+                    const preset = editShiftChoices.find((p) => p.name === name);
+                    if (preset) {
+                      setEditStart(preset.start);
+                      setEditEnd(preset.end);
+                    }
+                  }}
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+                >
+                  {editShiftChoices.map((p) => (
+                    <option key={p.name} value={p.name}>
+                      {p.name} ({p.start}–{p.end})
+                    </option>
+                  ))}
+                  {!editShiftChoices.some((p) => p.name === editShiftName) && (
+                    <option value={editShiftName}>{editShiftName}</option>
+                  )}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="ed-start" className="block text-xs font-semibold text-slate-700 mb-1">
+                    Jam Masuk
+                  </label>
+                  <input
+                    id="ed-start"
+                    type="time"
+                    value={editStart}
+                    onChange={(e) => setEditStart(e.target.value)}
+                    className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="ed-end" className="block text-xs font-semibold text-slate-700 mb-1">
+                    Jam Pulang
+                  </label>
+                  <input
+                    id="ed-end"
+                    type="time"
+                    value={editEnd}
+                    onChange={(e) => setEditEnd(e.target.value)}
+                    className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="ed-task" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Peran Tugas Terjadwal
+                </label>
+                <select
+                  id="ed-task"
+                  value={editTaskRole}
+                  onChange={(e) => setEditTaskRole(e.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+                >
+                  {HOSPITALITY_TASK_ROLE_PRESETS.map((role) => (
+                    <option key={role} value={role}>
+                      {role}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </>
+          )}
+
+          <div>
+            <label htmlFor="ed-rsn" className="block text-xs font-semibold text-slate-700 mb-1">
+              Alasan Perubahan Jadwal
+            </label>
+            <input
+              id="ed-rsn"
+              type="text"
+              value={editReason}
+              onChange={(e) => setEditReason(e.target.value)}
+              placeholder="Contoh: Penyesuaian kebutuhan event banquet / rotasi departemen"
+              className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+            />
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setEditTarget(null)}
+              className="px-4 py-2 text-xs font-semibold text-slate-700 border border-slate-300 rounded-lg"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg"
+            >
+              Simpan Perubahan Shift
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Modal: Swap Two Shifts */}
+      <Modal
+        open={swapModalOpen}
+        onClose={() => setSwapModalOpen(false)}
+        title="Tukar Shift Praktik Siswa"
+        subtitle="Menukar shift, jam praktik, dan peran tugas antar dua jadwal harian. Perubahan tercatat sebagai histori yang ditandai."
+      >
+        <form onSubmit={handleConfirmSwap} className="space-y-4">
+          <div>
+            <label htmlFor="sw-a" className="block text-xs font-semibold text-slate-700 mb-1">
+              Jadwal Shift Pertama
+            </label>
+            <select
+              id="sw-a"
+              value={swapIdA}
+              onChange={(e) => setSwapIdA(e.target.value)}
+              className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+            >
+              {swappableList.map((s) => {
+                const stu = students.find((st) => st.id === s.studentId);
+                return (
+                  <option key={s.id} value={s.id}>
+                    {s.date} · {stu?.name ?? s.studentId} —{' '}
+                    {s.isHoliday ? 'Libur' : `${s.shiftName} (${s.startTime}-${s.endTime})`} [
+                    {s.taskRole ?? '-'}]
+                  </option>
+                );
+              })}
+            </select>
+          </div>
+
+          <div>
+            <label htmlFor="sw-b" className="block text-xs font-semibold text-slate-700 mb-1">
+              Ditukar Dengan Jadwal Shift Kedua
+            </label>
+            <select
+              id="sw-b"
+              value={swapIdB}
+              onChange={(e) => setSwapIdB(e.target.value)}
+              className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+            >
+              {swappableList.map((s) => {
+                const stu = students.find((st) => st.id === s.studentId);
+                return (
+                  <option key={s.id} value={s.id}>
+                    {s.date} · {stu?.name ?? s.studentId} —{' '}
+                    {s.isHoliday ? 'Libur' : `${s.shiftName} (${s.startTime}-${s.endTime})`} [
+                    {s.taskRole ?? '-'}]
+                  </option>
+                );
+              })}
+            </select>
+          </div>
+
+          <div>
+            <label htmlFor="sw-rsn" className="block text-xs font-semibold text-slate-700 mb-1">
+              Alasan Tukar Shift (Wajib)
+            </label>
+            <input
+              id="sw-rsn"
+              type="text"
+              required
+              value={swapReason}
+              onChange={(e) => setSwapReason(e.target.value)}
+              placeholder="Contoh: Permintaan tukar shift antara Raka & Nadia atas persetujuan Duty Manager"
+              className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+            />
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setSwapModalOpen(false)}
+              className="px-4 py-2 text-xs font-semibold text-slate-700 border border-slate-300 rounded-lg"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg"
+            >
+              Tukar Shift Sekarang
+            </button>
+          </div>
+        </form>
+      </Modal>
+    </div>
+  );
+};

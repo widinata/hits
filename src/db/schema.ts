@@ -1,0 +1,355 @@
+import { relations } from 'drizzle-orm';
+import {
+  boolean,
+  doublePrecision,
+  integer,
+  jsonb,
+  pgTable,
+  text,
+} from 'drizzle-orm/pg-core';
+
+export const users = pgTable('users', {
+  id: text('id').primaryKey(),
+  uid: text('uid').unique(),
+  name: text('name').notNull(),
+  email: text('email').notNull().unique(),
+  phone: text('phone').notNull(),
+  passwordHash: text('password_hash').notNull(),
+  role: text('role').notNull(), // super_admin | guru | admin_industri | siswa
+  status: text('status').notNull(), // pending_otp | pending_approval | active | locked
+  identityNumber: text('identity_number').notNull(),
+  otpVerified: boolean('otp_verified').notNull().default(false),
+  avatarUrl: text('avatar_url'),
+  createdAt: text('created_at').notNull(),
+});
+
+export const teachers = pgTable('teachers', {
+  id: text('id').primaryKey(),
+  userId: text('user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  nip: text('nip').notNull(),
+  name: text('name').notNull(),
+  department: text('department').notNull(),
+});
+
+export const students = pgTable('students', {
+  id: text('id').primaryKey(),
+  userId: text('user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  nis: text('nis').notNull(),
+  name: text('name').notNull(),
+  className: text('class_name').notNull(),
+  major: text('major').notNull(),
+  teacherId: text('teacher_id').notNull(),
+});
+
+export const practiceLocations = pgTable('practice_locations', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  industrySector: text('industry_sector').notNull(),
+  address: text('address').notNull(),
+  latitude: doublePrecision('latitude').notNull(),
+  longitude: doublePrecision('longitude').notNull(),
+  radiusMeters: integer('radius_meters').notNull(),
+  dynamicQrCode: text('dynamic_qr_code').notNull(),
+  qrUpdatedAt: text('qr_updated_at').notNull(),
+});
+
+export const locationShifts = pgTable('location_shifts', {
+  id: text('id').primaryKey(),
+  locationId: text('location_id')
+    .notNull()
+    .references(() => practiceLocations.id, { onDelete: 'cascade' }),
+  shiftName: text('shift_name').notNull(),
+  startTime: text('start_time').notNull(),
+  endTime: text('end_time').notNull(),
+  description: text('description').notNull().default(''),
+});
+
+export const practiceAdmins = pgTable('practice_admins', {
+  id: text('id').primaryKey(),
+  userId: text('user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  locationId: text('location_id')
+    .notNull()
+    .references(() => practiceLocations.id, { onDelete: 'cascade' }),
+  name: text('name').notNull(),
+  position: text('position').notNull(),
+});
+
+export const placements = pgTable('placements', {
+  id: text('id').primaryKey(),
+  studentId: text('student_id')
+    .notNull()
+    .references(() => students.id, { onDelete: 'cascade' }),
+  locationId: text('location_id')
+    .notNull()
+    .references(() => practiceLocations.id, { onDelete: 'cascade' }),
+  practiceAdminId: text('practice_admin_id').notNull(),
+  teacherId: text('teacher_id').notNull(),
+  startDate: text('start_date').notNull(),
+  endDate: text('end_date').notNull(),
+  practiceDays: jsonb('practice_days').$type<number[]>().notNull(),
+  shiftName: text('shift_name').notNull(),
+  checkInStart: text('check_in_start').notNull(),
+  checkOutEnd: text('check_out_end').notNull(),
+  radiusMeters: integer('radius_meters').notNull(),
+  status: text('status').notNull(),
+});
+
+export const schedules = pgTable('schedules', {
+  id: text('id').primaryKey(),
+  placementId: text('placement_id')
+    .notNull()
+    .references(() => placements.id, { onDelete: 'cascade' }),
+  studentId: text('student_id')
+    .notNull()
+    .references(() => students.id, { onDelete: 'cascade' }),
+  date: text('date').notNull(),
+  shiftName: text('shift_name').notNull(),
+  startTime: text('start_time').notNull(),
+  endTime: text('end_time').notNull(),
+  taskRole: text('task_role'),
+  isHoliday: boolean('is_holiday').notNull().default(false),
+});
+
+export const attendanceRecords = pgTable('attendance_records', {
+  id: text('id').primaryKey(),
+  studentId: text('student_id')
+    .notNull()
+    .references(() => students.id, { onDelete: 'cascade' }),
+  placementId: text('placement_id').notNull(),
+  locationId: text('location_id').notNull(),
+  date: text('date').notNull(),
+  shiftName: text('shift_name').notNull(),
+  taskRole: text('task_role').notNull(),
+  checkInTime: text('check_in_time'),
+  checkOutTime: text('check_out_time'),
+  checkInLat: doublePrecision('check_in_lat'),
+  checkInLng: doublePrecision('check_in_lng'),
+  checkInAccuracyMeters: integer('check_in_accuracy_meters'),
+  distanceMeters: integer('distance_meters'),
+  deviceInfo: text('device_info').notNull(),
+  qrVerified: boolean('qr_verified').notNull().default(false),
+  photoProofName: text('photo_proof_name'),
+  attendanceStatus: text('attendance_status').notNull(),
+  validationStatus: text('validation_status').notNull(),
+  incompleteWarning: boolean('incomplete_warning').notNull().default(false),
+});
+
+export const attendanceValidations = pgTable('attendance_validations', {
+  id: text('id').primaryKey(),
+  attendanceId: text('attendance_id')
+    .notNull()
+    .references(() => attendanceRecords.id, { onDelete: 'cascade' }),
+  validatorId: text('validator_id').notNull(),
+  checkInVerdict: text('check_in_verdict').notNull(),
+  checkOutVerdict: text('check_out_verdict').notNull(),
+  finalAttendanceStatus: text('final_attendance_status').notNull(),
+  activityAlignment: text('activity_alignment').notNull(),
+  scores: jsonb('scores')
+    .$type<{
+      sikap: number;
+      disiplin: number;
+      keterampilan: number;
+      inisiatif: number;
+    }>()
+    .notNull(),
+  notes: text('notes').notNull(),
+  followUpFlag: text('follow_up_flag').notNull(),
+  validatedAt: text('validated_at').notNull(),
+});
+
+export const attendanceCorrections = pgTable('attendance_corrections', {
+  id: text('id').primaryKey(),
+  attendanceId: text('attendance_id')
+    .notNull()
+    .references(() => attendanceRecords.id, { onDelete: 'cascade' }),
+  studentId: text('student_id').notNull(),
+  requestedByUserId: text('requested_by_user_id').notNull(),
+  issueType: text('issue_type').notNull(),
+  beforeSnapshot: jsonb('before_snapshot')
+    .$type<{
+      checkInTime: string | null;
+      checkOutTime: string | null;
+      attendanceStatus: string;
+    }>()
+    .notNull(),
+  proposedChange: jsonb('proposed_change')
+    .$type<{
+      checkInTime: string | null;
+      checkOutTime: string | null;
+      attendanceStatus: string;
+    }>()
+    .notNull(),
+  reason: text('reason').notNull(),
+  evidenceFileName: text('evidence_file_name'),
+  status: text('status').notNull(),
+  reviewedByUserId: text('reviewed_by_user_id'),
+  reviewedAt: text('reviewed_at'),
+  reviewNote: text('review_note'),
+  createdAt: text('created_at').notNull(),
+});
+
+export const leaveRequests = pgTable('leave_requests', {
+  id: text('id').primaryKey(),
+  kind: text('kind').notNull(),
+  studentId: text('student_id')
+    .notNull()
+    .references(() => students.id, { onDelete: 'cascade' }),
+  placementId: text('placement_id').notNull(),
+  targetDate: text('target_date').notNull(),
+  durationDays: integer('duration_days').notNull(),
+  reason: text('reason').notNull(),
+  letterType: text('letter_type').notNull(),
+  attachmentName: text('attachment_name').notNull(),
+  isLateRequest: boolean('is_late_request').notNull().default(false),
+  status: text('status').notNull(),
+  submittedAt: text('submitted_at').notNull(),
+  reviewedByUserId: text('reviewed_by_user_id'),
+  reviewNote: text('review_note'),
+});
+
+export const dailyJournals = pgTable('daily_journals', {
+  id: text('id').primaryKey(),
+  studentId: text('student_id')
+    .notNull()
+    .references(() => students.id, { onDelete: 'cascade' }),
+  placementId: text('placement_id').notNull(),
+  locationId: text('location_id').notNull(),
+  date: text('date').notNull(),
+  shiftName: text('shift_name').notNull(),
+  startTime: text('start_time').notNull(),
+  endTime: text('end_time').notNull(),
+  competency: text('competency').notNull(),
+  activities: text('activities').notNull(),
+  outcomes: text('outcomes').notNull(),
+  obstacles: text('obstacles').notNull(),
+  solutions: text('solutions').notNull(),
+  reflection: text('reflection').notNull(),
+  documentationName: text('documentation_name'),
+  evidenceUrl: text('evidence_url'),
+  status: text('status').notNull(),
+  attendanceMismatch: boolean('attendance_mismatch').notNull().default(false),
+  studentRevisionNote: text('student_revision_note'),
+  updatedAt: text('updated_at').notNull(),
+});
+
+export const journalReviews = pgTable('journal_reviews', {
+  id: text('id').primaryKey(),
+  journalId: text('journal_id')
+    .notNull()
+    .references(() => dailyJournals.id, { onDelete: 'cascade' }),
+  reviewerUserId: text('reviewer_user_id').notNull(),
+  reviewerRole: text('reviewer_role').notNull(),
+  reviewerName: text('reviewer_name').notNull(),
+  comment: text('comment').notNull(),
+  followUpInstruction: text('follow_up_instruction'),
+  starRating: integer('star_rating').notNull().default(5),
+  starNote: text('star_note'),
+  verdict: text('verdict').notNull(),
+  createdAt: text('created_at').notNull(),
+});
+
+export const warnings = pgTable('warnings', {
+  id: text('id').primaryKey(),
+  studentId: text('student_id')
+    .notNull()
+    .references(() => students.id, { onDelete: 'cascade' }),
+  locationId: text('location_id').notNull(),
+  teacherId: text('teacher_id').notNull(),
+  priority: text('priority').notNull(),
+  category: text('category').notNull(),
+  title: text('title').notNull(),
+  description: text('description').notNull(),
+  source: text('source').notNull(),
+  status: text('status').notNull(),
+  followUpNotes: text('follow_up_notes').notNull(),
+  studentResponse: text('student_response'),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+});
+
+export const activityLogs = pgTable('activity_logs', {
+  id: text('id').primaryKey(),
+  timestamp: text('timestamp').notNull(),
+  userId: text('user_id').notNull(),
+  userName: text('user_name').notNull(),
+  userRole: text('user_role').notNull(),
+  action: text('action').notNull(),
+  module: text('module').notNull(),
+  recordId: text('record_id').notNull(),
+  beforeData: text('before_data'),
+  afterData: text('after_data'),
+  reason: text('reason').notNull(),
+  ipAddress: text('ip_address').notNull(),
+  device: text('device').notNull(),
+  result: text('result').notNull(),
+  approvalId: text('approval_id'),
+  isFlagged: boolean('is_flagged').notNull().default(false),
+  flagLabel: text('flag_label'),
+});
+
+export const loginLogs = pgTable('login_logs', {
+  id: text('id').primaryKey(),
+  timestamp: text('timestamp').notNull(),
+  email: text('email').notNull(),
+  userName: text('user_name').notNull(),
+  role: text('role').notNull(),
+  status: text('status').notNull(),
+  ipAddress: text('ip_address').notNull(),
+  device: text('device').notNull(),
+  note: text('note').notNull(),
+});
+
+export const systemSettings = pgTable('system_settings', {
+  id: text('id').primaryKey(),
+  lateGraceMinutes: integer('late_grace_minutes').notNull(),
+  defaultRadiusMeters: integer('default_radius_meters').notNull(),
+  maxGpsAccuracyMeters: integer('max_gps_accuracy_meters').notNull(),
+  lateRepeatThreshold: integer('late_repeat_threshold').notNull(),
+  consecutiveAlpaThreshold: integer('consecutive_alpa_threshold').notNull(),
+  validationDelayHours: integer('validation_delay_hours').notNull(),
+  overdueJournalDays: integer('overdue_journal_days').notNull(),
+  countLateAsPresent: boolean('count_late_as_present').notNull(),
+  excludeExcusedFromDenominator: boolean('exclude_excused_from_denominator').notNull(),
+  requireDynamicQr: boolean('require_dynamic_qr').notNull(),
+  allowParentSickNote: boolean('allow_parent_sick_note').notNull(),
+});
+
+export const usersRelations = relations(users, ({ many }) => ({
+  students: many(students),
+  teachers: many(teachers),
+  practiceAdmins: many(practiceAdmins),
+}));
+
+export const studentsRelations = relations(students, ({ one, many }) => ({
+  user: one(users, {
+    fields: [students.userId],
+    references: [users.id],
+  }),
+  placements: many(placements),
+  schedules: many(schedules),
+  attendanceRecords: many(attendanceRecords),
+  dailyJournals: many(dailyJournals),
+  leaveRequests: many(leaveRequests),
+  warnings: many(warnings),
+}));
+
+export const dailyJournalsRelations = relations(dailyJournals, ({ one, many }) => ({
+  student: one(students, {
+    fields: [dailyJournals.studentId],
+    references: [students.id],
+  }),
+  reviews: many(journalReviews),
+}));
+
+export const journalReviewsRelations = relations(journalReviews, ({ one }) => ({
+  journal: one(dailyJournals, {
+    fields: [journalReviews.journalId],
+    references: [dailyJournals.id],
+  }),
+}));

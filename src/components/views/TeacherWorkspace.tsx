@@ -1,0 +1,1463 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  BarChart3,
+  BookOpen,
+  Calendar,
+  ClipboardList,
+  Compass,
+  Download,
+  Edit3,
+  ExternalLink,
+  Home,
+  Plus,
+  Printer,
+  RefreshCw,
+  Users,
+} from 'lucide-react';
+import { useAppStore } from '../../context/AppStore';
+import {
+  calculateAttendanceSummary,
+  computeCompetencyAverages,
+  formatCsvExport,
+  sanitizeExternalHttpUrl,
+} from '../../domain/rules';
+import type { StudentPlacement, WarningPriority, WarningStatus } from '../../domain/types';
+import { LayoutShell, type NavDestination } from '../LayoutShell';
+import { AttendanceJournalChartsPanel } from '../shared/AttendanceJournalChartsPanel';
+import { EmptyState } from '../shared/EmptyState';
+import { JournalRecapPanel } from '../shared/JournalRecapPanel';
+import { Modal } from '../shared/Modal';
+import { NotificationAlertPanel } from '../shared/NotificationAlertPanel';
+import { PlacementEditModal } from '../shared/PlacementEditModal';
+import { RoleTutorialAndMindMapPage } from '../shared/RoleTutorialAndMindMapPage';
+import { ScheduleManagerPanel } from '../shared/ScheduleManagerPanel';
+import { JournalStarSummaryStrip, StarRatingPicker } from '../shared/StarRatingControl';
+import { PriorityLabel, StatusLabel } from '../shared/StatusLabel';
+import { ToastBanner, type FeedbackBanner } from '../shared/ToastBanner';
+import { UserAvatar } from '../shared/UserAvatar';
+
+export const TeacherWorkspace: React.FC = () => {
+  const {
+    db,
+    currentUser,
+    today,
+    reviewJournal,
+    updateWarningStatus,
+    createManualWarning,
+    runAutoWarningScan,
+    reviewCorrectionRequest,
+    reviewLeaveOrSickRequest,
+  } = useAppStore();
+
+  const [activeTab, setActiveTab] = useState<string>('dashboard');
+  const [feedback, setFeedback] = useState<FeedbackBanner | null>(null);
+
+  const teacher = useMemo(
+    () => db.teachers.find((t) => t.userId === currentUser?.id) ?? db.teachers[0],
+    [db.teachers, currentUser?.id]
+  );
+
+  // Guru can monitor their assigned students, or view all if super_admin
+  const myStudents = useMemo(
+    () =>
+      db.students.filter(
+        (s) => !teacher || s.teacherId === teacher.id || currentUser?.role === 'super_admin'
+      ),
+    [db.students, teacher, currentUser?.role]
+  );
+
+  const myStudentIds = useMemo(
+    () => new Set(myStudents.map((s) => s.id)),
+    [myStudents]
+  );
+
+  const myAttendance = useMemo(
+    () =>
+      db.attendanceRecords
+        .filter((a) => myStudentIds.has(a.studentId))
+        .sort((a, b) => b.date.localeCompare(a.date)),
+    [db.attendanceRecords, myStudentIds]
+  );
+
+  const myJournals = useMemo(
+    () =>
+      db.dailyJournals
+        .filter((j) => myStudentIds.has(j.studentId))
+        .sort((a, b) => b.date.localeCompare(a.date)),
+    [db.dailyJournals, myStudentIds]
+  );
+
+  const myWarnings = useMemo(
+    () =>
+      db.warnings
+        .filter((w) => myStudentIds.has(w.studentId))
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+    [db.warnings, myStudentIds]
+  );
+
+  const openWarnings = useMemo(
+    () => myWarnings.filter((w) => w.status !== 'Resolved' && w.status !== 'Closed'),
+    [myWarnings]
+  );
+
+  const myEvaluations = useMemo(() => {
+    const attIds = new Set(myAttendance.map((a) => a.id));
+    return db.attendanceValidations.filter((v) => attIds.has(v.attendanceId));
+  }, [db.attendanceValidations, myAttendance]);
+
+  const aggregateSummary = useMemo(
+    () =>
+      calculateAttendanceSummary(myAttendance, {
+        countLateAsPresent: db.settings.countLateAsPresent,
+        excludeExcusedFromDenominator: db.settings.excludeExcusedFromDenominator,
+      }),
+    [myAttendance, db.settings]
+  );
+
+  const aggregateCompetency = useMemo(
+    () => computeCompetencyAverages(myEvaluations),
+    [myEvaluations]
+  );
+
+  const notCheckedInToday = useMemo(
+    () =>
+      myStudents.filter(
+        (s) => !myAttendance.some((a) => a.studentId === s.id && a.date === today)
+      ),
+    [myStudents, myAttendance, today]
+  );
+
+  const pendingCheckOuts = useMemo(
+    () => myAttendance.filter((a) => a.checkInTime && !a.checkOutTime),
+    [myAttendance]
+  );
+
+  // Drill-down selected student (sync automatically when switching between the 3 teachers)
+  const [selectedStudentId, setSelectedStudentId] = useState<string>(
+    myStudents[0]?.id ?? ''
+  );
+
+  // Placement editing state (allows guru to change student location/shift with flagged audit trail)
+  const [editingPlacement, setEditingPlacement] = useState<StudentPlacement | null>(null);
+
+  // Teacher Journal Comment & Star inputs
+  const [journalSubView, setJournalSubView] = useState<'review' | 'recap'>('review');
+  const [commentMap, setCommentMap] = useState<Record<string, string>>({});
+  const [instructionMap, setInstructionMap] = useState<Record<string, string>>({});
+  const [starMap, setStarMap] = useState<Record<string, number>>({});
+  const [starNoteMap, setStarNoteMap] = useState<Record<string, string>>({});
+
+  // Warning Center state
+  const [warningFilter, setWarningFilter] = useState<'open' | 'all'>('open');
+  const [warningNoteMap, setWarningNoteMap] = useState<Record<string, string>>({});
+  const [warningNextMap, setWarningNextMap] = useState<Record<string, WarningStatus>>({});
+  const [manualModalOpen, setManualModalOpen] = useState(false);
+  const [manStudentId, setManStudentId] = useState(myStudents[0]?.id ?? '');
+  const [manPriority, setManPriority] = useState<WarningPriority>('High');
+  const [manCategory, setManCategory] = useState('Kedisiplinan & Kehadiran');
+  const [manTitle, setManTitle] = useState('');
+  const [manDesc, setManDesc] = useState('');
+
+  useEffect(() => {
+    if (myStudents.length > 0 && !myStudents.some((s) => s.id === selectedStudentId)) {
+      setSelectedStudentId(myStudents[0].id);
+    }
+    if (myStudents.length > 0 && !myStudents.some((s) => s.id === manStudentId)) {
+      setManStudentId(myStudents[0].id);
+    }
+  }, [myStudents, selectedStudentId, manStudentId]);
+
+  // Rekap filters
+  const [rekapLocation, setRekapLocation] = useState<string>('all');
+  const [rekapStatus, setRekapStatus] = useState<string>('all');
+  const [rekapSearch, setRekapSearch] = useState<string>('');
+
+  const filteredRekap = useMemo(() => {
+    return myAttendance.filter((att) => {
+      if (rekapLocation !== 'all' && att.locationId !== rekapLocation) return false;
+      if (rekapStatus !== 'all' && att.attendanceStatus !== rekapStatus) return false;
+      if (rekapSearch.trim()) {
+        const stu = myStudents.find((s) => s.id === att.studentId);
+        const q = rekapSearch.toLowerCase();
+        if (
+          !stu?.name.toLowerCase().includes(q) &&
+          !stu?.className.toLowerCase().includes(q)
+        ) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }, [myAttendance, myStudents, rekapLocation, rekapStatus, rekapSearch]);
+
+  const handleExportRekapCsv = () => {
+    const headers = [
+      'Tanggal',
+      'Siswa',
+      'Kelas',
+      'Tempat Praktik',
+      'Shift',
+      'Peran Tugas',
+      'Check-in',
+      'Check-out',
+      'Status Kehadiran',
+      'Validasi',
+    ];
+    const rows = filteredRekap.map((att) => {
+      const stu = myStudents.find((s) => s.id === att.studentId);
+      const loc = db.practiceLocations.find((l) => l.id === att.locationId);
+      return [
+        att.date,
+        stu?.name ?? att.studentId,
+        stu?.className ?? '-',
+        loc?.name ?? att.locationId,
+        att.shiftName,
+        att.taskRole,
+        att.checkInTime ?? '-',
+        att.checkOutTime ?? '-',
+        att.attendanceStatus,
+        att.validationStatus,
+      ];
+    });
+    const csv = formatCsvExport(headers, rows);
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `rekap-bimbingan-${today}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setFeedback({ ok: true, message: 'Laporan rekap absensi berhasil diekspor ke CSV.' });
+  };
+
+  const handleCreateManualWarning = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const res = await createManualWarning({
+      studentId: manStudentId,
+      priority: manPriority,
+      category: manCategory,
+      title: manTitle,
+      description: manDesc,
+    });
+    setFeedback({ ok: res.ok, message: res.message });
+    if (res.ok) {
+      setManualModalOpen(false);
+      setManTitle('');
+      setManDesc('');
+    }
+  };
+
+  const destinations: NavDestination[] = [
+    { id: 'dashboard', label: 'Dashboard Monitoring', shortLabel: 'Monitor', icon: Home },
+    { id: 'siswa', label: 'Siswa & Perkembangan', shortLabel: 'Siswa', icon: Users },
+    { id: 'jadwal', label: 'Jadwal & Data Praktik', shortLabel: 'Jadwal', icon: Calendar },
+    {
+      id: 'jurnal',
+      label: 'Jurnal & Evaluasi',
+      shortLabel: 'Jurnal',
+      icon: BookOpen,
+      badgeCount: myJournals.filter(
+        (j) => j.status === 'Submitted' || j.status === 'Reviewed by Admin'
+      ).length,
+    },
+    {
+      id: 'warning',
+      label: 'Warning Center',
+      shortLabel: 'Warning',
+      icon: AlertTriangle,
+      badgeCount: openWarnings.length,
+    },
+    { id: 'rekap', label: 'Rekap & Koreksi', shortLabel: 'Rekap', icon: ClipboardList },
+    { id: 'panduan', label: 'Tutorial & Mind Map', shortLabel: 'Panduan', icon: Compass },
+  ];
+
+  return (
+    <LayoutShell
+      destinations={destinations}
+      activeTab={activeTab}
+      onSelectTab={setActiveTab}
+    >
+      <ToastBanner feedback={feedback} onDismiss={() => setFeedback(null)} />
+
+      {/* 1. DASHBOARD MONITORING */}
+      {activeTab === 'dashboard' && (
+        <div className="space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+            <div>
+              <p className="text-xs text-slate-600">
+                {teacher?.department} · NIP {teacher?.nip}
+              </p>
+              <h1 className="text-2xl font-bold text-slate-900 mt-1">
+                Monitoring Siswa Bimbingan
+              </h1>
+            </div>
+            <div className="text-xs text-slate-600 tabular-nums">
+              {myStudents.length} siswa lintas{' '}
+              {new Set(db.placements.filter((p) => myStudentIds.has(p.studentId)).map((p) => p.locationId)).size}{' '}
+              tempat praktik
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="bg-white border border-slate-200 rounded-xl p-4">
+              <span className="text-xs text-slate-600 block">Rata-rata Kehadiran</span>
+              <span className="text-2xl font-bold font-mono tabular-nums text-slate-900 mt-1 block">
+                {aggregateSummary.attendancePercentage}%
+              </span>
+              <span className="text-xs text-slate-500 mt-1 block">
+                {aggregateSummary.hadir} hadir · {aggregateSummary.alpa} alpa
+              </span>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-xl p-4">
+              <span className="text-xs text-slate-600 block">Jurnal Masuk</span>
+              <span className="text-2xl font-bold font-mono tabular-nums text-slate-900 mt-1 block">
+                {myJournals.filter((j) => j.status !== 'Draft').length}/{myJournals.length}
+              </span>
+              <span className="text-xs text-slate-500 mt-1 block">
+                Perlu komentar:{' '}
+                {myJournals.filter((j) => j.status === 'Reviewed by Admin').length}
+              </span>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-xl p-4">
+              <span className="text-xs text-slate-600 block">Evaluasi Industri</span>
+              <span className="text-2xl font-bold font-mono tabular-nums text-blue-700 mt-1 block">
+                {aggregateCompetency.overall > 0 ? `${aggregateCompetency.overall}/5` : '—'}
+              </span>
+              <span className="text-xs text-slate-500 mt-1 block">
+                Dari {aggregateCompetency.count} penilaian mentor
+              </span>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-xl p-4">
+              <span className="text-xs text-slate-600 block">Warning Aktif</span>
+              <span
+                className={`text-2xl font-bold font-mono tabular-nums mt-1 block ${
+                  openWarnings.length > 0 ? 'text-red-700' : 'text-emerald-700'
+                }`}
+              >
+                {openWarnings.length}
+              </span>
+              <span className="text-xs text-slate-500 mt-1 block">
+                {openWarnings.filter((w) => w.priority === 'Critical').length} Critical
+              </span>
+            </div>
+          </div>
+
+          <AttendanceJournalChartsPanel
+            attendance={myAttendance}
+            journals={myJournals}
+            students={myStudents}
+            locations={db.practiceLocations}
+            today={today}
+            scopeLabel={teacher?.name ?? 'Siswa Bimbingan'}
+            onOpenJournals={() => setActiveTab('jurnal')}
+          />
+
+          <NotificationAlertPanel
+            onNavigateTab={setActiveTab}
+            onFeedback={setFeedback}
+          />
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            {/* Real-time status list */}
+            <section className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-5">
+              <h2 className="text-base font-semibold text-slate-900 mb-3">
+                Status Kehadiran Hari Ini ({today})
+              </h2>
+              <div className="divide-y divide-slate-100">
+                {myStudents.map((stu) => {
+                  const stuUser = db.users.find((u) => u.id === stu.userId);
+                  const plc = db.placements.find(
+                    (p) => p.studentId === stu.id && p.status === 'Aktif'
+                  );
+                  const loc = db.practiceLocations.find((l) => l.id === plc?.locationId);
+                  const attToday = myAttendance.find(
+                    (a) => a.studentId === stu.id && a.date === today
+                  );
+                  return (
+                    <div
+                      key={stu.id}
+                      className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <UserAvatar
+                          name={stu.name}
+                          avatarUrl={stuUser?.avatarUrl}
+                          size="sm"
+                        />
+                        <div className="min-w-0">
+                          <div className="text-sm font-semibold text-slate-900 truncate">
+                            {stu.name}{' '}
+                            <span className="text-xs font-normal text-slate-500">
+                              · {stu.className}
+                            </span>
+                          </div>
+                          <div className="text-xs text-slate-600 truncate">
+                            {loc?.name ?? 'Belum ditempatkan'} · {plc?.shiftName}
+                            {attToday ? ` · Tugas: ${attToday.taskRole}` : ''}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <StatusLabel
+                          value={
+                            attToday
+                              ? attToday.validationStatus
+                              : 'Belum Absen'
+                          }
+                        />
+                        {plc && (
+                          <button
+                            type="button"
+                            onClick={() => setEditingPlacement(plc)}
+                            className="text-xs font-semibold text-slate-700 border border-slate-300 px-2.5 py-1 rounded-lg hover:bg-slate-50"
+                          >
+                            Ubah Shift / Tempat
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedStudentId(stu.id);
+                            setActiveTab('siswa');
+                          }}
+                          className="text-xs font-semibold text-blue-700 hover:underline"
+                        >
+                          Detail
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+
+            {/* Attention Queue */}
+            <section className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+              <h2 className="text-base font-semibold text-slate-900">
+                Pantauan Prioritas
+              </h2>
+              <div className="space-y-2 text-xs">
+                <div className="p-3 bg-slate-50 rounded-lg flex justify-between">
+                  <span className="text-slate-700">Siswa belum check-in hari ini</span>
+                  <span className="font-mono font-semibold text-slate-900">
+                    {notCheckedInToday.length}
+                  </span>
+                </div>
+                <div className="p-3 bg-slate-50 rounded-lg flex justify-between">
+                  <span className="text-slate-700">Check-in tanpa check-out</span>
+                  <span className="font-mono font-semibold text-amber-700">
+                    {pendingCheckOuts.length}
+                  </span>
+                </div>
+                <div className="p-3 bg-slate-50 rounded-lg flex justify-between">
+                  <span className="text-slate-700">Absensi menunggu validasi industri</span>
+                  <span className="font-mono font-semibold text-slate-900">
+                    {
+                      myAttendance.filter(
+                        (a) => a.validationStatus === 'Menunggu validasi'
+                      ).length
+                    }
+                  </span>
+                </div>
+              </div>
+
+              <div className="pt-2 border-t border-slate-100">
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-xs font-semibold text-slate-900">
+                    Kasus Warning Terbaru
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('warning')}
+                    className="text-xs font-semibold text-blue-700 hover:underline"
+                  >
+                    Buka Warning Center
+                  </button>
+                </div>
+                {openWarnings.slice(0, 2).map((w) => {
+                  const stu = myStudents.find((s) => s.id === w.studentId);
+                  return (
+                    <div key={w.id} className="py-2 border-t border-slate-100 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <PriorityLabel priority={w.priority} />
+                        <StatusLabel value={w.status} />
+                      </div>
+                      <p className="font-semibold text-slate-900 mt-1">
+                        {stu?.name}: {w.title}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          </div>
+        </div>
+      )}
+
+      {/* 2. SISWA & PERKEMBANGAN */}
+      {activeTab === 'siswa' && (
+        <div className="space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h1 className="text-xl font-bold text-slate-900">
+                Perkembangan Siswa Bimbingan
+              </h1>
+              <p className="text-sm text-slate-600">
+                Analisis individu kehadiran, kompetensi mentor industri, dan riwayat evaluasi.
+              </p>
+            </div>
+            <div>
+              <label htmlFor="pick-student" className="sr-only">
+                Pilih siswa bimbingan
+              </label>
+              <select
+                id="pick-student"
+                value={selectedStudentId}
+                onChange={(e) => setSelectedStudentId(e.target.value)}
+                className="px-3.5 py-2 text-sm font-medium border border-slate-300 rounded-lg bg-white"
+              >
+                {myStudents.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name} ({s.className})
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {(() => {
+            const stu = myStudents.find((s) => s.id === selectedStudentId) ?? myStudents[0];
+            if (!stu) return null;
+            const plc = db.placements.find(
+              (p) => p.studentId === stu.id && p.status === 'Aktif'
+            );
+            const loc = db.practiceLocations.find((l) => l.id === plc?.locationId);
+            const recs = myAttendance.filter((a) => a.studentId === stu.id);
+            const sum = calculateAttendanceSummary(recs, {
+              countLateAsPresent: db.settings.countLateAsPresent,
+              excludeExcusedFromDenominator: db.settings.excludeExcusedFromDenominator,
+            });
+            const attIds = new Set(recs.map((r) => r.id));
+            const vals = db.attendanceValidations.filter((v) =>
+              attIds.has(v.attendanceId)
+            );
+            const avg = computeCompetencyAverages(vals);
+
+            return (
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                <section className="lg:col-span-6 bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-start gap-3">
+                      <UserAvatar
+                        name={stu.name}
+                        avatarUrl={db.users.find((u) => u.id === stu.userId)?.avatarUrl}
+                        size="md"
+                      />
+                      <div>
+                        <h2 className="text-base font-bold text-slate-900">{stu.name}</h2>
+                        <p className="text-xs text-slate-600">
+                          {stu.className} · {stu.major} · {loc?.name ?? 'Belum ditempatkan'}
+                        </p>
+                        {plc && (
+                          <button
+                            type="button"
+                            onClick={() => setEditingPlacement(plc)}
+                            className="mt-2 inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-blue-700 border border-blue-200 bg-blue-50 hover:bg-blue-100 rounded-lg"
+                          >
+                            <Edit3 className="w-3 h-3" aria-hidden="true" />
+                            Ubah Tempat / Shift ({plc.shiftName})
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <span className="font-mono tabular-nums text-lg font-bold text-blue-700">
+                      {sum.attendancePercentage}%
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-5 gap-2 text-center border-y border-slate-100 py-3 text-xs">
+                    <div>
+                      <span className="text-slate-500 block">Hadir</span>
+                      <span className="font-mono font-bold text-slate-900">{sum.hadir}</span>
+                    </div>
+                    <div>
+                      <span className="text-slate-500 block">Telat</span>
+                      <span className="font-mono font-bold text-amber-700">{sum.terlambat}</span>
+                    </div>
+                    <div>
+                      <span className="text-slate-500 block">Izin</span>
+                      <span className="font-mono font-bold text-blue-700">{sum.izin}</span>
+                    </div>
+                    <div>
+                      <span className="text-slate-500 block">Sakit</span>
+                      <span className="font-mono font-bold text-blue-700">{sum.sakit}</span>
+                    </div>
+                    <div>
+                      <span className="text-slate-500 block">Alpa</span>
+                      <span className="font-mono font-bold text-red-700">{sum.alpa}</span>
+                    </div>
+                  </div>
+
+                  <div className="space-y-3">
+                    <div className="flex items-center gap-2">
+                      <BarChart3 className="w-4 h-4 text-slate-700" aria-hidden="true" />
+                      <h3 className="text-sm font-semibold text-slate-900">
+                        Grafik Capaian Kompetensi (Rata-rata {avg.overall}/5)
+                      </h3>
+                    </div>
+                    {[
+                      { label: 'Sikap', val: avg.sikap },
+                      { label: 'Disiplin', val: avg.disiplin },
+                      { label: 'Keterampilan', val: avg.keterampilan },
+                      { label: 'Inisiatif', val: avg.inisiatif },
+                    ].map((d) => (
+                      <div key={d.label}>
+                        <div className="flex justify-between text-xs mb-1">
+                          <span className="text-slate-700">{d.label}</span>
+                          <span className="font-mono tabular-nums font-semibold">
+                            {d.val}/5
+                          </span>
+                        </div>
+                        <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
+                          <div
+                            className="h-full bg-blue-700 rounded-full"
+                            style={{ width: `${(d.val / 5) * 100}%` }}
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+
+                <section className="lg:col-span-6 bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+                  <h2 className="text-base font-semibold text-slate-900">
+                    Catatan Evaluasi Mentor Industri
+                  </h2>
+                  {vals.length === 0 ? (
+                    <p className="text-sm text-slate-600">Belum ada evaluasi dari mentor.</p>
+                  ) : (
+                    <div className="divide-y divide-slate-100">
+                      {vals.map((v) => {
+                        const att = recs.find((r) => r.id === v.attendanceId);
+                        return (
+                          <div key={v.id} className="py-3 space-y-1">
+                            <div className="flex items-center justify-between text-xs">
+                              <span className="font-mono tabular-nums font-semibold text-slate-900">
+                                {att?.date} · Kesesuaian: {v.activityAlignment}
+                              </span>
+                              <StatusLabel value={v.followUpFlag} />
+                            </div>
+                            <p className="text-sm text-slate-700">{v.notes || '—'}</p>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+              </div>
+            );
+          })()}
+        </div>
+      )}
+
+      {/* 2B. JADWAL & DATA PRAKTIK */}
+      {activeTab === 'jadwal' && (
+        <div className="space-y-6">
+          <div>
+            <h1 className="text-xl font-bold text-slate-900">
+              Data Praktik, Penempatan &amp; Pemetaan Jadwal Siswa Bimbingan
+            </h1>
+            <p className="text-sm text-slate-600 mt-0.5">
+              Ubah tempat praktik atau shift siswa bimbingan bila diperlukan. Setiap perubahan tercatat dalam histori yang ditandai.
+            </p>
+          </div>
+
+          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-slate-200 text-sm font-semibold text-slate-900">
+              Penempatan Aktif Siswa Bimbingan ({myStudents.length} siswa)
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                    <th className="py-3 px-4">Siswa</th>
+                    <th className="py-3 px-4">Tempat Praktik</th>
+                    <th className="py-3 px-4">Shift &amp; Pedoman Jam</th>
+                    <th className="py-3 px-4">Status</th>
+                    <th className="py-3 px-4 text-right">Ubah Data Praktik</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-sm">
+                  {myStudents.map((stu) => {
+                    const plc = db.placements.find(
+                      (p) => p.studentId === stu.id && p.status === 'Aktif'
+                    );
+                    const loc = db.practiceLocations.find((l) => l.id === plc?.locationId);
+                    return (
+                      <tr key={stu.id} className="hover:bg-slate-50">
+                        <td className="py-3 px-4 font-semibold text-slate-900">
+                          {stu.name}{' '}
+                          <span className="text-xs font-normal text-slate-500">
+                            ({stu.className})
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 text-xs text-slate-700">
+                          {loc?.name ?? 'Belum ditempatkan'}
+                        </td>
+                        <td className="py-3 px-4 text-xs font-mono tabular-nums text-slate-700">
+                          {plc ? `${plc.shiftName} (${plc.checkInStart}–${plc.checkOutEnd})` : '—'}
+                        </td>
+                        <td className="py-3 px-4">
+                          <StatusLabel value={plc?.status ?? 'Pending'} />
+                        </td>
+                        <td className="py-3 px-4 text-right whitespace-nowrap">
+                          {plc && (
+                            <button
+                              type="button"
+                              onClick={() => setEditingPlacement(plc)}
+                              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-blue-700 border border-blue-200 hover:bg-blue-50 rounded-lg"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" aria-hidden="true" />
+                              Ubah Tempat / Shift
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <ScheduleManagerPanel
+            students={myStudents}
+            placements={db.placements}
+            schedules={db.schedules}
+            locations={db.practiceLocations}
+            locationShifts={db.locationShifts}
+            activityLogs={db.activityLogs}
+            allowedStudentIds={myStudentIds}
+            title="Pemetaan Jadwal Bulanan & Histori Perubahan Ditandai"
+            onFeedback={setFeedback}
+          />
+        </div>
+      )}
+
+      {/* 3. JURNAL & EVALUASI */}
+      {activeTab === 'jurnal' && (
+        <div className="space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 print:hidden">
+            <div>
+              <h1 className="text-xl font-bold text-slate-900">
+                Monitoring Jurnal, Tanda Bintang &amp; Rekap Guru
+              </h1>
+              <p className="text-sm text-slate-600 mt-0.5">
+                Periksa tautan foto Google Drive/media sosial, berikan komentar pembinaan dan tanda bintang (1–5★), serta cetak rekap mingguan/bulanan.
+              </p>
+            </div>
+            <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg self-start">
+              <button
+                type="button"
+                onClick={() => setJournalSubView('review')}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-md ${
+                  journalSubView === 'review' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+                }`}
+              >
+                Monitoring &amp; Bintang
+              </button>
+              <button
+                type="button"
+                onClick={() => setJournalSubView('recap')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md ${
+                  journalSubView === 'recap' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+                }`}
+              >
+                <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+                Rekap &amp; Cetak Jurnal
+              </button>
+            </div>
+          </div>
+
+          {journalSubView === 'recap' ? (
+            <JournalRecapPanel
+              journals={myJournals}
+              reviews={db.journalReviews}
+              students={myStudents}
+              locations={db.practiceLocations}
+              today={today}
+              title={`Rekap Jurnal Siswa Bimbingan — ${teacher?.name ?? 'Guru Pembimbing'}`}
+              onFeedback={setFeedback}
+            />
+          ) : (
+            myJournals.map((j) => {
+              const stu = myStudents.find((s) => s.id === j.studentId);
+              const loc = db.practiceLocations.find((l) => l.id === j.locationId);
+              const reviews = db.journalReviews.filter((r) => r.journalId === j.id);
+              const urlCheck = sanitizeExternalHttpUrl(j.evidenceUrl);
+              const currentStar = starMap[j.id] ?? 5;
+              const currentStarNote = starNoteMap[j.id] ?? '';
+              return (
+                <article
+                  key={j.id}
+                  className="bg-white border border-slate-200 rounded-xl p-5 space-y-3"
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
+                    <div>
+                      <h2 className="text-sm font-semibold text-slate-900">
+                        {stu?.name} · {j.competency}
+                      </h2>
+                      <p className="text-xs text-slate-600 mt-0.5">
+                        {loc?.name} · <span className="font-mono tabular-nums">{j.date}</span>
+                      </p>
+                    </div>
+                    <StatusLabel value={j.status} />
+                  </div>
+                  <p className="text-sm text-slate-700">{j.activities}</p>
+                  <p className="text-xs text-slate-600">
+                    Hasil: {j.outcomes} · Refleksi: {j.reflection}
+                  </p>
+                  {urlCheck.valid && urlCheck.normalized && (
+                    <div>
+                      <a
+                        href={urlCheck.normalized}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-700 hover:underline"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                        Buka Bukti Foto (Drive/Sosmed)
+                      </a>
+                    </div>
+                  )}
+
+                  <JournalStarSummaryStrip reviews={reviews} />
+
+                  {reviews.length > 0 && (
+                    <div className="pt-2 border-t border-slate-100 space-y-1.5">
+                      {reviews.map((r) => (
+                        <div key={r.id} className="text-xs text-slate-700">
+                          <span className="font-semibold text-slate-900">
+                            {r.reviewerName} (
+                            {r.reviewerRole === 'guru' ? 'Guru' : 'Admin Industri'}):
+                          </span>{' '}
+                          {r.comment}
+                          {r.followUpInstruction && (
+                            <span className="block text-blue-800">
+                              Tindak lanjut: {r.followUpInstruction}
+                            </span>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="pt-2 border-t border-slate-100 space-y-2.5">
+                    <div className="flex flex-col md:flex-row md:items-center gap-3">
+                      <StarRatingPicker
+                        value={currentStar}
+                        onChange={(val) =>
+                          setStarMap((prev) => ({ ...prev, [j.id]: val }))
+                        }
+                        label="Tanda Bintang Guru"
+                      />
+                      <input
+                        type="text"
+                        aria-label={`Keterangan tanda bintang guru untuk ${stu?.name}`}
+                        value={currentStarNote}
+                        onChange={(e) =>
+                          setStarNoteMap((prev) => ({ ...prev, [j.id]: e.target.value }))
+                        }
+                        placeholder="Keterangan tanda bintang (mis. Refleksi sangat jelas)..."
+                        className="flex-1 px-3 py-1.5 text-xs border border-slate-300 rounded-lg"
+                      />
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                      <input
+                        type="text"
+                        aria-label={`Komentar guru untuk ${stu?.name}`}
+                        value={commentMap[j.id] ?? ''}
+                        onChange={(e) =>
+                          setCommentMap((prev) => ({ ...prev, [j.id]: e.target.value }))
+                        }
+                        placeholder="Komentar guru pembimbing..."
+                        className="sm:col-span-5 px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                      />
+                      <input
+                        type="text"
+                        aria-label={`Instruksi tindak lanjut untuk ${stu?.name}`}
+                        value={instructionMap[j.id] ?? ''}
+                        onChange={(e) =>
+                          setInstructionMap((prev) => ({
+                            ...prev,
+                            [j.id]: e.target.value,
+                          }))
+                        }
+                        placeholder="Instruksi tindak lanjut (opsional)..."
+                        className="sm:col-span-4 px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                      />
+                      <div className="sm:col-span-3 flex gap-1.5">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const res = await reviewJournal({
+                              journalId: j.id,
+                              comment: commentMap[j.id] ?? '',
+                              followUpInstruction: instructionMap[j.id],
+                              starRating: currentStar,
+                              starNote: currentStarNote.trim() || undefined,
+                              verdict: 'Completed',
+                            });
+                            setFeedback({ ok: res.ok, message: res.message });
+                            if (res.ok) {
+                              setCommentMap((prev) => ({ ...prev, [j.id]: '' }));
+                              setInstructionMap((prev) => ({ ...prev, [j.id]: '' }));
+                              setStarNoteMap((prev) => ({ ...prev, [j.id]: '' }));
+                            }
+                          }}
+                          className="flex-1 px-3 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg whitespace-nowrap"
+                        >
+                          Simpan ★ &amp; Selesai
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </article>
+              );
+            })
+          )}
+        </div>
+      )}
+
+      {/* 4. WARNING CENTER */}
+      {activeTab === 'warning' && (
+        <div className="space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h1 className="text-xl font-bold text-slate-900">Warning Center</h1>
+              <p className="text-sm text-slate-600 mt-0.5">
+                Alur penanganan masalah: New → Assigned → In Progress → Waiting Response → Resolved → Closed.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={async () => {
+                  const count = await runAutoWarningScan();
+                  setFeedback({
+                    ok: true,
+                    message:
+                      count > 0
+                        ? `${count} warning otomatis baru terdeteksi dan ditambahkan.`
+                        : 'Pemindaian selesai. Tidak ada pelanggaran ambang batas baru.',
+                  });
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-800 border border-slate-300 bg-white hover:bg-slate-50 rounded-lg"
+              >
+                <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                Pindai Otomatis
+              </button>
+              <button
+                type="button"
+                onClick={() => setManualModalOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg"
+              >
+                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                Buat Warning Manual
+              </button>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg w-fit">
+            <button
+              type="button"
+              onClick={() => setWarningFilter('open')}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-md ${
+                warningFilter === 'open' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+              }`}
+            >
+              Aktif ({openWarnings.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setWarningFilter('all')}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-md ${
+                warningFilter === 'all' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+              }`}
+            >
+              Semua Riwayat ({myWarnings.length})
+            </button>
+          </div>
+
+          {(warningFilter === 'open' ? openWarnings : myWarnings).length === 0 ? (
+            <EmptyState
+              title="Tidak Ada Warning Aktif"
+              description="Semua masalah siswa bimbingan telah diselesaikan."
+            />
+          ) : (
+            <div className="space-y-3">
+              {(warningFilter === 'open' ? openWarnings : myWarnings).map((w) => {
+                const stu = myStudents.find((s) => s.id === w.studentId);
+                const loc = db.practiceLocations.find((l) => l.id === w.locationId);
+                const chosenNext = warningNextMap[w.id] ?? w.status;
+                return (
+                  <div
+                    key={w.id}
+                    className="bg-white border border-slate-200 rounded-xl p-5 space-y-3"
+                  >
+                    <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
+                      <div>
+                        <div className="flex items-center gap-2 text-xs text-slate-600">
+                          <PriorityLabel priority={w.priority} />
+                          <span>·</span>
+                          <span>{w.category}</span>
+                          <span>·</span>
+                          <span>Sumber: {w.source}</span>
+                        </div>
+                        <h2 className="text-base font-semibold text-slate-900 mt-1">
+                          {stu?.name} — {w.title}
+                        </h2>
+                        <p className="text-xs text-slate-600">{loc?.name}</p>
+                      </div>
+                      <StatusLabel value={w.status} />
+                    </div>
+
+                    <p className="text-sm text-slate-700">{w.description}</p>
+
+                    {w.studentResponse && (
+                      <p className="text-xs text-blue-800 bg-blue-50 border border-blue-200 rounded-lg px-3 py-2">
+                        Respons Siswa: {w.studentResponse}
+                      </p>
+                    )}
+
+                    <div className="pt-2 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                      <select
+                        aria-label={`Ubah status warning ${w.title}`}
+                        value={chosenNext}
+                        onChange={(e) =>
+                          setWarningNextMap((prev) => ({
+                            ...prev,
+                            [w.id]: e.target.value as WarningStatus,
+                          }))
+                        }
+                        className="sm:col-span-3 px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                      >
+                        <option value="New">New</option>
+                        <option value="Assigned">Assigned</option>
+                        <option value="In Progress">In Progress</option>
+                        <option value="Waiting Response">Waiting Response</option>
+                        <option value="Resolved">Resolved</option>
+                        <option value="Closed">Closed</option>
+                      </select>
+                      <input
+                        type="text"
+                        aria-label={`Catatan tindak lanjut ${w.title}`}
+                        value={warningNoteMap[w.id] ?? w.followUpNotes}
+                        onChange={(e) =>
+                          setWarningNoteMap((prev) => ({
+                            ...prev,
+                            [w.id]: e.target.value,
+                          }))
+                        }
+                        placeholder="Catatan tindak lanjut guru..."
+                        className="sm:col-span-6 px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                      />
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const res = await updateWarningStatus({
+                            warningId: w.id,
+                            nextStatus: chosenNext,
+                            followUpNotes: warningNoteMap[w.id] ?? w.followUpNotes,
+                          });
+                          setFeedback({ ok: res.ok, message: res.message });
+                        }}
+                        className="sm:col-span-3 px-3 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg whitespace-nowrap"
+                      >
+                        Simpan Tindak Lanjut
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 5. REKAP & KOREKSI */}
+      {activeTab === 'rekap' && (
+        <div className="space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h1 className="text-xl font-bold text-slate-900">
+                Rekap Absensi &amp; Persetujuan Koreksi
+              </h1>
+              <p className="text-sm text-slate-600 mt-0.5">
+                Filter lintas tempat praktik atau unduh laporan rekap dalam format CSV.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleExportRekapCsv}
+              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg self-start"
+            >
+              <Download className="w-3.5 h-3.5" aria-hidden="true" />
+              Ekspor Rekap CSV
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-white border border-slate-200 rounded-xl p-4">
+            <div>
+              <label htmlFor="rk-search" className="block text-xs font-semibold text-slate-700 mb-1">
+                Cari Siswa / Kelas
+              </label>
+              <input
+                id="rk-search"
+                type="text"
+                value={rekapSearch}
+                onChange={(e) => setRekapSearch(e.target.value)}
+                placeholder="Nama siswa atau kelas..."
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+              />
+            </div>
+            <div>
+              <label htmlFor="rk-loc" className="block text-xs font-semibold text-slate-700 mb-1">
+                Tempat Praktik
+              </label>
+              <select
+                id="rk-loc"
+                value={rekapLocation}
+                onChange={(e) => setRekapLocation(e.target.value)}
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+              >
+                <option value="all">Semua Lokasi</option>
+                {db.practiceLocations.map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="rk-status" className="block text-xs font-semibold text-slate-700 mb-1">
+                Status Absensi
+              </label>
+              <select
+                id="rk-status"
+                value={rekapStatus}
+                onChange={(e) => setRekapStatus(e.target.value)}
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+              >
+                <option value="all">Semua Status</option>
+                <option value="Hadir">Hadir</option>
+                <option value="Terlambat">Terlambat</option>
+                <option value="Izin">Izin</option>
+                <option value="Sakit">Sakit</option>
+                <option value="Alpa">Alpa</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                    <th className="py-3 px-4">Tanggal</th>
+                    <th className="py-3 px-4">Siswa</th>
+                    <th className="py-3 px-4">Tempat Praktik</th>
+                    <th className="py-3 px-4">Peran Tugas</th>
+                    <th className="py-3 px-4">Check-in / Out</th>
+                    <th className="py-3 px-4">Kehadiran</th>
+                    <th className="py-3 px-4">Validasi</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-sm">
+                  {filteredRekap.map((att) => {
+                    const stu = myStudents.find((s) => s.id === att.studentId);
+                    const loc = db.practiceLocations.find((l) => l.id === att.locationId);
+                    return (
+                      <tr key={att.id} className="hover:bg-slate-50">
+                        <td className="py-3 px-4 font-mono tabular-nums whitespace-nowrap">
+                          {att.date}
+                        </td>
+                        <td className="py-3 px-4 font-medium text-slate-900 whitespace-nowrap">
+                          {stu?.name}
+                        </td>
+                        <td className="py-3 px-4 text-xs text-slate-600">
+                          {loc?.name}
+                        </td>
+                        <td className="py-3 px-4 text-xs text-slate-700">
+                          {att.taskRole}
+                        </td>
+                        <td className="py-3 px-4 font-mono tabular-nums text-xs whitespace-nowrap">
+                          {att.checkInTime ?? '—'} / {att.checkOutTime ?? '—'}
+                        </td>
+                        <td className="py-3 px-4">
+                          <StatusLabel value={att.attendanceStatus} />
+                        </td>
+                        <td className="py-3 px-4">
+                          <StatusLabel value={att.validationStatus} />
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Pending Correction & Leave Approvals for Guru */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <section className="bg-white border border-slate-200 rounded-xl p-5">
+              <h2 className="text-base font-semibold text-slate-900 mb-3">
+                Permintaan Koreksi Menunggu Persetujuan
+              </h2>
+              {db.attendanceCorrections.filter(
+                (c) =>
+                  myStudentIds.has(c.studentId) && c.status === 'Waiting Verification'
+              ).length === 0 ? (
+                <p className="text-sm text-slate-600">Tidak ada koreksi tertunda.</p>
+              ) : (
+                <div className="divide-y divide-slate-100">
+                  {db.attendanceCorrections
+                    .filter(
+                      (c) =>
+                        myStudentIds.has(c.studentId) &&
+                        c.status === 'Waiting Verification'
+                    )
+                    .map((c) => {
+                      const stu = myStudents.find((s) => s.id === c.studentId);
+                      return (
+                        <div key={c.id} className="py-3 space-y-2">
+                          <div className="text-sm font-semibold text-slate-900">
+                            {stu?.name} · {c.issueType}
+                          </div>
+                          <p className="text-xs text-slate-600">{c.reason}</p>
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const res = await reviewCorrectionRequest(
+                                  c.id,
+                                  'Approved',
+                                  'Disetujui oleh guru pembimbing'
+                                );
+                                setFeedback({ ok: res.ok, message: res.message });
+                              }}
+                              className="px-3 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg"
+                            >
+                              Setujui
+                            </button>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const res = await reviewCorrectionRequest(
+                                  c.id,
+                                  'Rejected',
+                                  'Ditolak karena bukti belum memadai'
+                                );
+                                setFeedback({ ok: res.ok, message: res.message });
+                              }}
+                              className="px-3 py-1.5 text-xs font-semibold text-red-700 border border-red-200 rounded-lg"
+                            >
+                              Tolak
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                </div>
+              )}
+            </section>
+
+            <section className="bg-white border border-slate-200 rounded-xl p-5">
+              <h2 className="text-base font-semibold text-slate-900 mb-3">
+                Pengajuan Izin / Sakit Menunggu Verifikasi
+              </h2>
+              {db.leaveRequests.filter(
+                (r) =>
+                  myStudentIds.has(r.studentId) &&
+                  (r.status === 'Waiting Verification' ||
+                    r.status === 'Late Submission')
+              ).length === 0 ? (
+                <p className="text-sm text-slate-600">Tidak ada pengajuan tertunda.</p>
+              ) : (
+                <div className="divide-y divide-slate-100">
+                  {db.leaveRequests
+                    .filter(
+                      (r) =>
+                        myStudentIds.has(r.studentId) &&
+                        (r.status === 'Waiting Verification' ||
+                          r.status === 'Late Submission')
+                    )
+                    .map((r) => {
+                      const stu = myStudents.find((s) => s.id === r.studentId);
+                      return (
+                        <div key={r.id} className="py-3 space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-sm font-semibold text-slate-900">
+                              {stu?.name} · {r.kind.toUpperCase()} ({r.targetDate})
+                            </span>
+                            <StatusLabel value={r.status} />
+                          </div>
+                          <p className="text-xs text-slate-600">
+                            {r.reason} · Lampiran: {r.attachmentName}
+                          </p>
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const res = await reviewLeaveOrSickRequest(
+                                  r.id,
+                                  'Approved',
+                                  'Disetujui guru pembimbing'
+                                );
+                                setFeedback({ ok: res.ok, message: res.message });
+                              }}
+                              className="px-3 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg"
+                            >
+                              Setujui
+                            </button>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const res = await reviewLeaveOrSickRequest(
+                                  r.id,
+                                  'Rejected',
+                                  'Ditolak oleh guru pembimbing'
+                                );
+                                setFeedback({ ok: res.ok, message: res.message });
+                              }}
+                              className="px-3 py-1.5 text-xs font-semibold text-red-700 border border-red-200 rounded-lg"
+                            >
+                              Tolak
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                </div>
+              )}
+            </section>
+          </div>
+        </div>
+      )}
+
+      {activeTab === 'panduan' && (
+        <RoleTutorialAndMindMapPage
+          defaultRole="guru"
+          activeUserRole={currentUser?.role}
+          onNavigateTab={setActiveTab}
+        />
+      )}
+
+      {/* Modal: Buat Warning Manual */}
+      <Modal
+        open={manualModalOpen}
+        onClose={() => setManualModalOpen(false)}
+        title="Buat Warning Masalah Manual"
+      >
+        <form onSubmit={handleCreateManualWarning} className="space-y-4">
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="mw-stu" className="block text-xs font-semibold text-slate-700 mb-1">
+                Siswa
+              </label>
+              <select
+                id="mw-stu"
+                value={manStudentId}
+                onChange={(e) => setManStudentId(e.target.value)}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+              >
+                {myStudents.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="mw-pri" className="block text-xs font-semibold text-slate-700 mb-1">
+                Prioritas
+              </label>
+              <select
+                id="mw-pri"
+                value={manPriority}
+                onChange={(e) => setManPriority(e.target.value as WarningPriority)}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+              >
+                <option value="Critical">Critical</option>
+                <option value="High">High</option>
+                <option value="Medium">Medium</option>
+              </select>
+            </div>
+          </div>
+          <div>
+            <label htmlFor="mw-cat" className="block text-xs font-semibold text-slate-700 mb-1">
+              Kategori Masalah
+            </label>
+            <input
+              id="mw-cat"
+              type="text"
+              value={manCategory}
+              onChange={(e) => setManCategory(e.target.value)}
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+            />
+          </div>
+          <div>
+            <label htmlFor="mw-title" className="block text-xs font-semibold text-slate-700 mb-1">
+              Judul Masalah
+            </label>
+            <input
+              id="mw-title"
+              type="text"
+              required
+              value={manTitle}
+              onChange={(e) => setManTitle(e.target.value)}
+              placeholder="Contoh: Perlu pendampingan komunikasi pelanggan"
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+            />
+          </div>
+          <div>
+            <label htmlFor="mw-desc" className="block text-xs font-semibold text-slate-700 mb-1">
+              Deskripsi &amp; Kronologi
+            </label>
+            <textarea
+              id="mw-desc"
+              rows={3}
+              required
+              value={manDesc}
+              onChange={(e) => setManDesc(e.target.value)}
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setManualModalOpen(false)}
+              className="px-4 py-2 text-xs font-semibold text-slate-700 border border-slate-300 rounded-lg"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg"
+            >
+              Terbitkan Warning
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      <PlacementEditModal
+        open={Boolean(editingPlacement)}
+        onClose={() => setEditingPlacement(null)}
+        initialPlacement={editingPlacement}
+        onFeedback={setFeedback}
+      />
+    </LayoutShell>
+  );
+};

@@ -1,0 +1,674 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  buildAcademicYearBackupPackage,
+  buildRoleNotificationItems,
+  calculateAttendanceSummary,
+  calculateHaversineDistanceMeters,
+  canTransitionWarningStatus,
+  computeCompetencyAverages,
+  computeJournalStarSummary,
+  detectAutomaticWarnings,
+  evaluateGpsCheckIn,
+  evaluateGpsCheckOut,
+  evaluateLeaveOrSickRequest,
+  filterJournalsByPeriod,
+  formatCsvExport,
+  generateMonthlyLocationScheduleRows,
+  generateMonthlyScheduleTemplateCsv,
+  getAcademicYearBounds,
+  getAcademicYearForDate,
+  getAvailableAcademicYears,
+  parseMonthlyScheduleCsv,
+  sanitizeExternalHttpUrl,
+  swapScheduleShifts,
+  validateAvatarImageUrl,
+  validateRegistrationFields,
+} from './rules';
+import type {
+  AttendanceRecord,
+  AttendanceValidation,
+  DailyJournal,
+  JournalReview,
+  PracticeSchedule,
+  Student,
+  StudentPlacement,
+  SystemSettings,
+} from './types';
+
+test('calculateHaversineDistanceMeters returns ~0 for identical coordinates and accurate meters for offset', () => {
+  const zeroDist = calculateHaversineDistanceMeters(-6.914744, 107.60981, -6.914744, 107.60981);
+  assert.equal(zeroDist, 0);
+
+  // ~111 meters per 0.001 degree latitude
+  const offsetDist = calculateHaversineDistanceMeters(-6.914744, 107.60981, -6.915744, 107.60981);
+  assert.ok(offsetDist >= 105 && offsetDist <= 118, `Expected ~111m, got ${offsetDist}`);
+});
+
+test('evaluateGpsCheckIn handles on-time, late, out-of-radius, low accuracy, and QR mismatch', () => {
+  const base = {
+    studentLat: -6.914744,
+    studentLng: 107.60981,
+    locationLat: -6.914744,
+    locationLng: 107.60981,
+    radiusMeters: 150,
+    gpsAccuracyMeters: 15,
+    maxGpsAccuracyMeters: 50,
+    scheduledStartTime: '08:00',
+    checkInTime: '07:55',
+    lateGraceMinutes: 10,
+    hasActiveSchedule: true,
+    requireDynamicQr: false,
+  };
+
+  const normal = evaluateGpsCheckIn(base);
+  assert.equal(normal.allowed, true);
+  assert.equal(normal.attendanceStatus, 'Hadir');
+
+  const late = evaluateGpsCheckIn({ ...base, checkInTime: '08:15' });
+  assert.equal(late.allowed, true);
+  assert.equal(late.attendanceStatus, 'Terlambat');
+
+  const outside = evaluateGpsCheckIn({ ...base, studentLat: -6.9200, studentLng: 107.60981 });
+  assert.equal(outside.allowed, false);
+  assert.equal(outside.withinRadius, false);
+
+  const lowAcc = evaluateGpsCheckIn({ ...base, gpsAccuracyMeters: 85 });
+  assert.equal(lowAcc.allowed, true);
+  assert.equal(lowAcc.warnings.length, 1);
+
+  const badQr = evaluateGpsCheckIn({
+    ...base,
+    requireDynamicQr: true,
+    providedQrCode: 'WRONG',
+    expectedQrCode: 'MAYA-SNR-8421',
+  });
+  assert.equal(badQr.allowed, false);
+  assert.equal(badQr.qrMatched, false);
+});
+
+test('evaluateLeaveOrSickRequest enforces H-1 rule for Izin and attachment requirement', () => {
+  const missingAttachment = evaluateLeaveOrSickRequest({
+    kind: 'izin',
+    targetDate: '2026-11-28',
+    submittedDate: '2026-11-26',
+    attachmentName: '',
+    reason: 'Acara keluarga penting',
+  });
+  assert.equal(missingAttachment.valid, false);
+
+  const normalIzin = evaluateLeaveOrSickRequest({
+    kind: 'izin',
+    targetDate: '2026-11-28',
+    submittedDate: '2026-11-26',
+    attachmentName: 'surat_izin.pdf',
+    reason: 'Mengurus administrasi KTP',
+  });
+  assert.equal(normalIzin.valid, true);
+  assert.equal(normalIzin.isLateRequest, false);
+  assert.equal(normalIzin.initialStatus, 'Waiting Verification');
+
+  const lateIzin = evaluateLeaveOrSickRequest({
+    kind: 'izin',
+    targetDate: '2026-11-26',
+    submittedDate: '2026-11-26',
+    attachmentName: 'surat_izin.pdf',
+    reason: 'Keperluan mendadak keluarga',
+  });
+  assert.equal(lateIzin.valid, true);
+  assert.equal(lateIzin.isLateRequest, true);
+  assert.equal(lateIzin.initialStatus, 'Late Submission');
+
+  const sameDaySick = evaluateLeaveOrSickRequest({
+    kind: 'sakit',
+    targetDate: '2026-11-26',
+    submittedDate: '2026-11-26',
+    attachmentName: 'surat_dokter.jpg',
+    reason: 'Demam tinggi dan istirahat',
+  });
+  assert.equal(sameDaySick.valid, true);
+  assert.equal(sameDaySick.isLateRequest, false);
+  assert.equal(sameDaySick.initialStatus, 'Waiting Verification');
+});
+
+test('calculateAttendanceSummary computes configurable attendance formula accurately', () => {
+  const records: AttendanceRecord[] = [
+    { attendanceStatus: 'Hadir' },
+    { attendanceStatus: 'Hadir' },
+    { attendanceStatus: 'Terlambat' },
+    { attendanceStatus: 'Izin' },
+    { attendanceStatus: 'Alpa' },
+  ] as AttendanceRecord[];
+
+  const inclusive = calculateAttendanceSummary(records, {
+    countLateAsPresent: true,
+    excludeExcusedFromDenominator: false,
+  });
+  assert.equal(inclusive.attendancePercentage, 60);
+
+  const excludeExcused = calculateAttendanceSummary(records, {
+    countLateAsPresent: true,
+    excludeExcusedFromDenominator: true,
+  });
+  assert.equal(excludeExcused.effectiveDenominator, 4);
+  assert.equal(excludeExcused.attendancePercentage, 75);
+});
+
+test('computeCompetencyAverages calculates 4-dimension scores correctly', () => {
+  const vals = [
+    { scores: { sikap: 4, disiplin: 5, keterampilan: 4, inisiatif: 3 } },
+    { scores: { sikap: 5, disiplin: 4, keterampilan: 5, inisiatif: 4 } },
+  ] as AttendanceValidation[];
+
+  const avg = computeCompetencyAverages(vals);
+  assert.equal(avg.sikap, 4.5);
+  assert.equal(avg.disiplin, 4.5);
+  assert.equal(avg.keterampilan, 4.5);
+  assert.equal(avg.inisiatif, 3.5);
+  assert.equal(avg.overall, 4.3);
+});
+
+test('detectAutomaticWarnings identifies consecutive alpa, repeat lates, and missing checkouts', () => {
+  const settings: SystemSettings = {
+    lateGraceMinutes: 10,
+    defaultRadiusMeters: 150,
+    maxGpsAccuracyMeters: 60,
+    lateRepeatThreshold: 3,
+    consecutiveAlpaThreshold: 2,
+    validationDelayHours: 24,
+    overdueJournalDays: 2,
+    countLateAsPresent: true,
+    excludeExcusedFromDenominator: true,
+    requireDynamicQr: false,
+    allowParentSickNote: true,
+  };
+
+  const detected = detectAutomaticWarnings({
+    students: [
+      {
+        id: 'stu-1',
+        userId: 'u-1',
+        nis: '1001',
+        name: 'Raka',
+        className: 'XII Perhotelan HITS 1',
+        major: 'Perhotelan (Program HITS)',
+        teacherId: 'tch-1',
+      },
+    ],
+    placements: [
+      {
+        id: 'pl-1',
+        studentId: 'stu-1',
+        locationId: 'loc-1',
+        practiceAdminId: 'adm-1',
+        teacherId: 'tch-1',
+        startDate: '2026-11-01',
+        endDate: '2026-12-31',
+        practiceDays: [1, 2, 3, 4, 5],
+        shiftName: 'Shift 1 (Morning)',
+        checkInStart: '07:00',
+        checkOutEnd: '15:00',
+        radiusMeters: 150,
+        status: 'Aktif',
+      },
+    ],
+    schedules: [],
+    attendance: [
+      { id: 'a1', studentId: 'stu-1', date: '2026-11-20', attendanceStatus: 'Alpa', taskRole: 'Front Office / Receptionist', checkInTime: null, checkOutTime: null } as AttendanceRecord,
+      { id: 'a2', studentId: 'stu-1', date: '2026-11-21', attendanceStatus: 'Alpa', taskRole: 'Front Office / Receptionist', checkInTime: null, checkOutTime: null } as AttendanceRecord,
+      { id: 'a3', studentId: 'stu-1', date: '2026-11-22', attendanceStatus: 'Terlambat', taskRole: 'Front Office / Receptionist', checkInTime: '07:25', checkOutTime: null } as AttendanceRecord,
+    ],
+    journals: [],
+    validations: [],
+    existingWarnings: [],
+    settings,
+    referenceDate: '2026-11-26',
+  });
+
+  assert.ok(detected.some((w) => w.category === 'Risiko kedisiplinan' && w.priority === 'Critical'));
+  assert.ok(detected.some((w) => w.category === 'Absensi tidak lengkap' && w.priority === 'Medium'));
+});
+
+test('validateRegistrationFields blocks super_admin public registration and validates required fields', () => {
+  assert.ok(
+    validateRegistrationFields({
+      name: 'Admin',
+      email: 'a@b.com',
+      phone: '08123456789',
+      password: 'password123',
+      identityNumber: '9999',
+      role: 'super_admin',
+    }) !== null
+  );
+  assert.equal(
+    validateRegistrationFields({
+      name: 'Siti Nurhaliza',
+      email: 'siti@smkhits.sch.id',
+      phone: '081234567890',
+      password: 'password123',
+      identityNumber: '20241009',
+      role: 'siswa',
+    }),
+    null
+  );
+});
+
+test('canTransitionWarningStatus and formatCsvExport behave as specified', () => {
+  assert.equal(canTransitionWarningStatus('New', 'In Progress'), true);
+  assert.equal(canTransitionWarningStatus('New', 'Waiting Response'), false);
+  const csv = formatCsvExport(['Nama', 'Status'], [['Raka, Pratama', 'Hadir']]);
+  assert.equal(csv, 'Nama,Status\n"Raka, Pratama",Hadir');
+});
+
+test('parseMonthlyScheduleCsv parses comma and semicolon CSV, validates scoping, and flags holidays/errors', () => {
+  const students: Student[] = [
+    {
+      id: 'stu-1',
+      userId: 'u-1',
+      nis: '20241001',
+      name: 'Raka Pratama',
+      className: 'XII Perhotelan HITS 1',
+      major: 'Perhotelan (Program HITS)',
+      teacherId: 'tch-1',
+    },
+    {
+      id: 'stu-2',
+      userId: 'u-2',
+      nis: '20241002',
+      name: 'Nadia Kusuma',
+      className: 'XII Perhotelan HITS 1',
+      major: 'Perhotelan (Program HITS)',
+      teacherId: 'tch-2',
+    },
+  ];
+  const placements: StudentPlacement[] = [
+    {
+      id: 'plc-1',
+      studentId: 'stu-1',
+      locationId: 'loc-1',
+      practiceAdminId: 'padm-1',
+      teacherId: 'tch-1',
+      startDate: '2026-11-01',
+      endDate: '2026-12-31',
+      practiceDays: [1, 2, 3, 4, 5],
+      shiftName: 'Shift 1 (Morning)',
+      checkInStart: '07:00',
+      checkOutEnd: '15:00',
+      radiusMeters: 150,
+      status: 'Aktif',
+    },
+    {
+      id: 'plc-2',
+      studentId: 'stu-2',
+      locationId: 'loc-2',
+      practiceAdminId: 'padm-2',
+      teacherId: 'tch-2',
+      startDate: '2026-11-01',
+      endDate: '2026-12-31',
+      practiceDays: [1, 2, 3, 4, 5],
+      shiftName: 'Shift 2 (Afternoon)',
+      checkInStart: '14:00',
+      checkOutEnd: '22:00',
+      radiusMeters: 150,
+      status: 'Aktif',
+    },
+  ];
+
+  const csvText = [
+    'NIS;Nama Siswa;Tanggal;Shift;Jam Masuk;Jam Pulang;Peran Tugas;Libur',
+    '20241001;Raka Pratama;2026-11-28;Shift 1 (Morning);07:00;15:00;Front Office / Receptionist;Tidak',
+    '20241001;Raka Pratama;2026-11-29;Libur;00:00;00:00;-;Ya',
+    '20241002;Nadia Kusuma;2026-11-28;Shift 2 (Afternoon);14:00;22:00;Housekeeping / Room Attendant;Tidak',
+    '999999;Siswa Tidak Ada;2026-11-28;Shift 1;07:00;15:00;Waiter;Tidak',
+  ].join('\n');
+
+  const scoped = parseMonthlyScheduleCsv(csvText, students, placements, new Set(['stu-1']));
+  assert.equal(scoped.validRows.length, 2);
+  assert.equal(scoped.validRows[0].taskRole, 'Front Office / Receptionist');
+  assert.equal(scoped.validRows[1].isHoliday, true);
+  assert.equal(scoped.errors.length, 2);
+
+  const template = generateMonthlyScheduleTemplateCsv(students, placements, '2026-12');
+  assert.ok(template.includes('2026-12-01'));
+  assert.ok(template.includes('20241001,Raka Pratama'));
+});
+
+test('swapScheduleShifts exchanges shift details and taskRole cleanly between two schedules', () => {
+  const initial: PracticeSchedule[] = [
+    {
+      id: 'sch-a',
+      placementId: 'plc-1',
+      studentId: 'stu-1',
+      date: '2026-11-26',
+      shiftName: 'Shift 1 (Morning)',
+      startTime: '07:00',
+      endTime: '15:00',
+      taskRole: 'Front Office / Receptionist',
+      isHoliday: false,
+    },
+    {
+      id: 'sch-b',
+      placementId: 'plc-2',
+      studentId: 'stu-2',
+      date: '2026-11-26',
+      shiftName: 'Shift 2 (Afternoon)',
+      startTime: '14:00',
+      endTime: '22:00',
+      taskRole: 'Housekeeping / Room Attendant',
+      isHoliday: false,
+    },
+  ];
+
+  const swapped = swapScheduleShifts(initial, 'sch-a', 'sch-b');
+  assert.ok(swapped !== null);
+  assert.equal(swapped[0].studentId, 'stu-1');
+  assert.equal(swapped[0].shiftName, 'Shift 2 (Afternoon)');
+  assert.equal(swapped[0].taskRole, 'Housekeeping / Room Attendant');
+  assert.equal(swapped[1].studentId, 'stu-2');
+  assert.equal(swapped[1].shiftName, 'Shift 1 (Morning)');
+  assert.equal(swapped[1].taskRole, 'Front Office / Receptionist');
+
+  assert.equal(swapScheduleShifts(initial, 'sch-a', 'sch-a'), null);
+});
+
+test('evaluateGpsCheckOut handles normal, early checkout, overtime, and overnight shifts', () => {
+  const onTime = evaluateGpsCheckOut({
+    checkOutTime: '15:05',
+    scheduledStartTime: '07:00',
+    scheduledEndTime: '15:00',
+  });
+  assert.equal(onTime.verdict, 'Sesuai Jadwal Shift');
+
+  const early = evaluateGpsCheckOut({
+    checkOutTime: '14:15',
+    scheduledStartTime: '07:00',
+    scheduledEndTime: '15:00',
+  });
+  assert.equal(early.verdict, 'Pulang Lebih Awal');
+
+  const overnight = evaluateGpsCheckOut({
+    checkOutTime: '06:05',
+    scheduledStartTime: '22:00',
+    scheduledEndTime: '06:00',
+  });
+  assert.equal(overnight.verdict, 'Sesuai Jadwal Shift');
+});
+
+test('sanitizeExternalHttpUrl accepts Drive/social URLs and blocks unsafe schemes', () => {
+  assert.deepEqual(sanitizeExternalHttpUrl(''), { valid: true, normalized: null });
+  const drive = sanitizeExternalHttpUrl('https://drive.google.com/file/d/123/view');
+  assert.equal(drive.valid, true);
+  assert.equal(drive.normalized, 'https://drive.google.com/file/d/123/view');
+
+  const xss = sanitizeExternalHttpUrl('javascript:alert(1)');
+  assert.equal(xss.valid, false);
+  assert.equal(xss.normalized, null);
+
+  const bad = sanitizeExternalHttpUrl('drive.google.com/no-scheme');
+  assert.equal(bad.valid, false);
+});
+
+test('generateMonthlyLocationScheduleRows builds full month with weekly holidays', () => {
+  const rows = generateMonthlyLocationScheduleRows({
+    studentId: 'stu-1',
+    studentName: 'Raka Pratama',
+    placementId: 'plc-1',
+    yearMonth: '2026-11',
+    shiftName: 'Shift 1 (Morning)',
+    startTime: '07:00',
+    endTime: '15:00',
+    taskRole: 'Front Office / Receptionist',
+    holidayWeekdays: [7], // Sunday off
+  });
+  assert.equal(rows.length, 30);
+  // 2026-11-01 is Sunday
+  assert.equal(rows[0].isHoliday, true);
+  assert.equal(rows[0].shiftName, 'Libur');
+  // 2026-11-02 is Monday
+  assert.equal(rows[1].isHoliday, false);
+  assert.equal(rows[1].startTime, '07:00');
+});
+
+test('filterJournalsByPeriod and computeJournalStarSummary filter weekly/monthly and aggregate stars', () => {
+  const journals: DailyJournal[] = [
+    { id: 'j1', date: '2026-11-23' } as DailyJournal,
+    { id: 'j2', date: '2026-11-29' } as DailyJournal,
+    { id: 'j3', date: '2026-10-15' } as DailyJournal,
+  ];
+  const weekly = filterJournalsByPeriod(journals, {
+    mode: 'weekly',
+    referenceDate: '2026-11-26',
+    yearMonth: '2026-11',
+  });
+  assert.equal(weekly.rangeStart, '2026-11-23');
+  assert.equal(weekly.rangeEnd, '2026-11-29');
+  assert.equal(weekly.items.length, 2);
+
+  const monthly = filterJournalsByPeriod(journals, {
+    mode: 'monthly',
+    referenceDate: '2026-11-26',
+    yearMonth: '2026-11',
+  });
+  assert.equal(monthly.items.length, 2);
+
+  const reviews: JournalReview[] = [
+    {
+      id: 'r1',
+      journalId: 'j1',
+      reviewerUserId: 'u1',
+      reviewerRole: 'admin_industri',
+      reviewerName: 'Budi',
+      comment: 'Bagus',
+      starRating: 4,
+      starNote: 'Sesuai SOP',
+      verdict: 'Reviewed',
+      createdAt: '2026-11-23T17:00:00',
+    },
+    {
+      id: 'r2',
+      journalId: 'j1',
+      reviewerUserId: 'u2',
+      reviewerRole: 'guru',
+      reviewerName: 'Sumarta',
+      comment: 'Mantap',
+      starRating: 5,
+      starNote: 'Sangat baik',
+      verdict: 'Completed',
+      createdAt: '2026-11-24T09:00:00',
+    },
+  ];
+  const stars = computeJournalStarSummary(reviews);
+  assert.equal(stars.adminStar, 4);
+  assert.equal(stars.teacherStar, 5);
+  assert.equal(stars.avgStar, 4.5);
+});
+
+test('academic year helpers map Indonesian school years and build scoped control backups', () => {
+  assert.equal(getAcademicYearForDate('2026-11-30'), '2026/2027');
+  assert.equal(getAcademicYearForDate('2027-02-15'), '2026/2027');
+  assert.equal(getAcademicYearForDate('2026-06-30'), '2025/2026');
+
+  assert.deepEqual(getAcademicYearBounds('2026/2027'), {
+    academicYear: '2026/2027',
+    startDate: '2026-07-01',
+    endDate: '2027-06-30',
+  });
+  assert.equal(getAcademicYearBounds('invalid'), null);
+
+  const years = getAvailableAcademicYears(['2025-09-10', '2026-11-30'], '2026-11-30');
+  assert.deepEqual(years, ['2026/2027', '2025/2026']);
+
+  const pkg = buildAcademicYearBackupPackage({
+    academicYear: '2026/2027',
+    exportedAt: '2026-11-30T10:00:00',
+    exportedBy: { id: 'usr-super', name: 'Super Admin', email: 'super@smkhits.sch.id', role: 'super_admin' },
+    data: {
+      users: [
+        {
+          id: 'u1',
+          name: 'Raka',
+          email: 'raka@smkhits.sch.id',
+          phone: '081',
+          passwordHash: 'secret-hash',
+          role: 'siswa',
+          status: 'active',
+          identityNumber: '20241001',
+          otpVerified: true,
+          createdAt: '2026-08-01',
+        },
+      ],
+      students: [
+        {
+          id: 'stu-1',
+          userId: 'u1',
+          nis: '20241001',
+          name: 'Raka',
+          className: 'XII HITS 1',
+          major: 'Perhotelan',
+          teacherId: 'tch-1',
+        },
+      ],
+      teachers: [{ id: 'tch-1', userId: 'u2', nip: '1981', name: 'Sumarta', department: 'Perhotelan' }],
+      practiceLocations: [
+        {
+          id: 'loc-1',
+          name: 'Hotel Maya',
+          industrySector: 'Hotel',
+          address: 'Sanur',
+          latitude: -8.69,
+          longitude: 115.26,
+          radiusMeters: 150,
+          dynamicQrCode: 'MAYA-1',
+          qrUpdatedAt: '2026-11-30',
+        },
+      ],
+      locationShifts: [],
+      practiceAdmins: [],
+      placements: [
+        {
+          id: 'plc-1',
+          studentId: 'stu-1',
+          locationId: 'loc-1',
+          practiceAdminId: 'padm-1',
+          teacherId: 'tch-1',
+          startDate: '2026-08-01',
+          endDate: '2027-01-31',
+          practiceDays: [1, 2, 3, 4, 5],
+          shiftName: 'Morning',
+          checkInStart: '07:00',
+          checkOutEnd: '15:00',
+          radiusMeters: 150,
+          status: 'Aktif',
+        },
+      ],
+      schedules: [],
+      attendanceRecords: [
+        { id: 'att-old', studentId: 'stu-1', date: '2025-10-05', attendanceStatus: 'Hadir' } as AttendanceRecord,
+        { id: 'att-new', studentId: 'stu-1', date: '2026-11-30', attendanceStatus: 'Hadir' } as AttendanceRecord,
+      ],
+      attendanceValidations: [],
+      attendanceCorrections: [],
+      leaveRequests: [],
+      dailyJournals: [
+        { id: 'j-old', studentId: 'stu-1', date: '2025-10-05' } as DailyJournal,
+        { id: 'j-new', studentId: 'stu-1', date: '2026-11-30' } as DailyJournal,
+      ],
+      journalReviews: [],
+      warnings: [],
+      activityLogs: [],
+      loginLogs: [],
+      settings: {
+        lateGraceMinutes: 10,
+        defaultRadiusMeters: 150,
+        maxGpsAccuracyMeters: 60,
+        lateRepeatThreshold: 3,
+        consecutiveAlpaThreshold: 2,
+        validationDelayHours: 24,
+        overdueJournalDays: 2,
+        countLateAsPresent: true,
+        excludeExcusedFromDenominator: true,
+        requireDynamicQr: true,
+        allowParentSickNote: true,
+      },
+    },
+  });
+
+  assert.equal(pkg.controlSummary.totalAttendance, 1);
+  assert.equal(pkg.controlSummary.totalJournals, 1);
+  assert.equal(pkg.controlSummary.totalStudents, 1);
+  assert.ok(pkg.controlCsv.includes('2026/2027,20241001,Raka'));
+  const masterUsers = (pkg.payload.masterData as { users: Array<Record<string, unknown>> }).users;
+  assert.equal('passwordHash' in masterUsers[0], false);
+});
+
+test('buildRoleNotificationItems returns actionable browser/email alerts per role', () => {
+  const notifs = buildRoleNotificationItems({
+    role: 'siswa',
+    userId: 'u1',
+    today: '2026-11-30',
+    data: {
+      users: [],
+      students: [
+        { id: 'stu-1', userId: 'u1', nis: '1', name: 'Raka', className: 'XII', major: 'HITS', teacherId: 't1' },
+      ],
+      teachers: [],
+      practiceLocations: [],
+      locationShifts: [],
+      practiceAdmins: [],
+      placements: [],
+      schedules: [
+        {
+          id: 's1',
+          placementId: 'p1',
+          studentId: 'stu-1',
+          date: '2026-11-30',
+          shiftName: 'Morning',
+          startTime: '07:00',
+          endTime: '15:00',
+          isHoliday: false,
+        },
+      ],
+      attendanceRecords: [],
+      attendanceValidations: [],
+      attendanceCorrections: [],
+      leaveRequests: [],
+      dailyJournals: [],
+      journalReviews: [],
+      warnings: [],
+      activityLogs: [],
+      loginLogs: [],
+      settings: {
+        lateGraceMinutes: 10,
+        defaultRadiusMeters: 150,
+        maxGpsAccuracyMeters: 60,
+        lateRepeatThreshold: 3,
+        consecutiveAlpaThreshold: 2,
+        validationDelayHours: 24,
+        overdueJournalDays: 2,
+        countLateAsPresent: true,
+        excludeExcusedFromDenominator: true,
+        requireDynamicQr: true,
+        allowParentSickNote: true,
+      },
+    },
+  });
+
+  assert.ok(notifs.some((n) => n.id === 'notif-stu-checkin'));
+  assert.ok(notifs.some((n) => n.id === 'notif-stu-journal'));
+});
+
+test('validateAvatarImageUrl accepts compressed image data URLs and HTTPS URLs while blocking SVG/XSS', () => {
+  assert.deepEqual(validateAvatarImageUrl(''), { valid: true, normalized: null });
+  const dataOk = validateAvatarImageUrl('data:image/jpeg;base64,/9j/4AAQSkZJRg==');
+  assert.equal(dataOk.valid, true);
+  const httpsOk = validateAvatarImageUrl('https://example.com/avatar.jpg');
+  assert.equal(httpsOk.valid, true);
+
+  assert.equal(validateAvatarImageUrl('data:image/svg+xml;base64,PHN2Zz4=').valid, false);
+  assert.equal(validateAvatarImageUrl('javascript:alert(1)').valid, false);
+  assert.equal(validateAvatarImageUrl('http://insecure.example.com/a.jpg').valid, false);
+});
+
+
+
+

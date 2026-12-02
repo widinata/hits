@@ -1,0 +1,340 @@
+export type RoleCode = 'super_admin' | 'guru' | 'admin_industri' | 'siswa';
+
+export type AccountStatus = 'pending_otp' | 'pending_approval' | 'active' | 'locked';
+
+export interface User {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  passwordHash: string;
+  role: RoleCode;
+  status: AccountStatus;
+  identityNumber: string; // NIS / NIP / ID Mentor
+  otpVerified: boolean;
+  avatarUrl?: string | null;
+  createdAt: string;
+}
+
+export interface Student {
+  id: string;
+  userId: string;
+  nis: string;
+  name: string;
+  className: string;
+  major: string;
+  teacherId: string;
+}
+
+export interface Teacher {
+  id: string;
+  userId: string;
+  nip: string;
+  name: string;
+  department: string;
+}
+
+export interface PracticeLocation {
+  id: string;
+  name: string;
+  industrySector: string;
+  address: string;
+  latitude: number;
+  longitude: number;
+  radiusMeters: number;
+  dynamicQrCode: string;
+  qrUpdatedAt: string;
+}
+
+export interface LocationShift {
+  id: string;
+  locationId: string;
+  shiftName: string;
+  startTime: string; // HH:mm
+  endTime: string;   // HH:mm
+  description?: string;
+}
+
+export interface PracticeAdmin {
+  id: string;
+  userId: string;
+  locationId: string;
+  name: string;
+  position: string;
+}
+
+export type PlacementStatus = 'Aktif' | 'Perubahan Penempatan' | 'Selesai';
+
+export interface StudentPlacement {
+  id: string;
+  studentId: string;
+  locationId: string;
+  practiceAdminId: string;
+  teacherId: string;
+  startDate: string; // YYYY-MM-DD
+  endDate: string;   // YYYY-MM-DD
+  practiceDays: number[]; // 1=Mon .. 7=Sun
+  shiftName: string;
+  checkInStart: string; // HH:mm
+  checkOutEnd: string;  // HH:mm
+  radiusMeters: number;
+  status: PlacementStatus;
+}
+
+export interface PracticeSchedule {
+  id: string;
+  placementId: string;
+  studentId: string;
+  date: string; // YYYY-MM-DD
+  shiftName: string;
+  startTime: string; // HH:mm
+  endTime: string;   // HH:mm
+  taskRole?: string;
+  isHoliday?: boolean;
+}
+
+export type AttendanceStatus =
+  | 'Belum dijadwalkan'
+  | 'Belum Absen'
+  | 'Hadir'
+  | 'Terlambat'
+  | 'Izin'
+  | 'Sakit'
+  | 'Alpa';
+
+export type ValidationStatus =
+  | 'Menunggu validasi'
+  | 'Valid'
+  | 'Ditolak'
+  | 'Absen diperbaiki'
+  | 'Absen dikoreksi oleh admin'
+  | 'Menunggu tindak lanjut guru';
+
+export interface AttendanceRecord {
+  id: string;
+  studentId: string;
+  placementId: string;
+  locationId: string;
+  date: string; // YYYY-MM-DD
+  shiftName: string;
+  taskRole: string;
+  checkInTime: string | null; // HH:mm
+  checkOutTime: string | null; // HH:mm
+  checkInLat: number | null;
+  checkInLng: number | null;
+  checkInAccuracyMeters: number | null;
+  distanceMeters: number | null;
+  deviceInfo: string;
+  qrVerified: boolean;
+  photoProofName: string | null;
+  attendanceStatus: AttendanceStatus;
+  validationStatus: ValidationStatus;
+  incompleteWarning: boolean;
+}
+
+export interface AttendanceValidation {
+  id: string;
+  attendanceId: string;
+  validatorId: string;
+  checkInVerdict: 'Valid' | 'Tidak Valid' | 'Perlu Klarifikasi';
+  checkOutVerdict: 'Valid' | 'Tidak Valid' | 'Belum';
+  finalAttendanceStatus: AttendanceStatus;
+  activityAlignment: 'Sesuai' | 'Sebagian' | 'Tidak sesuai';
+  scores: {
+    sikap: number;       // 1-5
+    disiplin: number;    // 1-5
+    keterampilan: number; // 1-5
+    inisiatif: number;   // 1-5
+  };
+  notes: string;
+  followUpFlag: 'Aman' | 'Perlu bimbingan' | 'Perlu perhatian';
+  validatedAt: string;
+}
+
+export interface AttendanceCorrection {
+  id: string;
+  attendanceId: string;
+  studentId: string;
+  requestedByUserId: string;
+  issueType:
+    | 'Lupa check-out'
+    | 'GPS tidak akurat'
+    | 'Salah jadwal shift'
+    | 'Tidak ada absensi masuk'
+    | 'Koreksi admin';
+  beforeSnapshot: {
+    checkInTime: string | null;
+    checkOutTime: string | null;
+    attendanceStatus: AttendanceStatus;
+  };
+  proposedChange: {
+    checkInTime: string | null;
+    checkOutTime: string | null;
+    attendanceStatus: AttendanceStatus;
+  };
+  reason: string;
+  evidenceFileName: string | null;
+  status: 'Waiting Verification' | 'Approved' | 'Rejected';
+  reviewedByUserId: string | null;
+  reviewedAt: string | null;
+  reviewNote: string | null;
+  createdAt: string;
+}
+
+export type RequestWorkflowStatus =
+  | 'Draft'
+  | 'Submitted'
+  | 'Waiting Verification'
+  | 'Approved'
+  | 'Rejected'
+  | 'Revision Required'
+  | 'Late Submission';
+
+export interface LeaveOrSickRequest {
+  id: string;
+  kind: 'izin' | 'sakit';
+  studentId: string;
+  placementId: string;
+  targetDate: string; // YYYY-MM-DD
+  durationDays: number;
+  reason: string;
+  letterType: 'Surat Dokter' | 'Surat Orang Tua' | 'Surat Keterangan Resmi';
+  attachmentName: string;
+  isLateRequest: boolean;
+  status: RequestWorkflowStatus;
+  submittedAt: string;
+  reviewedByUserId: string | null;
+  reviewNote: string | null;
+}
+
+export type JournalStatus =
+  | 'Draft'
+  | 'Submitted'
+  | 'Reviewed by Admin'
+  | 'Reviewed by Teacher'
+  | 'Revision Required'
+  | 'Completed';
+
+export interface DailyJournal {
+  id: string;
+  studentId: string;
+  placementId: string;
+  locationId: string;
+  date: string; // YYYY-MM-DD
+  shiftName: string;
+  startTime: string;
+  endTime: string;
+  competency: string;
+  activities: string;
+  outcomes: string;
+  obstacles: string;
+  solutions: string;
+  reflection: string;
+  documentationName: string | null;
+  evidenceUrl?: string | null;
+  status: JournalStatus;
+  attendanceMismatch: boolean;
+  studentRevisionNote?: string;
+  updatedAt: string;
+}
+
+export interface JournalReview {
+  id: string;
+  journalId: string;
+  reviewerUserId: string;
+  reviewerRole: 'admin_industri' | 'guru';
+  reviewerName: string;
+  comment: string;
+  followUpInstruction?: string;
+  starRating?: number; // 1-5
+  starNote?: string;
+  verdict: 'Reviewed' | 'Revision Required' | 'Completed';
+  createdAt: string;
+}
+
+export type WarningPriority = 'Critical' | 'High' | 'Medium';
+
+export type WarningStatus =
+  | 'New'
+  | 'Assigned'
+  | 'In Progress'
+  | 'Waiting Response'
+  | 'Resolved'
+  | 'Closed';
+
+export interface WarningItem {
+  id: string;
+  studentId: string;
+  locationId: string;
+  teacherId: string;
+  priority: WarningPriority;
+  category: string;
+  title: string;
+  description: string;
+  source: 'Otomatis' | 'Manual';
+  status: WarningStatus;
+  followUpNotes: string;
+  studentResponse: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ActivityLog {
+  id: string;
+  timestamp: string;
+  userId: string;
+  userName: string;
+  userRole: RoleCode | 'sistem';
+  action: string;
+  module:
+    | 'Akun'
+    | 'Pengguna'
+    | 'Role'
+    | 'Penempatan'
+    | 'Jadwal'
+    | 'Absensi'
+    | 'Validasi'
+    | 'Izin'
+    | 'Sakit'
+    | 'Jurnal'
+    | 'Evaluasi'
+    | 'Guru'
+    | 'Warning'
+    | 'Sistem';
+  recordId: string;
+  beforeData: string | null;
+  afterData: string | null;
+  reason: string;
+  ipAddress: string;
+  device: string;
+  result: 'Berhasil' | 'Ditolak';
+  approvalId?: string;
+  isFlagged?: boolean;
+  flagLabel?: string;
+}
+
+export interface LoginLog {
+  id: string;
+  timestamp: string;
+  email: string;
+  userName: string;
+  role: RoleCode | 'unknown';
+  status: 'Success' | 'Failed' | 'Locked';
+  ipAddress: string;
+  device: string;
+  note: string;
+}
+
+export interface SystemSettings {
+  lateGraceMinutes: number;
+  defaultRadiusMeters: number;
+  maxGpsAccuracyMeters: number;
+  lateRepeatThreshold: number;
+  consecutiveAlpaThreshold: number;
+  validationDelayHours: number;
+  overdueJournalDays: number;
+  countLateAsPresent: boolean;
+  excludeExcusedFromDenominator: boolean;
+  requireDynamicQr: boolean;
+  allowParentSickNote: boolean;
+}

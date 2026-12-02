@@ -1,0 +1,984 @@
+# **Workflow Aplikasi Jurnal & Absensi Siswa Praktik**
+
+Aplikasi ini dirancang sebagai **sistem monitoring kegiatan praktik siswa berbasis web mobile** yang dapat diakses melalui HP Android, iPhone, tablet, maupun komputer. Sistem mengintegrasikan absensi lokasi, jurnal kegiatan, validasi admin tempat praktik, evaluasi guru, monitoring perkembangan, peringatan masalah, dan pengelolaan pengguna.
+
+Konsepnya bukan sekadar aplikasi absensi, melainkan **Digital Praktik Monitoring System** untuk menghubungkan siswa, tempat praktik/industri, guru pembimbing, dan administrator sekolah.
+
+## **1. Struktur Role Pengguna**
+
+[Smartnous - Smart Management System](https://images.openai.com/static-rsc-4/HIrzPILa2gQCh4C_6o54aY55mJRzYzcsD5gUcorJXV_OeSp5b3bm8jApA91u8Kk0ZwLaLpivBtU6rQLPDOUalqM71zxYvctlnccE6L3nyrOocXFDaW8Fjr8bitfCJYbPIFcIA_m4x7KiBhRe0Fvhtv1ZgAYw00_zHv7dEUvDjkE?purpose=inline)
+
+**Super Admin / Kontrol Utama**
+
+Pengelola sistem, semua akun, role, data, konfigurasi, audit log dan keamanan.
+
+[Boosting Student Completion Rates: What K12 Can Learn from U](https://images.openai.com/static-rsc-4/6yTuUoZXZgffpkox6IscqcqhY0JAMCmArYTfQ5nHwzuVJvYhGG7YSowwijAUaoCz00Xp6NoihzY4zhnTu3Amonpa7IxGqucT-FP8ZFTiqXBvaSK37Mwhepa43e5RY7bU7x5_aljwLb7Qik9thZKOwtwyFEgUQjojGwGwk18lSTY?purpose=inline)
+
+**Guru Pembimbing**
+
+Monitoring siswa, jurnal, rekap absensi, evaluasi admin, komentar, tindak lanjut dan dashboard.
+
+[Hotel Front Desk Manager: Responsibilities, Skills, Salary, Career - Prostay](https://images.openai.com/static-rsc-4/2kRhwo-CdjmQjuh7usGMJ17QJXQvR_UYxBZn2Fhp9B43ouCdW8Ssl3UHA7s8_ZGNCUpKGKTdSaCZnBEZtsN2BZuIG6Y-b209bKqqZyansCUeNzSdpWd6x0EidC5mbUMbbZgu9z4M1fglHwEHSKkw1-VDIScmpyqozRTD6-UW_Gc?purpose=inline)
+
+**Admin Tempat Praktik / Mentor Industri**
+
+Kelola penempatan, jadwal, shift, validasi absensi, penilaian kegiatan dan catatan siswa.
+
+[AI進路くん｜進路に迷う学生のためのAIキャリア・進路相談](https://images.openai.com/static-rsc-4/opAZq-x5ENbPJBg6LdySjS_K17WaKR64Lk_V0Ami3S12mlA_iwhG0ADHgoDP33J6zNOsP9dTDZH-uq3fRoa9_uL2HgkXcfzlAeqjWcE5ZxudgiH0XO6WDWP9_KOQurREpa9KEVRdPSGrYtkPRCfJx6E3soYRfsC383xzczZxXls?purpose=inline)
+
+**Siswa Praktik**
+
+Absen lokasi, isi jurnal harian, pengajuan izin/sakit, lihat jadwal, perkembangan dan tindak lanjut.
+
+## **2. Workflow utama aplikasi**
+
+## **Alur dari penempatan sampai evaluasi**
+
+**1. ADMIN / GURU**
+
+Data siswa · tempat praktik · penempatan · jadwal · shift
+
+**2. SISWA**
+
+Login · cek jadwal · GPS · check-in · check-out · jurnal · foto/bukti
+
+**3. ADMIN TEMPAT PRAKTIK**
+
+Memeriksa absensi · validasi · memberi evaluasi · catatan tambahan
+
+**4. GURU PEMBIMBING**
+
+Monitoring · komentar · tindak lanjut · evaluasi perkembangan
+
+**5. SISTEM**
+
+Rekap · dashboard · warning · laporan · audit log
+
+### **Alur status absensi**
+
+Belum Absen
+
+→
+
+Menunggu Validasi
+
+→
+
+Valid
+
+Menunggu Validasi
+
+→
+
+Ditolak / Perlu Perbaikan
+
+→
+
+Diperbaiki / Review Ulang
+
+Status lain yang dapat muncul:
+
+- Belum dijadwalkan
+- Hadir
+- Terlambat
+- Izin
+- Sakit
+- Tidak hadir / Alpa
+- Menunggu validasi
+- Valid
+- Ditolak
+- Absen diperbaiki
+- Absen dikoreksi oleh admin
+- Menunggu tindak lanjut guru
+
+## **3. Workflow detail setiap fitur**
+
+### **A. Pendaftaran dan aktivasi akun**
+
+**1. Pengguna membuka halaman registrasi**
+
+Memilih role: Siswa, Guru, atau Admin Tempat Praktik.
+
+**2. Mengisi identitas**
+
+Nama, email, nomor HP, password, NIS/NIP/identitas, dan informasi sesuai role.
+
+**3. Verifikasi identitas kontak**
+
+Konfirmasi melalui OTP email atau OTP nomor HP.
+
+**4. Verifikasi administrator**
+
+Akun menunggu persetujuan Super Admin atau administrator yang diberi kewenangan.
+
+**5. Akun aktif**
+
+Pengguna dapat masuk dan memperoleh akses sesuai role.
+
+**Catatan keamanan:** pendaftaran role tidak boleh otomatis memberikan hak akses penuh. Siswa harus dihubungkan ke data sekolah, guru ke data guru, dan admin tempat praktik harus terikat dengan tempat praktik yang ditugaskan. Role Super Admin tidak tersedia melalui pendaftaran umum.
+
+### **B. Workflow penempatan siswa**
+
+Admin atau guru mengatur data penempatan siswa.
+
+1. Input daftar tempat praktik.
+2. Input daftar siswa.
+3. Menentukan lokasi praktik masing-masing siswa.
+4. Menentukan admin/mentor di tempat tersebut.
+5. Menentukan periode mulai dan selesai.
+6. Menentukan jadwal hari praktik.
+7. Menentukan shift dan jam masuk/pulang.
+8. Sistem menerbitkan penempatan.
+9. Siswa dapat melihat lokasi dan jadwal praktik pada akun masing-masing.
+
+[Gestion des stages hospitaliers simplifiée avec Interneo](https://images.openai.com/static-rsc-4/_eRr6DGP8tbuoXiiQqIap59dmDzVDZj9tJDScW9dzjnP-F7lJWcidUTw-SUjr2TlSTJXf8TuzZNluuQYgZS8-6z4e9EM9RHKfQh7mXKbiue_ldgT5zxNWOoe-vYzQqCvXVFPJyTHFR0rwYanB8KJJgQ35zJTfdxvoh91MHuiPIc?purpose=inline)
+
+[ExternFlow — Clinical Placement Management](https://images.openai.com/static-rsc-4/1s8vbl7C8eGSxL_dQ1Ddg45KlWX-uLPoiau48akQHqVAjUDzz14pWtjIRzXWJ3V1qeCUbCGff0F5_3LIHoKBdhuE0XAuFm5cFJqmxzAeUmFG4gjczS0pydj1L_QO26nM3_aabRq0hprhIfSIDegmISziUtGIvvj1IY1LJd_YeHw?purpose=inline)
+
+[素材广场-提供海量原型模板、页面、组件及图标素材](https://images.openai.com/static-rsc-4/iisP4v3VU2jf6n-u588SHyc6feQNjZh9XmZ3069dVPsaS_66fYZNoNWNw4xvYEYT3JK_MxX17QhyOKpRej0oZFeGBqR03G2QWt8qjadrUhgEgxeE2bMbkkwbPbFo8NaUzHxP2YGgZHHz7R-7wpztVjByHV1-Le7WB_XJoLrI0cI?purpose=inline)
+
+6
+
+#### **Data penempatan**
+
+| Data            | Keterangan                            |
+| --------------- | ------------------------------------- |
+| Siswa           | Nama, kelas, program keahlian         |
+| Tempat praktik  | Nama perusahaan/instansi              |
+| Alamat          | Alamat lokasi praktik                 |
+| Koordinat       | Latitude dan longitude                |
+| Admin/mentor    | Validator absensi dan evaluasi        |
+| Guru pembimbing | Guru yang bertanggung jawab           |
+| Periode         | Tanggal awal dan akhir                |
+| Hari praktik    | Senin–Minggu sesuai penempatan        |
+| Shift           | Shift 1, 2, 3 atau sesuai konfigurasi |
+| Jam masuk       | Batas mulai absensi                   |
+| Jam pulang      | Batas selesai absensi                 |
+| Radius lokasi   | Batas toleransi lokasi GPS            |
+| Status          | Aktif, perubahan penempatan, selesai  |
+
+### **C. Workflow absensi siswa**
+
+### **Alur check-in / check-out**
+
+1. **Siswa login** menggunakan HP melalui browser.
+2. **Sistem menampilkan jadwal hari ini** sesuai penempatan, hari dan shift.
+3. **Siswa memilih Check-in.**
+4. Browser meminta izin GPS dan membaca koordinat.
+5. Sistem memeriksa jarak dari titik lokasi praktik yang terdaftar.
+6. Jika memenuhi aturan, absensi direkam beserta waktu, koordinat, akurasi GPS, perangkat dan bukti pendukung jika diperlukan.
+7. Admin tempat praktik menerima notifikasi absensi siswa.
+8. Admin memeriksa lalu memberikan validasi.
+9. Ketika selesai praktik, siswa melakukan Check-out.
+10. Admin dapat memvalidasi check-out dan memberikan catatan evaluasi.
+
+[企業防疫！遠距工作、行動辦公必備，震旦雲打卡APP，六大應用一次看！](https://images.openai.com/static-rsc-4/gUedjNQr1b_QLUXWtC0ICXUf9Dazef20kGwklDgnlLS4wzLHNETJ6iWL_mzWxKj0795k08ryNof0tx6Yc156UxxGcGVIC5msY1IJUE9diOJ0ctExQh_FK2WHMu1erRAGF__NOwf5GxvxenIiEIHh2aTZmKAf6zLNqqYc46lcvhA?purpose=inline)
+
+[Kanishka Software - Simplifying Business Operations with Smart Software Solutions](https://images.openai.com/static-rsc-4/l3avNDoQ2ooQMTsaDQ9Sv8Fs3lGK2FDr7Eps884yEfBOcFaz8U1PD06D2nbhnZrmXeYwxlZgCf5lNfaDehaIRS0YsSmY_uniFCLny7zOyxWO34F23BTYxxV0BWzjHY9lk-DExLdZ9Z3k7dkGb3EpXY4jrAEds2Kq06pP70DEQO8?purpose=inline)
+
+[Workforce Management Software for Real-Time Attendance & Team Operations | Hadirr](https://images.openai.com/static-rsc-4/hOF-91UoRS8qbZKl_a60jycZhr1MPlndjcEDzATtKx9jkevHeUM8pBj4-P3QD6izaZoaCUeCXWy4Z7OcAGHELgKhACmQQ9eAFqEScDu8T_LS5Vo-X5V4eHUZQPxEAyyfa9dNWU4mz4XR7A9XLtuhHaqbvOTVLyqeCb_4RTtX9S4?purpose=inline)
+
+11
+
+#### **Contoh aturan absensi**
+
+| Kondisi                   | Sistem                                             |
+| ------------------------- | -------------------------------------------------- |
+| Lokasi sesuai, jam sesuai | Check-in normal                                    |
+| Lokasi sesuai, terlambat  | Status terlambat                                   |
+| Lokasi di luar radius     | Ditolak otomatis atau masuk pengajuan pengecualian |
+| GPS tidak akurat          | Peringatan dan opsi verifikasi admin               |
+| Tidak ada jadwal praktik  | Tidak dapat absen normal                           |
+| Jadwal berubah            | Mengikuti jadwal terbaru yang telah diterbitkan    |
+| Check-in tanpa check-out  | Warning absensi belum lengkap                      |
+| Admin belum validasi      | Status menunggu validasi                           |
+
+**Rekomendasi:** absensi sebaiknya menggunakan kombinasi GPS, timestamp server, jadwal aktif, dan QR dinamis dari lokasi praktik bila memungkinkan. GPS saja tidak cukup kuat untuk menjamin siswa benar-benar berada di lokasi, karena lokasi dapat dimanipulasi.
+
+## **4. Workflow pengajuan izin dan sakit**
+
+### **A. Pengajuan izin (terencana)**
+
+Ketentuan izin: **minimal 1 hari sebelum hari praktik** dan harus melampirkan surat keterangan.
+
+1. &#x20;Siswa memilih jadwal praktik yang akan ditinggalkan.
+2. Memilih alasan izin dan mengisi keterangan.
+3. Mengunggah surat izin/keterangan dalam format PDF atau foto.
+4. Sistem memeriksa apakah pengajuan dibuat minimal H-1.
+5. Pengajuan dikirim ke guru dan/atau admin tempat praktik sesuai aturan sekolah.
+6. Validator memeriksa dan menyetujui atau menolak.
+7. Status kehadiran pada tanggal tersebut diperbarui menjadi Izin jika disetujui.
+
+#### **Aturan pengajuan izin**
+
+- Pengajuan sebelum batas waktu → dapat diproses normal.
+- Pengajuan kurang dari H-1 → ditandai sebagai *late request*, perlu persetujuan khusus.
+- Tidak melampirkan surat → pengajuan belum lengkap.
+- Pengajuan ditolak → siswa tetap memiliki kewajiban praktik dan absensi sesuai jadwal.
+
+### **B. Pengajuan sakit**
+
+Sakit dapat diajukan pada hari terjadinya sakit atau saat siswa belum dapat hadir.
+
+1. Siswa membuka menu Sakit.
+2. Mengisi tanggal sakit, alasan singkat dan durasi.
+3. Mengunggah surat keterangan sakit.
+4. Jika sakit mendadak, siswa/orang tua dapat mengajukan pada hari yang sama.
+5. Guru atau admin tempat praktik melakukan verifikasi.
+6. Sistem memperbarui status absensi menjadi Sakit jika diterima.
+
+**Kebijakan yang perlu ditetapkan sekolah**
+
+Untuk surat sakit, apakah harus surat dokter/fasilitas kesehatan atau surat orang tua dapat diterima untuk kondisi tertentu? Sistem sebaiknya mendukung jenis surat dan aturan validasi yang berbeda.
+
+### **Status pengajuan**
+
+| Status               | Makna                       |
+| -------------------- | --------------------------- |
+| Draft                | Belum dikirim               |
+| Submitted            | Sudah diajukan              |
+| Waiting Verification | Menunggu pemeriksaan        |
+| Approved             | Disetujui                   |
+| Rejected             | Ditolak                     |
+| Revision Required    | Perlu kelengkapan/perbaikan |
+| Late Submission      | Melewati batas pengajuan    |
+
+## **5. Workflow validasi Admin Tempat Praktik**
+
+Admin tempat praktik menjadi validator utama absensi siswa.
+
+[Career Cloud: Experiential Learning Hub](https://images.openai.com/static-rsc-4/oZgM_Q06W60CWkZW3vqc82YKwpdc-pTx-mOj5fXAGUVBeFQJQT4kKABihBNNn-LrOp_tKTnUlGR2Q8xEsoBFlQWKLZuqp6U_5v-hWiHV9pcHV8V1UKwqDyxh3vDanyJEl7vW4lMeL7NebVMd3IWehE-_SPybRY332Bn-xaLGaXE?purpose=inline)
+
+[QR Code Student Attendance System with Real-Time Tracking - Payhip](https://images.openai.com/static-rsc-4/Yxn9nMHm7gc8RLYk4wI5EphkB7v7_p7NL_YDqbziVr80FgGr9Z7HXYpiCHqzXZer1UsL0xREeTRas9Mn6yrz0kyMDa0pPPIWeHCH38KSCXGkNb21CvR9z3ND21CmNRQVVRg1rV1tg_tZCpJ8F-I1JH1MMaRtTHHQziUo_XZBNAw?purpose=inline)
+
+[Aplikasi Presensi Siswa Berbasis Website Terintegrasi SMS Gateway](https://images.openai.com/static-rsc-4/sb1kFIxVx6f5Llcss8bBmUl9NKZT6m_AQk6OQDMZCx94ThcAx-LKkTyo2Ko50aQRb64gw_BQQNhpygbVJcwNMqpxP9wSsI9QMCNdYnwoZca21vpp2nzohIY_aNVvxdBEHHBedymk257tdxDPHx5Ix6YwVhiYktNt2OhoWpm5JQk?purpose=inline)
+
+7
+
+### **Proses validasi**
+
+1. Admin login.
+2. Dashboard menampilkan daftar siswa yang bertugas hari ini.
+3. Admin melihat status check-in/check-out.
+4. Admin memilih siswa.
+5. Sistem menampilkan detail:
+   - Nama siswa
+   - Jadwal dan shift
+   - Waktu check-in/check-out
+   - Lokasi absensi
+   - Akurasi GPS
+   - Bukti foto jika digunakan
+   - Jurnal harian
+6. Admin memilih status validasi.
+7. Admin dapat memberikan keterangan tambahan.
+8. Admin dapat memberikan evaluasi kegiatan.
+9. Admin menyimpan validasi.
+10. Guru menerima pembaruan pada dashboard monitoring.
+
+### **Form validasi admin**
+
+| Field               | Pilihan/Input                                  |
+| ------------------- | ---------------------------------------------- |
+| Check-in            | Valid / Tidak Valid / Perlu Klarifikasi        |
+| Check-out           | Valid / Tidak Valid / Belum                    |
+| Kehadiran           | Hadir / Terlambat / Izin / Sakit / Tidak hadir |
+| Kesesuaian kegiatan | Sesuai / Sebagian / Tidak sesuai               |
+| Sikap               | Penilaian                                      |
+| Disiplin            | Penilaian                                      |
+| Keterampilan        | Penilaian                                      |
+| Inisiatif           | Penilaian                                      |
+| Catatan             | Teks bebas                                     |
+| Tindak lanjut       | Perlu bimbingan / Aman / Perlu perhatian       |
+| Lampiran            | Opsional                                       |
+
+### **Skala evaluasi admin**
+
+| **Skor** | **Deskripsi**   |
+| -------- | --------------- |
+| 1        | Kurang          |
+| 2        | Perlu bimbingan |
+| 3        | Cukup           |
+| 4        | Baik            |
+| 5        | Sangat baik     |
+
+Skor dapat digunakan untuk perkembangan kompetensi, bukan hanya penilaian kehadiran.
+
+## **6. Workflow Jurnal Kegiatan Praktik**
+
+Jurnal merupakan fitur wajib agar praktik tidak hanya tercatat hadir, tetapi juga terdokumentasi apa yang dipelajari siswa.
+
+### **Jurnal harian siswa**
+
+| Field          | Isi                               |
+| -------------- | --------------------------------- |
+| Tanggal        | Otomatis                          |
+| Tempat praktik | Otomatis berdasarkan penempatan   |
+| Shift          | Otomatis                          |
+| Jam kegiatan   | Jam mulai dan selesai             |
+| Kompetensi     | Kompetensi/target yang dikerjakan |
+| Kegiatan       | Deskripsi pekerjaan               |
+| Hasil          | Hasil pekerjaan atau pembelajaran |
+| Kendala        | Hambatan selama praktik           |
+| Solusi         | Cara mengatasi                    |
+| Refleksi       | Apa yang dipelajari               |
+| Dokumentasi    | Foto/video/file opsional          |
+| Status jurnal  | Draft / Submitted / Reviewed      |
+
+### **Workflow jurnal**
+
+1. Siswa mengisi jurnal harian setelah atau selama kegiatan praktik.
+2. Siswa mengirim jurnal (Submit).
+3. Admin tempat praktik memeriksa kesesuaian kegiatan.
+4. Admin memberikan komentar atau evaluasi.
+5. Guru melihat jurnal beserta komentar admin.
+6. Guru memberikan komentar, refleksi, atau instruksi tindak lanjut.
+7. Siswa menerima feedback dan dapat melakukan revisi jika diminta.
+
+### **Status jurnal**
+
+- Draft
+- Submitted
+- Reviewed by Admin
+- Reviewed by Teacher
+- Revision Required
+- Completed
+
+Jurnal sebaiknya dapat diisi walaupun absensi belum divalidasi, tetapi sistem memberi tanda jika ada ketidaksesuaian antara jurnal dengan absensi.
+
+## **7. Workflow Guru Pembimbing**
+
+Guru memiliki akses monitoring seluruh siswa yang menjadi tanggung jawabnya, termasuk lintas tempat praktik.
+
+### **Dashboard guru**
+
+[Teacher Dashboard by Amanat Ali on Dribbble](https://images.openai.com/static-rsc-4/XBU4doETGMhcgY8o2ciV1IvL9cXboVQEQ4VBHlQ0dKAtqMwx6ceQB6FJmFYfMmOqYNHFIrU67C0KnxbQ3WlEaQkRbm0MPMlVafGJ0ggUXihT4VN5qIdFPIPppPGXiUlz0zvU7CgwcvuceEip-RuJoyWxv5q5KvWPF_Xb8tVp7fc?purpose=inline)
+
+[School Management Software for Indian Schools | SchoolDeck](https://images.openai.com/static-rsc-4/2aepPaZLywhHXTI80y5R4piBwAycKdpdmxgJq1phlMQbcJH4P4W7ps94V2EIKMoeJQcaj8Awt87OIOvp7um67DaV87P3DDhywNqYaNAzMKgKP5HEB43EafMs_V1mpsjpQPU3YpDVUg4738FlLaIgz0iKNdRlwtVaY_PvZb3pExQ?purpose=inline)
+
+[Teacher Dashboard Design :: Behance](https://images.openai.com/static-rsc-4/Io8LFtUcQhPUEeMgvzbJf945DjdkNpehfQrUdeic2VT1rUCROJ3MP6uuch2G62A4GPys4qab1g8t5Z2Z5ZxHDzEACo-DL2mGETqy7HL-xuYKeO5mKRgvVKdbojxLJaIgg_iBhzK8dIXTzIwdBydSsx8nQwPd8VCsn52P5pHz0jw?purpose=inline)
+
+12
+
+Guru dapat:
+
+- Melihat daftar siswa dan tempat praktik.
+- Melihat status absensi real-time.
+- Melihat siswa belum check-in.
+- Melihat siswa belum check-out.
+- Melihat absensi yang menunggu validasi.
+- Melihat jurnal harian siswa.
+- Membaca evaluasi dan keterangan admin.
+- Memberikan komentar terhadap jurnal/evaluasi.
+- Memberikan catatan tindak lanjut.
+- Melihat grafik perkembangan siswa.
+- Mengunduh rekap.
+
+### **Alur komentar guru**
+
+1. Admin mengisi evaluasi siswa.
+2. Evaluasi tampil pada akun guru.
+3. Guru membaca evaluasi dan riwayat.
+4. Guru memberikan komentar atau arahan.
+5. Jika ada masalah, guru menetapkan tindak lanjut.
+6. Siswa menerima pemberitahuan.
+7. Guru memantau penyelesaian masalah.
+
+### **Contoh komunikasi evaluasi**
+
+Evaluasi Admin Industri
+
+*“Siswa mampu mengikuti kegiatan pelayanan dengan baik, tetapi masih perlu meningkatkan komunikasi dengan pelanggan.”*
+
+Komentar Guru
+
+*“Pada praktik berikutnya, latih komunikasi pembukaan, penawaran bantuan, dan konfirmasi kebutuhan pelanggan. Silakan dokumentasikan hasil latihan pada jurnal.”*
+
+Tindak Lanjut Siswa
+
+*“Saya akan mencoba menerapkan komunikasi yang lebih baik pada kegiatan berikutnya.”*
+
+Guru bukan hanya melihat angka, tetapi dapat mengikuti perkembangan perilaku, kompetensi, kendala dan respons siswa.
+
+## **8. Workflow edit dan koreksi absensi**
+
+Fitur edit sangat penting untuk mengantisipasi salah lokasi, salah jadwal, lupa check-out, GPS bermasalah, maupun kesalahan input admin.
+
+### **Mekanisme koreksi**
+
+1. Pengguna menemukan kesalahan absensi.
+2. Mengajukan koreksi atau membuka permintaan perbaikan.
+3. Memilih data yang salah dan mengisi data yang benar.
+4. Mengisi alasan koreksi.
+5. Mengunggah bukti pendukung bila dibutuhkan.
+6. Admin atau guru berwenang memeriksa.
+7. Perubahan disetujui atau ditolak.
+8. Data lama tetap disimpan dalam riwayat audit.
+
+### **Contoh kasus edit**
+
+| Kesalahan                  | Solusi                                                 |
+| -------------------------- | ------------------------------------------------------ |
+| Salah jadwal shift         | Admin mengoreksi jadwal dan melakukan validasi ulang   |
+| GPS tidak akurat           | Pengajuan koreksi + bukti + keterangan admin           |
+| Lupa check-out             | Pengajuan check-out manual disertai alasan             |
+| Admin salah klik valid     | Admin melakukan pembatalan validasi dan validasi ulang |
+| Siswa salah mengisi jurnal | Revisi jurnal dengan histori versi                     |
+| Salah penempatan           | Admin mengubah penempatan dengan tanggal efektif       |
+| Tidak ada absensi masuk    | Koreksi berdasarkan bukti dan persetujuan              |
+
+**Prinsip utama:** data asli tidak dihapus. Setiap edit harus mencatat nilai sebelum, nilai sesudah, siapa yang mengedit, waktu edit, alasan, dan siapa yang menyetujui.
+
+## **9. Dashboard perkembangan siswa**
+
+Dashboard menampilkan perkembangan siswa secara individual dan agregat. Dashboard ini dapat dibuka oleh guru, admin tempat praktik sesuai kewenangan, dan Super Admin.
+
+## **Contoh dashboard siswa**
+
+Persentase kehadiran
+
+# **94%**
+
+Periode praktik berjalan
+
+Jurnal selesai
+
+# **28/30**
+
+2 jurnal belum diselesaikan
+
+Evaluasi rata-rata
+
+# **4,2/5**
+
+Penilaian admin industri
+
+Masalah aktif
+
+# **2**
+
+Perlu tindak lanjut
+
+### **Grafik perkembangan kompetensi**
+
+DisiplinKompetensiKomunikasiInisiatif
+
+12345Minggu 1Minggu 2Minggu 3Minggu 4
+
+Contoh visualisasi data dummy, bukan data siswa nyata.
+
+### **Indikator dashboard**
+
+| Indikator           | Data                                |
+| ------------------- | ----------------------------------- |
+| Kehadiran           | Hadir, terlambat, izin, sakit, alpa |
+| Ketepatan waktu     | Persentase check-in tepat waktu     |
+| Kelengkapan absensi | Check-in dan check-out              |
+| Jurnal              | Jurnal dibuat, dikirim dan dinilai  |
+| Kompetensi          | Perkembangan keterampilan           |
+| Disiplin            | Evaluasi mentor                     |
+| Sikap               | Komunikasi, tanggung jawab, etika   |
+| Masalah             | Jumlah dan tingkat masalah          |
+| Tindak lanjut       | Belum selesai / selesai             |
+| Progress praktik    | Periode praktik dan capaian         |
+
+## **10. Warning / Sistem peringatan masalah**
+
+Sistem perlu memiliki **Warning Center** agar masalah tidak hanya tersimpan dalam laporan, tetapi segera diketahui oleh guru dan pihak terkait.
+
+**Critical — Masalah serius**
+
+Alpa berulang, siswa tidak ditemukan di tempat praktik, konflik penempatan, atau masalah keselamatan.
+
+**High — Perlu segera ditindaklanjuti**
+
+Absensi berulang tidak valid, keterlambatan berulang, jurnal tertunggak, evaluasi buruk.
+
+**Medium — Perlu perhatian**
+
+Jurnal belum lengkap, validasi belum dilakukan, check-out belum tercatat.
+
+### **Aturan warning otomatis**
+
+| Trigger                            | Warning                    | Penerima             |
+| ---------------------------------- | -------------------------- | -------------------- |
+| Tidak check-in setelah batas waktu | Tidak hadir sementara      | Admin + Guru         |
+| Terlambat 3 kali                   | Keterlambatan berulang     | Guru                 |
+| Alpa 2 kali berturut-turut         | Risiko kedisiplinan        | Guru + Koordinator   |
+| Check-in tanpa check-out           | Absensi tidak lengkap      | Siswa + Admin + Guru |
+| Admin belum validasi 24 jam        | Validasi tertunda          | Admin + Guru         |
+| Jurnal 2 hari tertunggak           | Jurnal tertunggak          | Siswa + Guru         |
+| Evaluasi rendah                    | Kompetensi perlu bimbingan | Guru                 |
+| Catatan masalah serius             | Warning critical           | Guru + Koordinator   |
+| Pengajuan izin terlambat           | Late request               | Guru + Admin         |
+| Penempatan berakhir                | Masa praktik selesai       | Guru + Admin         |
+
+*Batas 2/3 kali dan 24 jam di atas merupakan contoh konfigurasi yang dapat diubah oleh sekolah.*
+
+### **Workflow penyelesaian warning**
+
+1. Warning terdeteksi otomatis atau dibuat manual oleh admin/guru.
+2. Warning ditetapkan tingkat prioritas.
+3. Sistem mengirim notifikasi kepada pihak terkait.
+4. Guru membuka kasus dan mengisi tindak lanjut.
+5. Jika perlu, guru menghubungi siswa, orang tua atau mentor.
+6. Siswa memberikan respons atau perbaikan.
+7. Guru mengubah status menjadi resolved / selesai.
+8. Riwayat warning tetap tersimpan.
+
+### **Status Warning**
+
+`New → Assigned → In Progress → Waiting Response → Resolved → Closed`
+
+Warning yang belum diselesaikan akan tetap tampil pada dashboard, meskipun sudah lewat beberapa hari.
+
+## **11. Rekap absensi**
+
+Rekap dapat difilter dan diunduh berdasarkan:
+
+- Periode tanggal
+- Siswa
+- Kelas
+- Jurusan
+- Tempat praktik
+- Admin/mentor
+- Guru pembimbing
+- Shift
+- Status absensi
+
+### **Contoh rekap individu**
+
+| Tanggal | Jadwal  | Check-in | Check-out | Status        | Validasi  |
+| ------- | ------- | -------- | --------- | ------------- | --------- |
+| 2 Nov   | Shift 1 | 07.52    | 16.04     | Hadir         | Valid     |
+| 3 Nov   | Shift 1 | 08.13    | 16.00     | Terlambat     | Valid     |
+| 4 Nov   | Shift 1 | —        | —         | Sakit         | Disetujui |
+| 5 Nov   | Shift 1 | 07.58    | —         | Tidak lengkap | Menunggu  |
+| 6 Nov   | Shift 1 | —        | —         | Izin          | Disetujui |
+
+### **Contoh rekap kelas**
+
+| Siswa   | Hadir | Terlambat | Izin | Sakit | Alpa | % Kehadiran |
+| ------- | ----- | --------- | ---- | ----- | ---- | ----------- |
+| Siswa A | 25    | 2         | 1    | 1     | 1    | 89,3%       |
+| Siswa B | 27    | 1         | 1    | 0     | 1    | 96,4%       |
+| Siswa C | 24    | 0         | 2    | 2     | 1    | 85,7%       |
+
+Rumus persentase kehadiran dapat dikonfigurasi. Rekomendasi dasar:
+
+\\[ \text{Kehadiran}=\frac{\text{Hadir}}{\text{Total hari wajib praktik}}\times100\\% \\]
+
+Status terlambat dapat dihitung sebagai hadir tetapi memiliki indikator keterlambatan. Izin dan sakit dapat dikeluarkan dari denominator kehadiran efektif jika kebijakan sekolah menghendaki. Alpa tetap dihitung sebagai ketidakhadiran.
+
+### **Rekap yang tersedia**
+
+1. Rekap absensi harian.
+2. Rekap absensi mingguan.
+3. Rekap absensi bulanan.
+4. Rekap per siswa.
+5. Rekap per kelas/jurusan.
+6. Rekap per tempat praktik.
+7. Rekap per admin industri.
+8. Rekap izin dan sakit.
+9. Rekap keterlambatan.
+10. Rekap alpa.
+11. Rekap validasi admin.
+12. Rekap koreksi absensi.
+13. Rekap jurnal.
+14. Rekap evaluasi perkembangan.
+
+Format ekspor: Excel, PDF dan CSV.
+
+## **12. Log aktivitas (Audit Trail)**
+
+Sistem harus mempunyai **log aktivitas terpusat yang tidak dapat dihapus atau diedit oleh pengguna biasa**, termasuk admin role lainnya.
+
+### **Aktivitas yang direkam**
+
+| Modul      | Aktivitas                                  |
+| ---------- | ------------------------------------------ |
+| Akun       | Registrasi, login, logout, verifikasi      |
+| Pengguna   | Tambah, edit, nonaktifkan, reset akses     |
+| Role       | Perubahan role dan permission              |
+| Penempatan | Penempatan, perubahan lokasi, periode      |
+| Jadwal     | Perubahan hari, shift dan jam              |
+| Absensi    | Check-in, check-out, GPS, status           |
+| Validasi   | Approve, reject, keterangan admin          |
+| Izin       | Pengajuan, edit, approve, reject           |
+| Sakit      | Pengajuan, upload surat, validasi          |
+| Jurnal     | Buat, edit, submit, review                 |
+| Evaluasi   | Input skor, edit skor, komentar            |
+| Guru       | Komentar, tindak lanjut, penutupan warning |
+| Sistem     | Perubahan konfigurasi dan aturan           |
+
+### **Contoh audit log**
+
+| Waktu | User    | Aktivitas          | Data         | Keterangan           |
+| ----- | ------- | ------------------ | ------------ | -------------------- |
+| 07.54 | Siswa A | Check-in           | Absensi 1021 | GPS valid            |
+| 08.10 | Admin B | Validasi           | Absensi 1021 | Hadir                |
+| 16.15 | Siswa A | Correction Request | Absensi 1021 | Lupa check-out       |
+| 16.35 | Guru C  | Approve Correction | Absensi 1021 | Disetujui            |
+| 16.35 | Sistem  | Update             | Absensi 1021 | Data revisi tercatat |
+
+### **Detail log**
+
+Setiap log idealnya berisi:
+
+- ID aktivitas
+- Tanggal dan waktu server
+- User ID
+- Nama pengguna
+- Role
+- Aksi
+- Modul
+- ID record
+- Data sebelum perubahan
+- Data setelah perubahan
+- Alasan perubahan
+- IP address
+- Device/browser
+- Hasil aktivitas
+- ID persetujuan, jika ada
+
+## **13. Workflow Super Admin / Kontrol Utama**
+
+Super Admin merupakan pusat kendali seluruh aplikasi.
+
+## **Super Admin Control Center**
+
+**User Management**
+
+Semua pengguna dan akun
+
+**Role & Permissions**
+
+Hak akses setiap role
+
+**System Activity**
+
+Log seluruh aktivitas
+
+**System Settings**
+
+Konfigurasi sistem
+
+**Practice Locations**
+
+Semua lokasi praktik
+
+**Warning Center**
+
+Masalah lintas pengguna
+
+### **Fitur Super Admin**
+
+| Fitur                | Keterangan                |
+| -------------------- | ------------------------- |
+| User Management      | Mengelola seluruh akun    |
+| Approve Registration | Persetujuan akun baru     |
+| Role Management      | Mengubah role             |
+| Account Lock         | Membekukan akun           |
+| Reset Password       | Reset akses pengguna      |
+| Account Recovery     | Pemulihan akun            |
+| Login History        | Riwayat login             |
+| Failed Login         | Percobaan gagal           |
+| Activity Log         | Audit seluruh aktivitas   |
+| Location Management  | Mengelola lokasi praktik  |
+| Schedule Management  | Jadwal dan shift          |
+| Assignment           | Penempatan siswa          |
+| Warning Management   | Monitoring kasus          |
+| System Configuration | Pengaturan sistem         |
+| Backup               | Backup data               |
+| Export               | Ekspor seluruh data       |
+| Security             | Aturan akses dan keamanan |
+
+**Super Admin dapat melihat semua data, tetapi tindakan yang mengubah data penting tetap harus menghasilkan audit log.** Bahkan jika Super Admin mengoreksi absensi, sistem harus merekam siapa yang melakukannya dan alasan koreksinya.
+
+## **14. Struktur menu aplikasi**
+
+### **Menu Siswa**
+
+&#x20;Dashboard
+
+&#x20;Jadwal Praktik
+
+&#x20;Lokasi Praktik
+
+&#x20;Absensi
+
+&#x20;Jurnal Harian
+
+&#x20;Pengajuan Izin / Sakit
+
+&#x20;Perkembangan Saya
+
+&#x20;Notifikasi & Warning
+
+&#x20;Riwayat & Koreksi
+
+### **Menu Admin Tempat Praktik**
+
+- Dashboard tempat praktik
+- Daftar siswa yang ditempatkan
+- Jadwal dan shift
+- Validasi absensi
+- Daftar izin/sakit
+- Jurnal siswa
+- Evaluasi kompetensi
+- Catatan siswa
+- Warning / masalah
+- Rekap absensi
+- Rekap evaluasi
+- Profil tempat praktik
+
+### **Menu Guru**
+
+- Dashboard monitoring
+- Daftar siswa bimbingan
+- Peta penempatan siswa
+- Monitoring absensi
+- Validasi dan koreksi absensi
+- Monitoring jurnal
+- Evaluasi admin tempat praktik
+- Komentar guru
+- Tindak lanjut
+- Warning Center
+- Rekap absensi
+- Rekap perkembangan
+- Laporan siswa
+- Riwayat aktivitas yang relevan
+
+### **Menu Super Admin**
+
+- Dashboard global
+- User Management
+- Role & Permission
+- Approval akun
+- Data siswa
+- Data guru
+- Data tempat praktik
+- Admin/mentor industri
+- Penempatan siswa
+- Jadwal dan shift
+- Absensi
+- Izin/sakit
+- Jurnal
+- Evaluasi
+- Warning
+- Activity Log
+- Login History
+- System Settings
+- Backup & Export
+
+## **15. Workflow keseluruhan berdasarkan waktu**
+
+## **Lifecycle praktik siswa**
+
+**FASE 1 — Persiapan**
+
+Registrasi user · verifikasi · penempatan · lokasi · mentor · guru · jadwal · shift
+
+**FASE 2 — Pelaksanaan Harian**
+
+Check-in · kegiatan praktik · jurnal · dokumentasi · check-out
+
+**FASE 3 — Validasi Industri**
+
+Admin memeriksa kehadiran · validasi · evaluasi · keterangan tambahan
+
+**FASE 4 — Monitoring Sekolah**
+
+Guru memantau · memberi komentar · membuat tindak lanjut · mengatasi warning
+
+**FASE 5 — Evaluasi Berkala**
+
+Rekap absensi · perkembangan kompetensi · disiplin · jurnal · masalah
+
+**FASE 6 — Penyelesaian Praktik**
+
+Finalisasi penilaian · laporan praktik · arsip · penutupan penempatan
+
+## **16. Rancangan database utama**
+
+Untuk aplikasi ini, data perlu disusun dalam tabel yang saling terhubung, bukan hanya satu tabel absensi.
+
+| No. | Tabel                    | Fungsi                      |
+| --- | ------------------------ | --------------------------- |
+| 1   | `users`                  | Semua akun login            |
+| 2   | `roles`                  | Role pengguna               |
+| 3   | `permissions`            | Hak akses                   |
+| 4   | `user_role_assignments`  | Penetapan role              |
+| 5   | `students`               | Data siswa                  |
+| 6   | `teachers`               | Data guru                   |
+| 7   | `practice_locations`     | Tempat praktik              |
+| 8   | `practice_admins`        | Admin/mentor industri       |
+| 9   | `student_placements`     | Penempatan siswa            |
+| 10  | `practice_schedules`     | Jadwal dan shift            |
+| 11  | `attendance_records`     | Data check-in dan check-out |
+| 12  | `attendance_validations` | Validasi admin              |
+| 13  | `attendance_corrections` | Permintaan koreksi          |
+| 14  | `leave_requests`         | Izin                        |
+| 15  | `sick_requests`          | Sakit                       |
+| 16  | `documents`              | Surat dan bukti             |
+| 17  | `daily_journals`         | Jurnal kegiatan             |
+| 18  | `journal_reviews`        | Review admin/guru           |
+| 19  | `evaluations`            | Penilaian kompetensi        |
+| 20  | `teacher_comments`       | Komentar guru               |
+| 21  | `follow_up_actions`      | Tindak lanjut               |
+| 22  | `warnings`               | Peringatan masalah          |
+| 23  | `notifications`          | Notifikasi                  |
+| 24  | `activity_logs`          | Audit trail                 |
+| 25  | `login_logs`             | Riwayat login               |
+| 26  | `system_settings`        | Konfigurasi sistem          |
+
+### **Hubungan data**
+
+### **Relasi inti**
+
+\#chatgpt-mermaid-\_r_n9\_{font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";font-size:16px;fill:rgb(13, 13, 13);}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#chatgpt-mermaid-\_r_n9\_ .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#chatgpt-mermaid-\_r_n9\_ .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap:round;}#chatgpt-mermaid-\_r_n9\_ .error-icon{fill:rgb(243, 243, 243);}#chatgpt-mermaid-\_r_n9\_ .error-text{fill:rgb(13, 13, 13);stroke:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_n9\_ .edge-thickness-normal{stroke-width:1px;}#chatgpt-mermaid-\_r_n9\_ .edge-thickness-thick{stroke-width:3.5px;}#chatgpt-mermaid-\_r_n9\_ .edge-pattern-solid{stroke-dasharray:0;}#chatgpt-mermaid-\_r_n9\_ .edge-thickness-invisible{stroke-width:0;fill:none;}#chatgpt-mermaid-\_r_n9\_ .edge-pattern-dashed{stroke-dasharray:3;}#chatgpt-mermaid-\_r_n9\_ .edge-pattern-dotted{stroke-dasharray:2;}#chatgpt-mermaid-\_r_n9\_ .marker{fill:rgb(143, 143, 143);stroke:rgb(143, 143, 143);}#chatgpt-mermaid-\_r_n9\_ .marker.cross{stroke:rgb(143, 143, 143);}#chatgpt-mermaid-\_r_n9\_ svg{font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";font-size:16px;}#chatgpt-mermaid-\_r_n9\_ p{margin:0;}#chatgpt-mermaid-\_r_n9\_ .entityBox{fill:rgb(222, 234, 251);stroke:rgb(83, 154, 248);}#chatgpt-mermaid-\_r_n9\_ .relationshipLabelBox{fill:rgb(243, 243, 243);opacity:0.7;background-color:rgb(243, 243, 243);}#chatgpt-mermaid-\_r_n9\_ .relationshipLabelBox rect{opacity:0.5;}#chatgpt-mermaid-\_r_n9\_ .labelBkg{background-color:rgba(243, 243, 243, 0.5);}#chatgpt-mermaid-\_r_n9\_ .edgeLabel{background-color:rgb(252, 252, 252);}#chatgpt-mermaid-\_r_n9\_ .edgeLabel .label rect{fill:rgb(252, 252, 252);}#chatgpt-mermaid-\_r_n9\_ .edgeLabel .label text{fill:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_n9\_ .edgeLabel .label{fill:rgb(83, 154, 248);font-size:14px;}#chatgpt-mermaid-\_r_n9\_ .label{font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";color:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_n9\_ .edge-pattern-dashed{stroke-dasharray:8,8;}#chatgpt-mermaid-\_r_n9\_ .node rect,#chatgpt-mermaid-\_r_n9\_ .node circle,#chatgpt-mermaid-\_r_n9\_ .node ellipse,#chatgpt-mermaid-\_r_n9\_ .node polygon{fill:rgb(222, 234, 251);stroke:rgb(83, 154, 248);stroke-width:1px;}#chatgpt-mermaid-\_r_n9\_ .relationshipLine{stroke:rgb(143, 143, 143);stroke-width:1px;fill:none;}#chatgpt-mermaid-\_r_n9\_ .marker{fill:none!important;stroke:rgb(143, 143, 143)!important;stroke-width:1;}#chatgpt-mermaid-\_r_n9\_ [data-look=neo].labelBkg{background-color:rgba(243, 243, 243, 0.5);}#chatgpt-mermaid-\_r_n9\_ .node .neo-node{stroke:rgb(83, 154, 248);}#chatgpt-mermaid-\_r_n9\_ [data-look="neo"].node rect,#chatgpt-mermaid-\_r_n9\_ [data-look="neo"].cluster rect,#chatgpt-mermaid-\_r_n9\_ [data-look="neo"].node polygon{stroke:url(#chatgpt-mermaid-\_r_n9\_-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#chatgpt-mermaid-\_r_n9\_ [data-look="neo"].swimlane.cluster rect{filter:none;}#chatgpt-mermaid-\_r_n9\_ [data-look="neo"].node path{stroke:url(#chatgpt-mermaid-\_r_n9\_-gradient);stroke-width:1px;}#chatgpt-mermaid-\_r_n9\_ [data-look="neo"].node .outer-path{filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#chatgpt-mermaid-\_r_n9\_ [data-look="neo"].node .neo-line path{stroke:rgb(83, 154, 248);filter:none;}#chatgpt-mermaid-\_r_n9\_ [data-look="neo"].node circle{stroke:url(#chatgpt-mermaid-\_r_n9\_-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#chatgpt-mermaid-\_r_n9\_ [data-look="neo"].node circle .state-start{fill:#000000;}#chatgpt-mermaid-\_r_n9\_ [data-look="neo"].icon-shape .icon{fill:url(#chatgpt-mermaid-\_r_n9\_-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#chatgpt-mermaid-\_r_n9\_ [data-look="neo"].icon-shape .icon-neo path{stroke:url(#chatgpt-mermaid-\_r_n9\_-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#chatgpt-mermaid-\_r_n9\_ :root{--mermaid-font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";}USERSSTUDENTSTEACHERSPRACTICE_ADMINSSTUDENT_PLACEMENTSPRACTICE_LOCATIONSPRACTICE_SCHEDULESATTENDANCE_RECORDSATTENDANCE_VALIDATIONSATTENDANCE_CORRECTIONSDAILY_JOURNALSJOURNAL_REVIEWSEVALUATIONSWARNINGSACTIVITY_LOGSprofileprofileprofileassignedhostssuperviseshasrecordsvalidatescorrectsjournalsreviewsevaluatedflaggedacts
+
+## **17. Rekomendasi teknologi**
+
+Karena aplikasi ini akan diakses melalui HP Android dan iOS tanpa instalasi, saya merekomendasikan **Responsive Web App + PWA**.
+
+## **Stack teknologi yang direkomendasikan**
+
+[React Logo, Interactive, JavaScript, Web Development, Library PNG](https://images.openai.com/static-rsc-4/Fl2k_M2MV9G60-G7WybCJohvSsz5vwqQsQppvr32F68EV081GHJtW9RJC9qzUmIyqYoKRib8QukYMDHeoi9S68vPmo6QWCkUSZ04wokMQon4iVyQtTjASZavNLZps_OHoxGIXYHG61QQxMlUTbtbDTcfPlPzUqtZndtSvw9CQCM?purpose=inline)
+
+**Frontend — React / Next.js**
+
+Responsive, mobile-first, dapat dipasang sebagai PWA, antarmuka role-based.
+
+[Supabase Logo PNG,  Vector (AI, EPS, CDR, PDF, SVG) - iconLogoVector](https://images.openai.com/static-rsc-4/ZWNEwueIa4jX7IEKpIW_ZvVuoMv7nOsWdPj6prThJJQ0b_Hdaj2TjpLMM3E--UH3DlZFvFuaW_7en80O46eYFmbPzAHBLTg5tC347p9Jxt-PfqHdXtVqQqYVLwjnGugv7sybOkq1Oxeuve_jUb8c_HhsjDpmewZufk8XjOfQcYc?purpose=inline)
+
+**Backend — Supabase**
+
+Database PostgreSQL, autentikasi, storage surat/dokumentasi, API, dan row-level security.
+
+[谷歌地图中文版app下载-谷歌地图(google maps)中文版官方免费版下载v11.149.0101-游戏狗](https://images.openai.com/static-rsc-4/2cNkiVESZ0-47frSid7ORJ_euIDMUwME92B6NuU_9l7HLLn2tZeuuZ6VARU_rz1xm028zFb6It-7XANIoQrpUK-o64JFf-J0qRKWOqPtBBi7Dc1ht5wOYIuJFTSvXGhW6oN7mRYTtp667OTfWOCajTfrl-b0wuEtZVS4NxZBUEk?purpose=inline)
+
+**Location — GPS + Maps**
+
+Koordinat lokasi, radius validasi, peta tempat praktik.
+
+[How to Use Vercel - Getting Started Guide (2026) | Delv](https://images.openai.com/static-rsc-4/II9DBEprjDf0_Y2RIUGxgZ4bjOULzr-2p-vKNBRgqy7HlRqGOMqEpPcOwUNksEJ5cF_VNDkA9VOZEQMGM7tEd68wU6Qq1Ie8oBMWk56TuhpHeXCmYhRbaAIW1gPry2H2caHr25d3R9XsGDeBbGjL3gVZdw_ZqTY_kipySshbK7A?purpose=inline)
+
+**Hosting — Vercel atau cloud hosting**
+
+Hosting aplikasi web dan deployment.
+
+[Notification of a new email on your mobile phone or smartphone. Mail icon. Flat vector illustration isolated on white background.](https://images.openai.com/static-rsc-4/cBFUB6tyPQkprBZrw_Jdee2VXF_CJylhZ0I83lO3f7e5yMHD-6aofa3fNd8MsuoRJs2KMUgmAJmqCU3eqKId1UQwC4rAlCObsI-jkkTj2C1pl4D2twzqKd-Y8CXSdz_65zXG7CGAZ2r2CDdCVnxEjoOKHFkilUAqIlONQuQc2VIOvh47zkQjkIbKjgS05CHe?purpose=inline)
+
+**Notifikasi**
+
+Email, notifikasi dalam aplikasi, dan opsi WhatsApp gateway sesuai kebutuhan.
+
+### **Mengapa web app/PWA?**
+
+- Siswa cukup membuka link.
+- Tidak perlu membuat aplikasi Android dan iOS terpisah.
+- Kamera HP dapat digunakan untuk dokumentasi.
+- GPS dapat digunakan melalui browser dengan izin pengguna.
+- Bisa ditambahkan fitur install ke layar utama.
+- Pembaruan aplikasi cukup dilakukan di server.
+- Guru dan admin dapat mengakses melalui komputer.
+- Biaya pengembangan dan pemeliharaan relatif lebih efisien.
+
+Catatan: PWA tidak dapat menjamin seluruh fitur native seperti background tracking atau pembatasan penggunaan aplikasi. Sistem ini berfokus pada absensi saat siswa melakukan tindakan check-in/check-out secara langsung.
+
+## **18. Tahapan pengembangan aplikasi**
+
+Saya menyarankan aplikasi dibangun bertahap supaya fitur inti bisa diuji dahulu sebelum kompleksitas bertambah.
+
+## **Roadmap pengembangan**
+
+**Tahap 1 — MVP (Fitur wajib)**
+
+Registrasi, login, role, data siswa/guru/admin, tempat praktik, penempatan, jadwal, shift, GPS absensi, validasi admin, rekap absensi.
+
+**Tahap 2 — Jurnal & Monitoring**
+
+Jurnal harian, komentar admin, evaluasi guru, komentar guru, dashboard perkembangan siswa.
+
+**Tahap 3 — Izin, Sakit & Warning**
+
+Pengajuan izin H-1, pengajuan sakit, surat keterangan, warning otomatis, tindak lanjut dan notifikasi.
+
+**Tahap 4 — Audit & Koreksi**
+
+Koreksi absensi, histori perubahan, login log, audit trail, kontrol Super Admin.
+
+**Tahap 5 — Analitik & Laporan**
+
+Dashboard sekolah, grafik kompetensi, laporan per kelas, tempat praktik, siswa dan periode, ekspor PDF/Excel.
+
+### **Prioritas fitur MVP**
+
+| Prioritas | Fitur                               | Wajib rilis pertama |
+| --------- | ----------------------------------- | ------------------- |
+| P0        | Login, registrasi, verifikasi, role | Ya                  |
+| P0        | Data siswa, guru, admin industri    | Ya                  |
+| P0        | Lokasi dan penempatan siswa         | Ya                  |
+| P0        | Jadwal dan shift                    | Ya                  |
+| P0        | GPS check-in/check-out              | Ya                  |
+| P0        | Validasi admin tempat praktik       | Ya                  |
+| P0        | Keterangan validasi                 | Ya                  |
+| P0        | Rekap absensi                       | Ya                  |
+| P0        | Super Admin                         | Ya                  |
+| P1        | Jurnal kegiatan                     | Rilis berikutnya    |
+| P1        | Komentar guru dan admin             | Rilis berikutnya    |
+| P1        | Izin/sakit                          | Rilis berikutnya    |
+| P1        | Warning                             | Rilis berikutnya    |
+| P1        | Edit/koreksi absensi                | Rilis berikutnya    |
+| P2        | Dashboard perkembangan              | Pengembangan lanjut |
+| P2        | Analitik kompetensi                 | Pengembangan lanjut |
+| P2        | Notifikasi WhatsApp                 | Pengembangan lanjut |
+
+Walaupun pembagian rilis di atas bertahap, sejak awal database sebaiknya sudah disiapkan agar semua fitur dapat ditambahkan tanpa membangun ulang sistem.
+
+# **19. Rekomendasi rancangan final**
+
+Saya merekomendasikan aplikasi ini memiliki **5 modul utama**:
+
+**Attendance System**
+
+Absensi GPS, jadwal, shift, validasi dan rekap.
+
+**Digital Journal**
+
+Jurnal kegiatan, dokumentasi, refleksi dan review.
+
+**Progress Monitoring**
+
+Dashboard perkembangan siswa dan evaluasi kompetensi.
+
+**Warning & Follow-up**
+
+Peringatan, masalah, tindak lanjut dan penyelesaian.
+
+**System Administration & Audit**
+
+Role, user management, kontrol Super Admin, keamanan dan log aktivitas.
+
+## **20. Workflow final yang menjadi dasar pembuatan aplikasi**
+
+\#chatgpt-mermaid-\_r_no\_{font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";font-size:16px;fill:rgb(13, 13, 13);}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#chatgpt-mermaid-\_r_no\_ .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#chatgpt-mermaid-\_r_no\_ .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap:round;}#chatgpt-mermaid-\_r_no\_ .error-icon{fill:rgb(243, 243, 243);}#chatgpt-mermaid-\_r_no\_ .error-text{fill:rgb(13, 13, 13);stroke:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_no\_ .edge-thickness-normal{stroke-width:1px;}#chatgpt-mermaid-\_r_no\_ .edge-thickness-thick{stroke-width:3.5px;}#chatgpt-mermaid-\_r_no\_ .edge-pattern-solid{stroke-dasharray:0;}#chatgpt-mermaid-\_r_no\_ .edge-thickness-invisible{stroke-width:0;fill:none;}#chatgpt-mermaid-\_r_no\_ .edge-pattern-dashed{stroke-dasharray:3;}#chatgpt-mermaid-\_r_no\_ .edge-pattern-dotted{stroke-dasharray:2;}#chatgpt-mermaid-\_r_no\_ .marker{fill:rgb(143, 143, 143);stroke:rgb(143, 143, 143);}#chatgpt-mermaid-\_r_no\_ .marker.cross{stroke:rgb(143, 143, 143);}#chatgpt-mermaid-\_r_no\_ svg{font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";font-size:16px;}#chatgpt-mermaid-\_r_no\_ p{margin:0;}#chatgpt-mermaid-\_r_no\_ .label{font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";color:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_no\_ .cluster-label text{fill:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_no\_ .cluster-label span{color:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_no\_ .cluster-label span p{background-color:transparent;}#chatgpt-mermaid-\_r_no\_ .label text,#chatgpt-mermaid-\_r_no\_ span{fill:rgb(13, 13, 13);color:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_no\_ .node rect,#chatgpt-mermaid-\_r_no\_ .node circle,#chatgpt-mermaid-\_r_no\_ .node ellipse,#chatgpt-mermaid-\_r_no\_ .node polygon,#chatgpt-mermaid-\_r_no\_ .node path{fill:rgb(222, 234, 251);stroke:rgb(83, 154, 248);stroke-width:1px;}#chatgpt-mermaid-\_r_no\_ .rough-node .label text,#chatgpt-mermaid-\_r_no\_ .node .label text,#chatgpt-mermaid-\_r_no\_ .image-shape .label,#chatgpt-mermaid-\_r_no\_ .icon-shape .label{text-anchor:middle;}#chatgpt-mermaid-\_r_no\_ .node .katex path{fill:#000;stroke:#000;stroke-width:1px;}#chatgpt-mermaid-\_r_no\_ .rough-node .label,#chatgpt-mermaid-\_r_no\_ .node .label,#chatgpt-mermaid-\_r_no\_ .image-shape .label,#chatgpt-mermaid-\_r_no\_ .icon-shape .label{text-align:center;}#chatgpt-mermaid-\_r_no\_ .node.clickable{cursor:pointer;}#chatgpt-mermaid-\_r_no\_ .root .anchor path{fill:rgb(143, 143, 143)!important;stroke-width:0;stroke:rgb(143, 143, 143);}#chatgpt-mermaid-\_r_no\_ .arrowheadPath{fill:rgb(143, 143, 143);}#chatgpt-mermaid-\_r_no\_ .edgePath .path{stroke:rgb(143, 143, 143);stroke-width:1px;}#chatgpt-mermaid-\_r_no\_ .flowchart-link{stroke:rgb(143, 143, 143);fill:none;}#chatgpt-mermaid-\_r_no\_ .edgeLabel{background-color:rgb(252, 252, 252);text-align:center;}#chatgpt-mermaid-\_r_no\_ .edgeLabel p{background-color:rgb(252, 252, 252);}#chatgpt-mermaid-\_r_no\_ .edgeLabel rect{opacity:0.5;background-color:rgb(252, 252, 252);fill:rgb(252, 252, 252);}#chatgpt-mermaid-\_r_no\_ .labelBkg{background-color:rgba(252, 252, 252, 0.5);}#chatgpt-mermaid-\_r_no\_ .cluster rect{fill:rgb(243, 243, 243);stroke:rgba(0, 0, 0, 0.1);stroke-width:1px;}#chatgpt-mermaid-\_r_no\_ .cluster text{fill:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_no\_ .cluster span{color:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_no\_ div.mermaidTooltip{position:absolute;text-align:center;max-width:200px;padding:2px;font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";font-size:12px;background:rgb(243, 243, 243);border:1px solid rgba(0, 0, 0, 0.1);border-radius:2px;pointer-events:none;z-index:100;}#chatgpt-mermaid-\_r_no\_ .flowchartTitleText{text-anchor:middle;font-size:18px;fill:rgb(13, 13, 13);}#chatgpt-mermaid-\_r_no\_ rect.text{fill:none;stroke-width:0;}#chatgpt-mermaid-\_r_no\_ .icon-shape,#chatgpt-mermaid-\_r_no\_ .image-shape{background-color:rgb(252, 252, 252);text-align:center;}#chatgpt-mermaid-\_r_no\_ .icon-shape p,#chatgpt-mermaid-\_r_no\_ .image-shape p{background-color:rgb(252, 252, 252);padding:2px;}#chatgpt-mermaid-\_r_no\_ .icon-shape .label rect,#chatgpt-mermaid-\_r_no\_ .image-shape .label rect{opacity:0.5;background-color:rgb(252, 252, 252);fill:rgb(252, 252, 252);}#chatgpt-mermaid-\_r_no\_ .label-icon{display:inline-block;height:1em;overflow:visible;vertical-align:-0.125em;}#chatgpt-mermaid-\_r_no\_ .node .label-icon path{fill:currentColor;stroke:revert;stroke-width:revert;}#chatgpt-mermaid-\_r_no\_ .node .neo-node{stroke:rgb(83, 154, 248);}#chatgpt-mermaid-\_r_no\_ [data-look="neo"].node rect,#chatgpt-mermaid-\_r_no\_ [data-look="neo"].cluster rect,#chatgpt-mermaid-\_r_no\_ [data-look="neo"].node polygon{stroke:url(#chatgpt-mermaid-\_r_no\_-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#chatgpt-mermaid-\_r_no\_ [data-look="neo"].swimlane.cluster rect{filter:none;}#chatgpt-mermaid-\_r_no\_ [data-look="neo"].node path{stroke:url(#chatgpt-mermaid-\_r_no\_-gradient);stroke-width:1px;}#chatgpt-mermaid-\_r_no\_ [data-look="neo"].node .outer-path{filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#chatgpt-mermaid-\_r_no\_ [data-look="neo"].node .neo-line path{stroke:rgb(83, 154, 248);filter:none;}#chatgpt-mermaid-\_r_no\_ [data-look="neo"].node circle{stroke:url(#chatgpt-mermaid-\_r_no\_-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#chatgpt-mermaid-\_r_no\_ [data-look="neo"].node circle .state-start{fill:#000000;}#chatgpt-mermaid-\_r_no\_ [data-look="neo"].icon-shape .icon{fill:url(#chatgpt-mermaid-\_r_no\_-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#chatgpt-mermaid-\_r_no\_ [data-look="neo"].icon-shape .icon-neo path{stroke:url(#chatgpt-mermaid-\_r_no\_-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#chatgpt-mermaid-\_r_no\_ .node text{font-size:14px;font-weight:600;letter-spacing:normal;fill:rgb(0, 79, 153);}#chatgpt-mermaid-\_r_no\_ .edgeLabels text{font-size:13px;font-weight:600;letter-spacing:-0.08px;fill:rgb(0, 79, 153);}#chatgpt-mermaid-\_r_no\_ .node tspan[font-weight="normal"],#chatgpt-mermaid-\_r_no\_ .edgeLabels tspan[font-weight="normal"]{font-weight:600;}#chatgpt-mermaid-\_r_no\_ .edgeLabel .label rect{opacity:1;rx:13px;ry:13px;fill:rgb(245, 250, 255);stroke:rgb(206, 219, 229);stroke-width:1px;}#chatgpt-mermaid-\_r_no\_ .node rect,#chatgpt-mermaid-\_r_no\_ .node circle,#chatgpt-mermaid-\_r_no\_ .node ellipse,#chatgpt-mermaid-\_r_no\_ .node polygon,#chatgpt-mermaid-\_r_no\_ .node path{fill:rgb(229, 243, 255);stroke:rgba(0, 0, 0, 0.1);stroke-width:1px;}#chatgpt-mermaid-\_r_no\_ .node rect{rx:16px;ry:16px;}#chatgpt-mermaid-\_r_no\_ .mermaid-decision .label-container{fill:rgb(245, 250, 255);stroke:rgb(206, 219, 229);stroke-dasharray:2,2;}#chatgpt-mermaid-\_r_no\_ .edgePaths .flowchart-link{stroke:rgb(143, 143, 143);stroke-width:1px;stroke-linecap:round;stroke-linejoin:round;}#chatgpt-mermaid-\_r_no\_ .marker{fill:rgb(143, 143, 143);stroke:rgb(143, 143, 143);}#chatgpt-mermaid-\_r_no\_ :root{--mermaid-font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";}Registrasi PenggunaVerifikasi Email / HPApproval & Penetapan RoleAdmin/Guru Input PenempatanLokasi + Jadwal + ShiftSiswa PraktikCheck-in GPSKegiatan PraktikIsi JurnalCheck-outValidasi Admin IndustriEvaluasi + KeteranganMonitoring GuruKomentar & Tindak LanjutDashboard + Rekap + LaporanWarning / MasalahAudit Log
+
+### **Prinsip yang harus dipertahankan dalam pembangunan aplikasi**
+
+1. **Mobile-first:** siswa menggunakan HP, guru/admin dapat menggunakan komputer.
+2. **Multi-location:** siswa dapat berpindah tempat praktik dengan penempatan baru yang tercatat.
+3. **Schedule-based:** absensi selalu mengacu pada jadwal dan shift aktif.
+4. **Validated attendance:** absensi tidak otomatis final sebelum validasi sesuai kebijakan.
+5. **Journal-based learning:** siswa wajib mendokumentasikan kegiatan, hasil dan refleksi.
+6. **Monitoring-based:** guru melihat perkembangan, bukan hanya kehadiran.
+7. **Warning-based:** sistem mendeteksi masalah secara otomatis.
+8. **Editable but traceable:** koreksi diperbolehkan, tetapi histori tidak hilang.
+9. **Role-based access:** setiap pengguna hanya memperoleh akses sesuai kewenangan.
+10. **Centralized control:** Super Admin memiliki kontrol menyeluruh.
+11. **Auditable:** seluruh perubahan penting terekam.
+12. **Privacy & security:** dokumen sakit, data siswa, lokasi dan data pribadi dibatasi aksesnya, dilindungi, serta disimpan sesuai kebutuhan dan kebijakan sekolah.
+
+**Kesimpulan:** workflow yang paling tepat adalah sistem terintegrasi antara **absensi lokasi → jurnal praktik → validasi industri → monitoring guru → evaluasi perkembangan → warning dan tindak lanjut → laporan**.
+
+Langkah pengembangan berikutnya yang paling tepat adalah menyusun **dokumen spesifikasi aplikasi (SRS) lengkap, termasuk seluruh halaman UI, workflow per role, aturan bisnis, struktur database, dan rancangan dashboard**, sebagai blueprint sebelum masuk ke pembangunan aplikasi.

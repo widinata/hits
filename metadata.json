@@ -1,0 +1,11 @@
+{
+  "name": "SimaPraktik — Sistem Monitoring Jurnal & Absensi Praktik",
+  "description": "Sistem Informasi MOnitoring dan Observasi Kelas HITS berbasis web responsif untuk menghubungkan siswa praktik, admin tempat praktik/industri, guru pembimbing, dan super admin.",
+  "requestFramePermissions": [
+    "geolocation",
+    "camera"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
