@@ -1481,5 +1481,182 @@ export function buildRoleNotificationItems(params: {
   return items;
 }
 
+export interface PublicMonthlyTopStudent {
+  studentId: string;
+  studentName: string;
+  className: string;
+  locationName: string;
+  totalStars: number;
+  reviewCount: number;
+  avgScore: number;
+}
+
+export interface PublicMonthlySummary {
+  monthKey: string;
+  monthLabel: string;
+  topStudents: PublicMonthlyTopStudent[];
+}
+
+export interface PublicHighlightsData {
+  totalStudents: number;
+  totalLocations: number;
+  totalActivePlacements: number;
+  monthlyTop: PublicMonthlySummary[];
+}
+
+const INDONESIAN_MONTHS = [
+  'Januari',
+  'Februari',
+  'Maret',
+  'April',
+  'Mei',
+  'Juni',
+  'Juli',
+  'Agustus',
+  'September',
+  'Oktober',
+  'November',
+  'Desember',
+];
+
+function formatMonthLabelId(monthKey: string): string {
+  const [yStr, mStr] = monthKey.split('-');
+  const mIdx = Number(mStr) - 1;
+  const monthName = INDONESIAN_MONTHS[mIdx] ?? monthKey;
+  return yStr ? `${monthName} ${yStr}` : monthKey;
+}
+
+/**
+ * Computes privacy-safe aggregate counts and monthly top students ranked by
+ * journal stars and mentor evaluation scores.
+ */
+export function computePublicMonthlyHighlights(input: {
+  students: Student[];
+  locations: PracticeLocation[];
+  placements: StudentPlacement[];
+  journals: DailyJournal[];
+  journalReviews: JournalReview[];
+  attendance: AttendanceRecord[];
+  validations: AttendanceValidation[];
+  maxMonths?: number;
+}): PublicHighlightsData {
+  const studentMap = new Map(input.students.map((s) => [s.id, s]));
+  const locationMap = new Map(input.locations.map((l) => [l.id, l]));
+  const activePlacementByStudent = new Map<string, StudentPlacement>();
+  for (const plc of input.placements) {
+    if (plc.status === 'Aktif' || !activePlacementByStudent.has(plc.studentId)) {
+      activePlacementByStudent.set(plc.studentId, plc);
+    }
+  }
+
+  const journalMap = new Map(input.journals.map((j) => [j.id, j]));
+  const attendanceMap = new Map(input.attendance.map((a) => [a.id, a]));
+
+  interface StudentMonthBucket {
+    studentId: string;
+    totalStars: number;
+    reviewCount: number;
+    scoreSum: number;
+    scoreCount: number;
+  }
+
+  const monthBuckets = new Map<string, Map<string, StudentMonthBucket>>();
+
+  const ensureBucket = (monthKey: string, studentId: string): StudentMonthBucket => {
+    let byStu = monthBuckets.get(monthKey);
+    if (!byStu) {
+      byStu = new Map();
+      monthBuckets.set(monthKey, byStu);
+    }
+    let b = byStu.get(studentId);
+    if (!b) {
+      b = {
+        studentId,
+        totalStars: 0,
+        reviewCount: 0,
+        scoreSum: 0,
+        scoreCount: 0,
+      };
+      byStu.set(studentId, b);
+    }
+    return b;
+  };
+
+  for (const rev of input.journalReviews) {
+    const jrn = journalMap.get(rev.journalId);
+    if (!jrn || !jrn.date || jrn.date.length < 7) continue;
+    if (!studentMap.has(jrn.studentId)) continue;
+    const monthKey = jrn.date.slice(0, 7);
+    const bucket = ensureBucket(monthKey, jrn.studentId);
+    const stars = Math.max(0, Math.min(5, Number(rev.starRating) || 0));
+    bucket.totalStars += stars;
+    bucket.reviewCount += 1;
+  }
+
+  for (const val of input.validations) {
+    const att = attendanceMap.get(val.attendanceId);
+    if (!att || !att.date || att.date.length < 7) continue;
+    if (!studentMap.has(att.studentId)) continue;
+    const monthKey = att.date.slice(0, 7);
+    const bucket = ensureBucket(monthKey, att.studentId);
+    const avg =
+      (Number(val.scores.sikap || 0) +
+        Number(val.scores.disiplin || 0) +
+        Number(val.scores.keterampilan || 0) +
+        Number(val.scores.inisiatif || 0)) /
+      4;
+    if (avg > 0) {
+      bucket.scoreSum += avg;
+      bucket.scoreCount += 1;
+    }
+  }
+
+  const maxMonths = input.maxMonths ?? 6;
+  const sortedMonths = Array.from(monthBuckets.keys())
+    .sort((a, b) => b.localeCompare(a))
+    .slice(0, maxMonths);
+
+  const monthlyTop: PublicMonthlySummary[] = sortedMonths.map((monthKey) => {
+    const byStu = monthBuckets.get(monthKey)!;
+    const ranked: PublicMonthlyTopStudent[] = Array.from(byStu.values())
+      .map((b) => {
+        const stu = studentMap.get(b.studentId)!;
+        const plc = activePlacementByStudent.get(b.studentId);
+        const loc = plc ? locationMap.get(plc.locationId) : undefined;
+        return {
+          studentId: b.studentId,
+          studentName: stu.name,
+          className: stu.className,
+          locationName: loc?.name ?? 'Mitra Industri HITS',
+          totalStars: b.totalStars,
+          reviewCount: b.reviewCount,
+          avgScore:
+            b.scoreCount > 0 ? Math.round((b.scoreSum / b.scoreCount) * 10) / 10 : 0,
+        };
+      })
+      .sort((a, b) => {
+        if (b.totalStars !== a.totalStars) return b.totalStars - a.totalStars;
+        if (b.avgScore !== a.avgScore) return b.avgScore - a.avgScore;
+        if (b.reviewCount !== a.reviewCount) return b.reviewCount - a.reviewCount;
+        return a.studentName.localeCompare(b.studentName);
+      })
+      .slice(0, 3);
+
+    return {
+      monthKey,
+      monthLabel: formatMonthLabelId(monthKey),
+      topStudents: ranked,
+    };
+  });
+
+  return {
+    totalStudents: input.students.length,
+    totalLocations: input.locations.length,
+    totalActivePlacements: input.placements.filter((p) => p.status === 'Aktif').length,
+    monthlyTop,
+  };
+}
+
+
 
 

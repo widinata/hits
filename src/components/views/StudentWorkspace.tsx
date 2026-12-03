@@ -400,7 +400,7 @@ export const StudentWorkspace: React.FC = () => {
       badgeCount: openWarningsCount,
     },
     { id: 'jadwal', label: 'Jadwal & Lokasi', shortLabel: 'Lokasi', icon: MapPin },
-    { id: 'panduan', label: 'Tutorial & Mind Map', shortLabel: 'Panduan', icon: Compass },
+    { id: 'panduan', label: 'Tutorial & Mind Map Peran', shortLabel: 'Tutorial & Mind Map', icon: Compass },
   ];
 
   if (!student) {

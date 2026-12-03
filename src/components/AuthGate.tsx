@@ -1,17 +1,19 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
-  ArrowLeft,
-  Compass,
+  Award,
+  Building2,
   KeyRound,
   ShieldCheck,
+  Star,
   UserPlus,
+  Users,
 } from 'lucide-react';
 import { useAppStore } from '../context/AppStore';
+import type { PublicHighlightsData } from '../domain/rules';
 import {
   BalineseBrandLockup,
   BalineseOrnamentDivider,
 } from './shared/BalineseBrandLockup';
-import { RoleTutorialAndMindMapPage } from './shared/RoleTutorialAndMindMapPage';
 import { ToastBanner, type FeedbackBanner } from './shared/ToastBanner';
 
 export const AuthGate: React.FC = () => {
@@ -22,7 +24,9 @@ export const AuthGate: React.FC = () => {
     verifyOtpForUser,
   } = useAppStore();
 
-  const [showGuidesPage, setShowGuidesPage] = useState(false);
+  const [highlights, setHighlights] = useState<PublicHighlightsData | null>(null);
+  const [highlightsLoading, setHighlightsLoading] = useState(true);
+  const [selectedMonthKey, setSelectedMonthKey] = useState<string>('');
   const [mode, setMode] = useState<'login' | 'register' | 'otp'>('login');
   const [feedback, setFeedback] = useState<FeedbackBanner | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -42,6 +46,31 @@ export const AuthGate: React.FC = () => {
   // OTP state
   const [pendingUserId, setPendingUserId] = useState<string | null>(null);
   const [otpInput, setOtpInput] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const res = await fetch('/api/public/highlights');
+        if (!res.ok) return;
+        const data = await res.json();
+        if (active && data?.ok && data.highlights) {
+          const payload = data.highlights as PublicHighlightsData;
+          setHighlights(payload);
+          if (payload.monthlyTop.length > 0) {
+            setSelectedMonthKey(payload.monthlyTop[0].monthKey);
+          }
+        }
+      } catch {
+        // Ignore transient network errors for public summary
+      } finally {
+        if (active) setHighlightsLoading(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleGoogleSignIn = async () => {
     setSubmitting(true);
@@ -92,34 +121,15 @@ export const AuthGate: React.FC = () => {
     }
   };
 
-  if (showGuidesPage) {
-    return (
-      <div className="min-h-screen bg-[#FAF8F4] py-6 px-4 sm:px-6 lg:px-8">
-        <div className="max-w-6xl mx-auto space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-[#E7E0D3] rounded-xl px-4 py-3 print:hidden">
-            <button
-              type="button"
-              onClick={() => setShowGuidesPage(false)}
-              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-[#112238] bg-[#FAF8F4] border border-[#D8CEBC] hover:bg-[#F2EDE2] rounded-lg min-h-[40px]"
-            >
-              <ArrowLeft className="w-4 h-4 text-[#9A6B16]" aria-hidden="true" />
-              Kembali ke Halaman Masuk
-            </button>
-            <span className="text-xs font-medium text-slate-600">
-              SimaPraktik · SMK Negeri 1 Kubutambahan · Program HITS
-            </span>
-          </div>
-
-          <RoleTutorialAndMindMapPage defaultRole="siswa" />
-        </div>
-      </div>
-    );
-  }
+  const activeMonth =
+    highlights?.monthlyTop.find((m) => m.monthKey === selectedMonthKey) ??
+    highlights?.monthlyTop[0] ??
+    null;
 
   return (
     <div className="min-h-screen bg-[#FAF8F4] flex flex-col justify-center py-8 px-4 sm:px-6 lg:px-8">
       <div className="max-w-5xl w-full mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-stretch">
-        {/* Left: Balinese Navy Institutional Showcase & Tutorial Link */}
+        {/* Left: Balinese Navy Institutional Showcase & Live Monthly Summary Dashboard */}
         <section className="lg:col-span-6 bg-[#112238] text-slate-100 rounded-2xl p-6 sm:p-8 flex flex-col justify-between border border-[#1E3554] shadow-sm">
           <div className="space-y-5">
             <BalineseBrandLockup variant="auth" />
@@ -130,57 +140,143 @@ export const AuthGate: React.FC = () => {
               <h1 className="text-3xl sm:text-4xl font-bold text-white tracking-tight text-balance">
                 SimaPraktik
               </h1>
-              <p className="mt-2.5 text-sm sm:text-[15px] text-slate-200 leading-relaxed">
-                Sistem informasi monitoring praktik kerja industri Program{' '}
+              <p className="mt-2 text-sm text-slate-200 leading-relaxed">
+                Portal monitoring praktik kerja industri Program{' '}
                 <span className="font-semibold text-[#F2D58B]">HITS</span> Jurusan
-                Perhotelan SMK Negeri 1 Kubutambahan — absensi GPS, pemetaan shift
-                bulanan, jurnal harian, penilaian mentor industri, dan bimbingan guru.
+                Perhotelan SMK Negeri 1 Kubutambahan.
               </p>
             </div>
 
-            <div className="grid grid-cols-3 gap-2.5 pt-1 text-xs">
-              <div className="rounded-xl bg-[#182E4B] border border-[#274368] p-3">
-                <div className="font-semibold text-[#F2D58B]">Presensi GPS</div>
-                <div className="text-slate-300 mt-0.5 leading-snug">
-                  Radius lokasi &amp; QR dinamis
+            {/* Live KPI Strip: Total Murid & Total Tempat Praktek */}
+            <div className="grid grid-cols-2 gap-3">
+              <div className="rounded-xl bg-[#182E4B] border border-[#274368] p-4">
+                <div className="flex items-center justify-between gap-2 text-xs text-slate-300">
+                  <span>Jumlah Murid</span>
+                  <Users className="w-4 h-4 text-[#F2D58B]" aria-hidden="true" />
+                </div>
+                <div className="mt-1.5 text-2xl sm:text-3xl font-bold font-mono tabular-nums text-white">
+                  {highlightsLoading ? '—' : highlights?.totalStudents ?? 0}
+                </div>
+                <div className="text-[11px] text-slate-300 mt-0.5">
+                  Siswa Program HITS ·{' '}
+                  {highlightsLoading ? '—' : highlights?.totalActivePlacements ?? 0}{' '}
+                  penempatan aktif
                 </div>
               </div>
-              <div className="rounded-xl bg-[#182E4B] border border-[#274368] p-3">
-                <div className="font-semibold text-[#F2D58B]">Jurnal &amp; Bintang</div>
-                <div className="text-slate-300 mt-0.5 leading-snug">
-                  Bukti foto &amp; rekap cetak
+
+              <div className="rounded-xl bg-[#182E4B] border border-[#274368] p-4">
+                <div className="flex items-center justify-between gap-2 text-xs text-slate-300">
+                  <span>Jumlah Tempat Praktek</span>
+                  <Building2 className="w-4 h-4 text-[#F2D58B]" aria-hidden="true" />
+                </div>
+                <div className="mt-1.5 text-2xl sm:text-3xl font-bold font-mono tabular-nums text-white">
+                  {highlightsLoading ? '—' : highlights?.totalLocations ?? 0}
+                </div>
+                <div className="text-[11px] text-slate-300 mt-0.5">
+                  Hotel &amp; industri mitra resmi
                 </div>
               </div>
-              <div className="rounded-xl bg-[#182E4B] border border-[#274368] p-3">
-                <div className="font-semibold text-[#F2D58B]">Cloud SQL</div>
-                <div className="text-slate-300 mt-0.5 leading-snug">
-                  Riwayat audit &amp; backup
+            </div>
+
+            {/* Monthly Top Students by Stars & Evaluation Score */}
+            <div className="rounded-xl bg-[#162B46] border border-[#274368] p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Award className="w-4 h-4 text-[#F2D58B] shrink-0" aria-hidden="true" />
+                  <h2 className="text-xs font-bold uppercase tracking-wider text-[#F2D58B]">
+                    Murid Nilai &amp; Bintang Terbanyak
+                  </h2>
                 </div>
+                {highlights && highlights.monthlyTop.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {highlights.monthlyTop.map((m) => {
+                      const active = activeMonth?.monthKey === m.monthKey;
+                      return (
+                        <button
+                          key={m.monthKey}
+                          type="button"
+                          onClick={() => setSelectedMonthKey(m.monthKey)}
+                          className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors ${
+                            active
+                              ? 'bg-[#F2D58B] text-[#112238]'
+                              : 'bg-[#112238] text-slate-300 border border-[#2B486E] hover:text-white'
+                          }`}
+                        >
+                          {m.monthLabel}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
+
+              {highlightsLoading ? (
+                <p className="text-xs text-slate-300 py-2">
+                  Memuat peringkat bulanan siswa...
+                </p>
+              ) : !activeMonth || activeMonth.topStudents.length === 0 ? (
+                <p className="text-xs text-slate-300 py-2">
+                  Belum ada penilaian bintang jurnal atau skor evaluasi pada bulan ini.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {activeMonth.topStudents.map((item, idx) => (
+                    <div
+                      key={`${activeMonth.monthKey}-${item.studentId}`}
+                      className={`rounded-lg px-3.5 py-2.5 flex items-center justify-between gap-3 border ${
+                        idx === 0
+                          ? 'bg-[#1E3758] border-[#C99A3B]'
+                          : 'bg-[#12243B] border-[#243D5E]'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span
+                          className={`w-6 h-6 rounded-md text-xs font-mono font-bold flex items-center justify-center shrink-0 ${
+                            idx === 0
+                              ? 'bg-[#F2D58B] text-[#112238]'
+                              : 'bg-[#1D3554] text-slate-200'
+                          }`}
+                        >
+                          #{idx + 1}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-white truncate">
+                            {item.studentName}
+                          </div>
+                          <div className="text-[11px] text-slate-300 truncate">
+                            {item.className} · {item.locationName}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <div className="inline-flex items-center gap-1 text-xs font-mono font-bold text-[#F2D58B] tabular-nums">
+                          <Star
+                            className="w-3.5 h-3.5 fill-[#F2D58B] text-[#F2D58B]"
+                            aria-hidden="true"
+                          />
+                          <span>{item.totalStars}★</span>
+                        </div>
+                        <div className="text-[11px] font-mono text-slate-300 tabular-nums">
+                          {item.avgScore > 0
+                            ? `Nilai ${item.avgScore}/5`
+                            : `${item.reviewCount} ulasan`}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
 
-          <div className="mt-6 pt-5 border-t border-[#243D5E] space-y-4">
-            <button
-              type="button"
-              onClick={() => setShowGuidesPage(true)}
-              className="w-full inline-flex items-center justify-between gap-3 px-4 py-3 text-xs font-semibold text-[#F2D58B] bg-[#162B46] hover:bg-[#1E3758] border border-[#274368] rounded-xl transition-colors min-h-[46px]"
-            >
-              <span className="inline-flex items-center gap-2">
-                <Compass className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>Buka Tutorial &amp; Mind Map Setiap Peran</span>
-              </span>
-              <span className="text-[11px] font-normal text-slate-300">
-                Panduan Pengguna →
-              </span>
-            </button>
-
-            <div className="text-[11px] text-slate-300 leading-relaxed">
-              <span className="font-semibold text-white">Keamanan Akun:</span>{' '}
-              Pendaftaran baru memerlukan verifikasi OTP dan persetujuan Super Admin
-              sekolah sebelum hak akses aktif. Mode peran uji coba dibatasi khusus untuk
-              Super Admin terautentikasi.
-            </div>
+          <div className="mt-6 pt-4 border-t border-[#243D5E] text-[11px] text-slate-300 leading-relaxed">
+            <span className="font-semibold text-white">Keamanan Akun:</span>{' '}
+            Pendaftaran baru memerlukan verifikasi OTP dan persetujuan Super Admin
+            sekolah. Panduan lengkap{' '}
+            <span className="text-[#F2D58B] font-medium">
+              Tutorial &amp; Mind Map
+            </span>{' '}
+            tersedia di dalam masing-masing akun setelah masuk.
           </div>
         </section>
 

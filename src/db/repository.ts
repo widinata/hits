@@ -24,6 +24,10 @@ import type {
   User,
   WarningItem,
 } from '../domain/types.ts';
+import {
+  computePublicMonthlyHighlights,
+  type PublicHighlightsData,
+} from '../domain/rules.ts';
 import { hashPassword } from '../lib/security.ts';
 import { db } from './index.ts';
 import {
@@ -350,6 +354,42 @@ export async function getPublicDemoDirectory(): Promise<
   } catch (error) {
     console.error('Database query failed (getPublicDemoDirectory):', error);
     throw new Error('Database query failed. Please try again later.', { cause: error });
+  }
+}
+
+export async function getPublicHighlights(): Promise<PublicHighlightsData> {
+  try {
+    await ensureSeededIfEmpty();
+    const [
+      allStudents,
+      allLocations,
+      allPlacements,
+      allJournals,
+      allReviews,
+      allAttendance,
+      allValidations,
+    ] = await Promise.all([
+      db.select().from(students),
+      db.select().from(practiceLocations),
+      db.select().from(placements),
+      db.select().from(dailyJournals),
+      db.select().from(journalReviews),
+      db.select().from(attendanceRecords),
+      db.select().from(attendanceValidations),
+    ]);
+
+    return computePublicMonthlyHighlights({
+      students: allStudents as Student[],
+      locations: allLocations as PracticeLocation[],
+      placements: allPlacements as StudentPlacement[],
+      journals: allJournals as DailyJournal[],
+      journalReviews: allReviews as JournalReview[],
+      attendance: allAttendance as AttendanceRecord[],
+      validations: allValidations as AttendanceValidation[],
+    });
+  } catch (error) {
+    console.error('Database query failed (getPublicHighlights):', error);
+    throw new Error('Failed to load public highlights.', { cause: error });
   }
 }
 

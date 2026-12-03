@@ -269,7 +269,7 @@ export const TeacherWorkspace: React.FC = () => {
       badgeCount: openWarnings.length,
     },
     { id: 'rekap', label: 'Rekap & Koreksi', shortLabel: 'Rekap', icon: ClipboardList },
-    { id: 'panduan', label: 'Tutorial & Mind Map', shortLabel: 'Panduan', icon: Compass },
+    { id: 'panduan', label: 'Tutorial & Mind Map Peran', shortLabel: 'Tutorial & Mind Map', icon: Compass },
   ];
 
   return (

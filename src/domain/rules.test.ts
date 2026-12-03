@@ -8,6 +8,7 @@ import {
   canTransitionWarningStatus,
   computeCompetencyAverages,
   computeJournalStarSummary,
+  computePublicMonthlyHighlights,
   detectAutomaticWarnings,
   evaluateGpsCheckIn,
   evaluateGpsCheckOut,
@@ -30,6 +31,7 @@ import type {
   AttendanceValidation,
   DailyJournal,
   JournalReview,
+  PracticeLocation,
   PracticeSchedule,
   Student,
   StudentPlacement,
@@ -668,6 +670,47 @@ test('validateAvatarImageUrl accepts compressed image data URLs and HTTPS URLs w
   assert.equal(validateAvatarImageUrl('javascript:alert(1)').valid, false);
   assert.equal(validateAvatarImageUrl('http://insecure.example.com/a.jpg').valid, false);
 });
+
+test('computePublicMonthlyHighlights computes student/location counts and top students per month', () => {
+  const result = computePublicMonthlyHighlights({
+    students: [
+      { id: 's1', userId: 'u1', nis: '1', name: 'Raka Pratama', className: 'XII HITS 1', major: 'Perhotelan', teacherId: 't1' },
+      { id: 's2', userId: 'u2', nis: '2', name: 'Nadia Kusuma', className: 'XII HITS 1', major: 'Perhotelan', teacherId: 't1' },
+    ],
+    locations: [
+      { id: 'l1', name: 'Hotel Maya Sanur', industrySector: 'Hotel', address: 'Sanur', latitude: -8.69, longitude: 115.26, radiusMeters: 150, dynamicQrCode: 'QR1', qrUpdatedAt: '2026-12-01' } as PracticeLocation,
+    ],
+    placements: [
+      { id: 'p1', studentId: 's1', locationId: 'l1', practiceAdminId: 'a1', teacherId: 't1', startDate: '2026-11-01', endDate: '2026-12-31', practiceDays: [1, 2, 3, 4, 5], shiftName: 'Morning', checkInStart: '07:00', checkOutEnd: '15:00', radiusMeters: 150, status: 'Aktif' },
+    ],
+    journals: [
+      { id: 'j-dec', studentId: 's2', date: '2026-12-01' } as DailyJournal,
+      { id: 'j-nov', studentId: 's1', date: '2026-11-28' } as DailyJournal,
+    ],
+    journalReviews: [
+      { id: 'r1', journalId: 'j-dec', reviewerUserId: 'ua', reviewerRole: 'guru', reviewerName: 'Guru', comment: 'OK', starRating: 5, verdict: 'Completed', createdAt: '2026-12-01' },
+      { id: 'r2', journalId: 'j-nov', reviewerUserId: 'ua', reviewerRole: 'guru', reviewerName: 'Guru', comment: 'OK', starRating: 4, verdict: 'Completed', createdAt: '2026-11-28' },
+    ],
+    attendance: [
+      { id: 'a-dec', studentId: 's2', date: '2026-12-01' } as AttendanceRecord,
+    ],
+    validations: [
+      { id: 'v1', attendanceId: 'a-dec', validatorId: 'a1', checkInVerdict: 'Valid', checkOutVerdict: 'Valid', finalAttendanceStatus: 'Hadir', activityAlignment: 'Sesuai', scores: { sikap: 5, disiplin: 5, keterampilan: 4, inisiatif: 5 }, notes: 'Bagus', followUpFlag: 'Aman', validatedAt: '2026-12-01' },
+    ],
+  });
+
+  assert.equal(result.totalStudents, 2);
+  assert.equal(result.totalLocations, 1);
+  assert.equal(result.totalActivePlacements, 1);
+  assert.equal(result.monthlyTop.length, 2);
+  assert.equal(result.monthlyTop[0].monthKey, '2026-12');
+  assert.equal(result.monthlyTop[0].topStudents[0].studentName, 'Nadia Kusuma');
+  assert.equal(result.monthlyTop[0].topStudents[0].totalStars, 5);
+  assert.equal(result.monthlyTop[0].topStudents[0].avgScore, 4.8);
+  assert.equal(result.monthlyTop[1].monthKey, '2026-11');
+  assert.equal(result.monthlyTop[1].topStudents[0].studentName, 'Raka Pratama');
+});
+
 
 
 

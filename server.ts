@@ -42,6 +42,7 @@ import {
   findUserRecordByEmail,
   findUserRecordById,
   getPublicDemoDirectory,
+  getPublicHighlights,
   insertActivityLog,
   insertLoginLog,
   loadScopedDatabaseState,
@@ -94,6 +95,18 @@ async function startServer() {
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });
+  });
+
+  app.get('/api/public/highlights', async (_req, res) => {
+    try {
+      const highlights = await getPublicHighlights();
+      return res.json({ ok: true, highlights });
+    } catch (error: any) {
+      return res.status(500).json({
+        ok: false,
+        message: error?.message || 'Gagal memuat ringkasan dasbor praktik.',
+      });
+    }
   });
 
   app.get('/api/auth/demo-directory', requireAuth, async (req: AuthRequest, res) => {
@@ -966,7 +979,10 @@ async function startServer() {
     }
   });
 
-  const isProduction = process.env.NODE_ENV === 'production';
+  const distPath = path.resolve(__dirname, 'dist');
+  const isProduction =
+    process.env.NODE_ENV === 'production' ||
+    (process.env.NODE_ENV !== 'development' && fs.existsSync(distPath));
   if (!isProduction) {
     const vitePromise = import('vite').then(({ createServer: createViteServer }) =>
       createViteServer({
@@ -983,7 +999,6 @@ async function startServer() {
       }
     });
   } else {
-    const distPath = path.resolve(__dirname, 'dist');
     if (fs.existsSync(distPath)) {
       app.use(express.static(distPath));
       app.get('*', (_req, res) => {

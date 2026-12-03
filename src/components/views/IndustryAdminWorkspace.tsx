@@ -275,7 +275,7 @@ export const IndustryAdminWorkspace: React.FC = () => {
       ).length,
     },
     { id: 'lokasi', label: 'Profil & Rekap Lokasi', shortLabel: 'Lokasi', icon: Building2 },
-    { id: 'panduan', label: 'Tutorial & Mind Map', shortLabel: 'Panduan', icon: Compass },
+    { id: 'panduan', label: 'Tutorial & Mind Map Peran', shortLabel: 'Tutorial & Mind Map', icon: Compass },
   ];
 
   return (

@@ -171,7 +171,7 @@ export const SuperAdminWorkspace: React.FC = () => {
     { id: 'jurnal', label: 'Rekap Jurnal HITS', shortLabel: 'Jurnal', icon: BookOpen },
     { id: 'audit', label: 'Audit Trail & Login', shortLabel: 'Audit', icon: History },
     { id: 'settings', label: 'Pengaturan Sistem', shortLabel: 'Setelan', icon: Settings },
-    { id: 'panduan', label: 'Tutorial & Mind Map', shortLabel: 'Panduan', icon: Compass },
+    { id: 'panduan', label: 'Tutorial & Mind Map Peran', shortLabel: 'Tutorial & Mind Map', icon: Compass },
   ];
 
   return (
