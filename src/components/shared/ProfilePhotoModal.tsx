@@ -1,9 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Camera, KeyRound, Link2, Trash2, Upload } from 'lucide-react';
 import { useAppStore } from '../../context/AppStore';
-import { validateAvatarImageUrl } from '../../domain/rules';
+import {
+  evaluatePasswordStrength,
+  validateAvatarImageUrl,
+} from '../../domain/rules';
 import type { RoleCode } from '../../domain/types';
 import { Modal } from './Modal';
+import { PasswordStrengthMeter } from './PasswordStrengthMeter';
 import { ToastBanner, type FeedbackBanner } from './ToastBanner';
 import { UserAvatar } from './UserAvatar';
 
@@ -158,6 +162,21 @@ export const ProfilePhotoModal: React.FC<{
 
   const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
+    const strength = evaluatePasswordStrength(newPassword);
+    if (!strength.valid) {
+      setFeedback({
+        ok: false,
+        message: strength.error || 'Kata sandi baru belum memenuhi syarat keamanan.',
+      });
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setFeedback({
+        ok: false,
+        message: 'Konfirmasi kata sandi baru tidak cocok.',
+      });
+      return;
+    }
     setSaving(true);
     setFeedback(null);
     const res = await changeOwnPassword({
@@ -354,19 +373,20 @@ export const ProfilePhotoModal: React.FC<{
                 htmlFor="pw-new"
                 className="block text-xs font-semibold text-slate-700 mb-1"
               >
-                Kata Sandi Baru (Minimal 6 karakter)
+                Kata Sandi Baru (Min. 8 karakter, huruf besar, kecil &amp; angka)
               </label>
               <input
                 id="pw-new"
                 type="password"
                 required
-                minLength={6}
+                minLength={8}
                 disabled={saving || isSimulatingRole}
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
-                placeholder="Masukkan kata sandi baru"
+                placeholder="Contoh: Hits2026!"
                 className="w-full px-3 py-2 text-xs border border-[#D8CEBC] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#B6862C] disabled:bg-slate-100"
               />
+              <PasswordStrengthMeter password={newPassword} />
             </div>
             <div>
               <label
@@ -379,7 +399,7 @@ export const ProfilePhotoModal: React.FC<{
                 id="pw-confirm"
                 type="password"
                 required
-                minLength={6}
+                minLength={8}
                 disabled={saving || isSimulatingRole}
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}

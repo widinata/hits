@@ -28,7 +28,10 @@ import {
   sanitizeExternalHttpUrl,
   swapScheduleShifts,
   validateAvatarImageUrl,
+  DEFAULT_TEMP_PASSWORD,
+  evaluatePasswordStrength,
   validateRegistrationFields,
+  validateStrongPassword,
 } from './rules';
 import type {
   AttendanceRecord,
@@ -235,18 +238,19 @@ test('detectAutomaticWarnings identifies consecutive alpa, repeat lates, and mis
   assert.ok(detected.some((w) => w.category === 'Absensi tidak lengkap' && w.priority === 'Medium'));
 });
 
-test('validateRegistrationFields blocks super_admin public registration and validates required fields', () => {
+test('validateRegistrationFields blocks super_admin public registration and enforces strong password', () => {
   assert.ok(
     validateRegistrationFields({
       name: 'Admin',
       email: 'a@b.com',
       phone: '08123456789',
-      password: 'password123',
+      password: 'Password123',
       identityNumber: '9999',
       role: 'super_admin',
     }) !== null
   );
-  assert.equal(
+  // Weak password without uppercase should be rejected
+  assert.ok(
     validateRegistrationFields({
       name: 'Siti Nurhaliza',
       email: 'siti@smkhits.sch.id',
@@ -254,9 +258,24 @@ test('validateRegistrationFields blocks super_admin public registration and vali
       password: 'password123',
       identityNumber: '20241009',
       role: 'siswa',
+    }) !== null
+  );
+  assert.equal(
+    validateRegistrationFields({
+      name: 'Siti Nurhaliza',
+      email: 'siti@smkhits.sch.id',
+      phone: '081234567890',
+      password: 'HitsStrong2026',
+      identityNumber: '20241009',
+      role: 'siswa',
     }),
     null
   );
+
+  assert.equal(evaluatePasswordStrength('weak').valid, false);
+  assert.equal(evaluatePasswordStrength('hits2026').valid, false);
+  assert.equal(evaluatePasswordStrength('Hits2026!').label, 'Sangat Kuat');
+  assert.equal(validateStrongPassword('Hits2026'), null);
 });
 
 test('canTransitionWarningStatus and formatCsvExport behave as specified', () => {
@@ -729,18 +748,18 @@ test('parseBulkUsersCsv parses siswa, guru, admin_industri rows and catches dupl
     'Role,Nama,Email,Identitas,Telepon,Kelas/Bidang/Jabatan,Password',
     'siswa,Kadek Arta,kadek.arta@smkhits.sch.id,20260999,08123456789,XII HITS 2,hits2026',
     'guru,Ni Luh Sari,luh.sari@smkhits.sch.id,198901012014022001,08198765432,Perhotelan,',
-    'admin praktek,Made Sutapa,made.sutapa@hotel.com,IND-99,08177788899,Front Office Manager,mentor123',
+    'admin praktek,Made Sutapa,made.sutapa@hotel.com,IND-99,08177788899,Front Office Manager,Mentor2026',
     'siswa,Kadek Arta Duplikat,kadek.arta@smkhits.sch.id,20260998,08123456780,XII HITS 2,',
     'super_admin,Tidak Sah,hack@smkhits.sch.id,ADM-1,08111111111,-,',
   ].join('\n');
 
-  const parsed = parseBulkUsersCsv(csv, 'demo123');
+  const parsed = parseBulkUsersCsv(csv, DEFAULT_TEMP_PASSWORD);
   assert.equal(parsed.validRows.length, 3);
   assert.equal(parsed.errors.length, 2);
   assert.equal(parsed.validRows[0].role, 'siswa');
   assert.equal(parsed.validRows[0].defaultPassword, 'hits2026');
   assert.equal(parsed.validRows[1].role, 'guru');
-  assert.equal(parsed.validRows[1].defaultPassword, 'demo123');
+  assert.equal(parsed.validRows[1].defaultPassword, 'hits2026');
   assert.equal(parsed.validRows[2].role, 'admin_industri');
 });
 

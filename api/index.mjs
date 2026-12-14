@@ -516,7 +516,7 @@ function createSeedDatabase() {
       name: "Hendra Wijaya, S.Kom.",
       email: "superadmin@smkhits.sch.id",
       phone: "081122334455",
-      passwordHash: "demo123",
+      passwordHash: "hits2026",
       role: "super_admin",
       status: "active",
       identityNumber: "ADM-HITS-001",
@@ -528,7 +528,7 @@ function createSeedDatabase() {
       name: "I Gusti Bagus Sumarta",
       email: "gusti.sumarta@smkhits.sch.id",
       phone: "081234567801",
-      passwordHash: "demo123",
+      passwordHash: "hits2026",
       role: "guru",
       status: "active",
       identityNumber: "198105142006041009",
@@ -540,7 +540,7 @@ function createSeedDatabase() {
       name: "Gede Eka Kusuma",
       email: "gede.eka@smkhits.sch.id",
       phone: "081234567802",
-      passwordHash: "demo123",
+      passwordHash: "hits2026",
       role: "guru",
       status: "active",
       identityNumber: "198608222010011012",
@@ -552,7 +552,7 @@ function createSeedDatabase() {
       name: "I Kadek Wihendradinata",
       email: "kadek.wihendra@smkhits.sch.id",
       phone: "081234567803",
-      passwordHash: "demo123",
+      passwordHash: "hits2026",
       role: "guru",
       status: "active",
       identityNumber: "198911032014021005",
@@ -564,7 +564,7 @@ function createSeedDatabase() {
       name: "Budi Santoso",
       email: "budi.santoso@mayasanur.com",
       phone: "081322445566",
-      passwordHash: "demo123",
+      passwordHash: "hits2026",
       role: "admin_industri",
       status: "active",
       identityNumber: "MENTOR-MAYA-01",
@@ -576,7 +576,7 @@ function createSeedDatabase() {
       name: "Ni Luh Putu Sari",
       email: "putu.sari@themulia.com",
       phone: "081322445577",
-      passwordHash: "demo123",
+      passwordHash: "hits2026",
       role: "admin_industri",
       status: "active",
       identityNumber: "MENTOR-MULIA-02",
@@ -588,7 +588,7 @@ function createSeedDatabase() {
       name: "Andika Pratama",
       email: "andika@padmaresortlegian.com",
       phone: "081322445588",
-      passwordHash: "demo123",
+      passwordHash: "hits2026",
       role: "admin_industri",
       status: "active",
       identityNumber: "MENTOR-PADMA-03",
@@ -600,7 +600,7 @@ function createSeedDatabase() {
       name: "Raka Pratama",
       email: "raka.pratama@siswa.smkhits.sch.id",
       phone: "085611223301",
-      passwordHash: "demo123",
+      passwordHash: "hits2026",
       role: "siswa",
       status: "active",
       identityNumber: "20241001",
@@ -612,7 +612,7 @@ function createSeedDatabase() {
       name: "Nadia Kusuma",
       email: "nadia.kusuma@siswa.smkhits.sch.id",
       phone: "085611223302",
-      passwordHash: "demo123",
+      passwordHash: "hits2026",
       role: "siswa",
       status: "active",
       identityNumber: "20241002",
@@ -624,7 +624,7 @@ function createSeedDatabase() {
       name: "Bagus Setiawan",
       email: "bagus.setiawan@siswa.smkhits.sch.id",
       phone: "085611223303",
-      passwordHash: "demo123",
+      passwordHash: "hits2026",
       role: "siswa",
       status: "active",
       identityNumber: "20241003",
@@ -636,7 +636,7 @@ function createSeedDatabase() {
       name: "Alya Putri Maharani",
       email: "alya.putri@siswa.smkhits.sch.id",
       phone: "085611223304",
-      passwordHash: "demo123",
+      passwordHash: "hits2026",
       role: "siswa",
       status: "active",
       identityNumber: "20241004",
@@ -648,7 +648,7 @@ function createSeedDatabase() {
       name: "Dimas Anggara",
       email: "dimas.anggara@siswa.smkhits.sch.id",
       phone: "085699887766",
-      passwordHash: "demo123",
+      passwordHash: "hits2026",
       role: "siswa",
       status: "pending_approval",
       identityNumber: "20241018",
@@ -660,7 +660,7 @@ function createSeedDatabase() {
       name: "Fajar Nugroho",
       email: "fajar.nugroho@mayasanur.com",
       phone: "081299887755",
-      passwordHash: "demo123",
+      passwordHash: "hits2026",
       role: "admin_industri",
       status: "pending_approval",
       identityNumber: "MENTOR-MAYA-09",
@@ -2021,6 +2021,61 @@ function detectAutomaticWarnings(params) {
   }
   return newWarnings;
 }
+function evaluatePasswordStrength(password) {
+  const value = String(password ?? "");
+  const checks = {
+    minLength: value.length >= 8,
+    hasLower: /[a-z]/.test(value),
+    hasUpper: /[A-Z]/.test(value),
+    hasDigit: /[0-9]/.test(value),
+    hasSymbol: /[^A-Za-z0-9]/.test(value)
+  };
+  let error = null;
+  if (!checks.minLength) {
+    error = "Kata sandi minimal 8 karakter.";
+  } else if (!checks.hasUpper) {
+    error = "Kata sandi harus mengandung minimal 1 huruf besar (A\u2013Z).";
+  } else if (!checks.hasLower) {
+    error = "Kata sandi harus mengandung minimal 1 huruf kecil (a\u2013z).";
+  } else if (!checks.hasDigit) {
+    error = "Kata sandi harus mengandung minimal 1 angka (0\u20139).";
+  }
+  const coreCount = Number(checks.minLength) + Number(checks.hasLower) + Number(checks.hasUpper) + Number(checks.hasDigit);
+  let score = 0;
+  let label = "Sangat Lemah";
+  if (!value) {
+    score = 0;
+    label = "Sangat Lemah";
+  } else if (coreCount <= 2) {
+    score = 1;
+    label = "Lemah";
+  } else if (coreCount === 3) {
+    score = 2;
+    label = "Cukup";
+  } else if (coreCount === 4 && (checks.hasSymbol || value.length >= 12)) {
+    score = 4;
+    label = "Sangat Kuat";
+  } else {
+    score = 3;
+    label = "Kuat";
+  }
+  return {
+    valid: error === null,
+    error,
+    score,
+    label,
+    checks
+  };
+}
+function validateStrongPassword(password, fieldLabel = "Kata sandi") {
+  const report = evaluatePasswordStrength(password);
+  if (report.valid) return null;
+  if (fieldLabel === "Kata sandi") return report.error;
+  return (report.error || "Kata sandi tidak memenuhi syarat.").replace(
+    /^Kata sandi/,
+    fieldLabel
+  );
+}
 function validateRegistrationFields(input) {
   if (input.role === "super_admin") {
     return "Role Super Admin tidak tersedia melalui pendaftaran umum.";
@@ -2037,8 +2092,9 @@ function validateRegistrationFields(input) {
   if (input.identityNumber.trim().length < 4) {
     return "NIS / NIP / ID identitas wajib diisi.";
   }
-  if (input.password.length < 6) {
-    return "Kata sandi minimal 6 karakter.";
+  const passwordErr = validateStrongPassword(input.password, "Kata sandi");
+  if (passwordErr) {
+    return passwordErr;
   }
   return null;
 }
@@ -2168,7 +2224,7 @@ function computePublicMonthlyHighlights(input) {
 function canStudentEditJournal(status) {
   return status === "Draft" || status === "Submitted" || status === "Revision Required";
 }
-function parseBulkUsersCsv(rawText, defaultPasswordFallback = "demo123") {
+function parseBulkUsersCsv(rawText, defaultPasswordFallback = DEFAULT_TEMP_PASSWORD) {
   const lines = rawText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   if (lines.length === 0) {
     return { validRows: [], errors: ["Daftar pengguna masal masih kosong."] };
@@ -2209,7 +2265,7 @@ function parseBulkUsersCsv(rawText, defaultPasswordFallback = "demo123") {
     const identityNumber = (cols[3] ?? "").trim();
     const phone = (cols[4] ?? "").trim() || "081200000000";
     const extraInfo = (cols[5] ?? "").trim();
-    const rowPass = (cols[6] ?? "").trim() || defaultPasswordFallback || "demo123";
+    const rowPass = (cols[6] ?? "").trim() || defaultPasswordFallback || DEFAULT_TEMP_PASSWORD;
     if (name.length < 3) {
       errors.push(`Baris ${i + 1}: nama "${name}" minimal 3 karakter.`);
       continue;
@@ -2226,9 +2282,12 @@ function parseBulkUsersCsv(rawText, defaultPasswordFallback = "demo123") {
       errors.push(`Baris ${i + 1}: NIS/NIP/ID "${identityNumber}" minimal 4 karakter.`);
       continue;
     }
-    if (rowPass.length < 6) {
-      errors.push(`Baris ${i + 1}: password minimal 6 karakter.`);
-      continue;
+    if (rowPass !== DEFAULT_TEMP_PASSWORD) {
+      const passErr = validateStrongPassword(rowPass, "Password");
+      if (passErr) {
+        errors.push(`Baris ${i + 1}: ${passErr}`);
+        continue;
+      }
     }
     seenEmails.add(email);
     validRows.push({
@@ -2295,7 +2354,7 @@ function detectPlacementAndShiftConflict(input) {
     message: null
   };
 }
-var WARNING_TRANSITIONS, INDONESIAN_MONTHS;
+var WARNING_TRANSITIONS, DEFAULT_TEMP_PASSWORD, INDONESIAN_MONTHS;
 var init_rules = __esm({
   "src/domain/rules.ts"() {
     WARNING_TRANSITIONS = {
@@ -2306,6 +2365,7 @@ var init_rules = __esm({
       Resolved: ["Closed", "In Progress"],
       Closed: ["In Progress"]
     };
+    DEFAULT_TEMP_PASSWORD = "hits2026";
     INDONESIAN_MONTHS = [
       "Januari",
       "Februari",
@@ -3896,21 +3956,21 @@ async function resetUserPasswordDb(actor, userId) {
   try {
     const [target] = await db.select().from(users).where(eq2(users.id, userId)).limit(1);
     if (!target) return { ok: false, message: "Pengguna tidak ditemukan." };
-    await db.update(users).set({ passwordHash: hashPassword("demo123") }).where(eq2(users.id, userId));
+    await db.update(users).set({ passwordHash: hashPassword(DEFAULT_TEMP_PASSWORD) }).where(eq2(users.id, userId));
     await insertActivityLog(
       buildAuditEntry(actor, {
         action: "Reset Kata Sandi Pengguna",
         module: "Pengguna",
         recordId: userId,
         beforeData: "***",
-        afterData: "Reset ke kata sandi standar sementara",
+        afterData: `Reset ke kata sandi standar sementara (${DEFAULT_TEMP_PASSWORD})`,
         reason: "Permintaan pemulihan akses akun",
         result: "Berhasil"
       })
     );
     return {
       ok: true,
-      message: `Kata sandi ${target.name} direset ke sandi sementara (demo123).`
+      message: `Kata sandi ${target.name} direset ke sandi sementara (${DEFAULT_TEMP_PASSWORD}).`
     };
   } catch (error) {
     console.error("resetUserPasswordDb failed:", error);
@@ -3926,7 +3986,7 @@ async function createUserBySuperAdminDb(actor, input) {
     const cleanEmail = input.email.trim().toLowerCase();
     const cleanPhone = input.phone.trim() || "081200000000";
     const cleanId = input.identityNumber.trim();
-    const defaultPass = (input.defaultPassword ?? "").trim() || "demo123";
+    const defaultPass = (input.defaultPassword ?? "").trim() || DEFAULT_TEMP_PASSWORD;
     if (cleanName.length < 3) {
       return { ok: false, message: "Nama lengkap minimal 3 karakter." };
     }
@@ -3936,8 +3996,11 @@ async function createUserBySuperAdminDb(actor, input) {
     if (cleanId.length < 4) {
       return { ok: false, message: "NIS / NIP / ID Mentor minimal 4 karakter." };
     }
-    if (defaultPass.length < 6) {
-      return { ok: false, message: "Kata sandi default minimal 6 karakter." };
+    if (defaultPass !== DEFAULT_TEMP_PASSWORD) {
+      const passErr = validateStrongPassword(defaultPass, "Kata sandi");
+      if (passErr) {
+        return { ok: false, message: passErr };
+      }
     }
     const [existing] = await db.select().from(users).where(eq2(users.email, cleanEmail)).limit(1);
     if (existing) {
@@ -4775,8 +4838,9 @@ async function changeOwnPasswordDb(actor, input) {
     if (!currentPassword) {
       return { ok: false, message: "Kata sandi saat ini wajib diisi." };
     }
-    if (newPassword.trim().length < 6) {
-      return { ok: false, message: "Kata sandi baru minimal 6 karakter." };
+    const strengthErr = validateStrongPassword(newPassword, "Kata sandi baru");
+    if (strengthErr) {
+      return { ok: false, message: strengthErr };
     }
     if (newPassword !== confirmPassword) {
       return { ok: false, message: "Konfirmasi kata sandi baru tidak cocok." };
@@ -5281,7 +5345,10 @@ async function bulkCreateUsersDb(actor, input) {
     }
     const existingUsers = await db.select().from(users);
     const existingEmailSet = new Set(existingUsers.map((u) => u.email.toLowerCase()));
-    const parsed = parseBulkUsersCsv(input.rawText, input.defaultPassword || "demo123");
+    const parsed = parseBulkUsersCsv(
+      input.rawText,
+      (input.defaultPassword ?? "").trim() || DEFAULT_TEMP_PASSWORD
+    );
     const allErrors = [...parsed.errors];
     const rowsToInsert = parsed.validRows.filter((row) => {
       if (existingEmailSet.has(row.email.toLowerCase())) {
@@ -5395,8 +5462,11 @@ async function updateUserBySuperAdminDb(actor, userId, input) {
     if (cleanName.length < 3 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       return { ok: false, message: "Nama lengkap atau email tidak valid." };
     }
-    if (cleanNewPassword.length > 0 && cleanNewPassword.length < 6) {
-      return { ok: false, message: "Kata sandi baru minimal 6 karakter." };
+    if (cleanNewPassword.length > 0) {
+      const passErr = validateStrongPassword(cleanNewPassword, "Kata sandi baru");
+      if (passErr) {
+        return { ok: false, message: passErr };
+      }
     }
     const [dupEmail] = await db.select().from(users).where(eq2(users.email, cleanEmail)).limit(1);
     if (dupEmail && dupEmail.id !== target.id) {
@@ -5603,7 +5673,7 @@ async function restoreSessionBackupDb(actor, input) {
     const currentUserRows = await db.select().from(users);
     const hashById = new Map(currentUserRows.map((u) => [u.id, u.passwordHash]));
     const hashByEmail = new Map(currentUserRows.map((u) => [u.email.toLowerCase(), u.passwordHash]));
-    const fallbackHash = hashPassword("demo123");
+    const fallbackHash = hashPassword(DEFAULT_TEMP_PASSWORD);
     const restoredUsers = snap.users.map((u) => {
       const existingHash = (u.passwordHash && u.passwordHash.trim().length > 10 ? u.passwordHash : "") || hashById.get(u.id) || hashByEmail.get(u.email.toLowerCase()) || fallbackHash;
       return {

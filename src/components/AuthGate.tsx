@@ -15,6 +15,7 @@ import {
   BalineseOrnamentDivider,
 } from './shared/BalineseBrandLockup';
 import { apiUrl } from '../lib/api';
+import { PasswordStrengthMeter } from './shared/PasswordStrengthMeter';
 import { ToastBanner, type FeedbackBanner } from './shared/ToastBanner';
 
 export const AuthGate: React.FC = () => {
@@ -518,17 +519,19 @@ export const AuthGate: React.FC = () => {
                   htmlFor="reg-password"
                   className="block text-xs font-semibold text-slate-700 mb-1.5"
                 >
-                  Kata Sandi (Minimal 6 karakter)
+                  Kata Sandi (Min. 8 karakter, huruf besar, kecil &amp; angka)
                 </label>
                 <input
                   id="reg-password"
                   type="password"
                   required
+                  minLength={8}
                   value={regPassword}
                   onChange={(e) => setRegPassword(e.target.value)}
-                  placeholder="Buat kata sandi"
+                  placeholder="Contoh: Hits2026!"
                   className="w-full px-3.5 py-2.5 text-sm border border-[#D8CEBC] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#B6862C]"
                 />
+                <PasswordStrengthMeter password={regPassword} />
               </div>
               <button
                 type="submit"

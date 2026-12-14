@@ -3,6 +3,7 @@ import { addDaysIso, getTodayIsoDate } from '../data/seedData.ts';
 import {
   canStudentEditJournal,
   canTransitionWarningStatus,
+  DEFAULT_TEMP_PASSWORD,
   detectAutomaticWarnings,
   detectPlacementAndShiftConflict,
   evaluateGpsCheckIn,
@@ -12,6 +13,7 @@ import {
   sanitizeExternalHttpUrl,
   swapScheduleShifts,
   validateAvatarImageUrl,
+  validateStrongPassword,
   type ParsedMonthlyScheduleRow,
 } from '../domain/rules.ts';
 import type {
@@ -1382,7 +1384,7 @@ export async function resetUserPasswordDb(
 
     await db
       .update(users)
-      .set({ passwordHash: hashPassword('demo123') })
+      .set({ passwordHash: hashPassword(DEFAULT_TEMP_PASSWORD) })
       .where(eq(users.id, userId));
 
     await insertActivityLog(
@@ -1391,7 +1393,7 @@ export async function resetUserPasswordDb(
         module: 'Pengguna',
         recordId: userId,
         beforeData: '***',
-        afterData: 'Reset ke kata sandi standar sementara',
+        afterData: `Reset ke kata sandi standar sementara (${DEFAULT_TEMP_PASSWORD})`,
         reason: 'Permintaan pemulihan akses akun',
         result: 'Berhasil',
       })
@@ -1399,7 +1401,7 @@ export async function resetUserPasswordDb(
 
     return {
       ok: true,
-      message: `Kata sandi ${target.name} direset ke sandi sementara (demo123).`,
+      message: `Kata sandi ${target.name} direset ke sandi sementara (${DEFAULT_TEMP_PASSWORD}).`,
     };
   } catch (error) {
     console.error('resetUserPasswordDb failed:', error);
@@ -1432,7 +1434,7 @@ export async function createUserBySuperAdminDb(
     const cleanEmail = input.email.trim().toLowerCase();
     const cleanPhone = input.phone.trim() || '081200000000';
     const cleanId = input.identityNumber.trim();
-    const defaultPass = (input.defaultPassword ?? '').trim() || 'demo123';
+    const defaultPass = (input.defaultPassword ?? '').trim() || DEFAULT_TEMP_PASSWORD;
 
     if (cleanName.length < 3) {
       return { ok: false, message: 'Nama lengkap minimal 3 karakter.' };
@@ -1443,8 +1445,11 @@ export async function createUserBySuperAdminDb(
     if (cleanId.length < 4) {
       return { ok: false, message: 'NIS / NIP / ID Mentor minimal 4 karakter.' };
     }
-    if (defaultPass.length < 6) {
-      return { ok: false, message: 'Kata sandi default minimal 6 karakter.' };
+    if (defaultPass !== DEFAULT_TEMP_PASSWORD) {
+      const passErr = validateStrongPassword(defaultPass, 'Kata sandi');
+      if (passErr) {
+        return { ok: false, message: passErr };
+      }
     }
 
     const [existing] = await db
@@ -2651,8 +2656,9 @@ export async function changeOwnPasswordDb(
     if (!currentPassword) {
       return { ok: false, message: 'Kata sandi saat ini wajib diisi.' };
     }
-    if (newPassword.trim().length < 6) {
-      return { ok: false, message: 'Kata sandi baru minimal 6 karakter.' };
+    const strengthErr = validateStrongPassword(newPassword, 'Kata sandi baru');
+    if (strengthErr) {
+      return { ok: false, message: strengthErr };
     }
     if (newPassword !== confirmPassword) {
       return { ok: false, message: 'Konfirmasi kata sandi baru tidak cocok.' };
@@ -3467,7 +3473,10 @@ export async function bulkCreateUsersDb(
     }
     const existingUsers = await db.select().from(users);
     const existingEmailSet = new Set(existingUsers.map((u) => u.email.toLowerCase()));
-    const parsed = parseBulkUsersCsv(input.rawText, input.defaultPassword || 'demo123');
+    const parsed = parseBulkUsersCsv(
+      input.rawText,
+      (input.defaultPassword ?? '').trim() || DEFAULT_TEMP_PASSWORD
+    );
     const allErrors = [...parsed.errors];
     const rowsToInsert = parsed.validRows.filter((row) => {
       if (existingEmailSet.has(row.email.toLowerCase())) {
@@ -3620,8 +3629,11 @@ export async function updateUserBySuperAdminDb(
     if (cleanName.length < 3 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       return { ok: false, message: 'Nama lengkap atau email tidak valid.' };
     }
-    if (cleanNewPassword.length > 0 && cleanNewPassword.length < 6) {
-      return { ok: false, message: 'Kata sandi baru minimal 6 karakter.' };
+    if (cleanNewPassword.length > 0) {
+      const passErr = validateStrongPassword(cleanNewPassword, 'Kata sandi baru');
+      if (passErr) {
+        return { ok: false, message: passErr };
+      }
     }
 
     const [dupEmail] = await db
@@ -3911,7 +3923,7 @@ export async function restoreSessionBackupDb(
     const currentUserRows = await db.select().from(users);
     const hashById = new Map(currentUserRows.map((u) => [u.id, u.passwordHash]));
     const hashByEmail = new Map(currentUserRows.map((u) => [u.email.toLowerCase(), u.passwordHash]));
-    const fallbackHash = hashPassword('demo123');
+    const fallbackHash = hashPassword(DEFAULT_TEMP_PASSWORD);
 
     const restoredUsers = snap.users.map((u) => {
       const existingHash =

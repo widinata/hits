@@ -619,6 +619,90 @@ export function detectAutomaticWarnings(params: {
   return newWarnings;
 }
 
+export const DEFAULT_TEMP_PASSWORD = 'hits2026';
+
+export interface PasswordStrengthReport {
+  valid: boolean;
+  error: string | null;
+  score: 0 | 1 | 2 | 3 | 4;
+  label: 'Sangat Lemah' | 'Lemah' | 'Cukup' | 'Kuat' | 'Sangat Kuat';
+  checks: {
+    minLength: boolean;
+    hasLower: boolean;
+    hasUpper: boolean;
+    hasDigit: boolean;
+    hasSymbol: boolean;
+  };
+}
+
+export function evaluatePasswordStrength(password: string): PasswordStrengthReport {
+  const value = String(password ?? '');
+  const checks = {
+    minLength: value.length >= 8,
+    hasLower: /[a-z]/.test(value),
+    hasUpper: /[A-Z]/.test(value),
+    hasDigit: /[0-9]/.test(value),
+    hasSymbol: /[^A-Za-z0-9]/.test(value),
+  };
+
+  let error: string | null = null;
+  if (!checks.minLength) {
+    error = 'Kata sandi minimal 8 karakter.';
+  } else if (!checks.hasUpper) {
+    error = 'Kata sandi harus mengandung minimal 1 huruf besar (A–Z).';
+  } else if (!checks.hasLower) {
+    error = 'Kata sandi harus mengandung minimal 1 huruf kecil (a–z).';
+  } else if (!checks.hasDigit) {
+    error = 'Kata sandi harus mengandung minimal 1 angka (0–9).';
+  }
+
+  const coreCount =
+    Number(checks.minLength) +
+    Number(checks.hasLower) +
+    Number(checks.hasUpper) +
+    Number(checks.hasDigit);
+
+  let score: 0 | 1 | 2 | 3 | 4 = 0;
+  let label: PasswordStrengthReport['label'] = 'Sangat Lemah';
+  if (!value) {
+    score = 0;
+    label = 'Sangat Lemah';
+  } else if (coreCount <= 2) {
+    score = 1;
+    label = 'Lemah';
+  } else if (coreCount === 3) {
+    score = 2;
+    label = 'Cukup';
+  } else if (coreCount === 4 && (checks.hasSymbol || value.length >= 12)) {
+    score = 4;
+    label = 'Sangat Kuat';
+  } else {
+    score = 3;
+    label = 'Kuat';
+  }
+
+  return {
+    valid: error === null,
+    error,
+    score,
+    label,
+    checks,
+  };
+}
+
+export function validateStrongPassword(
+  password: string,
+  fieldLabel = 'Kata sandi'
+): string | null {
+  const report = evaluatePasswordStrength(password);
+  if (report.valid) return null;
+  if (fieldLabel === 'Kata sandi') return report.error;
+  return (report.error || 'Kata sandi tidak memenuhi syarat.').replace(
+    /^Kata sandi/,
+    fieldLabel
+  );
+}
+
 export function validateRegistrationFields(input: {
   name: string;
   email: string;
@@ -642,8 +726,9 @@ export function validateRegistrationFields(input: {
   if (input.identityNumber.trim().length < 4) {
     return 'NIS / NIP / ID identitas wajib diisi.';
   }
-  if (input.password.length < 6) {
-    return 'Kata sandi minimal 6 karakter.';
+  const passwordErr = validateStrongPassword(input.password, 'Kata sandi');
+  if (passwordErr) {
+    return passwordErr;
   }
   return null;
 }
@@ -1699,7 +1784,7 @@ export interface BulkUsersParseResult {
  */
 export function parseBulkUsersCsv(
   rawText: string,
-  defaultPasswordFallback = 'demo123'
+  defaultPasswordFallback = DEFAULT_TEMP_PASSWORD
 ): BulkUsersParseResult {
   const lines = rawText
     .split(/\r?\n/)
@@ -1767,7 +1852,8 @@ export function parseBulkUsersCsv(
     const identityNumber = (cols[3] ?? '').trim();
     const phone = (cols[4] ?? '').trim() || '081200000000';
     const extraInfo = (cols[5] ?? '').trim();
-    const rowPass = (cols[6] ?? '').trim() || defaultPasswordFallback || 'demo123';
+    const rowPass =
+      (cols[6] ?? '').trim() || defaultPasswordFallback || DEFAULT_TEMP_PASSWORD;
 
     if (name.length < 3) {
       errors.push(`Baris ${i + 1}: nama "${name}" minimal 3 karakter.`);
@@ -1785,9 +1871,12 @@ export function parseBulkUsersCsv(
       errors.push(`Baris ${i + 1}: NIS/NIP/ID "${identityNumber}" minimal 4 karakter.`);
       continue;
     }
-    if (rowPass.length < 6) {
-      errors.push(`Baris ${i + 1}: password minimal 6 karakter.`);
-      continue;
+    if (rowPass !== DEFAULT_TEMP_PASSWORD) {
+      const passErr = validateStrongPassword(rowPass, 'Password');
+      if (passErr) {
+        errors.push(`Baris ${i + 1}: ${passErr}`);
+        continue;
+      }
     }
 
     seenEmails.add(email);

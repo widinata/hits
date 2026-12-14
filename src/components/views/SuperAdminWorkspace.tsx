@@ -19,6 +19,7 @@ import {
   Users,
 } from 'lucide-react';
 import { useAppStore } from '../../context/AppStore';
+import { DEFAULT_TEMP_PASSWORD } from '../../domain/rules';
 import type {
   AttendanceRecord,
   AttendanceValidation,
@@ -36,6 +37,7 @@ import { AttendanceJournalChartsPanel } from '../shared/AttendanceJournalChartsP
 import { JournalRecapPanel } from '../shared/JournalRecapPanel';
 import { Modal } from '../shared/Modal';
 import { NotificationAlertPanel } from '../shared/NotificationAlertPanel';
+import { PasswordStrengthMeter } from '../shared/PasswordStrengthMeter';
 import {
   AttendanceEditModal,
   JournalAdminEditModal,
@@ -93,7 +95,7 @@ export const SuperAdminWorkspace: React.FC = () => {
   const [newUserEmail, setNewUserEmail] = useState('');
   const [newUserPhone, setNewUserPhone] = useState('081234567890');
   const [newUserIdNo, setNewUserIdNo] = useState('');
-  const [newUserPass, setNewUserPass] = useState('demo123');
+  const [newUserPass, setNewUserPass] = useState(DEFAULT_TEMP_PASSWORD);
   const [newStuClass, setNewStuClass] = useState('XI Perhotelan 1');
   const [newStuTeacherId, setNewStuTeacherId] = useState(db.teachers[0]?.id ?? '');
   const [newTeacherDept, setNewTeacherDept] = useState('Perhotelan (HITS)');
@@ -115,7 +117,7 @@ export const SuperAdminWorkspace: React.FC = () => {
   // Bulk register & Edit/Delete User state
   const [bulkModalOpen, setBulkModalOpen] = useState(false);
   const [bulkCsvText, setBulkCsvText] = useState('');
-  const [bulkDefaultPass, setBulkDefaultPass] = useState('demo123');
+  const [bulkDefaultPass, setBulkDefaultPass] = useState(DEFAULT_TEMP_PASSWORD);
   const [editingUser, setEditingUser] = useState<User | null>(null);
   const [editUserName, setEditUserName] = useState('');
   const [editUserEmail, setEditUserEmail] = useState('');
@@ -243,7 +245,7 @@ export const SuperAdminWorkspace: React.FC = () => {
       phone: newUserPhone,
       identityNumber: newUserIdNo,
       role: newUserRole,
-      defaultPassword: newUserPass || 'demo123',
+      defaultPassword: newUserPass || DEFAULT_TEMP_PASSWORD,
       className: newUserRole === 'siswa' ? newStuClass : undefined,
       major: 'Perhotelan (Program HITS)',
       teacherId: newUserRole === 'siswa' ? newStuTeacherId : undefined,
@@ -257,7 +259,7 @@ export const SuperAdminWorkspace: React.FC = () => {
       setNewUserName('');
       setNewUserEmail('');
       setNewUserIdNo('');
-      setNewUserPass('demo123');
+      setNewUserPass(DEFAULT_TEMP_PASSWORD);
     }
   };
 
@@ -301,7 +303,7 @@ export const SuperAdminWorkspace: React.FC = () => {
     e.preventDefault();
     const res = await bulkCreateUsers({
       rawText: bulkCsvText,
-      defaultPassword: bulkDefaultPass || 'demo123',
+      defaultPassword: bulkDefaultPass || DEFAULT_TEMP_PASSWORD,
     });
     setFeedback({ ok: res.ok, message: res.message });
     if (res.ok) {
@@ -595,7 +597,7 @@ export const SuperAdminWorkspace: React.FC = () => {
                 ))}
               </div>
               <span className="text-[11px] text-slate-500 font-mono">
-                Password default akun baru: demo123
+                Password default akun baru / reset: {DEFAULT_TEMP_PASSWORD}
               </span>
             </div>
             <div className="overflow-x-auto">
@@ -1817,9 +1819,13 @@ export const SuperAdminWorkspace: React.FC = () => {
                 type="text"
                 value={newUserPass}
                 onChange={(e) => setNewUserPass(e.target.value)}
-                placeholder="demo123"
+                placeholder={DEFAULT_TEMP_PASSWORD}
                 className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
               />
+              {newUserPass.trim() !== '' &&
+                newUserPass.trim() !== DEFAULT_TEMP_PASSWORD && (
+                  <PasswordStrengthMeter password={newUserPass} />
+                )}
             </div>
           </div>
 
@@ -1970,8 +1976,13 @@ export const SuperAdminWorkspace: React.FC = () => {
               type="text"
               value={bulkDefaultPass}
               onChange={(e) => setBulkDefaultPass(e.target.value)}
+              placeholder={DEFAULT_TEMP_PASSWORD}
               className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
             />
+            {bulkDefaultPass.trim() !== '' &&
+              bulkDefaultPass.trim() !== DEFAULT_TEMP_PASSWORD && (
+                <PasswordStrengthMeter password={bulkDefaultPass} />
+              )}
           </div>
           <div>
             <label htmlFor="bulk-raw" className="block text-xs font-semibold text-slate-700 mb-1">
@@ -2071,17 +2082,20 @@ export const SuperAdminWorkspace: React.FC = () => {
           </div>
           <div>
             <label htmlFor="eu-new-pw" className="block text-xs font-semibold text-slate-700 mb-1">
-              Kata Sandi Baru (Opsional, minimal 6 karakter)
+              Kata Sandi Baru (Opsional — min. 8 karakter, huruf besar, kecil &amp; angka)
             </label>
             <input
               id="eu-new-pw"
               type="password"
-              minLength={6}
+              minLength={8}
               value={editUserNewPassword}
               onChange={(e) => setEditUserNewPassword(e.target.value)}
               placeholder="Kosongkan jika tidak ingin mengubah kata sandi"
               className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
             />
+            {editUserNewPassword.trim() !== '' && (
+              <PasswordStrengthMeter password={editUserNewPassword} />
+            )}
           </div>
           {editingUser?.role === 'siswa' && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-100">
