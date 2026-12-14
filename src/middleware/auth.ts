@@ -28,40 +28,52 @@ export const requireAuth = async (
   }
 
   // 1. Try verifying as a Firebase ID Token first
+  let decodedToken: Awaited<ReturnType<typeof verifyFirebaseIdToken>> | null = null;
   try {
-    const decodedToken = await verifyFirebaseIdToken(token);
+    decodedToken = await verifyFirebaseIdToken(token);
+  } catch {
+    // Not a Firebase ID token; fall through to server session token verification
+  }
+
+  if (decodedToken) {
     if (!decodedToken.email) {
       return res.status(401).json({ error: 'Unauthorized: Email required in token' });
     }
-    const dbUser = await getOrCreateFirebaseUser({
-      uid: decodedToken.uid,
-      email: decodedToken.email,
-      name: decodedToken.name,
-    });
-    if (dbUser.status !== 'active') {
-      return res.status(403).json({
-        error:
-          dbUser.status === 'pending_approval'
-            ? 'Akun Google Anda tercatat dan menunggu persetujuan Super Admin.'
-            : 'Akun tidak aktif atau sedang dibekukan.',
+    try {
+      const dbUser = await getOrCreateFirebaseUser({
+        uid: decodedToken.uid,
+        email: decodedToken.email,
+        name: decodedToken.name,
+      });
+      if (dbUser.status !== 'active') {
+        return res.status(403).json({
+          error:
+            dbUser.status === 'pending_approval'
+              ? 'Akun Google Anda tercatat dan menunggu persetujuan Super Admin.'
+              : 'Akun tidak aktif atau sedang dibekukan.',
+        });
+      }
+      req.authUser = {
+        id: dbUser.id,
+        name: dbUser.name,
+        email: dbUser.email,
+        phone: dbUser.phone,
+        passwordHash: '',
+        role: dbUser.role as RoleCode,
+        status: dbUser.status as User['status'],
+        identityNumber: dbUser.identityNumber,
+        otpVerified: dbUser.otpVerified,
+        avatarUrl: dbUser.avatarUrl ?? null,
+        createdAt: dbUser.createdAt,
+      };
+      return next();
+    } catch (error: any) {
+      console.error('Firebase user database sync failed:', error);
+      return res.status(500).json({
+        ok: false,
+        error: error?.message || 'Gagal menyinkronkan akun Google dengan database.',
       });
     }
-    req.authUser = {
-      id: dbUser.id,
-      name: dbUser.name,
-      email: dbUser.email,
-      phone: dbUser.phone,
-      passwordHash: '',
-      role: dbUser.role as RoleCode,
-      status: dbUser.status as User['status'],
-      identityNumber: dbUser.identityNumber,
-      otpVerified: dbUser.otpVerified,
-      avatarUrl: dbUser.avatarUrl ?? null,
-      createdAt: dbUser.createdAt,
-    };
-    return next();
-  } catch {
-    // Not a Firebase ID token; fall through to server session token verification
   }
 
   // 2. Verify server-signed HMAC session token

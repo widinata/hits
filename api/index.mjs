@@ -339,6 +339,123 @@ var init_schema = __esm({
 // src/db/index.ts
 import { drizzle } from "drizzle-orm/node-postgres";
 import pg from "pg";
+function sanitizeConnectionString(raw) {
+  if (!raw) return void 0;
+  let value = raw.trim();
+  if (value.startsWith("DATABASE_URL=")) {
+    value = value.slice("DATABASE_URL=".length).trim();
+  }
+  if (value.startsWith('"') && value.endsWith('"') || value.startsWith("'") && value.endsWith("'")) {
+    value = value.slice(1, -1).trim();
+  }
+  return value || void 0;
+}
+function getConfiguredDatabaseUrl() {
+  return sanitizeConnectionString(process.env.DATABASE_URL) || sanitizeConnectionString(process.env.POSTGRES_URL) || sanitizeConnectionString(process.env.POSTGRES_PRISMA_URL);
+}
+function getDatabaseConfigSummary() {
+  const databaseUrl = getConfiguredDatabaseUrl();
+  const hasSqlHost = Boolean(process.env.SQL_HOST?.trim());
+  let hostPreview = null;
+  let validUrlFormat = false;
+  if (databaseUrl) {
+    try {
+      const parsed = new URL(databaseUrl);
+      hostPreview = parsed.hostname || null;
+      validUrlFormat = Boolean(parsed.hostname);
+    } catch {
+      validUrlFormat = false;
+    }
+  } else if (hasSqlHost) {
+    hostPreview = process.env.SQL_HOST?.trim() || null;
+    validUrlFormat = true;
+  }
+  return {
+    configured: Boolean(databaseUrl || hasSqlHost),
+    mode: databaseUrl ? "database_url" : hasSqlHost ? "cloud_sql" : "unconfigured",
+    validUrlFormat,
+    hostPreview
+  };
+}
+function extractPgErrorInfo(error) {
+  let current = error;
+  let code;
+  let message = "";
+  for (let depth = 0; depth < 4 && current; depth++) {
+    if (!code && typeof current.code === "string" && current.code) {
+      code = current.code;
+    }
+    if (typeof current.message === "string" && current.message) {
+      message = current.message;
+    }
+    current = current.cause;
+  }
+  return { code, message };
+}
+function diagnoseDatabaseError(error) {
+  const cfg = getDatabaseConfigSummary();
+  if (!cfg.configured) {
+    return "DATABASE_URL belum diatur di Environment Variables Vercel.";
+  }
+  if (cfg.mode === "database_url" && !cfg.validUrlFormat) {
+    return "Format DATABASE_URL di Environment Variables tidak valid.";
+  }
+  const { code, message } = extractPgErrorInfo(error);
+  if (code === "42P01" || /relation\s+"[^"]+"\s+does\s+not\s+exist/i.test(message)) {
+    return 'Tabel database belum dibuat di Neon. Jalankan "npm run db:push" menggunakan DATABASE_URL Neon Anda.';
+  }
+  if (code === "28P01" || /password authentication failed/i.test(message)) {
+    return "Autentikasi PostgreSQL gagal. Periksa username/password DATABASE_URL Neon di Vercel.";
+  }
+  if (code === "3D000" || /database\s+"[^"]+"\s+does\s+not\s+exist/i.test(message)) {
+    return "Nama database pada DATABASE_URL tidak ditemukan di server PostgreSQL.";
+  }
+  if (code === "ECONNREFUSED") {
+    return "Koneksi ke database ditolak (ECONNREFUSED). Pastikan DATABASE_URL di Vercel sudah benar.";
+  }
+  if (code === "ENOTFOUND" || code === "EAI_AGAIN") {
+    return "Host database pada DATABASE_URL tidak dapat dijangkau (ENOTFOUND).";
+  }
+  if (code === "ETIMEDOUT" || /timeout/i.test(message)) {
+    return "Koneksi ke server database timeout. Coba ulangi beberapa saat lagi.";
+  }
+  return code ? `Koneksi database gagal (${code}). Periksa konfigurasi DATABASE_URL dan skema tabel.` : "Database initialization failed. Please try again later.";
+}
+async function checkDatabaseHealth() {
+  const cfg = getDatabaseConfigSummary();
+  if (!cfg.configured) {
+    return {
+      ...cfg,
+      connected: false,
+      tablesReady: false,
+      errorCode: "MISSING_DATABASE_URL",
+      errorMessage: "DATABASE_URL belum diatur di Environment Variables."
+    };
+  }
+  try {
+    await pool.query("SELECT 1");
+    const tableCheck = await pool.query(
+      "SELECT to_regclass('public.users') AS users_table"
+    );
+    const tablesReady = Boolean(tableCheck.rows[0]?.users_table);
+    return {
+      ...cfg,
+      connected: true,
+      tablesReady,
+      errorCode: tablesReady ? null : "TABLES_NOT_PUSHED",
+      errorMessage: tablesReady ? null : "Tabel database belum dibuat (jalankan npm run db:push)."
+    };
+  } catch (error) {
+    const { code } = extractPgErrorInfo(error);
+    return {
+      ...cfg,
+      connected: false,
+      tablesReady: false,
+      errorCode: code || "DB_ERROR",
+      errorMessage: diagnoseDatabaseError(error)
+    };
+  }
+}
 var Pool, createPool, pool, db;
 var init_db = __esm({
   "src/db/index.ts"() {
@@ -346,12 +463,11 @@ var init_db = __esm({
     ({ Pool } = pg);
     createPool = () => {
       if (!global._postgresPool) {
-        const databaseUrl = process.env.DATABASE_URL?.trim();
+        const databaseUrl = getConfiguredDatabaseUrl();
         const maxConnections = process.env.VERCEL ? 3 : 10;
         global._postgresPool = databaseUrl ? new Pool({
           connectionString: databaseUrl,
           ssl: { rejectUnauthorized: false },
-          // Wajib untuk Neon & Supabase
           max: maxConnections,
           connectionTimeoutMillis: 15e3
         }) : new Pool({
@@ -2354,8 +2470,8 @@ async function ensureSeededIfEmpty() {
       }
     } catch (error) {
       seedPromise = null;
-      console.error("Failed ensuring seed data in Cloud SQL:", error);
-      throw new Error("Database initialization failed. Please try again later.", {
+      console.error("Failed ensuring seed data in database:", error);
+      throw new Error(diagnoseDatabaseError(error), {
         cause: error
       });
     }
@@ -2396,7 +2512,7 @@ async function findUserRecordByEmail(email) {
     return rows[0] ?? null;
   } catch (error) {
     console.error("Database query failed (findUserRecordByEmail):", error);
-    throw new Error("Database query failed. Please try again later.", { cause: error });
+    throw new Error(diagnoseDatabaseError(error), { cause: error });
   }
 }
 async function findUserRecordById(id) {
@@ -2406,7 +2522,7 @@ async function findUserRecordById(id) {
     return rows[0] ?? null;
   } catch (error) {
     console.error("Database query failed (findUserRecordById):", error);
-    throw new Error("Database query failed. Please try again later.", { cause: error });
+    throw new Error(diagnoseDatabaseError(error), { cause: error });
   }
 }
 async function getOrCreateFirebaseUser(input) {
@@ -2444,7 +2560,7 @@ async function getOrCreateFirebaseUser(input) {
     return inserted[0];
   } catch (error) {
     console.error("Database query failed (getOrCreateFirebaseUser):", error);
-    throw new Error("Failed to synchronize user account.", { cause: error });
+    throw new Error(diagnoseDatabaseError(error), { cause: error });
   }
 }
 async function insertLoginLog(entry) {
@@ -2709,7 +2825,7 @@ async function getPublicHighlights() {
     });
   } catch (error) {
     console.error("Database query failed (getPublicHighlights):", error);
-    throw new Error("Failed to load public highlights.", { cause: error });
+    throw new Error(diagnoseDatabaseError(error), { cause: error });
   }
 }
 function scopeStateForActor(actor, fullState, sessionArchiveList, activeArchive) {
@@ -5656,36 +5772,47 @@ var init_auth = __esm({
       if (!token) {
         return res.status(401).json({ error: "Unauthorized: Empty token" });
       }
+      let decodedToken = null;
       try {
-        const decodedToken = await verifyFirebaseIdToken(token);
+        decodedToken = await verifyFirebaseIdToken(token);
+      } catch {
+      }
+      if (decodedToken) {
         if (!decodedToken.email) {
           return res.status(401).json({ error: "Unauthorized: Email required in token" });
         }
-        const dbUser = await getOrCreateFirebaseUser({
-          uid: decodedToken.uid,
-          email: decodedToken.email,
-          name: decodedToken.name
-        });
-        if (dbUser.status !== "active") {
-          return res.status(403).json({
-            error: dbUser.status === "pending_approval" ? "Akun Google Anda tercatat dan menunggu persetujuan Super Admin." : "Akun tidak aktif atau sedang dibekukan."
+        try {
+          const dbUser = await getOrCreateFirebaseUser({
+            uid: decodedToken.uid,
+            email: decodedToken.email,
+            name: decodedToken.name
+          });
+          if (dbUser.status !== "active") {
+            return res.status(403).json({
+              error: dbUser.status === "pending_approval" ? "Akun Google Anda tercatat dan menunggu persetujuan Super Admin." : "Akun tidak aktif atau sedang dibekukan."
+            });
+          }
+          req.authUser = {
+            id: dbUser.id,
+            name: dbUser.name,
+            email: dbUser.email,
+            phone: dbUser.phone,
+            passwordHash: "",
+            role: dbUser.role,
+            status: dbUser.status,
+            identityNumber: dbUser.identityNumber,
+            otpVerified: dbUser.otpVerified,
+            avatarUrl: dbUser.avatarUrl ?? null,
+            createdAt: dbUser.createdAt
+          };
+          return next();
+        } catch (error) {
+          console.error("Firebase user database sync failed:", error);
+          return res.status(500).json({
+            ok: false,
+            error: error?.message || "Gagal menyinkronkan akun Google dengan database."
           });
         }
-        req.authUser = {
-          id: dbUser.id,
-          name: dbUser.name,
-          email: dbUser.email,
-          phone: dbUser.phone,
-          passwordHash: "",
-          role: dbUser.role,
-          status: dbUser.status,
-          identityNumber: dbUser.identityNumber,
-          otpVerified: dbUser.otpVerified,
-          avatarUrl: dbUser.avatarUrl ?? null,
-          createdAt: dbUser.createdAt
-        };
-        return next();
-      } catch {
       }
       const session = verifySessionToken(token);
       if (!session) {
@@ -5785,8 +5912,9 @@ function createApiApp() {
     }
     next();
   });
-  app.get("/api/health", (_req, res) => {
-    res.json({ ok: true });
+  app.get("/api/health", async (_req, res) => {
+    const dbHealth = await checkDatabaseHealth();
+    res.json({ ok: true, db: dbHealth });
   });
   app.use("/api/actions", async (req, res, next) => {
     if (req.path === "/archives/activate-view" || req.path === "/switch-demo-role") {

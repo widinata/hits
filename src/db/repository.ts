@@ -31,7 +31,7 @@ import {
   type PublicHighlightsData,
 } from '../domain/rules.ts';
 import { hashPassword } from '../lib/security.ts';
-import { db } from './index.ts';
+import { db, diagnoseDatabaseError } from './index.ts';
 import {
   activityLogs,
   attendanceCorrections,
@@ -196,8 +196,8 @@ export async function ensureSeededIfEmpty(): Promise<void> {
       }
     } catch (error) {
       seedPromise = null;
-      console.error('Failed ensuring seed data in Cloud SQL:', error);
-      throw new Error('Database initialization failed. Please try again later.', {
+      console.error('Failed ensuring seed data in database:', error);
+      throw new Error(diagnoseDatabaseError(error), {
         cause: error,
       });
     }
@@ -245,7 +245,7 @@ export async function findUserRecordByEmail(email: string) {
     return rows[0] ?? null;
   } catch (error) {
     console.error('Database query failed (findUserRecordByEmail):', error);
-    throw new Error('Database query failed. Please try again later.', { cause: error });
+    throw new Error(diagnoseDatabaseError(error), { cause: error });
   }
 }
 
@@ -256,7 +256,7 @@ export async function findUserRecordById(id: string) {
     return rows[0] ?? null;
   } catch (error) {
     console.error('Database query failed (findUserRecordById):', error);
-    throw new Error('Database query failed. Please try again later.', { cause: error });
+    throw new Error(diagnoseDatabaseError(error), { cause: error });
   }
 }
 
@@ -322,7 +322,7 @@ export async function getOrCreateFirebaseUser(input: {
     return inserted[0];
   } catch (error) {
     console.error('Database query failed (getOrCreateFirebaseUser):', error);
-    throw new Error('Failed to synchronize user account.', { cause: error });
+    throw new Error(diagnoseDatabaseError(error), { cause: error });
   }
 }
 
@@ -632,7 +632,7 @@ export async function getPublicHighlights(): Promise<PublicHighlightsData> {
     });
   } catch (error) {
     console.error('Database query failed (getPublicHighlights):', error);
-    throw new Error('Failed to load public highlights.', { cause: error });
+    throw new Error(diagnoseDatabaseError(error), { cause: error });
   }
 }
 

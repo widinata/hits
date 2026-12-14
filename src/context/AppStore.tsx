@@ -593,12 +593,20 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
         message: `Selamat datang, ${data.user.name}.`,
       };
     } catch (error: any) {
+      const code = String(error?.code || '');
+      const message =
+        code === 'auth/popup-closed-by-user'
+          ? 'Login Google dibatalkan.'
+          : code === 'auth/unauthorized-domain'
+          ? 'Domain Vercel belum diizinkan di Firebase Authentication. Tambahkan domain Anda di Firebase Console → Authentication → Settings → Authorized domains.'
+          : code === 'auth/popup-blocked'
+          ? 'Popup login Google diblokir oleh browser. Izinkan popup untuk situs ini lalu coba lagi.'
+          : code
+          ? `Gagal masuk dengan Google Sign-In (${code}).`
+          : 'Gagal masuk dengan Google Sign-In.';
       return {
         ok: false,
-        message:
-          error?.code === 'auth/popup-closed-by-user'
-            ? 'Login Google dibatalkan.'
-            : 'Gagal masuk dengan Google Sign-In.',
+        message,
       };
     }
   };

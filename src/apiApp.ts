@@ -1,6 +1,6 @@
 import express, { type Response } from 'express';
 import { eq } from 'drizzle-orm';
-import { db } from './db/index.ts';
+import { checkDatabaseHealth, db } from './db/index.ts';
 import {
   archiveSessionAndCleanDb,
   assignStudentTeacherDb,
@@ -142,8 +142,9 @@ export function createApiApp(): express.Express {
     }
     next();
   });
-  app.get('/api/health', (_req, res) => {
-    res.json({ ok: true });
+  app.get('/api/health', async (_req, res) => {
+    const dbHealth = await checkDatabaseHealth();
+    res.json({ ok: true, db: dbHealth });
   });
 
   app.use('/api/actions', async (req, res, next) => {
