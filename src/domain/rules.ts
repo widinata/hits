@@ -6,6 +6,7 @@ import type {
   AttendanceValidation,
   DailyJournal,
   JournalReview,
+  JournalStatus,
   LeaveOrSickRequest,
   LocationShift,
   LoginLog,
@@ -20,7 +21,7 @@ import type {
   User,
   WarningItem,
   WarningStatus,
-} from './types';
+} from './types.ts';
 
 /**
  * Computes distance in meters between two WGS-84 coordinates using Haversine formula.
@@ -1345,7 +1346,19 @@ export function buildRoleNotificationItems(params: {
         stuIds.has(r.studentId) &&
         (r.status === 'Waiting Verification' || r.status === 'Late Submission')
     );
+    const pendingPlacements = data.placements.filter(
+      (p) => p.locationId === locId && p.status === 'Menunggu Validasi Admin'
+    );
 
+    if (pendingPlacements.length > 0) {
+      items.push({
+        id: 'notif-ind-plc',
+        severity: 'high',
+        title: `${pendingPlacements.length} Penempatan Siswa Menunggu Validasi`,
+        detail: 'Validasi penempatan siswa yang didaftarkan oleh Guru Pembimbing.',
+        targetTab: 'dashboard',
+      });
+    }
     if (pendingVal.length > 0) {
       items.push({
         id: 'notif-ind-val',
@@ -1657,6 +1670,231 @@ export function computePublicMonthlyHighlights(input: {
   };
 }
 
+/**
+ * Siswa dapat memperbaiki / mengedit jurnal selama belum divalidasi oleh
+ * Admin Tempat Praktik maupun Guru Pembimbing (Draft, Submitted, Revision Required).
+ */
+export function canStudentEditJournal(status: JournalStatus): boolean {
+  return status === 'Draft' || status === 'Submitted' || status === 'Revision Required';
+}
 
+export interface ParsedBulkUserRow {
+  role: 'siswa' | 'guru' | 'admin_industri';
+  name: string;
+  email: string;
+  identityNumber: string;
+  phone: string;
+  extraInfo: string;
+  defaultPassword: string;
+}
 
+export interface BulkUsersParseResult {
+  validRows: ParsedBulkUserRow[];
+  errors: string[];
+}
 
+/**
+ * Parses CSV / semicolon / tab-separated bulk account rows:
+ * Role, Nama, Email, NIS/NIP/ID, Telepon, Kelas/Bidang/Jabatan, Password(opsional)
+ */
+export function parseBulkUsersCsv(
+  rawText: string,
+  defaultPasswordFallback = 'demo123'
+): BulkUsersParseResult {
+  const lines = rawText
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  if (lines.length === 0) {
+    return { validRows: [], errors: ['Daftar pengguna masal masih kosong.'] };
+  }
+
+  const validRows: ParsedBulkUserRow[] = [];
+  const errors: string[] = [];
+  const seenEmails = new Set<string>();
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const delim = line.includes('\t')
+      ? '\t'
+      : line.includes(';') && !line.includes(',')
+      ? ';'
+      : ',';
+    const cols = line.split(delim).map((c) => c.trim().replace(/^"|"$/g, ''));
+
+    if (
+      i === 0 &&
+      (cols[0]?.toLowerCase().includes('role') ||
+        cols[0]?.toLowerCase().includes('peran') ||
+        cols[2]?.toLowerCase().includes('email'))
+    ) {
+      continue;
+    }
+
+    if (cols.length < 4) {
+      errors.push(
+        `Baris ${i + 1}: minimal 4 kolom (Role, Nama, Email, NIS/NIP/ID).`
+      );
+      continue;
+    }
+
+    const rawRole = (cols[0] ?? '').toLowerCase();
+    let role: ParsedBulkUserRow['role'] | null = null;
+    if (rawRole === 'siswa' || rawRole === 'student' || rawRole === 'murid') {
+      role = 'siswa';
+    } else if (rawRole === 'guru' || rawRole === 'teacher' || rawRole === 'pembimbing') {
+      role = 'guru';
+    } else if (
+      rawRole === 'admin_industri' ||
+      rawRole === 'admin industri' ||
+      rawRole === 'admin praktek' ||
+      rawRole === 'admin praktik' ||
+      rawRole === 'admin'
+    ) {
+      role = 'admin_industri';
+    }
+
+    if (!role) {
+      errors.push(
+        `Baris ${i + 1}: role "${cols[0]}" tidak dikenali (gunakan siswa, guru, atau admin_industri).`
+      );
+      continue;
+    }
+
+    const name = (cols[1] ?? '').trim();
+    const email = (cols[2] ?? '').trim().toLowerCase();
+    const identityNumber = (cols[3] ?? '').trim();
+    const phone = (cols[4] ?? '').trim() || '081200000000';
+    const extraInfo = (cols[5] ?? '').trim();
+    const rowPass = (cols[6] ?? '').trim() || defaultPasswordFallback || 'demo123';
+
+    if (name.length < 3) {
+      errors.push(`Baris ${i + 1}: nama "${name}" minimal 3 karakter.`);
+      continue;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      errors.push(`Baris ${i + 1}: email "${email}" tidak valid.`);
+      continue;
+    }
+    if (seenEmails.has(email)) {
+      errors.push(`Baris ${i + 1}: email "${email}" duplikat di daftar impor.`);
+      continue;
+    }
+    if (identityNumber.length < 4) {
+      errors.push(`Baris ${i + 1}: NIS/NIP/ID "${identityNumber}" minimal 4 karakter.`);
+      continue;
+    }
+    if (rowPass.length < 6) {
+      errors.push(`Baris ${i + 1}: password minimal 6 karakter.`);
+      continue;
+    }
+
+    seenEmails.add(email);
+    validRows.push({
+      role,
+      name,
+      email,
+      identityNumber,
+      phone,
+      extraInfo,
+      defaultPassword: rowPass,
+    });
+  }
+
+  return { validRows, errors };
+}
+
+export interface PlacementConflictResult {
+  hasConflict: boolean;
+  conflictType: 'none' | 'active_placement' | 'double_shift';
+  conflictingPlacement: StudentPlacement | null;
+  conflictingSchedule: PracticeSchedule | null;
+  message: string | null;
+}
+
+function normalizeMinutesRange(startHHmm: string, endHHmm: string): [number, number] {
+  const s = timeToMinutes(startHHmm);
+  let e = timeToMinutes(endHHmm);
+  if (e <= s) e += 24 * 60;
+  return [s, e];
+}
+
+export function doShiftTimesOverlap(
+  aStart: string,
+  aEnd: string,
+  bStart: string,
+  bEnd: string
+): boolean {
+  const [s1, e1] = normalizeMinutesRange(aStart, aEnd);
+  const [s2, e2] = normalizeMinutesRange(bStart, bEnd);
+  return s1 < e2 && s2 < e1;
+}
+
+export function detectPlacementAndShiftConflict(input: {
+  studentId: string;
+  targetPlacementId?: string;
+  targetLocationId: string;
+  targetDate?: string;
+  checkInStart: string;
+  checkOutEnd: string;
+  placements: StudentPlacement[];
+  schedules: PracticeSchedule[];
+  locations: PracticeLocation[];
+}): PlacementConflictResult {
+  const activeStatuses = new Set<StudentPlacement['status']>([
+    'Aktif',
+    'Menunggu Validasi Admin',
+  ]);
+
+  const otherActive = input.placements.find(
+    (p) =>
+      p.studentId === input.studentId &&
+      p.id !== (input.targetPlacementId ?? '') &&
+      activeStatuses.has(p.status)
+  );
+
+  if (otherActive) {
+    const locName =
+      input.locations.find((l) => l.id === otherActive.locationId)?.name ??
+      otherActive.locationId;
+    const sameLoc = otherActive.locationId === input.targetLocationId;
+    return {
+      hasConflict: true,
+      conflictType: 'active_placement',
+      conflictingPlacement: otherActive,
+      conflictingSchedule: null,
+      message: sameLoc
+        ? `Siswa sudah memiliki penempatan ${otherActive.status} di ${locName} (${otherActive.shiftName} ${otherActive.checkInStart}–${otherActive.checkOutEnd}). Ubah data yang ada atau tarik penempatan sebelumnya.`
+        : `Siswa masih terdaftar (${otherActive.status}) di ${locName} (${otherActive.shiftName} ${otherActive.checkInStart}–${otherActive.checkOutEnd}). Untuk mencegah double tempat & double shift, tarik siswa dari tempat sebelumnya terlebih dahulu.`,
+    };
+  }
+
+  if (input.targetDate) {
+    const conflictingSch = input.schedules.find(
+      (s) =>
+        s.studentId === input.studentId &&
+        s.date === input.targetDate &&
+        !s.isHoliday &&
+        s.placementId !== (input.targetPlacementId ?? '') &&
+        doShiftTimesOverlap(s.startTime, s.endTime, input.checkInStart, input.checkOutEnd)
+    );
+    if (conflictingSch) {
+      return {
+        hasConflict: true,
+        conflictType: 'double_shift',
+        conflictingPlacement: null,
+        conflictingSchedule: conflictingSch,
+        message: `Jadwal bentrok (double shift) pada ${input.targetDate}: siswa sudah terjadwal ${conflictingSch.shiftName} (${conflictingSch.startTime}–${conflictingSch.endTime}).`,
+      };
+    }
+  }
+
+  return {
+    hasConflict: false,
+    conflictType: 'none',
+    conflictingPlacement: null,
+    conflictingSchedule: null,
+    message: null,
+  };
+}

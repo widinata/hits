@@ -11,13 +11,14 @@ import type {
   PracticeAdmin,
   PracticeLocation,
   PracticeSchedule,
+  SessionArchiveMeta,
   Student,
   StudentPlacement,
   SystemSettings,
   Teacher,
   User,
   WarningItem,
-} from '../domain/types';
+} from '../domain/types.ts';
 
 export function getTodayIsoDate(): string {
   const now = new Date();
@@ -62,6 +63,8 @@ export interface AppDatabaseState {
   activityLogs: ActivityLog[];
   loginLogs: LoginLog[];
   settings: SystemSettings;
+  sessionArchives?: SessionArchiveMeta[];
+  activeArchive?: SessionArchiveMeta | null;
 }
 
 export function createSeedDatabase(): AppDatabaseState {

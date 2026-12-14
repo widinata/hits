@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Camera, LogOut, RotateCcw } from 'lucide-react';
+import { Archive, Camera, Lock, LogOut, RotateCcw } from 'lucide-react';
 import { useAppStore } from '../context/AppStore';
 import type { RoleCode } from '../domain/types';
 import {
@@ -31,12 +31,15 @@ export const LayoutShell: React.FC<{
   children: React.ReactNode;
 }> = ({ destinations, activeTab, onSelectTab, children }) => {
   const {
+    db,
     currentUser,
     demoDirectory,
     canUseSimulationMode,
     isSimulatingRole,
+    isReadOnlyArchive,
     loginAsUserId,
     exitSimulationMode,
+    setActiveArchiveView,
     logout,
   } = useAppStore();
   const [profileModalOpen, setProfileModalOpen] = useState(false);
@@ -76,8 +79,9 @@ export const LayoutShell: React.FC<{
           </div>
           <button
             type="button"
+            disabled={isReadOnlyArchive}
             onClick={() => setProfileModalOpen(true)}
-            className="mt-3 w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-200 bg-[#182E4B] hover:bg-[#1F3A5E] border border-[#2B486E] rounded-lg transition-colors"
+            className="mt-3 w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-200 bg-[#182E4B] hover:bg-[#1F3A5E] border border-[#2B486E] rounded-lg transition-colors disabled:opacity-50"
           >
             <Camera className="w-3.5 h-3.5 text-[#E6C77A]" aria-hidden="true" />
             Ubah Foto Profil
@@ -178,9 +182,10 @@ export const LayoutShell: React.FC<{
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
+              disabled={isReadOnlyArchive}
               onClick={() => setProfileModalOpen(true)}
               aria-label="Ubah foto profil"
-              className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-full hover:ring-2 hover:ring-[#C99A3B] shrink-0"
+              className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-full hover:ring-2 hover:ring-[#C99A3B] shrink-0 disabled:opacity-60"
             >
               <UserAvatar
                 name={currentUser.name}
@@ -244,8 +249,9 @@ export const LayoutShell: React.FC<{
             )}
             <button
               type="button"
+              disabled={isReadOnlyArchive}
               onClick={() => setProfileModalOpen(true)}
-              className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-[#E7E0D3] bg-[#FAF8F4] hover:bg-[#F3ECE0] transition-colors text-xs text-slate-700"
+              className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-[#E7E0D3] bg-[#FAF8F4] hover:bg-[#F3ECE0] transition-colors text-xs text-slate-700 disabled:opacity-60"
             >
               <UserAvatar
                 name={currentUser.name}
@@ -268,6 +274,32 @@ export const LayoutShell: React.FC<{
             tone="sand"
             className="mb-5 hidden sm:flex print:hidden"
           />
+
+          {isReadOnlyArchive && db.activeArchive && (
+            <div className="mb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3 rounded-xl bg-amber-50 border border-amber-300 text-xs print:hidden">
+              <div className="flex items-start gap-2.5 text-amber-950">
+                <Lock className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+                <div>
+                  <div className="font-semibold flex items-center gap-1.5">
+                    <Archive className="w-3.5 h-3.5 text-amber-700" aria-hidden="true" />
+                    Mode Pantau Arsip (Read-Only): {db.activeArchive.title} · TA {db.activeArchive.academicYear}
+                  </div>
+                  <p className="text-amber-800 mt-0.5">
+                    Anda sedang meninjau arsip sesi terdahulu. Seluruh perubahan, penambahan, maupun penghapusan data dikunci secara otomatis.
+                  </p>
+                </div>
+              </div>
+              {currentUser.role === 'super_admin' && (
+                <button
+                  type="button"
+                  onClick={() => void setActiveArchiveView(null)}
+                  className="px-3 py-1.5 text-xs font-semibold text-white bg-[#112238] hover:bg-[#1B3354] rounded-lg shrink-0"
+                >
+                  Kembali ke Sesi Aktif
+                </button>
+              )}
+            </div>
+          )}
 
           {isSimulatingRole && (
             <div className="lg:hidden mb-3 flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#FBF5E8] border border-[#C99A3B] text-xs print:hidden">

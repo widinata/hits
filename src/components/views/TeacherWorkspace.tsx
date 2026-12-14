@@ -13,6 +13,8 @@ import {
   Plus,
   Printer,
   RefreshCw,
+  Trash2,
+  UserPlus,
   Users,
 } from 'lucide-react';
 import { useAppStore } from '../../context/AppStore';
@@ -22,18 +24,33 @@ import {
   formatCsvExport,
   sanitizeExternalHttpUrl,
 } from '../../domain/rules';
-import type { StudentPlacement, WarningPriority, WarningStatus } from '../../domain/types';
+import type {
+  AttendanceRecord,
+  AttendanceValidation,
+  DailyJournal,
+  JournalReview,
+  StudentPlacement,
+  WarningPriority,
+  WarningStatus,
+} from '../../domain/types';
 import { LayoutShell, type NavDestination } from '../LayoutShell';
 import { AttendanceJournalChartsPanel } from '../shared/AttendanceJournalChartsPanel';
 import { EmptyState } from '../shared/EmptyState';
 import { JournalRecapPanel } from '../shared/JournalRecapPanel';
 import { Modal } from '../shared/Modal';
 import { NotificationAlertPanel } from '../shared/NotificationAlertPanel';
+import {
+  AttendanceEditModal,
+  JournalAdminEditModal,
+  JournalReviewEditModal,
+  ValidationScoreEditModal,
+} from '../shared/OperationalRecordModals';
 import { PlacementEditModal } from '../shared/PlacementEditModal';
 import { RoleTutorialAndMindMapPage } from '../shared/RoleTutorialAndMindMapPage';
 import { ScheduleManagerPanel } from '../shared/ScheduleManagerPanel';
 import { JournalStarSummaryStrip, StarRatingPicker } from '../shared/StarRatingControl';
 import { PriorityLabel, StatusLabel } from '../shared/StatusLabel';
+import { StudentPortfolioRecapPanel } from '../shared/StudentPortfolioRecapPanel';
 import { ToastBanner, type FeedbackBanner } from '../shared/ToastBanner';
 import { UserAvatar } from '../shared/UserAvatar';
 
@@ -42,29 +59,42 @@ export const TeacherWorkspace: React.FC = () => {
     db,
     currentUser,
     today,
+    isReadOnlyArchive,
     reviewJournal,
     updateWarningStatus,
     createManualWarning,
     runAutoWarningScan,
     reviewCorrectionRequest,
     reviewLeaveOrSickRequest,
+    assignStudentTeacher,
+    deleteAttendanceRecord,
+    deleteDailyJournalRecord,
+    deleteValidationScore,
+    deleteJournalReview,
   } = useAppStore();
 
   const [activeTab, setActiveTab] = useState<string>('dashboard');
   const [feedback, setFeedback] = useState<FeedbackBanner | null>(null);
 
   const teacher = useMemo(
-    () => db.teachers.find((t) => t.userId === currentUser?.id) ?? db.teachers[0],
-    [db.teachers, currentUser?.id]
+    () =>
+      db.teachers.find((t) => t.userId === currentUser?.id) ??
+      (currentUser?.role === 'super_admin' ? db.teachers[0] : undefined),
+    [db.teachers, currentUser?.id, currentUser?.role]
   );
 
-  // Guru can monitor their assigned students, or view all if super_admin
+  // Guru monitors students mapped to them; super_admin sees all
   const myStudents = useMemo(
     () =>
       db.students.filter(
-        (s) => !teacher || s.teacherId === teacher.id || currentUser?.role === 'super_admin'
+        (s) => (teacher && s.teacherId === teacher.id) || currentUser?.role === 'super_admin'
       ),
     [db.students, teacher, currentUser?.role]
+  );
+
+  const otherStudents = useMemo(
+    () => db.students.filter((s) => teacher && s.teacherId !== teacher.id),
+    [db.students, teacher]
   );
 
   const myStudentIds = useMemo(
@@ -138,11 +168,20 @@ export const TeacherWorkspace: React.FC = () => {
     myStudents[0]?.id ?? ''
   );
 
-  // Placement editing state (allows guru to change student location/shift with flagged audit trail)
+  // Placement editing & creation state
   const [editingPlacement, setEditingPlacement] = useState<StudentPlacement | null>(null);
+  const [newPlacementOpen, setNewPlacementOpen] = useState(false);
+  const [newPlacementStudentId, setNewPlacementStudentId] = useState<string>('');
+  const [claimStudentId, setClaimStudentId] = useState<string>(otherStudents[0]?.id ?? '');
+
+  // Record edit modals
+  const [editingAtt, setEditingAtt] = useState<AttendanceRecord | null>(null);
+  const [editingJournal, setEditingJournal] = useState<DailyJournal | null>(null);
+  const [editingVal, setEditingVal] = useState<AttendanceValidation | null>(null);
+  const [editingReview, setEditingReview] = useState<JournalReview | null>(null);
 
   // Teacher Journal Comment & Star inputs
-  const [journalSubView, setJournalSubView] = useState<'review' | 'recap'>('review');
+  const [journalSubView, setJournalSubView] = useState<'review' | 'recap' | 'portfolio'>('review');
   const [commentMap, setCommentMap] = useState<Record<string, string>>({});
   const [instructionMap, setInstructionMap] = useState<Record<string, string>>({});
   const [starMap, setStarMap] = useState<Record<string, number>>({});
@@ -166,7 +205,12 @@ export const TeacherWorkspace: React.FC = () => {
     if (myStudents.length > 0 && !myStudents.some((s) => s.id === manStudentId)) {
       setManStudentId(myStudents[0].id);
     }
-  }, [myStudents, selectedStudentId, manStudentId]);
+    if (otherStudents.length > 0 && !otherStudents.some((s) => s.id === claimStudentId)) {
+      setClaimStudentId(otherStudents[0].id);
+    } else if (otherStudents.length === 0 && claimStudentId) {
+      setClaimStudentId('');
+    }
+  }, [myStudents, otherStudents, selectedStudentId, manStudentId, claimStudentId]);
 
   // Rekap filters
   const [rekapLocation, setRekapLocation] = useState<string>('all');
@@ -501,37 +545,85 @@ export const TeacherWorkspace: React.FC = () => {
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <h1 className="text-xl font-bold text-slate-900">
-                Perkembangan Siswa Bimbingan
+                Pemetaan &amp; Perkembangan Siswa Bimbingan
               </h1>
               <p className="text-sm text-slate-600">
-                Analisis individu kehadiran, kompetensi mentor industri, dan riwayat evaluasi.
+                Pilih siswa bimbingan, pantau kehadiran, kelola penilaian kompetensi mentor, dan catatan evaluasi.
               </p>
             </div>
-            <div>
-              <label htmlFor="pick-student" className="sr-only">
-                Pilih siswa bimbingan
-              </label>
-              <select
-                id="pick-student"
-                value={selectedStudentId}
-                onChange={(e) => setSelectedStudentId(e.target.value)}
-                className="px-3.5 py-2 text-sm font-medium border border-slate-300 rounded-lg bg-white"
-              >
-                {myStudents.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name} ({s.className})
-                  </option>
-                ))}
-              </select>
-            </div>
+            {myStudents.length > 0 && (
+              <div>
+                <label htmlFor="pick-student" className="sr-only">
+                  Pilih siswa bimbingan
+                </label>
+                <select
+                  id="pick-student"
+                  value={selectedStudentId}
+                  onChange={(e) => setSelectedStudentId(e.target.value)}
+                  className="px-3.5 py-2 text-sm font-medium border border-slate-300 rounded-lg bg-white"
+                >
+                  {myStudents.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name} ({s.className})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
           </div>
 
-          {(() => {
+          <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+            <div className="flex-1 min-w-0">
+              <label htmlFor="claim-student-select" className="block text-xs font-semibold text-slate-800 mb-1">
+                Pilih Siswa untuk Masuk Bimbingan Saya ({otherStudents.length} siswa tersedia)
+              </label>
+              <select
+                id="claim-student-select"
+                value={claimStudentId}
+                onChange={(e) => setClaimStudentId(e.target.value)}
+                disabled={otherStudents.length === 0 || isReadOnlyArchive}
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white disabled:bg-slate-100"
+              >
+                {otherStudents.length === 0 ? (
+                  <option value="">Seluruh siswa terdaftar sudah masuk bimbingan Anda</option>
+                ) : (
+                  otherStudents.map((s) => {
+                    const currTch = db.teachers.find((t) => t.id === s.teacherId);
+                    return (
+                      <option key={s.id} value={s.id}>
+                        {s.name} ({s.className}) — {currTch ? `Pembimbing: ${currTch.name}` : 'Belum ada pembimbing'}
+                      </option>
+                    );
+                  })
+                )}
+              </select>
+            </div>
+            <button
+              type="button"
+              disabled={!claimStudentId || isReadOnlyArchive}
+              onClick={async () => {
+                if (!claimStudentId) return;
+                const res = await assignStudentTeacher(claimStudentId, teacher?.id);
+                setFeedback({ ok: res.ok, message: res.message });
+              }}
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg whitespace-nowrap min-h-[38px] disabled:opacity-50"
+            >
+              <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
+              Pilih sebagai Siswa Bimbingan
+            </button>
+          </section>
+
+          {myStudents.length === 0 ? (
+            <EmptyState
+              title="Belum Ada Siswa Bimbingan"
+              description="Pilih siswa di atas untuk memasukkannya ke daftar bimbingan Anda, lalu tempatkan di lokasi praktik."
+            />
+          ) : (() => {
             const stu = myStudents.find((s) => s.id === selectedStudentId) ?? myStudents[0];
             if (!stu) return null;
-            const plc = db.placements.find(
-              (p) => p.studentId === stu.id && p.status === 'Aktif'
-            );
+            const plc =
+              db.placements.find((p) => p.studentId === stu.id && p.status === 'Aktif') ??
+              db.placements.find((p) => p.studentId === stu.id);
             const loc = db.practiceLocations.find((l) => l.id === plc?.locationId);
             const recs = myAttendance.filter((a) => a.studentId === stu.id);
             const sum = calculateAttendanceSummary(recs, {
@@ -641,13 +733,37 @@ export const TeacherWorkspace: React.FC = () => {
                       {vals.map((v) => {
                         const att = recs.find((r) => r.id === v.attendanceId);
                         return (
-                          <div key={v.id} className="py-3 space-y-1">
-                            <div className="flex items-center justify-between text-xs">
+                          <div key={v.id} className="py-3 space-y-1.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                               <span className="font-mono tabular-nums font-semibold text-slate-900">
                                 {att?.date} · Kesesuaian: {v.activityAlignment}
                               </span>
-                              <StatusLabel value={v.followUpFlag} />
+                              <div className="flex items-center gap-2">
+                                <StatusLabel value={v.followUpFlag} />
+                                <button
+                                  type="button"
+                                  disabled={isReadOnlyArchive}
+                                  onClick={() => setEditingVal(v)}
+                                  className="text-[11px] font-semibold text-blue-700 hover:underline disabled:opacity-50"
+                                >
+                                  Edit Nilai
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isReadOnlyArchive}
+                                  onClick={async () => {
+                                    const res = await deleteValidationScore(v.id, 'Dihapus oleh Guru Pembimbing');
+                                    setFeedback({ ok: res.ok, message: res.message });
+                                  }}
+                                  className="text-[11px] font-semibold text-red-700 hover:underline disabled:opacity-50"
+                                >
+                                  Hapus
+                                </button>
+                              </div>
                             </div>
+                            <p className="text-xs font-mono text-slate-600">
+                              Sikap {v.scores.sikap} · Disiplin {v.scores.disiplin} · Keterampilan {v.scores.keterampilan} · Inisiatif {v.scores.inisiatif}
+                            </p>
                             <p className="text-sm text-slate-700">{v.notes || '—'}</p>
                           </div>
                         );
@@ -664,18 +780,32 @@ export const TeacherWorkspace: React.FC = () => {
       {/* 2B. JADWAL & DATA PRAKTIK */}
       {activeTab === 'jadwal' && (
         <div className="space-y-6">
-          <div>
-            <h1 className="text-xl font-bold text-slate-900">
-              Data Praktik, Penempatan &amp; Pemetaan Jadwal Siswa Bimbingan
-            </h1>
-            <p className="text-sm text-slate-600 mt-0.5">
-              Ubah tempat praktik atau shift siswa bimbingan bila diperlukan. Setiap perubahan tercatat dalam histori yang ditandai.
-            </p>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h1 className="text-xl font-bold text-slate-900">
+                Data Praktik, Penempatan &amp; Pemetaan Jadwal Siswa Bimbingan
+              </h1>
+              <p className="text-sm text-slate-600 mt-0.5">
+                Tempatkan siswa bimbingan ke mitra industri (menunggu validasi Admin Lokasi) atau ubah tempat/shift bila diperlukan.
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={myStudents.length === 0 || isReadOnlyArchive}
+              onClick={() => {
+                setNewPlacementStudentId(myStudents[0]?.id ?? '');
+                setNewPlacementOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg self-start whitespace-nowrap disabled:opacity-50"
+            >
+              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+              Tempatkan Siswa Bimbingan
+            </button>
           </div>
 
           <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
             <div className="px-5 py-3.5 border-b border-slate-200 text-sm font-semibold text-slate-900">
-              Penempatan Aktif Siswa Bimbingan ({myStudents.length} siswa)
+              Penempatan Siswa Bimbingan ({myStudents.length} siswa)
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
@@ -685,14 +815,15 @@ export const TeacherWorkspace: React.FC = () => {
                     <th className="py-3 px-4">Tempat Praktik</th>
                     <th className="py-3 px-4">Shift &amp; Pedoman Jam</th>
                     <th className="py-3 px-4">Status</th>
-                    <th className="py-3 px-4 text-right">Ubah Data Praktik</th>
+                    <th className="py-3 px-4 text-right">Penempatan</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-sm">
                   {myStudents.map((stu) => {
-                    const plc = db.placements.find(
-                      (p) => p.studentId === stu.id && p.status === 'Aktif'
-                    );
+                    const plc =
+                      db.placements.find(
+                        (p) => p.studentId === stu.id && p.status === 'Aktif'
+                      ) ?? db.placements.find((p) => p.studentId === stu.id);
                     const loc = db.practiceLocations.find((l) => l.id === plc?.locationId);
                     return (
                       <tr key={stu.id} className="hover:bg-slate-50">
@@ -712,14 +843,28 @@ export const TeacherWorkspace: React.FC = () => {
                           <StatusLabel value={plc?.status ?? 'Pending'} />
                         </td>
                         <td className="py-3 px-4 text-right whitespace-nowrap">
-                          {plc && (
+                          {plc ? (
                             <button
                               type="button"
+                              disabled={isReadOnlyArchive}
                               onClick={() => setEditingPlacement(plc)}
-                              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-blue-700 border border-blue-200 hover:bg-blue-50 rounded-lg"
+                              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-blue-700 border border-blue-200 hover:bg-blue-50 rounded-lg disabled:opacity-50"
                             >
                               <Edit3 className="w-3.5 h-3.5" aria-hidden="true" />
                               Ubah Tempat / Shift
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={isReadOnlyArchive}
+                              onClick={() => {
+                                setNewPlacementStudentId(stu.id);
+                                setNewPlacementOpen(true);
+                              }}
+                              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg disabled:opacity-50"
+                            >
+                              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                              Tempatkan
                             </button>
                           )}
                         </td>
@@ -757,7 +902,7 @@ export const TeacherWorkspace: React.FC = () => {
                 Periksa tautan foto Google Drive/media sosial, berikan komentar pembinaan dan tanda bintang (1–5★), serta cetak rekap mingguan/bulanan.
               </p>
             </div>
-            <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg self-start">
+            <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg self-start">
               <button
                 type="button"
                 onClick={() => setJournalSubView('review')}
@@ -777,6 +922,16 @@ export const TeacherWorkspace: React.FC = () => {
                 <Printer className="w-3.5 h-3.5" aria-hidden="true" />
                 Rekap &amp; Cetak Jurnal
               </button>
+              <button
+                type="button"
+                onClick={() => setJournalSubView('portfolio')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md ${
+                  journalSubView === 'portfolio' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+                }`}
+              >
+                <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+                Portofolio Siswa
+              </button>
             </div>
           </div>
 
@@ -788,6 +943,22 @@ export const TeacherWorkspace: React.FC = () => {
               locations={db.practiceLocations}
               today={today}
               title={`Rekap Jurnal Siswa Bimbingan — ${teacher?.name ?? 'Guru Pembimbing'}`}
+              onFeedback={setFeedback}
+            />
+          ) : journalSubView === 'portfolio' ? (
+            <StudentPortfolioRecapPanel
+              students={myStudents}
+              users={db.users}
+              teachers={db.teachers}
+              locations={db.practiceLocations}
+              practiceAdmins={db.practiceAdmins}
+              placements={db.placements.filter((p) => myStudentIds.has(p.studentId))}
+              attendanceRecords={myAttendance}
+              attendanceValidations={db.attendanceValidations}
+              dailyJournals={myJournals}
+              journalReviews={db.journalReviews}
+              settings={db.settings}
+              today={today}
               onFeedback={setFeedback}
             />
           ) : (
@@ -812,7 +983,30 @@ export const TeacherWorkspace: React.FC = () => {
                         {loc?.name} · <span className="font-mono tabular-nums">{j.date}</span>
                       </p>
                     </div>
-                    <StatusLabel value={j.status} />
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <StatusLabel value={j.status} />
+                      <button
+                        type="button"
+                        disabled={isReadOnlyArchive}
+                        onClick={() => setEditingJournal(j)}
+                        className="inline-flex items-center gap-1 px-2 py-1 text-xs font-semibold text-slate-700 border border-slate-300 hover:bg-slate-50 rounded-lg disabled:opacity-50"
+                      >
+                        <Edit3 className="w-3 h-3" aria-hidden="true" />
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isReadOnlyArchive}
+                        onClick={async () => {
+                          const res = await deleteDailyJournalRecord(j.id, 'Dihapus oleh Guru Pembimbing');
+                          setFeedback({ ok: res.ok, message: res.message });
+                        }}
+                        className="inline-flex items-center gap-1 px-2 py-1 text-xs font-semibold text-red-700 border border-red-200 hover:bg-red-50 rounded-lg disabled:opacity-50"
+                      >
+                        <Trash2 className="w-3 h-3" aria-hidden="true" />
+                        Hapus
+                      </button>
+                    </div>
                   </div>
                   <p className="text-sm text-slate-700">{j.activities}</p>
                   <p className="text-xs text-slate-600">
@@ -837,17 +1031,40 @@ export const TeacherWorkspace: React.FC = () => {
                   {reviews.length > 0 && (
                     <div className="pt-2 border-t border-slate-100 space-y-1.5">
                       {reviews.map((r) => (
-                        <div key={r.id} className="text-xs text-slate-700">
-                          <span className="font-semibold text-slate-900">
-                            {r.reviewerName} (
-                            {r.reviewerRole === 'guru' ? 'Guru' : 'Admin Industri'}):
-                          </span>{' '}
-                          {r.comment}
-                          {r.followUpInstruction && (
-                            <span className="block text-blue-800">
-                              Tindak lanjut: {r.followUpInstruction}
-                            </span>
-                          )}
+                        <div key={r.id} className="flex flex-wrap items-start justify-between gap-2 text-xs text-slate-700">
+                          <div>
+                            <span className="font-semibold text-slate-900">
+                              {r.reviewerName} (
+                              {r.reviewerRole === 'guru' ? 'Guru' : 'Admin Industri'}):
+                            </span>{' '}
+                            {r.comment} <span className="text-amber-700 font-mono">({r.starRating}★)</span>
+                            {r.followUpInstruction && (
+                              <span className="block text-blue-800">
+                                Tindak lanjut: {r.followUpInstruction}
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={isReadOnlyArchive}
+                              onClick={() => setEditingReview(r)}
+                              className="text-[11px] font-semibold text-blue-700 hover:underline disabled:opacity-50"
+                            >
+                              Edit Nilai ★
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isReadOnlyArchive}
+                              onClick={async () => {
+                                const res = await deleteJournalReview(r.id, 'Dihapus oleh Guru Pembimbing');
+                                setFeedback({ ok: res.ok, message: res.message });
+                              }}
+                              className="text-[11px] font-semibold text-red-700 hover:underline disabled:opacity-50"
+                            >
+                              Hapus Nilai
+                            </button>
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -1172,12 +1389,16 @@ export const TeacherWorkspace: React.FC = () => {
                     <th className="py-3 px-4">Check-in / Out</th>
                     <th className="py-3 px-4">Kehadiran</th>
                     <th className="py-3 px-4">Validasi</th>
+                    <th className="py-3 px-4 text-right">Kelola Data</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-sm">
                   {filteredRekap.map((att) => {
                     const stu = myStudents.find((s) => s.id === att.studentId);
                     const loc = db.practiceLocations.find((l) => l.id === att.locationId);
+                    const existingVal = db.attendanceValidations.find(
+                      (v) => v.attendanceId === att.id
+                    );
                     return (
                       <tr key={att.id} className="hover:bg-slate-50">
                         <td className="py-3 px-4 font-mono tabular-nums whitespace-nowrap">
@@ -1200,6 +1421,52 @@ export const TeacherWorkspace: React.FC = () => {
                         </td>
                         <td className="py-3 px-4">
                           <StatusLabel value={att.validationStatus} />
+                        </td>
+                        <td className="py-3 px-4 text-right whitespace-nowrap">
+                          <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              disabled={isReadOnlyArchive}
+                              onClick={() => setEditingAtt(att)}
+                              className="px-2 py-1 text-xs font-semibold text-slate-700 border border-slate-300 hover:bg-slate-100 rounded-lg disabled:opacity-50"
+                            >
+                              Edit Absen
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isReadOnlyArchive}
+                              onClick={async () => {
+                                const res = await deleteAttendanceRecord(att.id, 'Dihapus oleh Guru Pembimbing');
+                                setFeedback({ ok: res.ok, message: res.message });
+                              }}
+                              className="px-2 py-1 text-xs font-semibold text-red-700 border border-red-200 hover:bg-red-50 rounded-lg disabled:opacity-50"
+                            >
+                              Hapus
+                            </button>
+                            {existingVal && (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={isReadOnlyArchive}
+                                  onClick={() => setEditingVal(existingVal)}
+                                  className="px-2 py-1 text-xs font-semibold text-blue-700 border border-blue-200 hover:bg-blue-50 rounded-lg disabled:opacity-50"
+                                >
+                                  Edit Nilai
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isReadOnlyArchive}
+                                  onClick={async () => {
+                                    const res = await deleteValidationScore(existingVal.id, 'Dihapus oleh Guru Pembimbing');
+                                    setFeedback({ ok: res.ok, message: res.message });
+                                  }}
+                                  className="px-2 py-1 text-xs font-semibold text-red-700 hover:bg-red-50 rounded-lg disabled:opacity-50"
+                                >
+                                  Hapus Nilai
+                                </button>
+                              </>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     );
@@ -1453,9 +1720,52 @@ export const TeacherWorkspace: React.FC = () => {
       </Modal>
 
       <PlacementEditModal
-        open={Boolean(editingPlacement)}
-        onClose={() => setEditingPlacement(null)}
+        open={newPlacementOpen || Boolean(editingPlacement)}
+        onClose={() => {
+          setNewPlacementOpen(false);
+          setEditingPlacement(null);
+        }}
         initialPlacement={editingPlacement}
+        defaultStudentId={newPlacementStudentId}
+        studentsList={myStudents}
+        defaultStatus="Menunggu Validasi Admin"
+        onFeedback={setFeedback}
+      />
+
+      <AttendanceEditModal
+        record={editingAtt}
+        studentName={db.students.find((s) => s.id === editingAtt?.studentId)?.name ?? 'Siswa'}
+        onClose={() => setEditingAtt(null)}
+        onFeedback={setFeedback}
+      />
+      <JournalAdminEditModal
+        journal={editingJournal}
+        studentName={db.students.find((s) => s.id === editingJournal?.studentId)?.name ?? 'Siswa'}
+        onClose={() => setEditingJournal(null)}
+        onFeedback={setFeedback}
+      />
+      <ValidationScoreEditModal
+        validation={editingVal}
+        studentName={
+          db.students.find(
+            (s) =>
+              s.id ===
+              db.attendanceRecords.find((a) => a.id === editingVal?.attendanceId)?.studentId
+          )?.name ?? 'Siswa'
+        }
+        onClose={() => setEditingVal(null)}
+        onFeedback={setFeedback}
+      />
+      <JournalReviewEditModal
+        review={editingReview}
+        studentName={
+          db.students.find(
+            (s) =>
+              s.id ===
+              db.dailyJournals.find((j) => j.id === editingReview?.journalId)?.studentId
+          )?.name ?? 'Siswa'
+        }
+        onClose={() => setEditingReview(null)}
         onFeedback={setFeedback}
       />
     </LayoutShell>

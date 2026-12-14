@@ -19,6 +19,7 @@ import { HOSPITALITY_TASK_ROLE_PRESETS } from '../../data/seedData';
 import {
   calculateAttendanceSummary,
   calculateHaversineDistanceMeters,
+  canStudentEditJournal,
   computeCompetencyAverages,
   sanitizeExternalHttpUrl,
 } from '../../domain/rules';
@@ -37,6 +38,7 @@ import { NotificationAlertPanel } from '../shared/NotificationAlertPanel';
 import { RoleTutorialAndMindMapPage } from '../shared/RoleTutorialAndMindMapPage';
 import { JournalStarSummaryStrip } from '../shared/StarRatingControl';
 import { PriorityLabel, StatusLabel } from '../shared/StatusLabel';
+import { StudentPortfolioRecapPanel } from '../shared/StudentPortfolioRecapPanel';
 import { ToastBanner, type FeedbackBanner } from '../shared/ToastBanner';
 
 export const StudentWorkspace: React.FC = () => {
@@ -44,6 +46,7 @@ export const StudentWorkspace: React.FC = () => {
     db,
     currentUser,
     today,
+    isReadOnlyArchive,
     performGpsCheckIn,
     performCheckOut,
     submitAttendanceCorrection,
@@ -68,16 +71,24 @@ export const StudentWorkspace: React.FC = () => {
     [db.placements, student?.id]
   );
 
+  const anyPlacement = useMemo(
+    () =>
+      placement ??
+      db.placements.find((p) => p.studentId === student?.id) ??
+      null,
+    [db.placements, placement, student?.id]
+  );
+
   const location = useMemo(
     () =>
-      db.practiceLocations.find((l) => l.id === placement?.locationId) ?? null,
-    [db.practiceLocations, placement?.locationId]
+      db.practiceLocations.find((l) => l.id === anyPlacement?.locationId) ?? null,
+    [db.practiceLocations, anyPlacement?.locationId]
   );
 
   const mentor = useMemo(
     () =>
-      db.practiceAdmins.find((a) => a.id === placement?.practiceAdminId) ?? null,
-    [db.practiceAdmins, placement?.practiceAdminId]
+      db.practiceAdmins.find((a) => a.id === anyPlacement?.practiceAdminId) ?? null,
+    [db.practiceAdmins, anyPlacement?.practiceAdminId]
   );
 
   const teacher = useMemo(
@@ -291,7 +302,7 @@ export const StudentWorkspace: React.FC = () => {
   };
 
   // Journal form state
-  const [journalSubView, setJournalSubView] = useState<'form' | 'recap'>('form');
+  const [journalSubView, setJournalSubView] = useState<'form' | 'recap' | 'portfolio'>('form');
   const [editingJournal, setEditingJournal] = useState<DailyJournal | null>(null);
   const [jDate, setJDate] = useState(today);
   const [jStart, setJStart] = useState(placement?.checkInStart ?? '08:00');
@@ -447,6 +458,32 @@ export const StudentWorkspace: React.FC = () => {
             onNavigateTab={setActiveTab}
             onFeedback={setFeedback}
           />
+
+          {(!student.teacherId || !placement) && (
+            <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-900">
+              {!student.teacherId ? (
+                <span>
+                  <strong className="font-semibold">Tahap 1 — Menunggu Pemetaan Guru Pembimbing:</strong>{' '}
+                  Akun Anda sudah terdaftar. Guru Pembimbing atau Super Admin akan memetakan pembimbing Anda terlebih dahulu.
+                </span>
+              ) : anyPlacement?.status === 'Menunggu Validasi Admin' ? (
+                <span>
+                  <strong className="font-semibold">Tahap 2 — Menunggu Validasi Admin Tempat Praktik:</strong>{' '}
+                  Guru Pembimbing telah menempatkan Anda di <strong>{location?.name ?? 'Lokasi Industri'}</strong>. Menunggu persetujuan Admin Tempat Praktik sebelum presensi diaktifkan.
+                </span>
+              ) : anyPlacement?.status === 'Ditolak' ? (
+                <span>
+                  <strong className="font-semibold">Penempatan Ditolak Admin Lokasi:</strong>{' '}
+                  Pengajuan di <strong>{location?.name ?? 'Lokasi Industri'}</strong> ditolak. Silakan hubungi Guru Pembimbing ({teacher?.name ?? 'Pembimbing'}) untuk penempatan ulang.
+                </span>
+              ) : (
+                <span>
+                  <strong className="font-semibold">Menunggu Penempatan Tempat Praktik:</strong>{' '}
+                  Guru Pembimbing ({teacher?.name ?? 'Pembimbing'}) akan menempatkan Anda di lokasi praktik mitra industri.
+                </span>
+              )}
+            </div>
+          )}
 
           {/* Primary Action Split: GPS Check-in/Check-out + Today Schedule */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
@@ -685,8 +722,8 @@ export const StudentWorkspace: React.FC = () => {
                   <button
                     type="button"
                     onClick={handleCheckIn}
-                    disabled={!placement}
-                    className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors"
+                    disabled={!placement || isReadOnlyArchive}
+                    className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors disabled:opacity-50"
                   >
                     <MapPin className="w-4 h-4" aria-hidden="true" />
                     Check-in Sekarang
@@ -695,7 +732,8 @@ export const StudentWorkspace: React.FC = () => {
                   <button
                     type="button"
                     onClick={handleCheckOut}
-                    className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors"
+                    disabled={isReadOnlyArchive}
+                    className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors disabled:opacity-50"
                   >
                     <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
                     Check-out Selesai Praktik
@@ -970,7 +1008,7 @@ export const StudentWorkspace: React.FC = () => {
                 Sertakan tautan foto kegiatan Google Drive atau media sosial, pantau tanda bintang pembimbing, dan cetak rekap mingguan/bulanan.
               </p>
             </div>
-            <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg self-start">
+            <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg self-start">
               <button
                 type="button"
                 onClick={() => setJournalSubView('form')}
@@ -990,6 +1028,16 @@ export const StudentWorkspace: React.FC = () => {
                 <Printer className="w-3.5 h-3.5" aria-hidden="true" />
                 Rekap &amp; Cetak Jurnal
               </button>
+              <button
+                type="button"
+                onClick={() => setJournalSubView('portfolio')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md ${
+                  journalSubView === 'portfolio' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+                }`}
+              >
+                <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+                Portofolio Saya
+              </button>
             </div>
           </div>
 
@@ -1003,6 +1051,24 @@ export const StudentWorkspace: React.FC = () => {
               title={`Rekapitulasi Jurnal — ${student.name}`}
               hideStudentFilter
               defaultStudentId={student.id}
+              onFeedback={setFeedback}
+            />
+          ) : journalSubView === 'portfolio' ? (
+            <StudentPortfolioRecapPanel
+              students={[student]}
+              users={db.users}
+              teachers={db.teachers}
+              locations={db.practiceLocations}
+              practiceAdmins={db.practiceAdmins}
+              placements={db.placements.filter((p) => p.studentId === student.id)}
+              attendanceRecords={studentAttendance}
+              attendanceValidations={db.attendanceValidations}
+              dailyJournals={studentJournals}
+              journalReviews={db.journalReviews}
+              settings={db.settings}
+              today={today}
+              defaultStudentId={student.id}
+              hideStudentSelector
               onFeedback={setFeedback}
             />
           ) : (
@@ -1185,17 +1251,19 @@ export const StudentWorkspace: React.FC = () => {
                   <div className="flex flex-wrap gap-3 pt-2">
                     <button
                       type="button"
+                      disabled={isReadOnlyArchive}
                       onClick={() => handleSaveJournal(false)}
-                      className="min-h-[44px] px-4 py-2 text-xs font-semibold text-slate-800 border border-slate-300 rounded-lg hover:bg-slate-50"
+                      className="min-h-[44px] px-4 py-2 text-xs font-semibold text-slate-800 border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50"
                     >
                       Simpan Draft
                     </button>
                     <button
                       type="button"
+                      disabled={isReadOnlyArchive}
                       onClick={() => handleSaveJournal(true)}
-                      className="flex-1 min-h-[44px] px-4 py-2 text-sm font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg"
+                      className="flex-1 min-h-[44px] px-4 py-2 text-sm font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg disabled:opacity-50"
                     >
-                      Kirim Jurnal
+                      {editingJournal ? 'Simpan Perbaikan Jurnal' : 'Kirim Jurnal'}
                     </button>
                   </div>
                 </div>
@@ -1285,17 +1353,22 @@ export const StudentWorkspace: React.FC = () => {
                           </div>
                         )}
 
-                        {(j.status === 'Draft' || j.status === 'Revision Required') && (
-                          <div className="pt-2">
+                        <div className="pt-2">
+                          {canStudentEditJournal(j.status) ? (
                             <button
                               type="button"
+                              disabled={isReadOnlyArchive}
                               onClick={() => startEditJournal(j)}
-                              className="text-xs font-semibold text-blue-700 hover:underline"
+                              className="text-xs font-semibold text-blue-700 hover:underline disabled:opacity-50"
                             >
-                              Perbaiki / Lanjutkan Jurnal
+                              Perbaiki / Edit Jurnal (Belum Divalidasi)
                             </button>
-                          </div>
-                        )}
+                          ) : (
+                            <span className="text-[11px] font-medium text-slate-500">
+                              Terkunci — Jurnal sudah divalidasi pembimbing
+                            </span>
+                          )}
+                        </div>
                       </article>
                     );
                   })
@@ -1418,7 +1491,8 @@ export const StudentWorkspace: React.FC = () => {
 
               <button
                 type="submit"
-                className="w-full min-h-[44px] px-4 py-2.5 text-sm font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg"
+                disabled={isReadOnlyArchive}
+                className="w-full min-h-[44px] px-4 py-2.5 text-sm font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg disabled:opacity-50"
               >
                 Kirim Pengajuan {reqKind === 'izin' ? 'Izin' : 'Sakit'}
               </button>
@@ -1554,6 +1628,7 @@ export const StudentWorkspace: React.FC = () => {
                           />
                           <button
                             type="button"
+                            disabled={isReadOnlyArchive}
                             onClick={async () => {
                               const res = await respondToWarning(
                                 w.id,
@@ -1564,7 +1639,7 @@ export const StudentWorkspace: React.FC = () => {
                                 setWarningReplyMap((prev) => ({ ...prev, [w.id]: '' }));
                               }
                             }}
-                            className="px-3 py-1.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg whitespace-nowrap"
+                            className="px-3 py-1.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg whitespace-nowrap disabled:opacity-50"
                           >
                             Kirim Respons
                           </button>
@@ -1793,7 +1868,8 @@ export const StudentWorkspace: React.FC = () => {
             </button>
             <button
               type="submit"
-              className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg"
+              disabled={isReadOnlyArchive}
+              className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg disabled:opacity-50"
             >
               Kirim Permintaan Koreksi
             </button>

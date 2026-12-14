@@ -16,8 +16,11 @@ import type { ParsedMonthlyScheduleRow } from '../domain/rules';
 import type {
   AccountStatus,
   AttendanceCorrection,
+  AttendanceRecord,
   AttendanceStatus,
   AttendanceValidation,
+  DailyJournal,
+  JournalReview,
   LeaveOrSickRequest,
   PlacementStatus,
   PracticeLocation,
@@ -27,6 +30,7 @@ import type {
   WarningPriority,
   WarningStatus,
 } from '../domain/types';
+import { apiUrl } from '../lib/api';
 import { auth, googleAuthProvider } from '../lib/firebase';
 
 export interface ActionResult {
@@ -85,6 +89,7 @@ interface AppContextValue {
   canUseSimulationMode: boolean;
   isSimulatingRole: boolean;
   simOriginSuperAdminId: string | null;
+  isReadOnlyArchive: boolean;
   authLoading: boolean;
   today: string;
   refreshState: () => Promise<void>;
@@ -239,6 +244,10 @@ interface AppContextValue {
       id?: string;
     }
   ) => Promise<ActionResult>;
+  deletePracticeLocation: (
+    locationId: string,
+    options?: { force?: boolean; reason?: string }
+  ) => Promise<ActionResult>;
   saveLocationShift: (input: {
     id?: string;
     locationId: string;
@@ -262,6 +271,7 @@ interface AppContextValue {
     radiusMeters: number;
     status: PlacementStatus;
     reason: string;
+    pullFromPrevious?: boolean;
   }) => Promise<ActionResult>;
 
   // Schedule & Shift Management
@@ -297,6 +307,91 @@ interface AppContextValue {
   }) => Promise<ActionResult>;
   updateProfileAvatar: (avatarUrl: string | null) => Promise<ActionResult>;
   resetDemoDatabase: () => Promise<ActionResult>;
+
+  // Role Workflow & CRUD Extensions
+  assignStudentTeacher: (studentId: string, teacherId?: string) => Promise<ActionResult>;
+  validatePlacementByAdmin: (
+    placementId: string,
+    decision: 'Aktif' | 'Ditolak',
+    note?: string
+  ) => Promise<ActionResult>;
+  updateAttendanceRecord: (input: {
+    attendanceId: string;
+    date: string;
+    shiftName: string;
+    taskRole: string;
+    checkInTime: string | null;
+    checkOutTime: string | null;
+    attendanceStatus: AttendanceStatus;
+    validationStatus: AttendanceRecord['validationStatus'];
+    reason?: string;
+  }) => Promise<ActionResult>;
+  deleteAttendanceRecord: (attendanceId: string, reason?: string) => Promise<ActionResult>;
+  updateDailyJournalRecord: (input: {
+    journalId: string;
+    date: string;
+    competency: string;
+    activities: string;
+    outcomes: string;
+    obstacles: string;
+    solutions: string;
+    reflection: string;
+    evidenceUrl?: string | null;
+    status: DailyJournal['status'];
+    reason?: string;
+  }) => Promise<ActionResult>;
+  deleteDailyJournalRecord: (journalId: string, reason?: string) => Promise<ActionResult>;
+  updateValidationScore: (input: {
+    validationId: string;
+    checkInVerdict: AttendanceValidation['checkInVerdict'];
+    checkOutVerdict: AttendanceValidation['checkOutVerdict'];
+    finalAttendanceStatus: AttendanceStatus;
+    activityAlignment: AttendanceValidation['activityAlignment'];
+    scores: AttendanceValidation['scores'];
+    notes: string;
+    followUpFlag: AttendanceValidation['followUpFlag'];
+    reason?: string;
+  }) => Promise<ActionResult>;
+  deleteValidationScore: (validationId: string, reason?: string) => Promise<ActionResult>;
+  updateJournalReview: (input: {
+    reviewId: string;
+    comment: string;
+    followUpInstruction?: string;
+    starRating: number;
+    starNote?: string;
+    verdict: JournalReview['verdict'];
+    reason?: string;
+  }) => Promise<ActionResult>;
+  deleteJournalReview: (reviewId: string, reason?: string) => Promise<ActionResult>;
+  bulkCreateUsers: (input: {
+    rawText: string;
+    defaultPassword?: string;
+  }) => Promise<ActionResult>;
+  updateUserBySuperAdmin: (
+    userId: string,
+    input: {
+      name: string;
+      email: string;
+      phone: string;
+      identityNumber: string;
+      className?: string;
+      major?: string;
+      teacherId?: string;
+      department?: string;
+      locationId?: string;
+      position?: string;
+    }
+  ) => Promise<ActionResult>;
+  deleteUserBySuperAdmin: (userId: string, reason?: string) => Promise<ActionResult>;
+  archiveSessionAndClean: (input: {
+    title: string;
+    academicYear: string;
+  }) => Promise<ActionResult>;
+  restoreSessionBackup: (input: {
+    archiveId?: string;
+    snapshotData?: Record<string, unknown>;
+  }) => Promise<ActionResult>;
+  setActiveArchiveView: (archiveId: string | null) => Promise<ActionResult>;
 }
 
 const AppStoreContext = createContext<AppContextValue | null>(null);
@@ -321,6 +416,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
   const isSimulatingRole = Boolean(
     currentUser && simOriginSuperAdminId && currentUser.id !== simOriginSuperAdminId
   );
+  const isReadOnlyArchive = Boolean(db.activeArchive);
 
   const loadDemoDirectory = useCallback(async (token: string | null) => {
     if (!token) {
@@ -328,7 +424,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
       return;
     }
     try {
-      const res = await fetch('/api/auth/demo-directory', {
+      const res = await fetch(apiUrl('/api/auth/demo-directory'), {
         headers: {
           Authorization: `Bearer ${token}`,
         },
@@ -350,7 +446,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const fetchAuthenticatedState = useCallback(async (token: string): Promise<boolean> => {
     try {
-      const res = await fetch('/api/state', {
+      const res = await fetch(apiUrl('/api/state'), {
         headers: {
           Authorization: `Bearer ${token}`,
         },
@@ -429,7 +525,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
       }
 
       try {
-        const res = await fetch(url, {
+        const res = await fetch(apiUrl(url), {
           method,
           headers: {
             'Content-Type': 'application/json',
@@ -466,7 +562,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
       tokenRef.current = idToken;
       isFirebaseSessionRef.current = true;
 
-      const res = await fetch('/api/state', {
+      const res = await fetch(apiUrl('/api/state'), {
         headers: {
           Authorization: `Bearer ${idToken}`,
         },
@@ -512,7 +608,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
     password: string
   ): Promise<ActionResult> => {
     try {
-      const res = await fetch('/api/auth/login', {
+      const res = await fetch(apiUrl('/api/auth/login'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, password }),
@@ -557,7 +653,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
     }
 
     try {
-      const res = await fetch('/api/actions/switch-demo-role', {
+      const res = await fetch(apiUrl('/api/actions/switch-demo-role'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -595,7 +691,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
     const token = tokenRef.current;
     if (token) {
       try {
-        await fetch('/api/auth/logout', {
+        await fetch(apiUrl('/api/auth/logout'), {
           method: 'POST',
           headers: { Authorization: `Bearer ${token}` },
         });
@@ -620,7 +716,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const registerAccount: AppContextValue['registerAccount'] = async (input) => {
     try {
-      const res = await fetch('/api/auth/register', {
+      const res = await fetch(apiUrl('/api/auth/register'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(input),
@@ -641,7 +737,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
     otpCode: string
   ): Promise<ActionResult> => {
     try {
-      const res = await fetch('/api/auth/verify-otp', {
+      const res = await fetch(apiUrl('/api/auth/verify-otp'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ userId, otpCode }),
@@ -754,6 +850,11 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
   const savePracticeLocation: AppContextValue['savePracticeLocation'] = (input) =>
     apiAction('/api/actions/locations', 'POST', input);
 
+  const deletePracticeLocation: AppContextValue['deletePracticeLocation'] = (
+    locationId,
+    options
+  ) => apiAction(`/api/actions/locations/${locationId}`, 'DELETE', options ?? {});
+
   const saveLocationShift: AppContextValue['saveLocationShift'] = (input) =>
     apiAction('/api/actions/location-shifts', 'POST', input);
 
@@ -805,6 +906,75 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
   const resetDemoDatabase = async (): Promise<ActionResult> =>
     apiAction('/api/actions/reset-demo', 'POST');
 
+  const assignStudentTeacher: AppContextValue['assignStudentTeacher'] = (
+    studentId,
+    teacherId
+  ) => apiAction(`/api/actions/students/${studentId}/assign-teacher`, 'POST', { teacherId });
+
+  const validatePlacementByAdmin: AppContextValue['validatePlacementByAdmin'] = (
+    placementId,
+    decision,
+    note
+  ) =>
+    apiAction(`/api/actions/placements/${placementId}/validate`, 'POST', {
+      decision,
+      note,
+    });
+
+  const updateAttendanceRecord: AppContextValue['updateAttendanceRecord'] = (input) =>
+    apiAction(`/api/actions/attendance/${input.attendanceId}`, 'PATCH', input);
+
+  const deleteAttendanceRecord: AppContextValue['deleteAttendanceRecord'] = (
+    attendanceId,
+    reason
+  ) => apiAction(`/api/actions/attendance/${attendanceId}`, 'DELETE', { reason });
+
+  const updateDailyJournalRecord: AppContextValue['updateDailyJournalRecord'] = (input) =>
+    apiAction(`/api/actions/journals/${input.journalId}`, 'PATCH', input);
+
+  const deleteDailyJournalRecord: AppContextValue['deleteDailyJournalRecord'] = (
+    journalId,
+    reason
+  ) => apiAction(`/api/actions/journals/${journalId}`, 'DELETE', { reason });
+
+  const updateValidationScore: AppContextValue['updateValidationScore'] = (input) =>
+    apiAction(`/api/actions/validations/${input.validationId}`, 'PATCH', input);
+
+  const deleteValidationScore: AppContextValue['deleteValidationScore'] = (
+    validationId,
+    reason
+  ) => apiAction(`/api/actions/validations/${validationId}`, 'DELETE', { reason });
+
+  const updateJournalReview: AppContextValue['updateJournalReview'] = (input) =>
+    apiAction(`/api/actions/journal-reviews/${input.reviewId}`, 'PATCH', input);
+
+  const deleteJournalReview: AppContextValue['deleteJournalReview'] = (
+    reviewId,
+    reason
+  ) => apiAction(`/api/actions/journal-reviews/${reviewId}`, 'DELETE', { reason });
+
+  const bulkCreateUsers: AppContextValue['bulkCreateUsers'] = (input) =>
+    apiAction('/api/actions/users/bulk', 'POST', input);
+
+  const updateUserBySuperAdmin: AppContextValue['updateUserBySuperAdmin'] = (
+    userId,
+    input
+  ) => apiAction(`/api/actions/users/${userId}`, 'PATCH', input);
+
+  const deleteUserBySuperAdmin: AppContextValue['deleteUserBySuperAdmin'] = (
+    userId,
+    reason
+  ) => apiAction(`/api/actions/users/${userId}`, 'DELETE', { reason });
+
+  const archiveSessionAndClean: AppContextValue['archiveSessionAndClean'] = (input) =>
+    apiAction('/api/actions/archives/create-and-clean', 'POST', input);
+
+  const restoreSessionBackup: AppContextValue['restoreSessionBackup'] = (input) =>
+    apiAction('/api/actions/archives/restore', 'POST', input);
+
+  const setActiveArchiveView: AppContextValue['setActiveArchiveView'] = (archiveId) =>
+    apiAction('/api/actions/archives/activate-view', 'POST', { archiveId });
+
   return (
     <AppStoreContext.Provider
       value={{
@@ -814,6 +984,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
         canUseSimulationMode,
         isSimulatingRole,
         simOriginSuperAdminId,
+        isReadOnlyArchive,
         authLoading,
         today,
         refreshState,
@@ -843,6 +1014,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
         changeUserRole,
         resetUserPassword,
         savePracticeLocation,
+        deletePracticeLocation,
         saveLocationShift,
         deleteLocationShift,
         savePlacement,
@@ -854,6 +1026,22 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
         sendEmailNotificationDigest,
         updateProfileAvatar,
         resetDemoDatabase,
+        assignStudentTeacher,
+        validatePlacementByAdmin,
+        updateAttendanceRecord,
+        deleteAttendanceRecord,
+        updateDailyJournalRecord,
+        deleteDailyJournalRecord,
+        updateValidationScore,
+        deleteValidationScore,
+        updateJournalReview,
+        deleteJournalReview,
+        bulkCreateUsers,
+        updateUserBySuperAdmin,
+        deleteUserBySuperAdmin,
+        archiveSessionAndClean,
+        restoreSessionBackup,
+        setActiveArchiveView,
       }}
     >
       {children}

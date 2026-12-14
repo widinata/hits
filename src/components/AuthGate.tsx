@@ -14,6 +14,7 @@ import {
   BalineseBrandLockup,
   BalineseOrnamentDivider,
 } from './shared/BalineseBrandLockup';
+import { apiUrl } from '../lib/api';
 import { ToastBanner, type FeedbackBanner } from './shared/ToastBanner';
 
 export const AuthGate: React.FC = () => {
@@ -51,7 +52,7 @@ export const AuthGate: React.FC = () => {
     let active = true;
     (async () => {
       try {
-        const res = await fetch('/api/public/highlights');
+        const res = await fetch(apiUrl('/api/public/highlights'));
         if (!res.ok) return;
         const data = await res.json();
         if (active && data?.ok && data.highlights) {

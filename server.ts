@@ -6,10 +6,19 @@ import { fileURLToPath } from 'node:url';
 import { eq } from 'drizzle-orm';
 import { db } from './src/db/index.ts';
 import {
+  archiveSessionAndCleanDb,
+  assignStudentTeacherDb,
+  bulkCreateUsersDb,
   changeUserRoleDb,
   createManualWarningDb,
   createUserBySuperAdminDb,
+  deleteAttendanceRecordDb,
+  deleteDailyJournalRecordDb,
+  deleteJournalReviewDb,
   deleteLocationShiftDb,
+  deletePracticeLocationDb,
+  deleteUserBySuperAdminDb,
+  deleteValidationScoreDb,
   importMonthlySchedulesDb,
   performCheckOutDb,
   performGpsCheckInDb,
@@ -17,6 +26,7 @@ import {
   refreshLocationQrDb,
   resetUserPasswordDb,
   respondToWarningDb,
+  restoreSessionBackupDb,
   reviewCorrectionRequestDb,
   reviewJournalDb,
   reviewLeaveOrSickRequestDb,
@@ -26,15 +36,22 @@ import {
   savePlacementDb,
   savePracticeLocationDb,
   sendEmailNotificationDigestDb,
+  setActiveArchiveViewDb,
   submitAttendanceCorrectionDb,
   submitLeaveOrSickRequestDb,
   swapDailyShiftsDb,
+  updateAttendanceRecordDb,
+  updateDailyJournalRecordDb,
   updateDailyScheduleDb,
+  updateJournalReviewDb,
   updateSystemSettingsDb,
   updateUserAccountStatusDb,
   updateUserAvatarDb,
+  updateUserBySuperAdminDb,
+  updateValidationScoreDb,
   updateWarningStatusDb,
   validateAttendanceAndEvaluateDb,
+  validatePlacementByAdminDb,
   type MutationResult,
 } from './src/db/mutations.ts';
 import {
@@ -45,6 +62,7 @@ import {
   getPublicHighlights,
   insertActivityLog,
   insertLoginLog,
+  isArchiveReadOnlyActive,
   loadScopedDatabaseState,
   resetAllToSeedData,
 } from './src/db/repository.ts';
@@ -91,10 +109,66 @@ async function sendMutationWithState(
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '2mb' }));
+  app.use(express.json({ limit: '15mb' }));
+  const allowedOrigins = (process.env.CORS_ORIGIN || '')
+    .split(',')
+    .map((s) => s.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+  const appUrlOrigin = process.env.APP_URL
+    ? process.env.APP_URL.trim().replace(/\/+$/, '')
+    : '';
+  if (appUrlOrigin && !allowedOrigins.includes(appUrlOrigin)) {
+    allowedOrigins.push(appUrlOrigin);
+  }
 
+  app.use((req, res, next) => {
+    const rawOrigin = req.headers.origin;
+    const normalizedOrigin = rawOrigin ? rawOrigin.replace(/\/+$/, '') : '';
+    const isDevLocal =
+      process.env.NODE_ENV !== 'production' ||
+      normalizedOrigin.startsWith('http://localhost:') ||
+      normalizedOrigin.startsWith('http://127.0.0.1:');
+
+    if (
+      normalizedOrigin &&
+      (allowedOrigins.includes(normalizedOrigin) || isDevLocal)
+    ) {
+      res.setHeader('Access-Control-Allow-Origin', rawOrigin!);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader(
+        'Access-Control-Allow-Methods',
+        'GET,POST,PATCH,PUT,DELETE,OPTIONS'
+      );
+      res.setHeader(
+        'Access-Control-Allow-Headers',
+        'Content-Type, Authorization'
+      );
+    }
+    if (req.method === 'OPTIONS') {
+      return res.sendStatus(204);
+    }
+    next();
+  });
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });
+  });
+
+  app.use('/api/actions', async (req, res, next) => {
+    if (
+      req.path === '/archives/activate-view' ||
+      req.path === '/switch-demo-role'
+    ) {
+      return next();
+    }
+    const readOnly = await isArchiveReadOnlyActive();
+    if (readOnly) {
+      return res.status(403).json({
+        ok: false,
+        message:
+          'Mode Pantau Arsip (Read-Only) sedang aktif. Data arsip tidak dapat diubah, ditambah, atau dihapus.',
+      });
+    }
+    return next();
   });
 
   app.get('/api/public/highlights', async (_req, res) => {
@@ -819,6 +893,20 @@ async function startServer() {
     }
   });
 
+  app.post('/api/actions/users/bulk', requireAuth, async (req: AuthRequest, res) => {
+    const actor = requireRole(req, res, ['super_admin']);
+    if (!actor) return;
+    try {
+      const result = await bulkCreateUsersDb(actor, {
+        rawText: String(req.body?.rawText ?? ''),
+        defaultPassword: req.body?.defaultPassword ? String(req.body.defaultPassword) : undefined,
+      });
+      return await sendMutationWithState(actor, res, result);
+    } catch (error: any) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+
   app.post('/api/actions/users', requireAuth, async (req: AuthRequest, res) => {
     const actor = requireRole(req, res, ['super_admin']);
     if (!actor) return;
@@ -878,11 +966,69 @@ async function startServer() {
     }
   );
 
-  app.post('/api/actions/locations', requireAuth, async (req: AuthRequest, res) => {
+  app.patch('/api/actions/users/:id', requireAuth, async (req: AuthRequest, res) => {
     const actor = requireRole(req, res, ['super_admin']);
     if (!actor) return;
     try {
+      const result = await updateUserBySuperAdminDb(actor, String(req.params.id), req.body);
+      return await sendMutationWithState(actor, res, result);
+    } catch (error: any) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+
+  app.delete('/api/actions/users/:id', requireAuth, async (req: AuthRequest, res) => {
+    const actor = requireRole(req, res, ['super_admin']);
+    if (!actor) return;
+    try {
+      const result = await deleteUserBySuperAdminDb(
+        actor,
+        String(req.params.id),
+        String(req.body?.reason ?? '')
+      );
+      return await sendMutationWithState(actor, res, result);
+    } catch (error: any) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+
+  app.post(
+    '/api/actions/students/:id/assign-teacher',
+    requireAuth,
+    async (req: AuthRequest, res) => {
+      const actor = requireRole(req, res, ['guru', 'super_admin']);
+      if (!actor) return;
+      try {
+        const result = await assignStudentTeacherDb(actor, {
+          studentId: String(req.params.id),
+          teacherId: req.body?.teacherId ? String(req.body.teacherId) : undefined,
+        });
+        return await sendMutationWithState(actor, res, result);
+      } catch (error: any) {
+        return res.status(500).json({ ok: false, message: error.message });
+      }
+    }
+  );
+
+  app.post('/api/actions/locations', requireAuth, async (req: AuthRequest, res) => {
+    const actor = requireRole(req, res, ['admin_industri', 'super_admin']);
+    if (!actor) return;
+    try {
       const result = await savePracticeLocationDb(actor, req.body);
+      return await sendMutationWithState(actor, res, result);
+    } catch (error: any) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+
+  app.delete('/api/actions/locations/:id', requireAuth, async (req: AuthRequest, res) => {
+    const actor = requireRole(req, res, ['super_admin']);
+    if (!actor) return;
+    try {
+      const result = await deletePracticeLocationDb(actor, String(req.params.id), {
+        force: Boolean(req.body?.force),
+        reason: req.body?.reason ? String(req.body.reason) : undefined,
+      });
       return await sendMutationWithState(actor, res, result);
     } catch (error: any) {
       return res.status(500).json({ ok: false, message: error.message });
@@ -894,6 +1040,184 @@ async function startServer() {
     if (!actor) return;
     try {
       const result = await savePlacementDb(actor, req.body);
+      return await sendMutationWithState(actor, res, result);
+    } catch (error: any) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+
+  app.post(
+    '/api/actions/placements/:id/validate',
+    requireAuth,
+    async (req: AuthRequest, res) => {
+      const actor = requireRole(req, res, ['admin_industri', 'super_admin']);
+      if (!actor) return;
+      try {
+        const result = await validatePlacementByAdminDb(actor, {
+          placementId: String(req.params.id),
+          decision: req.body?.decision === 'Ditolak' ? 'Ditolak' : 'Aktif',
+          note: req.body?.note ? String(req.body.note) : undefined,
+        });
+        return await sendMutationWithState(actor, res, result);
+      } catch (error: any) {
+        return res.status(500).json({ ok: false, message: error.message });
+      }
+    }
+  );
+
+  app.patch('/api/actions/attendance/:id', requireAuth, async (req: AuthRequest, res) => {
+    const actor = requireRole(req, res, ['guru', 'admin_industri', 'super_admin']);
+    if (!actor) return;
+    try {
+      const result = await updateAttendanceRecordDb(actor, {
+        ...req.body,
+        attendanceId: String(req.params.id),
+      });
+      return await sendMutationWithState(actor, res, result);
+    } catch (error: any) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+
+  app.delete('/api/actions/attendance/:id', requireAuth, async (req: AuthRequest, res) => {
+    const actor = requireRole(req, res, ['guru', 'admin_industri', 'super_admin']);
+    if (!actor) return;
+    try {
+      const result = await deleteAttendanceRecordDb(
+        actor,
+        String(req.params.id),
+        String(req.body?.reason ?? '')
+      );
+      return await sendMutationWithState(actor, res, result);
+    } catch (error: any) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+
+  app.patch('/api/actions/journals/:id', requireAuth, async (req: AuthRequest, res) => {
+    const actor = requireRole(req, res, ['guru', 'admin_industri', 'super_admin']);
+    if (!actor) return;
+    try {
+      const result = await updateDailyJournalRecordDb(actor, {
+        ...req.body,
+        journalId: String(req.params.id),
+      });
+      return await sendMutationWithState(actor, res, result);
+    } catch (error: any) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+
+  app.delete('/api/actions/journals/:id', requireAuth, async (req: AuthRequest, res) => {
+    const actor = requireRole(req, res, ['guru', 'admin_industri', 'super_admin']);
+    if (!actor) return;
+    try {
+      const result = await deleteDailyJournalRecordDb(
+        actor,
+        String(req.params.id),
+        String(req.body?.reason ?? '')
+      );
+      return await sendMutationWithState(actor, res, result);
+    } catch (error: any) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+
+  app.patch('/api/actions/validations/:id', requireAuth, async (req: AuthRequest, res) => {
+    const actor = requireRole(req, res, ['guru', 'admin_industri', 'super_admin']);
+    if (!actor) return;
+    try {
+      const result = await updateValidationScoreDb(actor, {
+        ...req.body,
+        validationId: String(req.params.id),
+      });
+      return await sendMutationWithState(actor, res, result);
+    } catch (error: any) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+
+  app.delete('/api/actions/validations/:id', requireAuth, async (req: AuthRequest, res) => {
+    const actor = requireRole(req, res, ['guru', 'admin_industri', 'super_admin']);
+    if (!actor) return;
+    try {
+      const result = await deleteValidationScoreDb(
+        actor,
+        String(req.params.id),
+        String(req.body?.reason ?? '')
+      );
+      return await sendMutationWithState(actor, res, result);
+    } catch (error: any) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+
+  app.patch('/api/actions/journal-reviews/:id', requireAuth, async (req: AuthRequest, res) => {
+    const actor = requireRole(req, res, ['guru', 'admin_industri', 'super_admin']);
+    if (!actor) return;
+    try {
+      const result = await updateJournalReviewDb(actor, {
+        ...req.body,
+        reviewId: String(req.params.id),
+      });
+      return await sendMutationWithState(actor, res, result);
+    } catch (error: any) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+
+  app.delete('/api/actions/journal-reviews/:id', requireAuth, async (req: AuthRequest, res) => {
+    const actor = requireRole(req, res, ['guru', 'admin_industri', 'super_admin']);
+    if (!actor) return;
+    try {
+      const result = await deleteJournalReviewDb(
+        actor,
+        String(req.params.id),
+        String(req.body?.reason ?? '')
+      );
+      return await sendMutationWithState(actor, res, result);
+    } catch (error: any) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+
+  app.post('/api/actions/archives/create-and-clean', requireAuth, async (req: AuthRequest, res) => {
+    const actor = requireRole(req, res, ['super_admin']);
+    if (!actor) return;
+    try {
+      const result = await archiveSessionAndCleanDb(actor, {
+        title: String(req.body?.title ?? ''),
+        academicYear: String(req.body?.academicYear ?? ''),
+      });
+      return await sendMutationWithState(actor, res, result);
+    } catch (error: any) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+
+  app.post('/api/actions/archives/restore', requireAuth, async (req: AuthRequest, res) => {
+    const actor = requireRole(req, res, ['super_admin']);
+    if (!actor) return;
+    try {
+      const result = await restoreSessionBackupDb(actor, {
+        archiveId: req.body?.archiveId ? String(req.body.archiveId) : undefined,
+        snapshotData:
+          req.body?.snapshotData && typeof req.body.snapshotData === 'object'
+            ? req.body.snapshotData
+            : undefined,
+      });
+      return await sendMutationWithState(actor, res, result);
+    } catch (error: any) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+
+  app.post('/api/actions/archives/activate-view', requireAuth, async (req: AuthRequest, res) => {
+    const actor = requireRole(req, res, ['super_admin']);
+    if (!actor) return;
+    try {
+      const archiveId = req.body?.archiveId ? String(req.body.archiveId) : null;
+      const result = await setActiveArchiveViewDb(actor, archiveId);
       return await sendMutationWithState(actor, res, result);
     } catch (error: any) {
       return res.status(500).json({ ok: false, message: error.message });
@@ -979,32 +1303,57 @@ async function startServer() {
     }
   });
 
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ ok: false, message: 'Endpoint API tidak ditemukan.' });
+  });
+
   const distPath = path.resolve(__dirname, 'dist');
+  const distIndexPath = path.join(distPath, 'index.html');
+  const hasBuiltClient = fs.existsSync(distIndexPath);
   const isProduction =
     process.env.NODE_ENV === 'production' ||
-    (process.env.NODE_ENV !== 'development' && fs.existsSync(distPath));
+    (process.env.NODE_ENV !== 'development' && hasBuiltClient);
+
   if (!isProduction) {
-    const vitePromise = import('vite').then(({ createServer: createViteServer }) =>
-      createViteServer({
-        server: { middlewareMode: true },
-        appType: 'spa',
-      })
-    );
+    const vitePromise = import('vite')
+      .then(({ createServer: createViteServer }) =>
+        createViteServer({
+          server: { middlewareMode: true },
+          appType: 'spa',
+        })
+      )
+      .catch((err) => {
+        console.error('Vite dev middleware initialization failed:', err);
+        return null;
+      });
     app.use(async (req, res, next) => {
       try {
         const vite = await vitePromise;
+        if (!vite) {
+          return res.status(503).send('Server frontend sedang disiapkan.');
+        }
         vite.middlewares(req, res, next);
       } catch (err) {
         next(err);
       }
     });
+  } else if (hasBuiltClient) {
+    app.use(express.static(distPath));
+    app.get('*', (_req, res) => {
+      res.sendFile(distIndexPath);
+    });
   } else {
-    if (fs.existsSync(distPath)) {
-      app.use(express.static(distPath));
-      app.get('*', (_req, res) => {
-        res.sendFile(path.join(distPath, 'index.html'));
-      });
+    const publicPath = path.resolve(__dirname, 'public');
+    if (fs.existsSync(publicPath)) {
+      app.use(express.static(publicPath));
     }
+    app.get('*', (_req, res) => {
+      const rootHtml = path.resolve(__dirname, 'index.html');
+      if (fs.existsSync(rootHtml)) {
+        return res.sendFile(rootHtml);
+      }
+      return res.status(200).json({ ok: true, service: 'SimaPraktik' });
+    });
   }
 
   const portArgIndex = process.argv.indexOf('--port');
@@ -1012,11 +1361,30 @@ async function startServer() {
     portArgIndex !== -1 && process.argv[portArgIndex + 1]
       ? Number(process.argv[portArgIndex + 1])
       : NaN;
-  const PORT = Number.isFinite(cliPort) && cliPort > 0 ? cliPort : Number(process.env.PORT || 3000);
+  const envPort = Number(process.env.PORT);
+  const PORT =
+    Number.isFinite(cliPort) && cliPort > 0
+      ? cliPort
+      : Number.isFinite(envPort) && envPort > 0
+      ? envPort
+      : 3000;
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const httpServer = app.listen(PORT, '0.0.0.0', () => {
     console.log(`SimaPraktik server listening on http://0.0.0.0:${PORT}`);
   });
+
+  httpServer.on('error', (err) => {
+    console.error('HTTP server listen error:', err);
+    process.exit(1);
+  });
+
+  const shutdown = () => {
+    httpServer.close(() => {
+      process.exit(0);
+    });
+  };
+  process.on('SIGTERM', shutdown);
+  process.on('SIGINT', shutdown);
 }
 
 startServer().catch((err) => {

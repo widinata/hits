@@ -17,6 +17,8 @@ import type {
   PracticeLocation,
   PracticeSchedule,
   RoleCode,
+  SessionArchiveMeta,
+  SessionArchiveSummary,
   Student,
   StudentPlacement,
   SystemSettings,
@@ -44,6 +46,7 @@ import {
   practiceAdmins,
   practiceLocations,
   schedules,
+  sessionArchives,
   students,
   systemSettings,
   teachers,
@@ -53,7 +56,39 @@ import {
 
 let seedPromise: Promise<void> | null = null;
 
-function sanitizeUser(u: typeof users.$inferSelect): User {
+export interface ArchiveSnapshotPayload {
+  users: Array<typeof users.$inferSelect>;
+  students: Student[];
+  teachers: Teacher[];
+  practiceLocations: PracticeLocation[];
+  locationShifts: LocationShift[];
+  practiceAdmins: PracticeAdmin[];
+  placements: StudentPlacement[];
+  schedules: PracticeSchedule[];
+  attendanceRecords: AttendanceRecord[];
+  attendanceValidations: AttendanceValidation[];
+  attendanceCorrections: AttendanceCorrection[];
+  leaveRequests: LeaveOrSickRequest[];
+  dailyJournals: DailyJournal[];
+  journalReviews: JournalReview[];
+  warnings: WarningItem[];
+  activityLogs: ActivityLog[];
+  loginLogs: LoginLog[];
+  settings: SystemSettings;
+}
+
+function sanitizeUser(u: {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  role: string;
+  status: string;
+  identityNumber: string;
+  otpVerified: boolean;
+  avatarUrl?: string | null;
+  createdAt: string;
+}): User {
   return {
     id: u.id,
     name: u.name,
@@ -134,6 +169,7 @@ async function seedDatabaseRows(): Promise<void> {
     .values({
       id: 'default',
       ...seed.settings,
+      activeArchiveId: null,
     })
     .onConflictDoNothing();
 }
@@ -357,9 +393,216 @@ export async function getPublicDemoDirectory(): Promise<
   }
 }
 
+export async function isArchiveReadOnlyActive(): Promise<boolean> {
+  try {
+    const rows = await db
+      .select({ activeArchiveId: systemSettings.activeArchiveId })
+      .from(systemSettings)
+      .where(eq(systemSettings.id, 'default'))
+      .limit(1);
+    return Boolean(rows[0]?.activeArchiveId);
+  } catch {
+    return false;
+  }
+}
+
+export async function captureFullDatabaseSnapshot(): Promise<{
+  snapshot: ArchiveSnapshotPayload;
+  summary: SessionArchiveSummary;
+}> {
+  await ensureSeededIfEmpty();
+  const [
+    userRows,
+    studentRows,
+    teacherRows,
+    locationRows,
+    locationShiftRows,
+    adminRows,
+    placementRows,
+    scheduleRows,
+    attendanceRows,
+    validationRows,
+    correctionRows,
+    leaveRows,
+    journalRows,
+    reviewRows,
+    warningRows,
+    activityRows,
+    loginRows,
+    settingRows,
+  ] = await Promise.all([
+    db.select().from(users),
+    db.select().from(students),
+    db.select().from(teachers),
+    db.select().from(practiceLocations),
+    db.select().from(locationShifts),
+    db.select().from(practiceAdmins),
+    db.select().from(placements),
+    db.select().from(schedules),
+    db.select().from(attendanceRecords),
+    db.select().from(attendanceValidations),
+    db.select().from(attendanceCorrections),
+    db.select().from(leaveRequests),
+    db.select().from(dailyJournals),
+    db.select().from(journalReviews),
+    db.select().from(warnings),
+    db.select().from(activityLogs).orderBy(desc(activityLogs.timestamp)),
+    db.select().from(loginLogs).orderBy(desc(loginLogs.timestamp)),
+    db.select().from(systemSettings).where(eq(systemSettings.id, 'default')).limit(1),
+  ]);
+
+  const settingsObj: SystemSettings = settingRows[0]
+    ? {
+        lateGraceMinutes: settingRows[0].lateGraceMinutes,
+        defaultRadiusMeters: settingRows[0].defaultRadiusMeters,
+        maxGpsAccuracyMeters: settingRows[0].maxGpsAccuracyMeters,
+        lateRepeatThreshold: settingRows[0].lateRepeatThreshold,
+        consecutiveAlpaThreshold: settingRows[0].consecutiveAlpaThreshold,
+        validationDelayHours: settingRows[0].validationDelayHours,
+        overdueJournalDays: settingRows[0].overdueJournalDays,
+        countLateAsPresent: settingRows[0].countLateAsPresent,
+        excludeExcusedFromDenominator: settingRows[0].excludeExcusedFromDenominator,
+        requireDynamicQr: settingRows[0].requireDynamicQr,
+        allowParentSickNote: settingRows[0].allowParentSickNote,
+      }
+    : createSeedDatabase().settings;
+
+  const snapshot: ArchiveSnapshotPayload = {
+    users: userRows,
+    students: studentRows,
+    teachers: teacherRows,
+    practiceLocations: locationRows,
+    locationShifts: locationShiftRows,
+    practiceAdmins: adminRows,
+    placements: placementRows.map((p) => ({
+      ...p,
+      status: p.status as StudentPlacement['status'],
+    })),
+    schedules: scheduleRows.map((s) => ({
+      id: s.id,
+      placementId: s.placementId,
+      studentId: s.studentId,
+      date: s.date,
+      shiftName: s.shiftName,
+      startTime: s.startTime,
+      endTime: s.endTime,
+      taskRole: s.taskRole ?? undefined,
+      isHoliday: s.isHoliday,
+    })),
+    attendanceRecords: attendanceRows.map((a) => ({
+      ...a,
+      attendanceStatus: a.attendanceStatus as AttendanceRecord['attendanceStatus'],
+      validationStatus: a.validationStatus as AttendanceRecord['validationStatus'],
+    })),
+    attendanceValidations: validationRows.map((v) => ({
+      ...v,
+      checkInVerdict: v.checkInVerdict as AttendanceValidation['checkInVerdict'],
+      checkOutVerdict: v.checkOutVerdict as AttendanceValidation['checkOutVerdict'],
+      finalAttendanceStatus:
+        v.finalAttendanceStatus as AttendanceValidation['finalAttendanceStatus'],
+      activityAlignment: v.activityAlignment as AttendanceValidation['activityAlignment'],
+      followUpFlag: v.followUpFlag as AttendanceValidation['followUpFlag'],
+    })),
+    attendanceCorrections: correctionRows.map((c) => ({
+      ...c,
+      issueType: c.issueType as AttendanceCorrection['issueType'],
+      beforeSnapshot: {
+        ...c.beforeSnapshot,
+        attendanceStatus:
+          c.beforeSnapshot.attendanceStatus as AttendanceCorrection['beforeSnapshot']['attendanceStatus'],
+      },
+      proposedChange: {
+        ...c.proposedChange,
+        attendanceStatus:
+          c.proposedChange.attendanceStatus as AttendanceCorrection['proposedChange']['attendanceStatus'],
+      },
+      status: c.status as AttendanceCorrection['status'],
+    })),
+    leaveRequests: leaveRows.map((l) => ({
+      ...l,
+      kind: l.kind as LeaveOrSickRequest['kind'],
+      letterType: l.letterType as LeaveOrSickRequest['letterType'],
+      status: l.status as LeaveOrSickRequest['status'],
+    })),
+    dailyJournals: journalRows.map((j) => ({
+      ...j,
+      evidenceUrl: j.evidenceUrl ?? null,
+      status: j.status as DailyJournal['status'],
+      studentRevisionNote: j.studentRevisionNote ?? undefined,
+    })),
+    journalReviews: reviewRows.map((r) => ({
+      ...r,
+      reviewerRole: r.reviewerRole as JournalReview['reviewerRole'],
+      followUpInstruction: r.followUpInstruction ?? undefined,
+      starRating: r.starRating,
+      starNote: r.starNote ?? undefined,
+      verdict: r.verdict as JournalReview['verdict'],
+    })),
+    warnings: warningRows.map((w) => ({
+      ...w,
+      priority: w.priority as WarningItem['priority'],
+      source: w.source as WarningItem['source'],
+      status: w.status as WarningItem['status'],
+    })),
+    activityLogs: activityRows.map((l) => ({
+      ...l,
+      userRole: l.userRole as ActivityLog['userRole'],
+      module: l.module as ActivityLog['module'],
+      result: l.result as ActivityLog['result'],
+      approvalId: l.approvalId ?? undefined,
+      isFlagged: l.isFlagged,
+      flagLabel: l.flagLabel ?? undefined,
+    })),
+    loginLogs: loginRows.map((l) => ({
+      ...l,
+      role: l.role as LoginLog['role'],
+      status: l.status as LoginLog['status'],
+    })),
+    settings: settingsObj,
+  };
+
+  const summary: SessionArchiveSummary = {
+    totalStudents: snapshot.students.length,
+    totalPlacements: snapshot.placements.length,
+    totalAttendance: snapshot.attendanceRecords.length,
+    totalJournals: snapshot.dailyJournals.length,
+    totalValidations: snapshot.attendanceValidations.length + snapshot.journalReviews.length,
+    totalUsers: snapshot.users.length,
+    totalLocations: snapshot.practiceLocations.length,
+  };
+
+  return { snapshot, summary };
+}
+
 export async function getPublicHighlights(): Promise<PublicHighlightsData> {
   try {
     await ensureSeededIfEmpty();
+    const [settingRow] = await db
+      .select({ activeArchiveId: systemSettings.activeArchiveId })
+      .from(systemSettings)
+      .where(eq(systemSettings.id, 'default'))
+      .limit(1);
+
+    if (settingRow?.activeArchiveId) {
+      const [archiveRow] = await db
+        .select()
+        .from(sessionArchives)
+        .where(eq(sessionArchives.id, settingRow.activeArchiveId))
+        .limit(1);
+      if (archiveRow?.snapshotJson) {
+        const snap = archiveRow.snapshotJson as unknown as ArchiveSnapshotPayload;
+        return computePublicMonthlyHighlights({
+          students: snap.students ?? [],
+          locations: snap.practiceLocations ?? [],
+          placements: snap.placements ?? [],
+          journals: snap.dailyJournals ?? [],
+          journalReviews: snap.journalReviews ?? [],
+          attendance: snap.attendanceRecords ?? [],
+          validations: snap.attendanceValidations ?? [],
+        });
+      }
+    }
+
     const [
       allStudents,
       allLocations,
@@ -393,274 +636,243 @@ export async function getPublicHighlights(): Promise<PublicHighlightsData> {
   }
 }
 
-export async function loadScopedDatabaseState(
-  actor: User
-): Promise<AppDatabaseState> {
-  try {
-    await ensureSeededIfEmpty();
+function scopeStateForActor(
+  actor: User,
+  fullState: AppDatabaseState,
+  sessionArchiveList: SessionArchiveMeta[],
+  activeArchive: SessionArchiveMeta | null
+): AppDatabaseState {
+  const cleanUsers = fullState.users.map(sanitizeUser);
+  const {
+    students: allStudents,
+    teachers: allTeachers,
+    practiceLocations: allLocations,
+    locationShifts: allLocationShifts,
+    practiceAdmins: allAdmins,
+    placements: allPlacements,
+    schedules: allSchedules,
+    attendanceRecords: allAttendance,
+    attendanceValidations: allValidations,
+    attendanceCorrections: allCorrections,
+    leaveRequests: allLeaves,
+    dailyJournals: allJournals,
+    journalReviews: allReviews,
+    warnings: allWarnings,
+    activityLogs: allActivityLogs,
+    loginLogs: allLoginLogs,
+    settings: settingsObj,
+  } = fullState;
 
-    const [
-      userRows,
-      studentRows,
-      teacherRows,
-      locationRows,
-      locationShiftRows,
-      adminRows,
-      placementRows,
-      scheduleRows,
-      attendanceRows,
-      validationRows,
-      correctionRows,
-      leaveRows,
-      journalRows,
-      reviewRows,
-      warningRows,
-      activityRows,
-      loginRows,
-      settingRows,
-    ] = await Promise.all([
-      db.select().from(users),
-      db.select().from(students),
-      db.select().from(teachers),
-      db.select().from(practiceLocations),
-      db.select().from(locationShifts),
-      db.select().from(practiceAdmins),
-      db.select().from(placements),
-      db.select().from(schedules),
-      db.select().from(attendanceRecords),
-      db.select().from(attendanceValidations),
-      db.select().from(attendanceCorrections),
-      db.select().from(leaveRequests),
-      db.select().from(dailyJournals),
-      db.select().from(journalReviews),
-      db.select().from(warnings),
-      db.select().from(activityLogs).orderBy(desc(activityLogs.timestamp)),
-      db.select().from(loginLogs).orderBy(desc(loginLogs.timestamp)),
-      db.select().from(systemSettings).where(eq(systemSettings.id, 'default')).limit(1),
-    ]);
-
-    const cleanUsers: User[] = userRows.map(sanitizeUser);
-    const allStudents: Student[] = studentRows;
-    const allTeachers: Teacher[] = teacherRows;
-    const allLocations: PracticeLocation[] = locationRows;
-    const allLocationShifts: LocationShift[] = locationShiftRows;
-    const allAdmins: PracticeAdmin[] = adminRows;
-    const allPlacements: StudentPlacement[] = placementRows.map((p) => ({
-      ...p,
-      status: p.status as StudentPlacement['status'],
-    }));
-    const allSchedules: PracticeSchedule[] = scheduleRows.map((s) => ({
-      id: s.id,
-      placementId: s.placementId,
-      studentId: s.studentId,
-      date: s.date,
-      shiftName: s.shiftName,
-      startTime: s.startTime,
-      endTime: s.endTime,
-      taskRole: s.taskRole ?? undefined,
-      isHoliday: s.isHoliday,
-    }));
-    const allAttendance: AttendanceRecord[] = attendanceRows.map((a) => ({
-      ...a,
-      attendanceStatus: a.attendanceStatus as AttendanceRecord['attendanceStatus'],
-      validationStatus: a.validationStatus as AttendanceRecord['validationStatus'],
-    }));
-    const allValidations: AttendanceValidation[] = validationRows.map((v) => ({
-      ...v,
-      checkInVerdict: v.checkInVerdict as AttendanceValidation['checkInVerdict'],
-      checkOutVerdict: v.checkOutVerdict as AttendanceValidation['checkOutVerdict'],
-      finalAttendanceStatus:
-        v.finalAttendanceStatus as AttendanceValidation['finalAttendanceStatus'],
-      activityAlignment: v.activityAlignment as AttendanceValidation['activityAlignment'],
-      followUpFlag: v.followUpFlag as AttendanceValidation['followUpFlag'],
-    }));
-    const allCorrections: AttendanceCorrection[] = correctionRows.map((c) => ({
-      ...c,
-      issueType: c.issueType as AttendanceCorrection['issueType'],
-      beforeSnapshot: {
-        ...c.beforeSnapshot,
-        attendanceStatus:
-          c.beforeSnapshot.attendanceStatus as AttendanceCorrection['beforeSnapshot']['attendanceStatus'],
-      },
-      proposedChange: {
-        ...c.proposedChange,
-        attendanceStatus:
-          c.proposedChange.attendanceStatus as AttendanceCorrection['proposedChange']['attendanceStatus'],
-      },
-      status: c.status as AttendanceCorrection['status'],
-    }));
-    const allLeaves: LeaveOrSickRequest[] = leaveRows.map((l) => ({
-      ...l,
-      kind: l.kind as LeaveOrSickRequest['kind'],
-      letterType: l.letterType as LeaveOrSickRequest['letterType'],
-      status: l.status as LeaveOrSickRequest['status'],
-    }));
-    const allJournals: DailyJournal[] = journalRows.map((j) => ({
-      ...j,
-      evidenceUrl: j.evidenceUrl ?? null,
-      status: j.status as DailyJournal['status'],
-      studentRevisionNote: j.studentRevisionNote ?? undefined,
-    }));
-    const allReviews: JournalReview[] = reviewRows.map((r) => ({
-      ...r,
-      reviewerRole: r.reviewerRole as JournalReview['reviewerRole'],
-      followUpInstruction: r.followUpInstruction ?? undefined,
-      starRating: r.starRating,
-      starNote: r.starNote ?? undefined,
-      verdict: r.verdict as JournalReview['verdict'],
-    }));
-    const allWarnings: WarningItem[] = warningRows.map((w) => ({
-      ...w,
-      priority: w.priority as WarningItem['priority'],
-      source: w.source as WarningItem['source'],
-      status: w.status as WarningItem['status'],
-    }));
-    const allActivityLogs: ActivityLog[] = activityRows.map((l) => ({
-      ...l,
-      userRole: l.userRole as ActivityLog['userRole'],
-      module: l.module as ActivityLog['module'],
-      result: l.result as ActivityLog['result'],
-      approvalId: l.approvalId ?? undefined,
-      isFlagged: l.isFlagged,
-      flagLabel: l.flagLabel ?? undefined,
-    }));
-    const allLoginLogs: LoginLog[] = loginRows.map((l) => ({
-      ...l,
-      role: l.role as LoginLog['role'],
-      status: l.status as LoginLog['status'],
-    }));
-    const settingsObj: SystemSettings = settingRows[0]
-      ? {
-          lateGraceMinutes: settingRows[0].lateGraceMinutes,
-          defaultRadiusMeters: settingRows[0].defaultRadiusMeters,
-          maxGpsAccuracyMeters: settingRows[0].maxGpsAccuracyMeters,
-          lateRepeatThreshold: settingRows[0].lateRepeatThreshold,
-          consecutiveAlpaThreshold: settingRows[0].consecutiveAlpaThreshold,
-          validationDelayHours: settingRows[0].validationDelayHours,
-          overdueJournalDays: settingRows[0].overdueJournalDays,
-          countLateAsPresent: settingRows[0].countLateAsPresent,
-          excludeExcusedFromDenominator: settingRows[0].excludeExcusedFromDenominator,
-          requireDynamicQr: settingRows[0].requireDynamicQr,
-          allowParentSickNote: settingRows[0].allowParentSickNote,
-        }
-      : createSeedDatabase().settings;
-
-    if (actor.role === 'super_admin') {
-      return {
-        users: cleanUsers,
-        students: allStudents,
-        teachers: allTeachers,
-        practiceLocations: allLocations,
-        locationShifts: allLocationShifts,
-        practiceAdmins: allAdmins,
-        placements: allPlacements,
-        schedules: allSchedules,
-        attendanceRecords: allAttendance,
-        attendanceValidations: allValidations,
-        attendanceCorrections: allCorrections,
-        leaveRequests: allLeaves,
-        dailyJournals: allJournals,
-        journalReviews: allReviews,
-        warnings: allWarnings,
-        activityLogs: allActivityLogs,
-        loginLogs: allLoginLogs,
-        settings: settingsObj,
-      };
-    }
-
-    if (actor.role === 'guru') {
-      return {
-        users: cleanUsers.map((u) => ({ ...u, phone: '' })),
-        students: allStudents,
-        teachers: allTeachers,
-        practiceLocations: allLocations,
-        locationShifts: allLocationShifts,
-        practiceAdmins: allAdmins,
-        placements: allPlacements,
-        schedules: allSchedules,
-        attendanceRecords: allAttendance,
-        attendanceValidations: allValidations,
-        attendanceCorrections: allCorrections,
-        leaveRequests: allLeaves,
-        dailyJournals: allJournals,
-        journalReviews: allReviews,
-        warnings: allWarnings,
-        activityLogs: allActivityLogs.filter(
-          (l) => l.userId === actor.id || l.isFlagged || l.module !== 'Akun'
-        ),
-        loginLogs: [],
-        settings: settingsObj,
-      };
-    }
-
-    if (actor.role === 'admin_industri') {
-      const padm = allAdmins.find((pa) => pa.userId === actor.id);
-      const locId = padm?.locationId;
-      const locPlacements = locId
-        ? allPlacements.filter((p) => p.locationId === locId)
-        : [];
-      const stuIds = new Set(locPlacements.map((p) => p.studentId));
-      const locAtt = allAttendance.filter((a) => stuIds.has(a.studentId));
-      const attIds = new Set(locAtt.map((a) => a.id));
-      const locJournals = allJournals.filter((j) => stuIds.has(j.studentId));
-      const jrnIds = new Set(locJournals.map((j) => j.id));
-
-      return {
-        users: cleanUsers.map((u) => ({ ...u, phone: u.id === actor.id ? u.phone : '' })),
-        students: allStudents.filter((s) => stuIds.has(s.id)),
-        teachers: allTeachers,
-        practiceLocations: allLocations,
-        locationShifts: allLocationShifts,
-        practiceAdmins: allAdmins,
-        placements: locPlacements,
-        schedules: allSchedules.filter((s) => stuIds.has(s.studentId)),
-        attendanceRecords: locAtt,
-        attendanceValidations: allValidations.filter((v) => attIds.has(v.attendanceId)),
-        attendanceCorrections: allCorrections.filter((c) => stuIds.has(c.studentId)),
-        leaveRequests: allLeaves.filter((l) => stuIds.has(l.studentId)),
-        dailyJournals: locJournals,
-        journalReviews: allReviews.filter((r) => jrnIds.has(r.journalId)),
-        warnings: allWarnings.filter((w) => stuIds.has(w.studentId)),
-        activityLogs: allActivityLogs.filter(
-          (l) =>
-            l.userId === actor.id ||
-            (l.isFlagged && (l.module === 'Penempatan' || l.module === 'Jadwal'))
-        ),
-        loginLogs: [],
-        settings: settingsObj,
-      };
-    }
-
-    // siswa
-    const stu = allStudents.find((s) => s.userId === actor.id);
-    const stuId = stu?.id ?? '';
-    const stuAtt = allAttendance.filter((a) => a.studentId === stuId);
-    const attIds = new Set(stuAtt.map((a) => a.id));
-    const stuJournals = allJournals.filter((j) => j.studentId === stuId);
-    const jrnIds = new Set(stuJournals.map((j) => j.id));
-
+  if (actor.role === 'super_admin') {
     return {
-      users: cleanUsers.filter(
-        (u) => u.id === actor.id || u.role === 'guru' || u.role === 'admin_industri'
-      ).map((u) => ({ ...u, phone: u.id === actor.id ? u.phone : '' })),
-      students: stu ? [stu] : [],
+      users: cleanUsers,
+      students: allStudents,
       teachers: allTeachers,
       practiceLocations: allLocations,
       locationShifts: allLocationShifts,
       practiceAdmins: allAdmins,
-      placements: allPlacements.filter((p) => p.studentId === stuId),
-      schedules: allSchedules.filter((s) => s.studentId === stuId),
-      attendanceRecords: stuAtt,
-      attendanceValidations: allValidations.filter((v) => attIds.has(v.attendanceId)),
-      attendanceCorrections: allCorrections.filter((c) => c.studentId === stuId),
-      leaveRequests: allLeaves.filter((l) => l.studentId === stuId),
-      dailyJournals: stuJournals,
-      journalReviews: allReviews.filter((r) => jrnIds.has(r.journalId)),
-      warnings: allWarnings.filter((w) => w.studentId === stuId),
-      activityLogs: allActivityLogs.filter((l) => l.userId === actor.id),
+      placements: allPlacements,
+      schedules: allSchedules,
+      attendanceRecords: allAttendance,
+      attendanceValidations: allValidations,
+      attendanceCorrections: allCorrections,
+      leaveRequests: allLeaves,
+      dailyJournals: allJournals,
+      journalReviews: allReviews,
+      warnings: allWarnings,
+      activityLogs: allActivityLogs,
+      loginLogs: allLoginLogs,
+      settings: settingsObj,
+      sessionArchives: sessionArchiveList,
+      activeArchive,
+    };
+  }
+
+  if (actor.role === 'guru') {
+    return {
+      users: cleanUsers.map((u) => ({ ...u, phone: '' })),
+      students: allStudents,
+      teachers: allTeachers,
+      practiceLocations: allLocations,
+      locationShifts: allLocationShifts,
+      practiceAdmins: allAdmins,
+      placements: allPlacements,
+      schedules: allSchedules,
+      attendanceRecords: allAttendance,
+      attendanceValidations: allValidations,
+      attendanceCorrections: allCorrections,
+      leaveRequests: allLeaves,
+      dailyJournals: allJournals,
+      journalReviews: allReviews,
+      warnings: allWarnings,
+      activityLogs: allActivityLogs.filter(
+        (l) => l.userId === actor.id || l.isFlagged || l.module !== 'Akun'
+      ),
       loginLogs: [],
       settings: settingsObj,
+      sessionArchives: [],
+      activeArchive,
     };
+  }
+
+  if (actor.role === 'admin_industri') {
+    const padm = allAdmins.find((pa) => pa.userId === actor.id);
+    const locId = padm?.locationId;
+    const locPlacements = locId
+      ? allPlacements.filter((p) => p.locationId === locId)
+      : [];
+    const stuIds = new Set(locPlacements.map((p) => p.studentId));
+    const locAtt = allAttendance.filter((a) => stuIds.has(a.studentId));
+    const attIds = new Set(locAtt.map((a) => a.id));
+    const locJournals = allJournals.filter((j) => stuIds.has(j.studentId));
+    const jrnIds = new Set(locJournals.map((j) => j.id));
+
+    return {
+      users: cleanUsers.map((u) => ({ ...u, phone: u.id === actor.id ? u.phone : '' })),
+      students: allStudents.filter((s) => stuIds.has(s.id)),
+      teachers: allTeachers,
+      practiceLocations: allLocations,
+      locationShifts: allLocationShifts,
+      practiceAdmins: allAdmins,
+      placements: locPlacements,
+      schedules: allSchedules.filter((s) => stuIds.has(s.studentId)),
+      attendanceRecords: locAtt,
+      attendanceValidations: allValidations.filter((v) => attIds.has(v.attendanceId)),
+      attendanceCorrections: allCorrections.filter((c) => stuIds.has(c.studentId)),
+      leaveRequests: allLeaves.filter((l) => stuIds.has(l.studentId)),
+      dailyJournals: locJournals,
+      journalReviews: allReviews.filter((r) => jrnIds.has(r.journalId)),
+      warnings: allWarnings.filter((w) => stuIds.has(w.studentId)),
+      activityLogs: allActivityLogs.filter(
+        (l) =>
+          l.userId === actor.id ||
+          (l.isFlagged && (l.module === 'Penempatan' || l.module === 'Jadwal'))
+      ),
+      loginLogs: [],
+      settings: settingsObj,
+      sessionArchives: [],
+      activeArchive,
+    };
+  }
+
+  // siswa
+  const stu = allStudents.find((s) => s.userId === actor.id);
+  const stuId = stu?.id ?? '';
+  const stuAtt = allAttendance.filter((a) => a.studentId === stuId);
+  const attIds = new Set(stuAtt.map((a) => a.id));
+  const stuJournals = allJournals.filter((j) => j.studentId === stuId);
+  const jrnIds = new Set(stuJournals.map((j) => j.id));
+
+  return {
+    users: cleanUsers
+      .filter((u) => u.id === actor.id || u.role === 'guru' || u.role === 'admin_industri')
+      .map((u) => ({ ...u, phone: u.id === actor.id ? u.phone : '' })),
+    students: stu ? [stu] : [],
+    teachers: allTeachers,
+    practiceLocations: allLocations,
+    locationShifts: allLocationShifts,
+    practiceAdmins: allAdmins,
+    placements: allPlacements.filter((p) => p.studentId === stuId),
+    schedules: allSchedules.filter((s) => s.studentId === stuId),
+    attendanceRecords: stuAtt,
+    attendanceValidations: allValidations.filter((v) => attIds.has(v.attendanceId)),
+    attendanceCorrections: allCorrections.filter((c) => c.studentId === stuId),
+    leaveRequests: allLeaves.filter((l) => l.studentId === stuId),
+    dailyJournals: stuJournals,
+    journalReviews: allReviews.filter((r) => jrnIds.has(r.journalId)),
+    warnings: allWarnings.filter((w) => w.studentId === stuId),
+    activityLogs: allActivityLogs.filter((l) => l.userId === actor.id),
+    loginLogs: [],
+    settings: settingsObj,
+    sessionArchives: [],
+    activeArchive,
+  };
+}
+
+export async function loadScopedDatabaseState(
+  actor: User,
+  options?: { forceLive?: boolean }
+): Promise<AppDatabaseState> {
+  try {
+    await ensureSeededIfEmpty();
+
+    const [settingRows, archiveMetaRows] = await Promise.all([
+      db.select().from(systemSettings).where(eq(systemSettings.id, 'default')).limit(1),
+      db
+        .select({
+          id: sessionArchives.id,
+          title: sessionArchives.title,
+          academicYear: sessionArchives.academicYear,
+          createdAt: sessionArchives.createdAt,
+          createdByUserId: sessionArchives.createdByUserId,
+          createdByName: sessionArchives.createdByName,
+          summaryJson: sessionArchives.summaryJson,
+        })
+        .from(sessionArchives)
+        .orderBy(desc(sessionArchives.createdAt)),
+    ]);
+
+    const archiveList: SessionArchiveMeta[] = archiveMetaRows.map((a) => ({
+      id: a.id,
+      title: a.title,
+      academicYear: a.academicYear,
+      createdAt: a.createdAt,
+      createdByUserId: a.createdByUserId,
+      createdByName: a.createdByName,
+      summary: a.summaryJson,
+    }));
+
+    const activeArchiveId = options?.forceLive
+      ? null
+      : settingRows[0]?.activeArchiveId ?? null;
+
+    if (activeArchiveId) {
+      const [activeRow] = await db
+        .select()
+        .from(sessionArchives)
+        .where(eq(sessionArchives.id, activeArchiveId))
+        .limit(1);
+      if (activeRow?.snapshotJson) {
+        const snap = activeRow.snapshotJson as unknown as ArchiveSnapshotPayload;
+        const activeMeta: SessionArchiveMeta = {
+          id: activeRow.id,
+          title: activeRow.title,
+          academicYear: activeRow.academicYear,
+          createdAt: activeRow.createdAt,
+          createdByUserId: activeRow.createdByUserId,
+          createdByName: activeRow.createdByName,
+          summary: activeRow.summaryJson,
+        };
+        const archivedFullState: AppDatabaseState = {
+          users: (snap.users ?? []).map(sanitizeUser),
+          students: snap.students ?? [],
+          teachers: snap.teachers ?? [],
+          practiceLocations: snap.practiceLocations ?? [],
+          locationShifts: snap.locationShifts ?? [],
+          practiceAdmins: snap.practiceAdmins ?? [],
+          placements: snap.placements ?? [],
+          schedules: snap.schedules ?? [],
+          attendanceRecords: snap.attendanceRecords ?? [],
+          attendanceValidations: snap.attendanceValidations ?? [],
+          attendanceCorrections: snap.attendanceCorrections ?? [],
+          leaveRequests: snap.leaveRequests ?? [],
+          dailyJournals: snap.dailyJournals ?? [],
+          journalReviews: snap.journalReviews ?? [],
+          warnings: snap.warnings ?? [],
+          activityLogs: snap.activityLogs ?? [],
+          loginLogs: snap.loginLogs ?? [],
+          settings: snap.settings ?? createSeedDatabase().settings,
+        };
+        return scopeStateForActor(actor, archivedFullState, archiveList, activeMeta);
+      }
+    }
+
+    const { snapshot } = await captureFullDatabaseSnapshot();
+    const liveFullState: AppDatabaseState = {
+      ...snapshot,
+      users: snapshot.users.map(sanitizeUser),
+    };
+    return scopeStateForActor(actor, liveFullState, archiveList, null);
   } catch (error) {
     console.error('Database query failed (loadScopedDatabaseState):', error);
     throw new Error('Failed to load system data from Cloud SQL.', { cause: error });

@@ -1,11 +1,14 @@
 import { and, eq } from 'drizzle-orm';
 import { addDaysIso, getTodayIsoDate } from '../data/seedData.ts';
 import {
+  canStudentEditJournal,
   canTransitionWarningStatus,
   detectAutomaticWarnings,
+  detectPlacementAndShiftConflict,
   evaluateGpsCheckIn,
   evaluateGpsCheckOut,
   evaluateLeaveOrSickRequest,
+  parseBulkUsersCsv,
   sanitizeExternalHttpUrl,
   swapScheduleShifts,
   validateAvatarImageUrl,
@@ -21,6 +24,7 @@ import type {
   DailyJournal,
   JournalReview,
   LeaveOrSickRequest,
+  LoginLog,
   PlacementStatus,
   PracticeLocation,
   PracticeSchedule,
@@ -34,8 +38,14 @@ import type {
 } from '../domain/types.ts';
 import { hashPassword } from '../lib/security.ts';
 import { db } from './index.ts';
-import { insertActivityLog, loadScopedDatabaseState } from './repository.ts';
 import {
+  captureFullDatabaseSnapshot,
+  insertActivityLog,
+  loadScopedDatabaseState,
+  type ArchiveSnapshotPayload,
+} from './repository.ts';
+import {
+  activityLogs,
   attendanceCorrections,
   attendanceRecords,
   attendanceValidations,
@@ -43,10 +53,12 @@ import {
   journalReviews,
   leaveRequests,
   locationShifts,
+  loginLogs,
   placements,
   practiceAdmins,
   practiceLocations,
   schedules,
+  sessionArchives,
   students,
   systemSettings,
   teachers,
@@ -644,6 +656,21 @@ export async function saveDailyJournalDb(
       .from(dailyJournals)
       .where(eq(dailyJournals.id, journalId))
       .limit(1);
+    if (existing) {
+      if (existing.studentId !== input.studentId) {
+        return { ok: false, message: 'Data jurnal tidak sesuai dengan akun siswa.' };
+      }
+      if (
+        actor.role === 'siswa' &&
+        !canStudentEditJournal(existing.status as DailyJournal['status'])
+      ) {
+        return {
+          ok: false,
+          message:
+            'Jurnal sudah divalidasi atau diberi penilaian oleh pembimbing sehingga tidak dapat diubah lagi oleh siswa.',
+        };
+      }
+    }
     const nextStatus = input.submit ? 'Submitted' : 'Draft';
 
     const payload = {
@@ -1644,9 +1671,21 @@ export async function savePracticeLocationDb(
   input: Omit<PracticeLocation, 'id' | 'dynamicQrCode' | 'qrUpdatedAt'> & { id?: string }
 ): Promise<MutationResult> {
   try {
+    if (actor.role !== 'super_admin' && actor.role !== 'admin_industri') {
+      return {
+        ok: false,
+        message: 'Hanya Admin Tempat Praktik atau Super Admin yang dapat mengelola lokasi praktik.',
+      };
+    }
     if (!input.name.trim() || !input.address.trim()) {
       return { ok: false, message: 'Nama dan alamat tempat praktik wajib diisi.' };
     }
+    const lat = Number(input.latitude);
+    const lng = Number(input.longitude);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+      return { ok: false, message: 'Koordinat Latitude/Longitude tidak valid.' };
+    }
+
     const locId = input.id || `loc-${Date.now()}`;
     const [existing] = await db
       .select()
@@ -1654,14 +1693,30 @@ export async function savePracticeLocationDb(
       .where(eq(practiceLocations.id, locId))
       .limit(1);
 
+    let actorAdminRow: typeof practiceAdmins.$inferSelect | undefined;
+    if (actor.role === 'admin_industri') {
+      const rows = await db
+        .select()
+        .from(practiceAdmins)
+        .where(eq(practiceAdmins.userId, actor.id))
+        .limit(1);
+      actorAdminRow = rows[0];
+      if (existing && actorAdminRow && actorAdminRow.locationId !== existing.id) {
+        return {
+          ok: false,
+          message: 'Admin Tempat Praktik hanya dapat mengubah identitas lokasi yang menjadi tugasnya.',
+        };
+      }
+    }
+
     const payload = {
       id: locId,
       name: input.name.trim(),
       industrySector: input.industrySector.trim() || 'Industri Mitra',
       address: input.address.trim(),
-      latitude: input.latitude,
-      longitude: input.longitude,
-      radiusMeters: Math.max(30, input.radiusMeters),
+      latitude: lat,
+      longitude: lng,
+      radiusMeters: Math.max(30, Number(input.radiusMeters) || 120),
       dynamicQrCode:
         existing?.dynamicQrCode ?? `PRK-${Math.floor(1000 + Math.random() * 9000)}`,
       qrUpdatedAt: existing?.qrUpdatedAt ?? nowIso(),
@@ -1674,6 +1729,33 @@ export async function savePracticeLocationDb(
         .where(eq(practiceLocations.id, locId));
     } else {
       await db.insert(practiceLocations).values(payload);
+      await db.insert(locationShifts).values({
+        id: `lsh-${locId}-1`,
+        locationId: locId,
+        shiftName: 'Shift Pagi',
+        startTime: '08:00',
+        endTime: '16:00',
+        description: 'Shift operasional standar tempat praktik',
+      });
+    }
+
+    if (actor.role === 'admin_industri') {
+      if (actorAdminRow) {
+        if (actorAdminRow.locationId !== locId) {
+          await db
+            .update(practiceAdmins)
+            .set({ locationId: locId })
+            .where(eq(practiceAdmins.id, actorAdminRow.id));
+        }
+      } else {
+        await db.insert(practiceAdmins).values({
+          id: `padm-${Date.now()}`,
+          userId: actor.id,
+          locationId: locId,
+          name: actor.name,
+          position: 'Supervisor / Admin Tempat Praktik',
+        });
+      }
     }
 
     await insertActivityLog(
@@ -1682,16 +1764,82 @@ export async function savePracticeLocationDb(
         module: 'Penempatan',
         recordId: locId,
         beforeData: existing ? `${existing.name} (${existing.radiusMeters}m)` : null,
-        afterData: `${payload.name} (${payload.radiusMeters}m)`,
-        reason: 'Pengelolaan data mitra tempat praktik',
+        afterData: `${payload.name} (${payload.radiusMeters}m) · GPS: ${lat.toFixed(5)}, ${lng.toFixed(5)}`,
+        reason:
+          actor.role === 'admin_industri'
+            ? 'Penentuan identitas & titik lokasi GPS oleh Admin Tempat Praktik'
+            : 'Pengelolaan data mitra tempat praktik oleh Super Admin',
         result: 'Berhasil',
       })
     );
 
-    return { ok: true, message: `Lokasi ${payload.name} berhasil disimpan.` };
+    return { ok: true, message: `Identitas & lokasi ${payload.name} berhasil disimpan.` };
   } catch (error) {
     console.error('savePracticeLocationDb failed:', error);
     throw new Error('Gagal menyimpan lokasi praktik.', { cause: error });
+  }
+}
+
+export async function deletePracticeLocationDb(
+  actor: User,
+  locationId: string,
+  options?: { force?: boolean; reason?: string }
+): Promise<MutationResult> {
+  try {
+    if (actor.role !== 'super_admin') {
+      return {
+        ok: false,
+        message: 'Hanya Super Admin yang dapat menghapus data tempat praktik.',
+      };
+    }
+
+    const [loc] = await db
+      .select()
+      .from(practiceLocations)
+      .where(eq(practiceLocations.id, locationId))
+      .limit(1);
+    if (!loc) {
+      return { ok: false, message: 'Data tempat praktik tidak ditemukan.' };
+    }
+
+    const relatedPlacements = await db
+      .select()
+      .from(placements)
+      .where(eq(placements.locationId, locationId));
+    const activeCount = relatedPlacements.filter(
+      (p) => p.status === 'Aktif' || p.status === 'Menunggu Validasi Admin'
+    ).length;
+
+    if (activeCount > 0 && !options?.force) {
+      return {
+        ok: false,
+        message: `Lokasi ${loc.name} masih memiliki ${activeCount} siswa aktif/menunggu validasi. Pindahkan siswa atau centang konfirmasi hapus paksa terlebih dahulu.`,
+      };
+    }
+
+    await db.delete(practiceLocations).where(eq(practiceLocations.id, locationId));
+
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: `Hapus Tempat Praktik (${loc.name})`,
+        module: 'Penempatan',
+        recordId: locationId,
+        beforeData: `${loc.name} · ${loc.address} (${relatedPlacements.length} riwayat penempatan)`,
+        afterData: 'Dihapus permanen oleh Super Admin',
+        reason: options?.reason?.trim() || 'Penghapusan data mitra tempat praktik',
+        result: 'Berhasil',
+        isFlagged: true,
+        flagLabel: 'Hapus Lokasi Praktik',
+      })
+    );
+
+    return {
+      ok: true,
+      message: `Tempat praktik ${loc.name} beserta shift terkait berhasil dihapus.`,
+    };
+  } catch (error) {
+    console.error('deletePracticeLocationDb failed:', error);
+    throw new Error('Gagal menghapus tempat praktik.', { cause: error });
   }
 }
 
@@ -1708,9 +1856,10 @@ export async function savePlacementDb(
     shiftName: string;
     checkInStart: string;
     checkOutEnd: string;
-    radiusMeters: number;
-    status: PlacementStatus;
-    reason: string;
+    radiusMeters?: number;
+    status?: PlacementStatus;
+    reason?: string;
+    pullFromPrevious?: boolean;
   }
 ): Promise<MutationResult> {
   try {
@@ -1718,22 +1867,47 @@ export async function savePlacementDb(
       return { ok: false, message: 'Tidak memiliki izin mengubah data praktik siswa.' };
     }
 
-    let existing: typeof placements.$inferSelect | undefined;
-    if (input.id) {
-      const rows = await db
-        .select()
-        .from(placements)
-        .where(eq(placements.id, input.id))
-        .limit(1);
-      existing = rows[0];
-    } else {
-      const rows = await db
-        .select()
-        .from(placements)
-        .where(and(eq(placements.studentId, input.studentId), eq(placements.status, 'Aktif')))
-        .limit(1);
-      existing = rows[0];
+    const [stu] = await db
+      .select()
+      .from(students)
+      .where(eq(students.id, input.studentId))
+      .limit(1);
+    if (!stu) {
+      return { ok: false, message: 'Data siswa tidak ditemukan.' };
     }
+
+    if (actor.role === 'guru') {
+      const [tch] = await db
+        .select()
+        .from(teachers)
+        .where(eq(teachers.userId, actor.id))
+        .limit(1);
+      if (!tch) {
+        return { ok: false, message: 'Profil guru pembimbing tidak ditemukan.' };
+      }
+      if (stu.teacherId !== tch.id) {
+        return {
+          ok: false,
+          message:
+            'Siswa ini belum menjadi siswa bimbingan Anda. Pilih sebagai siswa bimbingan terlebih dahulu.',
+        };
+      }
+    }
+
+    const studentPlacements = await db
+      .select()
+      .from(placements)
+      .where(eq(placements.studentId, input.studentId));
+    const studentSchedules = await db
+      .select()
+      .from(schedules)
+      .where(eq(schedules.studentId, input.studentId));
+    const allLocs = await db.select().from(practiceLocations);
+    const allAdmins = await db.select().from(practiceAdmins);
+
+    const existing = input.id
+      ? studentPlacements.find((r) => r.id === input.id)
+      : undefined;
 
     if (actor.role === 'admin_industri') {
       const [padm] = await db
@@ -1755,22 +1929,90 @@ export async function savePlacementDb(
       }
     }
 
-    const plcId = input.id || existing?.id || `plc-${Date.now()}`;
+    const plcId = input.id || `plc-${Date.now()}`;
+    const today = getTodayIsoDate();
+    const requestedStatus: PlacementStatus =
+      input.status ??
+      (existing?.status as PlacementStatus | undefined) ??
+      (actor.role === 'guru' ? 'Menunggu Validasi Admin' : 'Aktif');
 
-    const [stu] = await db
-      .select()
-      .from(students)
-      .where(eq(students.id, input.studentId))
-      .limit(1);
-    const allLocs = await db.select().from(practiceLocations);
-    const allAdmins = await db.select().from(practiceAdmins);
+    const targetIsActiveOrPending =
+      requestedStatus === 'Aktif' || requestedStatus === 'Menunggu Validasi Admin';
+
+    let pulledLocationsSummary: string[] = [];
+
+    if (targetIsActiveOrPending) {
+      const conflict = detectPlacementAndShiftConflict({
+        studentId: input.studentId,
+        targetPlacementId: plcId,
+        targetLocationId: input.locationId,
+        targetDate: today,
+        checkInStart: input.checkInStart,
+        checkOutEnd: input.checkOutEnd,
+        placements: studentPlacements.map((p) => ({
+          ...p,
+          status: p.status as PlacementStatus,
+        })),
+        schedules: studentSchedules.map((s) => ({
+          ...s,
+          taskRole: s.taskRole ?? undefined,
+        })),
+        locations: allLocs,
+      });
+
+      if (conflict.hasConflict) {
+        if (!input.pullFromPrevious) {
+          return {
+            ok: false,
+            message:
+              conflict.message ||
+              'Terdeteksi potensi double tempat atau double shift untuk siswa ini.',
+          };
+        }
+
+        if (
+          actor.role === 'admin_industri' &&
+          conflict.conflictingPlacement &&
+          conflict.conflictingPlacement.locationId !== input.locationId
+        ) {
+          return {
+            ok: false,
+            message:
+              'Admin Tempat Praktik tidak dapat menarik siswa dari lokasi industri lain. Pemindahan siswa antar tempat praktik dilakukan oleh Guru Pembimbing atau Super Admin.',
+          };
+        }
+
+        const activeToClose = studentPlacements.filter(
+          (p) =>
+            p.id !== plcId &&
+            (p.status === 'Aktif' || p.status === 'Menunggu Validasi Admin')
+        );
+        for (const oldPlc of activeToClose) {
+          const oldLocName =
+            allLocs.find((l) => l.id === oldPlc.locationId)?.name ?? oldPlc.locationId;
+          pulledLocationsSummary.push(`${oldLocName} (${oldPlc.shiftName})`);
+
+          await db
+            .update(placements)
+            .set({ status: 'Perubahan Penempatan' })
+            .where(eq(placements.id, oldPlc.id));
+
+          // Remove future schedules tied to old placement so student never has double shift
+          const oldSchedules = studentSchedules.filter(
+            (s) => s.placementId === oldPlc.id && s.date >= today
+          );
+          for (const oldSch of oldSchedules) {
+            await db.delete(schedules).where(eq(schedules.id, oldSch.id));
+          }
+        }
+      }
+    }
 
     const prevLocName =
       allLocs.find((l) => l.id === existing?.locationId)?.name ?? existing?.locationId;
     const nextLoc = allLocs.find((l) => l.id === input.locationId);
     const nextLocName = nextLoc?.name ?? input.locationId;
 
-    // Resolve appropriate admin for target location if admin changed or missing
     const matchedAdmin = allAdmins.find(
       (a) => a.id === input.practiceAdminId && a.locationId === input.locationId
     );
@@ -1779,20 +2021,30 @@ export async function savePlacementDb(
       allAdmins.find((a) => a.locationId === input.locationId)?.id ??
       input.practiceAdminId;
 
+    const locationChanged = Boolean(existing && existing.locationId !== input.locationId);
+    const effectiveStatus: PlacementStatus =
+      actor.role === 'guru'
+        ? !existing || locationChanged
+          ? 'Menunggu Validasi Admin'
+          : requestedStatus === 'Aktif' && existing.status !== 'Aktif'
+          ? 'Menunggu Validasi Admin'
+          : requestedStatus
+        : requestedStatus;
+
     const payload = {
       id: plcId,
       studentId: input.studentId,
       locationId: input.locationId,
       practiceAdminId: resolvedAdminId,
-      teacherId: input.teacherId || stu?.teacherId || 'tch-1',
-      startDate: input.startDate || existing?.startDate || getTodayIsoDate(),
-      endDate: input.endDate || existing?.endDate || addDaysIso(getTodayIsoDate(), 60),
+      teacherId: input.teacherId || stu.teacherId || 'tch-1',
+      startDate: input.startDate || existing?.startDate || today,
+      endDate: input.endDate || existing?.endDate || addDaysIso(today, 60),
       practiceDays: [1, 2, 3, 4, 5, 6, 7],
       shiftName: input.shiftName,
       checkInStart: input.checkInStart,
       checkOutEnd: input.checkOutEnd,
-      radiusMeters: nextLoc?.radiusMeters ?? input.radiusMeters,
-      status: input.status,
+      radiusMeters: nextLoc?.radiusMeters ?? input.radiusMeters ?? 150,
+      status: effectiveStatus,
     };
 
     if (existing) {
@@ -1801,73 +2053,90 @@ export async function savePlacementDb(
       await db.insert(placements).values(payload);
     }
 
-    const today = getTodayIsoDate();
-    const [todaySch] = await db
-      .select()
-      .from(schedules)
-      .where(and(eq(schedules.studentId, input.studentId), eq(schedules.date, today)))
-      .limit(1);
+    if (effectiveStatus === 'Aktif') {
+      const [todaySch] = await db
+        .select()
+        .from(schedules)
+        .where(and(eq(schedules.studentId, input.studentId), eq(schedules.date, today)))
+        .limit(1);
 
-    if (todaySch) {
-      await db
-        .update(schedules)
-        .set({
+      if (todaySch) {
+        await db
+          .update(schedules)
+          .set({
+            placementId: plcId,
+            shiftName: input.shiftName,
+            startTime: input.checkInStart,
+            endTime: input.checkOutEnd,
+          })
+          .where(eq(schedules.id, todaySch.id));
+      } else {
+        await db.insert(schedules).values({
+          id: `sch-${input.studentId}-${Date.now()}`,
           placementId: plcId,
+          studentId: input.studentId,
+          date: today,
           shiftName: input.shiftName,
           startTime: input.checkInStart,
           endTime: input.checkOutEnd,
-        })
-        .where(eq(schedules.id, todaySch.id));
-    } else {
-      await db.insert(schedules).values({
-        id: `sch-${input.studentId}-${Date.now()}`,
-        placementId: plcId,
-        studentId: input.studentId,
-        date: today,
-        shiftName: input.shiftName,
-        startTime: input.checkInStart,
-        endTime: input.checkOutEnd,
-        taskRole: null,
-        isHoliday: false,
-      });
+          taskRole: null,
+          isHoliday: false,
+        });
+      }
     }
 
-    const locationChanged = Boolean(existing && existing.locationId !== input.locationId);
     const shiftChanged = Boolean(
       existing &&
         (existing.shiftName !== input.shiftName ||
           existing.checkInStart !== input.checkInStart ||
           existing.checkOutEnd !== input.checkOutEnd)
     );
-    const flagLabel = locationChanged && shiftChanged
-      ? 'Perubahan Tempat Praktik & Shift'
-      : locationChanged
-      ? 'Perubahan Tempat Praktik'
-      : shiftChanged
-      ? 'Perubahan Shift Praktik'
-      : 'Penempatan Praktik Baru';
+    const flagLabel =
+      pulledLocationsSummary.length > 0
+        ? 'Penarikan & Pemindahan Siswa'
+        : locationChanged && shiftChanged
+        ? 'Perubahan Tempat Praktik & Shift'
+        : locationChanged
+        ? 'Perubahan Tempat Praktik'
+        : shiftChanged
+        ? 'Perubahan Shift Praktik'
+        : 'Penempatan Praktik Baru';
 
     await insertActivityLog(
       buildAuditEntry(actor, {
-        action: existing
-          ? `Ubah Data Praktik Siswa (${stu?.name ?? input.studentId})`
-          : `Terbitkan Penempatan Baru (${stu?.name ?? input.studentId})`,
+        action:
+          pulledLocationsSummary.length > 0
+            ? `Tarik & Pindahkan Siswa (${stu.name})`
+            : existing
+            ? `Ubah Data Praktik Siswa (${stu.name})`
+            : `Ajukan Penempatan Siswa (${stu.name})`,
         module: 'Penempatan',
         recordId: plcId,
-        beforeData: existing
-          ? `${stu?.name ?? input.studentId} · Lokasi: ${prevLocName} · Shift: ${existing.shiftName} (${existing.checkInStart}-${existing.checkOutEnd})`
-          : null,
-        afterData: `${stu?.name ?? input.studentId} · Lokasi: ${nextLocName} · Shift: ${input.shiftName} (${input.checkInStart}-${input.checkOutEnd})`,
-        reason: input.reason.trim() || 'Pengaturan penempatan & shift praktik siswa HITS',
+        beforeData:
+          pulledLocationsSummary.length > 0
+            ? `Ditarik dari: ${pulledLocationsSummary.join('; ')}`
+            : existing
+            ? `${stu.name} · Lokasi: ${prevLocName} · Status: ${existing.status}`
+            : null,
+        afterData: `${stu.name} · Lokasi: ${nextLocName} · Status: ${effectiveStatus} · Shift: ${input.shiftName} (${input.checkInStart}–${input.checkOutEnd})`,
+        reason: (input.reason ?? '').trim() || 'Pengaturan penempatan & shift praktik siswa HITS',
         result: 'Berhasil',
         isFlagged: true,
         flagLabel,
       })
     );
 
+    const pullNotice =
+      pulledLocationsSummary.length > 0
+        ? ` Siswa berhasil ditarik dari ${pulledLocationsSummary.join(', ')}.`
+        : '';
+
     return {
       ok: true,
-      message: `Data praktik ${stu?.name ?? 'siswa'} berhasil diperbarui dan dicatat pada histori bertanda.`,
+      message:
+        effectiveStatus === 'Menunggu Validasi Admin'
+          ? `Penempatan ${stu.name} di ${nextLocName} tersimpan dan menunggu validasi Admin Tempat Praktik.${pullNotice}`
+          : `Data praktik ${stu.name} berhasil diperbarui (${effectiveStatus}).${pullNotice}`,
     };
   } catch (error) {
     console.error('savePlacementDb failed:', error);
@@ -1891,6 +2160,23 @@ export async function importMonthlySchedulesDb(
       return { ok: false, message: 'Tidak ada baris jadwal valid yang dapat diimpor.' };
     }
 
+    const allPlacements = await db.select().from(placements);
+    const activePlacementByStudent = new Map(
+      allPlacements
+        .filter((p) => p.status === 'Aktif' || p.status === 'Menunggu Validasi Admin')
+        .map((p) => [p.studentId, p])
+    );
+
+    for (const row of rows) {
+      const activePlc = activePlacementByStudent.get(row.studentId);
+      if (activePlc && activePlc.id !== row.placementId) {
+        return {
+          ok: false,
+          message: `Pencegahan double shift: ${row.studentName} saat ini aktif pada penempatan lain. Periksa kembali tempat aktif siswa sebelum memetakan jadwal.`,
+        };
+      }
+    }
+
     if (actor.role === 'admin_industri') {
       const [padm] = await db
         .select()
@@ -1898,10 +2184,9 @@ export async function importMonthlySchedulesDb(
         .where(eq(practiceAdmins.userId, actor.id))
         .limit(1);
       if (padm) {
-        const ownPlacements = await db
-          .select()
-          .from(placements)
-          .where(eq(placements.locationId, padm.locationId));
+        const ownPlacements = allPlacements.filter(
+          (p) => p.locationId === padm.locationId
+        );
         const allowedStu = new Set(ownPlacements.map((p) => p.studentId));
         const invalidRow = rows.find((r) => !allowedStu.has(r.studentId));
         if (invalidRow) {
@@ -2350,3 +2635,1403 @@ export async function updateUserAvatarDb(
   }
 }
 
+export async function assignStudentTeacherDb(
+  actor: User,
+  input: { studentId: string; teacherId?: string }
+): Promise<MutationResult> {
+  try {
+    if (actor.role !== 'guru' && actor.role !== 'super_admin') {
+      return { ok: false, message: 'Hanya Guru atau Super Admin yang dapat memetakan siswa bimbingan.' };
+    }
+    const [stu] = await db
+      .select()
+      .from(students)
+      .where(eq(students.id, input.studentId))
+      .limit(1);
+    if (!stu) {
+      return { ok: false, message: 'Data siswa tidak ditemukan.' };
+    }
+
+    let resolvedTeacherId = input.teacherId?.trim() || '';
+    if (actor.role === 'guru') {
+      const [myTeacher] = await db
+        .select()
+        .from(teachers)
+        .where(eq(teachers.userId, actor.id))
+        .limit(1);
+      if (!myTeacher) {
+        return { ok: false, message: 'Profil guru tidak ditemukan untuk akun Anda.' };
+      }
+      resolvedTeacherId = myTeacher.id;
+    }
+
+    const [tch] = await db
+      .select()
+      .from(teachers)
+      .where(eq(teachers.id, resolvedTeacherId))
+      .limit(1);
+    if (!tch) {
+      return { ok: false, message: 'Guru pembimbing tujuan tidak ditemukan.' };
+    }
+
+    const prevTeacherId = stu.teacherId;
+    await db
+      .update(students)
+      .set({ teacherId: tch.id })
+      .where(eq(students.id, stu.id));
+
+    await db
+      .update(placements)
+      .set({ teacherId: tch.id })
+      .where(eq(placements.studentId, stu.id));
+
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: `Pemetaan Guru Pembimbing (${stu.name})`,
+        module: 'Guru',
+        recordId: stu.id,
+        beforeData: `Teacher ID: ${prevTeacherId}`,
+        afterData: `Guru Pembimbing: ${tch.name} (${tch.id})`,
+        reason:
+          actor.role === 'guru'
+            ? 'Guru memilih siswa ke daftar bimbingan'
+            : 'Pemetaan pembimbing oleh Super Admin',
+        result: 'Berhasil',
+      })
+    );
+
+    return {
+      ok: true,
+      message: `${stu.name} kini dipetakan ke guru pembimbing ${tch.name}.`,
+    };
+  } catch (error) {
+    console.error('assignStudentTeacherDb failed:', error);
+    throw new Error('Gagal memetakan guru pembimbing.', { cause: error });
+  }
+}
+
+export async function validatePlacementByAdminDb(
+  actor: User,
+  input: { placementId: string; decision: 'Aktif' | 'Ditolak'; note?: string }
+): Promise<MutationResult> {
+  try {
+    if (actor.role !== 'admin_industri' && actor.role !== 'super_admin') {
+      return { ok: false, message: 'Hanya Admin Tempat Praktik atau Super Admin yang dapat memvalidasi penempatan.' };
+    }
+    const [plc] = await db
+      .select()
+      .from(placements)
+      .where(eq(placements.id, input.placementId))
+      .limit(1);
+    if (!plc) {
+      return { ok: false, message: 'Data penempatan tidak ditemukan.' };
+    }
+
+    let boundAdminId = plc.practiceAdminId;
+    if (actor.role === 'admin_industri') {
+      const [padm] = await db
+        .select()
+        .from(practiceAdmins)
+        .where(eq(practiceAdmins.userId, actor.id))
+        .limit(1);
+      if (!padm || padm.locationId !== plc.locationId) {
+        return {
+          ok: false,
+          message: 'Admin Tempat Praktik hanya dapat memvalidasi siswa yang ditempatkan di lokasinya.',
+        };
+      }
+      boundAdminId = padm.id;
+    }
+
+    const nextStatus: PlacementStatus =
+      input.decision === 'Ditolak' ? 'Ditolak' : 'Aktif';
+
+    await db
+      .update(placements)
+      .set({
+        status: nextStatus,
+        practiceAdminId: boundAdminId,
+      })
+      .where(eq(placements.id, plc.id));
+
+    if (nextStatus === 'Aktif') {
+      const today = getTodayIsoDate();
+      const [todaySch] = await db
+        .select()
+        .from(schedules)
+        .where(and(eq(schedules.studentId, plc.studentId), eq(schedules.date, today)))
+        .limit(1);
+      if (!todaySch) {
+        await db.insert(schedules).values({
+          id: `sch-${plc.studentId}-${Date.now()}`,
+          placementId: plc.id,
+          studentId: plc.studentId,
+          date: today,
+          shiftName: plc.shiftName,
+          startTime: plc.checkInStart,
+          endTime: plc.checkOutEnd,
+          taskRole: null,
+          isHoliday: false,
+        });
+      }
+    }
+
+    const [stu] = await db
+      .select()
+      .from(students)
+      .where(eq(students.id, plc.studentId))
+      .limit(1);
+
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: `Validasi Penempatan Siswa (${nextStatus})`,
+        module: 'Penempatan',
+        recordId: plc.id,
+        beforeData: `Status: ${plc.status}`,
+        afterData: `${stu?.name ?? plc.studentId} · Status: ${nextStatus}`,
+        reason: input.note?.trim() || 'Validasi penempatan siswa oleh Admin Tempat Praktik',
+        result: 'Berhasil',
+        isFlagged: true,
+        flagLabel: `Penempatan ${nextStatus}`,
+      })
+    );
+
+    return {
+      ok: true,
+      message:
+        nextStatus === 'Aktif'
+          ? `Penempatan ${stu?.name ?? 'siswa'} disetujui dan berstatus Aktif.`
+          : `Penempatan ${stu?.name ?? 'siswa'} ditandai Ditolak.`,
+    };
+  } catch (error) {
+    console.error('validatePlacementByAdminDb failed:', error);
+    throw new Error('Gagal memvalidasi penempatan siswa.', { cause: error });
+  }
+}
+
+async function assertCanManageStudentRecord(
+  actor: User,
+  studentId: string,
+  locationIdHint?: string
+): Promise<MutationResult> {
+  if (actor.role === 'super_admin') {
+    return { ok: true, message: 'OK' };
+  }
+  if (actor.role === 'guru') {
+    const [tch] = await db
+      .select()
+      .from(teachers)
+      .where(eq(teachers.userId, actor.id))
+      .limit(1);
+    const [stu] = await db
+      .select()
+      .from(students)
+      .where(eq(students.id, studentId))
+      .limit(1);
+    if (!tch || !stu || stu.teacherId !== tch.id) {
+      return {
+        ok: false,
+        message: 'Guru hanya dapat mengubah/menghapus data milik siswa bimbingannya.',
+      };
+    }
+    return { ok: true, message: 'OK' };
+  }
+  if (actor.role === 'admin_industri') {
+    const [padm] = await db
+      .select()
+      .from(practiceAdmins)
+      .where(eq(practiceAdmins.userId, actor.id))
+      .limit(1);
+    if (!padm) {
+      return { ok: false, message: 'Profil Admin Tempat Praktik tidak ditemukan.' };
+    }
+    if (locationIdHint && locationIdHint !== padm.locationId) {
+      return {
+        ok: false,
+        message: 'Admin Tempat Praktik hanya dapat mengubah/menghapus data di lokasi tugasnya.',
+      };
+    }
+    const stuPlacements = await db
+      .select()
+      .from(placements)
+      .where(eq(placements.studentId, studentId));
+    if (!stuPlacements.some((p) => p.locationId === padm.locationId)) {
+      return {
+        ok: false,
+        message: 'Siswa tersebut tidak terdaftar di tempat praktik Anda.',
+      };
+    }
+    return { ok: true, message: 'OK' };
+  }
+  return { ok: false, message: 'Hak akses tidak mencukupi untuk mengubah data ini.' };
+}
+
+export async function updateAttendanceRecordDb(
+  actor: User,
+  input: {
+    attendanceId: string;
+    date: string;
+    shiftName: string;
+    taskRole: string;
+    checkInTime: string | null;
+    checkOutTime: string | null;
+    attendanceStatus: AttendanceStatus;
+    validationStatus: AttendanceRecord['validationStatus'];
+    reason?: string;
+  }
+): Promise<MutationResult> {
+  try {
+    const [rec] = await db
+      .select()
+      .from(attendanceRecords)
+      .where(eq(attendanceRecords.id, input.attendanceId))
+      .limit(1);
+    if (!rec) return { ok: false, message: 'Data absensi tidak ditemukan.' };
+
+    const authCheck = await assertCanManageStudentRecord(actor, rec.studentId, rec.locationId);
+    if (!authCheck.ok) return authCheck;
+
+    const cleanDate = input.date?.trim() || rec.date;
+    const cleanShift = input.shiftName?.trim() || rec.shiftName;
+    const cleanTask = input.taskRole?.trim() || rec.taskRole;
+    const cleanIn =
+      input.checkInTime !== undefined ? input.checkInTime?.trim() || null : rec.checkInTime;
+    const cleanOut =
+      input.checkOutTime !== undefined ? input.checkOutTime?.trim() || null : rec.checkOutTime;
+    const nextAttendanceStatus = input.attendanceStatus ?? rec.attendanceStatus;
+    const nextValidationStatus = input.validationStatus ?? rec.validationStatus;
+
+    await db
+      .update(attendanceRecords)
+      .set({
+        date: cleanDate,
+        shiftName: cleanShift,
+        taskRole: cleanTask,
+        checkInTime: cleanIn,
+        checkOutTime: cleanOut,
+        attendanceStatus: nextAttendanceStatus,
+        validationStatus: nextValidationStatus,
+      })
+      .where(eq(attendanceRecords.id, rec.id));
+
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: 'Edit Data Absensi',
+        module: 'Absensi',
+        recordId: rec.id,
+        beforeData: `${rec.date} · In: ${rec.checkInTime ?? '-'} · Out: ${rec.checkOutTime ?? '-'} · ${rec.attendanceStatus} (${rec.validationStatus})`,
+        afterData: `${cleanDate} · In: ${cleanIn || '-'} · Out: ${cleanOut || '-'} · ${nextAttendanceStatus} (${nextValidationStatus})`,
+        reason: input.reason?.trim() || 'Koreksi administratif data absensi',
+        result: 'Berhasil',
+        isFlagged: true,
+        flagLabel: 'Edit Absensi',
+      })
+    );
+
+    return { ok: true, message: 'Data absensi berhasil diperbarui.' };
+  } catch (error) {
+    console.error('updateAttendanceRecordDb failed:', error);
+    throw new Error('Gagal memperbarui data absensi.', { cause: error });
+  }
+}
+
+export async function deleteAttendanceRecordDb(
+  actor: User,
+  attendanceId: string,
+  reason?: string
+): Promise<MutationResult> {
+  try {
+    const [rec] = await db
+      .select()
+      .from(attendanceRecords)
+      .where(eq(attendanceRecords.id, attendanceId))
+      .limit(1);
+    if (!rec) return { ok: false, message: 'Data absensi tidak ditemukan.' };
+
+    const authCheck = await assertCanManageStudentRecord(actor, rec.studentId, rec.locationId);
+    if (!authCheck.ok) return authCheck;
+
+    await db.delete(attendanceRecords).where(eq(attendanceRecords.id, rec.id));
+
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: 'Hapus Data Absensi',
+        module: 'Absensi',
+        recordId: rec.id,
+        beforeData: `${rec.date} · In: ${rec.checkInTime ?? '-'} · Status: ${rec.attendanceStatus}`,
+        afterData: 'Dihapus permanen',
+        reason: reason?.trim() || 'Penghapusan entri absensi oleh pembimbing/admin',
+        result: 'Berhasil',
+        isFlagged: true,
+        flagLabel: 'Hapus Absensi',
+      })
+    );
+
+    return { ok: true, message: 'Data absensi berhasil dihapus.' };
+  } catch (error) {
+    console.error('deleteAttendanceRecordDb failed:', error);
+    throw new Error('Gagal menghapus data absensi.', { cause: error });
+  }
+}
+
+export async function updateDailyJournalRecordDb(
+  actor: User,
+  input: {
+    journalId: string;
+    date: string;
+    competency: string;
+    activities: string;
+    outcomes: string;
+    obstacles: string;
+    solutions: string;
+    reflection: string;
+    evidenceUrl?: string | null;
+    status: DailyJournal['status'];
+    reason?: string;
+  }
+): Promise<MutationResult> {
+  try {
+    const [jrn] = await db
+      .select()
+      .from(dailyJournals)
+      .where(eq(dailyJournals.id, input.journalId))
+      .limit(1);
+    if (!jrn) return { ok: false, message: 'Data jurnal tidak ditemukan.' };
+
+    const authCheck = await assertCanManageStudentRecord(actor, jrn.studentId, jrn.locationId);
+    if (!authCheck.ok) return authCheck;
+
+    const urlCheck = sanitizeExternalHttpUrl(input.evidenceUrl);
+    if (!urlCheck.valid) {
+      return { ok: false, message: urlCheck.error || 'Link bukti foto tidak valid.' };
+    }
+
+    const nextDate = input.date?.trim() || jrn.date;
+    const nextComp = input.competency?.trim() || jrn.competency;
+    const nextAct = input.activities?.trim() || jrn.activities;
+    const nextOut = input.outcomes?.trim() || jrn.outcomes;
+    const nextStatus = input.status ?? jrn.status;
+
+    await db
+      .update(dailyJournals)
+      .set({
+        date: nextDate,
+        competency: nextComp,
+        activities: nextAct,
+        outcomes: nextOut,
+        obstacles: input.obstacles?.trim() || jrn.obstacles || '-',
+        solutions: input.solutions?.trim() || jrn.solutions || '-',
+        reflection: input.reflection?.trim() || jrn.reflection || '-',
+        evidenceUrl:
+          input.evidenceUrl !== undefined ? urlCheck.normalized : jrn.evidenceUrl,
+        status: nextStatus,
+        updatedAt: nowIso(),
+      })
+      .where(eq(dailyJournals.id, jrn.id));
+
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: 'Edit Jurnal Harian',
+        module: 'Jurnal',
+        recordId: jrn.id,
+        beforeData: `${jrn.date} · ${jrn.competency} (${jrn.status})`,
+        afterData: `${nextDate} · ${nextComp} (${nextStatus})`,
+        reason: input.reason?.trim() || 'Pembaruan jurnal oleh guru/admin',
+        result: 'Berhasil',
+        isFlagged: true,
+        flagLabel: 'Edit Jurnal',
+      })
+    );
+
+    return { ok: true, message: 'Data jurnal berhasil diperbarui.' };
+  } catch (error) {
+    console.error('updateDailyJournalRecordDb failed:', error);
+    throw new Error('Gagal memperbarui data jurnal.', { cause: error });
+  }
+}
+
+export async function deleteDailyJournalRecordDb(
+  actor: User,
+  journalId: string,
+  reason?: string
+): Promise<MutationResult> {
+  try {
+    const [jrn] = await db
+      .select()
+      .from(dailyJournals)
+      .where(eq(dailyJournals.id, journalId))
+      .limit(1);
+    if (!jrn) return { ok: false, message: 'Data jurnal tidak ditemukan.' };
+
+    const authCheck = await assertCanManageStudentRecord(actor, jrn.studentId, jrn.locationId);
+    if (!authCheck.ok) return authCheck;
+
+    await db.delete(dailyJournals).where(eq(dailyJournals.id, jrn.id));
+
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: 'Hapus Jurnal Harian',
+        module: 'Jurnal',
+        recordId: jrn.id,
+        beforeData: `${jrn.date} · ${jrn.competency}`,
+        afterData: 'Dihapus permanen',
+        reason: reason?.trim() || 'Penghapusan entri jurnal oleh pembimbing/admin',
+        result: 'Berhasil',
+        isFlagged: true,
+        flagLabel: 'Hapus Jurnal',
+      })
+    );
+
+    return { ok: true, message: 'Jurnal dan review terkait berhasil dihapus.' };
+  } catch (error) {
+    console.error('deleteDailyJournalRecordDb failed:', error);
+    throw new Error('Gagal menghapus data jurnal.', { cause: error });
+  }
+}
+
+export async function updateValidationScoreDb(
+  actor: User,
+  input: {
+    validationId: string;
+    checkInVerdict: AttendanceValidation['checkInVerdict'];
+    checkOutVerdict: AttendanceValidation['checkOutVerdict'];
+    finalAttendanceStatus: AttendanceStatus;
+    activityAlignment: AttendanceValidation['activityAlignment'];
+    scores: AttendanceValidation['scores'];
+    notes: string;
+    followUpFlag: AttendanceValidation['followUpFlag'];
+    reason?: string;
+  }
+): Promise<MutationResult> {
+  try {
+    const [val] = await db
+      .select()
+      .from(attendanceValidations)
+      .where(eq(attendanceValidations.id, input.validationId))
+      .limit(1);
+    if (!val) return { ok: false, message: 'Data nilai/validasi absensi tidak ditemukan.' };
+
+    const [att] = await db
+      .select()
+      .from(attendanceRecords)
+      .where(eq(attendanceRecords.id, val.attendanceId))
+      .limit(1);
+    if (att) {
+      const authCheck = await assertCanManageStudentRecord(actor, att.studentId, att.locationId);
+      if (!authCheck.ok) return authCheck;
+    } else if (actor.role !== 'super_admin') {
+      return { ok: false, message: 'Data absensi induk tidak ditemukan.' };
+    }
+
+    const clampScore = (n: number | undefined, fallback: number) =>
+      Math.min(5, Math.max(1, Math.round(Number(n ?? fallback) || fallback)));
+    const nextScores = {
+      sikap: clampScore(input.scores?.sikap, val.scores.sikap),
+      disiplin: clampScore(input.scores?.disiplin, val.scores.disiplin),
+      keterampilan: clampScore(input.scores?.keterampilan, val.scores.keterampilan),
+      inisiatif: clampScore(input.scores?.inisiatif, val.scores.inisiatif),
+    };
+    const nextInVerdict = input.checkInVerdict ?? val.checkInVerdict;
+    const nextOutVerdict = input.checkOutVerdict ?? val.checkOutVerdict;
+    const nextFinalAtt = input.finalAttendanceStatus ?? val.finalAttendanceStatus;
+    const nextAlign = input.activityAlignment ?? val.activityAlignment;
+    const nextFollowUp = input.followUpFlag ?? val.followUpFlag;
+    const nextNotes = input.notes !== undefined ? input.notes.trim() : val.notes;
+
+    await db
+      .update(attendanceValidations)
+      .set({
+        checkInVerdict: nextInVerdict,
+        checkOutVerdict: nextOutVerdict,
+        finalAttendanceStatus: nextFinalAtt,
+        activityAlignment: nextAlign,
+        scores: nextScores,
+        notes: nextNotes,
+        followUpFlag: nextFollowUp,
+        validatedAt: nowIso(),
+      })
+      .where(eq(attendanceValidations.id, val.id));
+
+    if (att) {
+      const nextValidationStatus =
+        nextInVerdict === 'Tidak Valid'
+          ? 'Ditolak'
+          : nextInVerdict === 'Perlu Klarifikasi'
+          ? 'Menunggu tindak lanjut guru'
+          : 'Valid';
+      await db
+        .update(attendanceRecords)
+        .set({
+          attendanceStatus: nextFinalAtt,
+          validationStatus: nextValidationStatus,
+        })
+        .where(eq(attendanceRecords.id, att.id));
+    }
+
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: 'Edit Penilaian Kompetensi',
+        module: 'Validasi',
+        recordId: val.id,
+        beforeData: `Sikap:${val.scores.sikap} Disiplin:${val.scores.disiplin} Keterampilan:${val.scores.keterampilan} Inisiatif:${val.scores.inisiatif}`,
+        afterData: `Sikap:${nextScores.sikap} Disiplin:${nextScores.disiplin} Keterampilan:${nextScores.keterampilan} Inisiatif:${nextScores.inisiatif}`,
+        reason: input.reason?.trim() || 'Perubahan nilai kompetensi oleh pembimbing/admin',
+        result: 'Berhasil',
+        isFlagged: true,
+        flagLabel: 'Edit Nilai',
+      })
+    );
+
+    return { ok: true, message: 'Data penilaian kompetensi berhasil diperbarui.' };
+  } catch (error) {
+    console.error('updateValidationScoreDb failed:', error);
+    throw new Error('Gagal memperbarui data penilaian.', { cause: error });
+  }
+}
+
+export async function deleteValidationScoreDb(
+  actor: User,
+  validationId: string,
+  reason?: string
+): Promise<MutationResult> {
+  try {
+    const [val] = await db
+      .select()
+      .from(attendanceValidations)
+      .where(eq(attendanceValidations.id, validationId))
+      .limit(1);
+    if (!val) return { ok: false, message: 'Data penilaian tidak ditemukan.' };
+
+    const [att] = await db
+      .select()
+      .from(attendanceRecords)
+      .where(eq(attendanceRecords.id, val.attendanceId))
+      .limit(1);
+    if (att) {
+      const authCheck = await assertCanManageStudentRecord(actor, att.studentId, att.locationId);
+      if (!authCheck.ok) return authCheck;
+    } else if (actor.role !== 'super_admin') {
+      return { ok: false, message: 'Data absensi induk tidak ditemukan.' };
+    }
+
+    await db.delete(attendanceValidations).where(eq(attendanceValidations.id, val.id));
+    if (att) {
+      await db
+        .update(attendanceRecords)
+        .set({ validationStatus: 'Menunggu validasi' })
+        .where(eq(attendanceRecords.id, att.id));
+    }
+
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: 'Hapus Penilaian Kompetensi',
+        module: 'Validasi',
+        recordId: val.id,
+        beforeData: `Attendance: ${val.attendanceId} · Sikap:${val.scores.sikap}`,
+        afterData: 'Dihapus (status absen kembali Menunggu validasi)',
+        reason: reason?.trim() || 'Penghapusan penilaian kompetensi',
+        result: 'Berhasil',
+        isFlagged: true,
+        flagLabel: 'Hapus Nilai',
+      })
+    );
+
+    return { ok: true, message: 'Data penilaian berhasil dihapus.' };
+  } catch (error) {
+    console.error('deleteValidationScoreDb failed:', error);
+    throw new Error('Gagal menghapus data penilaian.', { cause: error });
+  }
+}
+
+export async function updateJournalReviewDb(
+  actor: User,
+  input: {
+    reviewId: string;
+    comment: string;
+    followUpInstruction?: string;
+    starRating: number;
+    starNote?: string;
+    verdict: JournalReview['verdict'];
+    reason?: string;
+  }
+): Promise<MutationResult> {
+  try {
+    const [rev] = await db
+      .select()
+      .from(journalReviews)
+      .where(eq(journalReviews.id, input.reviewId))
+      .limit(1);
+    if (!rev) return { ok: false, message: 'Data review & bintang jurnal tidak ditemukan.' };
+
+    const [jrn] = await db
+      .select()
+      .from(dailyJournals)
+      .where(eq(dailyJournals.id, rev.journalId))
+      .limit(1);
+    if (jrn) {
+      const authCheck = await assertCanManageStudentRecord(actor, jrn.studentId, jrn.locationId);
+      if (!authCheck.ok) return authCheck;
+    } else if (actor.role !== 'super_admin') {
+      return { ok: false, message: 'Jurnal induk tidak ditemukan.' };
+    }
+
+    const starRating = Math.min(5, Math.max(1, Math.round(Number(input.starRating ?? rev.starRating) || 5)));
+    const nextVerdict = input.verdict ?? rev.verdict;
+    await db
+      .update(journalReviews)
+      .set({
+        comment: input.comment?.trim() || rev.comment,
+        followUpInstruction:
+          input.followUpInstruction !== undefined
+            ? input.followUpInstruction?.trim() || null
+            : rev.followUpInstruction,
+        starRating,
+        starNote:
+          input.starNote !== undefined ? input.starNote?.trim() || null : rev.starNote,
+        verdict: nextVerdict,
+      })
+      .where(eq(journalReviews.id, rev.id));
+
+    if (jrn) {
+      const nextStatus: DailyJournal['status'] =
+        nextVerdict === 'Revision Required'
+          ? 'Revision Required'
+          : nextVerdict === 'Completed'
+          ? 'Completed'
+          : rev.reviewerRole === 'guru'
+          ? 'Reviewed by Teacher'
+          : 'Reviewed by Admin';
+      await db
+        .update(dailyJournals)
+        .set({ status: nextStatus, updatedAt: nowIso() })
+        .where(eq(dailyJournals.id, jrn.id));
+    }
+
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: 'Edit Nilai Bintang Jurnal',
+        module: 'Jurnal',
+        recordId: rev.id,
+        beforeData: `Bintang: ${rev.starRating}/5 · Verdict: ${rev.verdict}`,
+        afterData: `Bintang: ${starRating}/5 · Verdict: ${nextVerdict}`,
+        reason: input.reason?.trim() || 'Pembaruan penilaian bintang jurnal',
+        result: 'Berhasil',
+        isFlagged: true,
+        flagLabel: 'Edit Nilai Bintang',
+      })
+    );
+
+    return { ok: true, message: 'Nilai bintang & review jurnal diperbarui.' };
+  } catch (error) {
+    console.error('updateJournalReviewDb failed:', error);
+    throw new Error('Gagal memperbarui nilai bintang jurnal.', { cause: error });
+  }
+}
+
+export async function deleteJournalReviewDb(
+  actor: User,
+  reviewId: string,
+  reason?: string
+): Promise<MutationResult> {
+  try {
+    const [rev] = await db
+      .select()
+      .from(journalReviews)
+      .where(eq(journalReviews.id, reviewId))
+      .limit(1);
+    if (!rev) return { ok: false, message: 'Data review jurnal tidak ditemukan.' };
+
+    const [jrn] = await db
+      .select()
+      .from(dailyJournals)
+      .where(eq(dailyJournals.id, rev.journalId))
+      .limit(1);
+    if (jrn) {
+      const authCheck = await assertCanManageStudentRecord(actor, jrn.studentId, jrn.locationId);
+      if (!authCheck.ok) return authCheck;
+    } else if (actor.role !== 'super_admin') {
+      return { ok: false, message: 'Jurnal induk tidak ditemukan.' };
+    }
+
+    await db.delete(journalReviews).where(eq(journalReviews.id, rev.id));
+    if (jrn) {
+      const remaining = await db
+        .select()
+        .from(journalReviews)
+        .where(eq(journalReviews.journalId, jrn.id));
+      if (remaining.length === 0) {
+        await db
+          .update(dailyJournals)
+          .set({ status: 'Submitted', updatedAt: nowIso() })
+          .where(eq(dailyJournals.id, jrn.id));
+      }
+    }
+
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: 'Hapus Nilai Bintang Jurnal',
+        module: 'Jurnal',
+        recordId: rev.id,
+        beforeData: `Jurnal: ${rev.journalId} · ${rev.starRating}★`,
+        afterData: 'Dihapus',
+        reason: reason?.trim() || 'Penghapusan penilaian bintang jurnal',
+        result: 'Berhasil',
+        isFlagged: true,
+        flagLabel: 'Hapus Nilai Bintang',
+      })
+    );
+
+    return { ok: true, message: 'Penilaian bintang jurnal berhasil dihapus.' };
+  } catch (error) {
+    console.error('deleteJournalReviewDb failed:', error);
+    throw new Error('Gagal menghapus review jurnal.', { cause: error });
+  }
+}
+
+export async function bulkCreateUsersDb(
+  actor: User,
+  input: { rawText: string; defaultPassword?: string }
+): Promise<MutationResult & { errors?: string[] }> {
+  try {
+    if (actor.role !== 'super_admin') {
+      return { ok: false, message: 'Hanya Super Admin yang dapat melakukan registrasi masal.' };
+    }
+    const existingUsers = await db.select().from(users);
+    const existingEmailSet = new Set(existingUsers.map((u) => u.email.toLowerCase()));
+    const parsed = parseBulkUsersCsv(input.rawText, input.defaultPassword || 'demo123');
+    const allErrors = [...parsed.errors];
+    const rowsToInsert = parsed.validRows.filter((row) => {
+      if (existingEmailSet.has(row.email.toLowerCase())) {
+        allErrors.push(`Email "${row.email}" sudah terdaftar di sistem.`);
+        return false;
+      }
+      existingEmailSet.add(row.email.toLowerCase());
+      return true;
+    });
+
+    if (rowsToInsert.length === 0) {
+      return {
+        ok: false,
+        errors: allErrors,
+        message: allErrors[0] || 'Tidak ada baris valid untuk diimpor.',
+      };
+    }
+
+    const [allTeachers, allLocs] = await Promise.all([
+      db.select().from(teachers),
+      db.select().from(practiceLocations),
+    ]);
+    const defaultTeacherId = allTeachers[0]?.id || 'tch-1';
+    const defaultLocId = allLocs[0]?.id || 'loc-1';
+    const ts = nowIso();
+    let createdCount = 0;
+
+    for (let i = 0; i < rowsToInsert.length; i++) {
+      const row = rowsToInsert[i];
+      const uidSuffix = `${Date.now()}-${i}`;
+      const newUserId = `usr-bulk-${uidSuffix}`;
+      await db.insert(users).values({
+        id: newUserId,
+        uid: null,
+        name: row.name,
+        email: row.email,
+        phone: row.phone,
+        passwordHash: hashPassword(row.defaultPassword),
+        role: row.role,
+        status: 'active',
+        identityNumber: row.identityNumber,
+        otpVerified: true,
+        createdAt: ts,
+      });
+
+      if (row.role === 'siswa') {
+        const matchedTch = row.extraInfo
+          ? allTeachers.find(
+              (t) =>
+                t.id === row.extraInfo ||
+                t.name.toLowerCase().includes(row.extraInfo.toLowerCase())
+            )
+          : undefined;
+        await db.insert(students).values({
+          id: `stu-bulk-${uidSuffix}`,
+          userId: newUserId,
+          nis: row.identityNumber,
+          name: row.name,
+          className: row.extraInfo || 'XII Perhotelan HITS 1',
+          major: 'Perhotelan (Program HITS)',
+          teacherId: matchedTch?.id || defaultTeacherId,
+        });
+      } else if (row.role === 'guru') {
+        await db.insert(teachers).values({
+          id: `tch-bulk-${uidSuffix}`,
+          userId: newUserId,
+          nip: row.identityNumber,
+          name: row.name,
+          department: row.extraInfo || 'Guru Perhotelan (Program HITS)',
+        });
+      } else if (row.role === 'admin_industri') {
+        const matchedLoc = row.extraInfo
+          ? allLocs.find(
+              (l) =>
+                l.id === row.extraInfo ||
+                l.name.toLowerCase().includes(row.extraInfo.toLowerCase())
+            )
+          : undefined;
+        await db.insert(practiceAdmins).values({
+          id: `padm-bulk-${uidSuffix}`,
+          userId: newUserId,
+          locationId: matchedLoc?.id || defaultLocId,
+          name: row.name,
+          position: row.extraInfo || 'Supervisor / Mentor Industri',
+        });
+      }
+      createdCount++;
+    }
+
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: `Registrasi Masal (${createdCount} Akun)`,
+        module: 'Pengguna',
+        recordId: `bulk-${Date.now()}`,
+        beforeData: null,
+        afterData: `${createdCount} akun ditambahkan · ${allErrors.length} baris dilewati`,
+        reason: 'Impor pengguna masal oleh Super Admin',
+        result: 'Berhasil',
+      })
+    );
+
+    return {
+      ok: true,
+      count: createdCount,
+      errors: allErrors,
+      message:
+        allErrors.length > 0
+          ? `${createdCount} akun berhasil ditambahkan (${allErrors.length} baris dilewati: ${allErrors[0]}).`
+          : `${createdCount} akun baru berhasil ditambahkan secara masal dan aktif.`,
+    };
+  } catch (error) {
+    console.error('bulkCreateUsersDb failed:', error);
+    throw new Error('Gagal melakukan registrasi masal pengguna.', { cause: error });
+  }
+}
+
+export async function updateUserBySuperAdminDb(
+  actor: User,
+  userId: string,
+  input: {
+    name: string;
+    email: string;
+    phone: string;
+    identityNumber: string;
+    className?: string;
+    major?: string;
+    teacherId?: string;
+    department?: string;
+    locationId?: string;
+    position?: string;
+  }
+): Promise<MutationResult> {
+  try {
+    if (actor.role !== 'super_admin') {
+      return { ok: false, message: 'Hanya Super Admin yang dapat mengedit akun.' };
+    }
+    const [target] = await db
+      .select()
+      .from(users)
+      .where(eq(users.id, userId))
+      .limit(1);
+    if (!target) return { ok: false, message: 'Pengguna tidak ditemukan.' };
+
+    const cleanName = input.name.trim();
+    const cleanEmail = input.email.trim().toLowerCase();
+    const cleanPhone = input.phone.trim() || target.phone;
+    const cleanId = input.identityNumber.trim() || target.identityNumber;
+    if (cleanName.length < 3 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      return { ok: false, message: 'Nama lengkap atau email tidak valid.' };
+    }
+
+    const [dupEmail] = await db
+      .select()
+      .from(users)
+      .where(eq(users.email, cleanEmail))
+      .limit(1);
+    if (dupEmail && dupEmail.id !== target.id) {
+      return { ok: false, message: `Email ${cleanEmail} sudah dipakai oleh akun lain.` };
+    }
+
+    await db
+      .update(users)
+      .set({
+        name: cleanName,
+        email: cleanEmail,
+        phone: cleanPhone,
+        identityNumber: cleanId,
+      })
+      .where(eq(users.id, target.id));
+
+    if (target.role === 'siswa') {
+      const [stu] = await db
+        .select()
+        .from(students)
+        .where(eq(students.userId, target.id))
+        .limit(1);
+      if (stu) {
+        await db
+          .update(students)
+          .set({
+            name: cleanName,
+            nis: cleanId,
+            className: input.className?.trim() || stu.className,
+            major: input.major?.trim() || stu.major,
+            teacherId: input.teacherId?.trim() || stu.teacherId,
+          })
+          .where(eq(students.id, stu.id));
+      }
+    } else if (target.role === 'guru') {
+      const [tch] = await db
+        .select()
+        .from(teachers)
+        .where(eq(teachers.userId, target.id))
+        .limit(1);
+      if (tch) {
+        await db
+          .update(teachers)
+          .set({
+            name: cleanName,
+            nip: cleanId,
+            department: input.department?.trim() || tch.department,
+          })
+          .where(eq(teachers.id, tch.id));
+      }
+    } else if (target.role === 'admin_industri') {
+      const [padm] = await db
+        .select()
+        .from(practiceAdmins)
+        .where(eq(practiceAdmins.userId, target.id))
+        .limit(1);
+      if (padm) {
+        await db
+          .update(practiceAdmins)
+          .set({
+            name: cleanName,
+            locationId: input.locationId?.trim() || padm.locationId,
+            position: input.position?.trim() || padm.position,
+          })
+          .where(eq(practiceAdmins.id, padm.id));
+      }
+    }
+
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: `Edit Profil Akun (${cleanName})`,
+        module: 'Pengguna',
+        recordId: target.id,
+        beforeData: `${target.name} (${target.email})`,
+        afterData: `${cleanName} (${cleanEmail}) · ID: ${cleanId}`,
+        reason: 'Pembaruan data akun oleh Super Admin',
+        result: 'Berhasil',
+      })
+    );
+
+    return { ok: true, message: `Data akun ${cleanName} berhasil diperbarui.` };
+  } catch (error) {
+    console.error('updateUserBySuperAdminDb failed:', error);
+    throw new Error('Gagal memperbarui data akun.', { cause: error });
+  }
+}
+
+export async function deleteUserBySuperAdminDb(
+  actor: User,
+  userId: string,
+  reason?: string
+): Promise<MutationResult> {
+  try {
+    if (actor.role !== 'super_admin') {
+      return { ok: false, message: 'Hanya Super Admin yang dapat menghapus akun.' };
+    }
+    if (userId === actor.id) {
+      return { ok: false, message: 'Tidak dapat menghapus akun Super Admin yang sedang login.' };
+    }
+    const [target] = await db
+      .select()
+      .from(users)
+      .where(eq(users.id, userId))
+      .limit(1);
+    if (!target) return { ok: false, message: 'Akun tidak ditemukan.' };
+
+    if (target.role === 'super_admin') {
+      const superAdmins = await db
+        .select()
+        .from(users)
+        .where(eq(users.role, 'super_admin'));
+      if (superAdmins.length <= 1) {
+        return { ok: false, message: 'Minimal harus tersisa satu akun Super Admin aktif.' };
+      }
+    }
+
+    await db.delete(users).where(eq(users.id, target.id));
+
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: `Hapus Akun (${target.name})`,
+        module: 'Pengguna',
+        recordId: target.id,
+        beforeData: `${target.name} (${target.email}) · Role: ${target.role}`,
+        afterData: 'Dihapus permanen dari sistem',
+        reason: reason?.trim() || 'Penghapusan akun oleh Super Admin',
+        result: 'Berhasil',
+        isFlagged: true,
+        flagLabel: 'Hapus Akun',
+      })
+    );
+
+    return { ok: true, message: `Akun ${target.name} berhasil dihapus dari sistem.` };
+  } catch (error) {
+    console.error('deleteUserBySuperAdminDb failed:', error);
+    throw new Error('Gagal menghapus akun pengguna.', { cause: error });
+  }
+}
+
+export async function archiveSessionAndCleanDb(
+  actor: User,
+  input: { title: string; academicYear: string }
+): Promise<MutationResult> {
+  try {
+    if (actor.role !== 'super_admin') {
+      return {
+        ok: false,
+        message: 'Hanya Super Admin yang dapat mengarsipkan sesi dan membersihkan data.',
+      };
+    }
+
+    const cleanTitle = input.title.trim() || `Arsip Sesi ${input.academicYear || 'Aktif'}`;
+    const cleanYear = input.academicYear.trim() || '2025/2026';
+
+    const { snapshot, summary } = await captureFullDatabaseSnapshot();
+    const archiveId = `arc-${Date.now()}`;
+
+    await db.insert(sessionArchives).values({
+      id: archiveId,
+      title: cleanTitle,
+      academicYear: cleanYear,
+      createdAt: nowIso(),
+      createdByUserId: actor.id,
+      createdByName: actor.name,
+      summaryJson: summary,
+      snapshotJson: snapshot as unknown as Record<string, unknown>,
+    });
+
+    // Clean operational session tables so new academic session starts fresh
+    // while keeping users, students, teachers, locations, shifts, practiceAdmins, and systemSettings intact.
+    await db.delete(journalReviews);
+    await db.delete(dailyJournals);
+    await db.delete(attendanceCorrections);
+    await db.delete(attendanceValidations);
+    await db.delete(attendanceRecords);
+    await db.delete(leaveRequests);
+    await db.delete(schedules);
+    await db.delete(placements);
+    await db.delete(warnings);
+
+    await db
+      .update(systemSettings)
+      .set({ activeArchiveId: null })
+      .where(eq(systemSettings.id, 'default'));
+
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: `Arsipkan Sesi & Bersihkan Data (${cleanYear})`,
+        module: 'Sistem',
+        recordId: archiveId,
+        beforeData: `Absen:${summary.totalAttendance}, Jurnal:${summary.totalJournals}, Penempatan:${summary.totalPlacements}`,
+        afterData: `Tersimpan di arsip "${cleanTitle}" · Sesi operasional baru dibersihkan`,
+        reason: 'Pergantian tahun ajaran / sesi praktik baru',
+        result: 'Berhasil',
+        isFlagged: true,
+        flagLabel: 'Arsip & Reset Sesi',
+      })
+    );
+
+    return {
+      ok: true,
+      message: `Sesi "${cleanTitle}" (${cleanYear}) berhasil diarsipkan dan data operasional dibersihkan untuk sesi baru.`,
+    };
+  } catch (error) {
+    console.error('archiveSessionAndCleanDb failed:', error);
+    throw new Error('Gagal mengarsipkan dan membersihkan sesi pelajaran.', { cause: error });
+  }
+}
+
+function normalizeUploadedBackupPayload(
+  raw: Record<string, unknown>
+): ArchiveSnapshotPayload | null {
+  if (Array.isArray(raw.users) && Array.isArray(raw.students)) {
+    return raw as unknown as ArchiveSnapshotPayload;
+  }
+  const master = raw.masterData as Record<string, unknown> | undefined;
+  const records = raw.academicYearRecords as Record<string, unknown> | undefined;
+  if (master && records && Array.isArray(master.users)) {
+    return {
+      users: (master.users as Array<typeof users.$inferSelect>) ?? [],
+      students: (master.students as ArchiveSnapshotPayload['students']) ?? [],
+      teachers: (master.teachers as ArchiveSnapshotPayload['teachers']) ?? [],
+      practiceLocations: (master.practiceLocations as PracticeLocation[]) ?? [],
+      locationShifts: (master.locationShifts as ArchiveSnapshotPayload['locationShifts']) ?? [],
+      practiceAdmins: (master.practiceAdmins as ArchiveSnapshotPayload['practiceAdmins']) ?? [],
+      placements: (records.placements as StudentPlacement[]) ?? [],
+      schedules: (records.schedules as PracticeSchedule[]) ?? [],
+      attendanceRecords: (records.attendanceRecords as AttendanceRecord[]) ?? [],
+      attendanceValidations: (records.attendanceValidations as AttendanceValidation[]) ?? [],
+      attendanceCorrections: (records.attendanceCorrections as AttendanceCorrection[]) ?? [],
+      leaveRequests: (records.leaveRequests as LeaveOrSickRequest[]) ?? [],
+      dailyJournals: (records.dailyJournals as DailyJournal[]) ?? [],
+      journalReviews: (records.journalReviews as JournalReview[]) ?? [],
+      warnings: (records.warnings as WarningItem[]) ?? [],
+      activityLogs: (records.activityLogs as ActivityLog[]) ?? [],
+      loginLogs: (records.loginLogs as LoginLog[]) ?? [],
+      settings: (master.settings as SystemSettings) ?? ({} as SystemSettings),
+    };
+  }
+  return null;
+}
+
+export async function restoreSessionBackupDb(
+  actor: User,
+  input: { archiveId?: string; snapshotData?: Record<string, unknown> }
+): Promise<MutationResult> {
+  try {
+    if (actor.role !== 'super_admin') {
+      return { ok: false, message: 'Hanya Super Admin yang dapat memulihkan backup data.' };
+    }
+
+    let snap: ArchiveSnapshotPayload | null = null;
+    let sourceLabel = 'File Backup JSON';
+
+    if (input.archiveId) {
+      const [arc] = await db
+        .select()
+        .from(sessionArchives)
+        .where(eq(sessionArchives.id, input.archiveId))
+        .limit(1);
+      if (!arc) return { ok: false, message: 'Arsip sesi yang dipilih tidak ditemukan.' };
+      snap = normalizeUploadedBackupPayload(arc.snapshotJson);
+      sourceLabel = `${arc.title} (${arc.academicYear})`;
+    } else if (input.snapshotData && typeof input.snapshotData === 'object') {
+      snap = normalizeUploadedBackupPayload(input.snapshotData);
+    }
+
+    if (!snap || !Array.isArray(snap.users) || snap.users.length === 0) {
+      return {
+        ok: false,
+        message: 'Format data backup tidak valid atau tidak memuat data pengguna.',
+      };
+    }
+
+    // Preserve existing passwordHash if restoring from JSON export where passwordHash was stripped
+    const currentUserRows = await db.select().from(users);
+    const hashById = new Map(currentUserRows.map((u) => [u.id, u.passwordHash]));
+    const hashByEmail = new Map(currentUserRows.map((u) => [u.email.toLowerCase(), u.passwordHash]));
+    const fallbackHash = hashPassword('demo123');
+
+    const restoredUsers = snap.users.map((u) => {
+      const existingHash =
+        (u.passwordHash && u.passwordHash.trim().length > 10 ? u.passwordHash : '') ||
+        hashById.get(u.id) ||
+        hashByEmail.get(u.email.toLowerCase()) ||
+        fallbackHash;
+      return {
+        id: u.id,
+        uid: u.uid ?? null,
+        name: u.name,
+        email: u.email.toLowerCase(),
+        phone: u.phone ?? '-',
+        passwordHash: existingHash,
+        role: u.role,
+        status: u.status,
+        identityNumber: u.identityNumber,
+        otpVerified: Boolean(u.otpVerified),
+        avatarUrl: u.avatarUrl ?? null,
+        createdAt: u.createdAt || nowIso(),
+      };
+    });
+
+    // Keep current super_admin actor so they are never locked out after restore
+    if (!restoredUsers.some((u) => u.id === actor.id || u.email === actor.email.toLowerCase())) {
+      const actorRow = currentUserRows.find((u) => u.id === actor.id);
+      if (actorRow) restoredUsers.push(actorRow);
+    }
+
+    // Overwrite active data cleanly (child tables -> parent tables)
+    await db.delete(journalReviews);
+    await db.delete(dailyJournals);
+    await db.delete(attendanceCorrections);
+    await db.delete(attendanceValidations);
+    await db.delete(attendanceRecords);
+    await db.delete(leaveRequests);
+    await db.delete(schedules);
+    await db.delete(placements);
+    await db.delete(warnings);
+    await db.delete(practiceAdmins);
+    await db.delete(locationShifts);
+    await db.delete(students);
+    await db.delete(teachers);
+    await db.delete(practiceLocations);
+    await db.delete(activityLogs);
+    await db.delete(loginLogs);
+    await db.delete(users);
+
+    // Re-insert parent -> child
+    await db.insert(users).values(restoredUsers).onConflictDoNothing();
+    if (snap.teachers.length > 0) await db.insert(teachers).values(snap.teachers).onConflictDoNothing();
+    if (snap.students.length > 0) await db.insert(students).values(snap.students).onConflictDoNothing();
+    if (snap.practiceLocations.length > 0) {
+      await db.insert(practiceLocations).values(snap.practiceLocations).onConflictDoNothing();
+    }
+    if (snap.locationShifts.length > 0) {
+      await db.insert(locationShifts).values(snap.locationShifts).onConflictDoNothing();
+    }
+    if (snap.practiceAdmins.length > 0) {
+      await db.insert(practiceAdmins).values(snap.practiceAdmins).onConflictDoNothing();
+    }
+    if (snap.placements.length > 0) {
+      await db.insert(placements).values(snap.placements).onConflictDoNothing();
+    }
+    if (snap.schedules.length > 0) {
+      await db
+        .insert(schedules)
+        .values(
+          snap.schedules.map((s) => ({
+            id: s.id,
+            placementId: s.placementId,
+            studentId: s.studentId,
+            date: s.date,
+            shiftName: s.shiftName,
+            startTime: s.startTime,
+            endTime: s.endTime,
+            taskRole: s.taskRole ?? null,
+            isHoliday: Boolean(s.isHoliday),
+          }))
+        )
+        .onConflictDoNothing();
+    }
+    if (snap.attendanceRecords.length > 0) {
+      await db.insert(attendanceRecords).values(snap.attendanceRecords).onConflictDoNothing();
+    }
+    if (snap.attendanceValidations.length > 0) {
+      await db.insert(attendanceValidations).values(snap.attendanceValidations).onConflictDoNothing();
+    }
+    if (snap.attendanceCorrections.length > 0) {
+      await db.insert(attendanceCorrections).values(snap.attendanceCorrections).onConflictDoNothing();
+    }
+    if (snap.leaveRequests.length > 0) {
+      await db.insert(leaveRequests).values(snap.leaveRequests).onConflictDoNothing();
+    }
+    if (snap.dailyJournals.length > 0) {
+      await db.insert(dailyJournals).values(snap.dailyJournals).onConflictDoNothing();
+    }
+    if (snap.journalReviews.length > 0) {
+      await db.insert(journalReviews).values(snap.journalReviews).onConflictDoNothing();
+    }
+    if (snap.warnings.length > 0) {
+      await db.insert(warnings).values(snap.warnings).onConflictDoNothing();
+    }
+    if (snap.activityLogs.length > 0) {
+      await db.insert(activityLogs).values(snap.activityLogs.slice(0, 500)).onConflictDoNothing();
+    }
+    if (snap.loginLogs.length > 0) {
+      await db.insert(loginLogs).values(snap.loginLogs.slice(0, 200)).onConflictDoNothing();
+    }
+
+    if (snap.settings && typeof snap.settings.lateGraceMinutes === 'number') {
+      await db
+        .update(systemSettings)
+        .set({ ...snap.settings, activeArchiveId: null })
+        .where(eq(systemSettings.id, 'default'));
+    } else {
+      await db
+        .update(systemSettings)
+        .set({ activeArchiveId: null })
+        .where(eq(systemSettings.id, 'default'));
+    }
+
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: `Pulihkan & Timpa Data Backup (${sourceLabel})`,
+        module: 'Sistem',
+        recordId: input.archiveId || 'json-restore',
+        beforeData: 'Database aktif sebelumnya',
+        afterData: `Dipulihkan: ${restoredUsers.length} user, ${snap.placements.length} penempatan, ${snap.attendanceRecords.length} absensi, ${snap.dailyJournals.length} jurnal`,
+        reason: 'Aktivasi ulang data backup oleh Super Admin (menimpa data aktif)',
+        result: 'Berhasil',
+        isFlagged: true,
+        flagLabel: 'Restore Backup',
+      })
+    );
+
+    return {
+      ok: true,
+      message: `Data backup "${sourceLabel}" berhasil dipulihkan dan menimpa data aktif.`,
+    };
+  } catch (error) {
+    console.error('restoreSessionBackupDb failed:', error);
+    throw new Error('Gagal memulihkan backup data.', { cause: error });
+  }
+}
+
+export async function setActiveArchiveViewDb(
+  actor: User,
+  archiveId: string | null
+): Promise<MutationResult> {
+  try {
+    if (actor.role !== 'super_admin') {
+      return {
+        ok: false,
+        message: 'Hanya Super Admin yang dapat mengaktifkan atau menutup Mode Pantau Arsip.',
+      };
+    }
+
+    let archiveTitle = 'Sesi Aktif Live';
+    if (archiveId) {
+      const [arc] = await db
+        .select()
+        .from(sessionArchives)
+        .where(eq(sessionArchives.id, archiveId))
+        .limit(1);
+      if (!arc) {
+        return { ok: false, message: 'Arsip sesi yang dipilih tidak ditemukan.' };
+      }
+      archiveTitle = `${arc.title} (${arc.academicYear})`;
+    }
+
+    await db
+      .update(systemSettings)
+      .set({ activeArchiveId: archiveId || null })
+      .where(eq(systemSettings.id, 'default'));
+
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: archiveId
+          ? `Aktifkan Mode Pantau Arsip (${archiveTitle})`
+          : 'Kembali ke Sesi Aktif Live',
+        module: 'Sistem',
+        recordId: archiveId || 'live-session',
+        beforeData: null,
+        afterData: archiveId
+          ? `Mode Pantau Read-Only: ${archiveTitle}`
+          : 'Mode Operasi Aktif Normal',
+        reason: 'Kontrol pemantauan arsip sesi oleh Super Admin',
+        result: 'Berhasil',
+      })
+    );
+
+    return {
+      ok: true,
+      message: archiveId
+        ? `Mode Pantau Arsip (Read-Only) aktif untuk "${archiveTitle}". Semua pengubahan data dikunci sementara.`
+        : 'Berhasil kembali ke sesi data aktif normal (Mode Edit aktif).',
+    };
+  } catch (error) {
+    console.error('setActiveArchiveViewDb failed:', error);
+    throw new Error('Gagal mengubah mode pantau arsip.', { cause: error });
+  }
+}

@@ -63,7 +63,12 @@ export interface PracticeAdmin {
   position: string;
 }
 
-export type PlacementStatus = 'Aktif' | 'Perubahan Penempatan' | 'Selesai';
+export type PlacementStatus =
+  | 'Aktif'
+  | 'Menunggu Validasi Admin'
+  | 'Ditolak'
+  | 'Perubahan Penempatan'
+  | 'Selesai';
 
 export interface StudentPlacement {
   id: string;
@@ -338,3 +343,24 @@ export interface SystemSettings {
   requireDynamicQr: boolean;
   allowParentSickNote: boolean;
 }
+
+export interface SessionArchiveSummary {
+  totalStudents: number;
+  totalPlacements: number;
+  totalAttendance: number;
+  totalJournals: number;
+  totalValidations: number;
+  totalUsers: number;
+  totalLocations: number;
+}
+
+export interface SessionArchiveMeta {
+  id: string;
+  title: string;
+  academicYear: string;
+  createdAt: string;
+  createdByUserId: string;
+  createdByName: string;
+  summary: SessionArchiveSummary;
+}
+

@@ -1,5 +1,14 @@
 import React, { useMemo, useState } from 'react';
-import { Archive, Download, FileSpreadsheet } from 'lucide-react';
+import {
+  Archive,
+  Download,
+  Eye,
+  FileSpreadsheet,
+  FolderArchive,
+  RotateCcw,
+  Sparkles,
+  Upload,
+} from 'lucide-react';
 import { useAppStore } from '../../context/AppStore';
 import {
   buildAcademicYearBackupPackage,
@@ -14,7 +23,16 @@ interface AcademicYearBackupPanelProps {
 export const AcademicYearBackupPanel: React.FC<AcademicYearBackupPanelProps> = ({
   onFeedback,
 }) => {
-  const { db, currentUser, today, recordAcademicYearBackup } = useAppStore();
+  const {
+    db,
+    currentUser,
+    today,
+    isReadOnlyArchive,
+    recordAcademicYearBackup,
+    archiveSessionAndClean,
+    restoreSessionBackup,
+    setActiveArchiveView,
+  } = useAppStore();
 
   const availableYears = useMemo(() => {
     const dates: string[] = [
@@ -36,6 +54,9 @@ export const AcademicYearBackupPanel: React.FC<AcademicYearBackupPanelProps> = (
 
   const [selectedYear, setSelectedYear] = useState<string>(
     availableYears[0] ?? '2026/2027'
+  );
+  const [archiveTitle, setArchiveTitle] = useState(
+    `Sesi Praktik ${availableYears[0] ?? '2026/2027'}`
   );
   const [busy, setBusy] = useState(false);
 
@@ -109,21 +130,77 @@ export const AcademicYearBackupPanel: React.FC<AcademicYearBackupPanelProps> = (
     onFeedback({ ok: res.ok, message: res.message });
   };
 
+  const handleArchiveAndClean = async () => {
+    if (isReadOnlyArchive) {
+      onFeedback({
+        ok: false,
+        message: 'Keluar dari Mode Pantau Arsip (Read-Only) terlebih dahulu sebelum mengarsipkan sesi aktif.',
+      });
+      return;
+    }
+    setBusy(true);
+    const res = await archiveSessionAndClean({
+      title: archiveTitle.trim() || `Arsip Sesi TA ${selectedYear}`,
+      academicYear: selectedYear === 'all' ? availableYears[0] ?? '2026/2027' : selectedYear,
+    });
+    setBusy(false);
+    onFeedback({ ok: res.ok, message: res.message });
+  };
+
+  const handleRestoreFromArchive = async (archiveId: string) => {
+    if (isReadOnlyArchive) {
+      onFeedback({
+        ok: false,
+        message: 'Tutup Mode Pantau Arsip terlebih dahulu untuk memulihkan & menimpa data aktif.',
+      });
+      return;
+    }
+    setBusy(true);
+    const res = await restoreSessionBackup({ archiveId });
+    setBusy(false);
+    onFeedback({ ok: res.ok, message: res.message });
+  };
+
+  const handleJsonUploadRestore = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (isReadOnlyArchive) {
+      onFeedback({
+        ok: false,
+        message: 'Tutup Mode Pantau Arsip terlebih dahulu untuk menimpa data aktif.',
+      });
+      return;
+    }
+    setBusy(true);
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as Record<string, unknown>;
+      const res = await restoreSessionBackup({ snapshotData: parsed });
+      onFeedback({ ok: res.ok, message: res.message });
+    } catch {
+      onFeedback({ ok: false, message: 'File JSON backup tidak valid atau gagal dibaca.' });
+    }
+    setBusy(false);
+  };
+
+  const archives = db.sessionArchives ?? [];
+
   return (
     <section
-      aria-label="Backup Data per Tahun Ajaran"
-      className="bg-white border border-slate-200 rounded-xl p-6 space-y-5"
+      aria-label="Backup & Arsip Sesi Tahun Ajaran"
+      className="bg-white border border-slate-200 rounded-xl p-6 space-y-6"
     >
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2">
             <Archive className="w-4 h-4 text-blue-700" aria-hidden="true" />
             <h2 className="text-base font-semibold text-slate-900">
-              Backup &amp; Kontrol Arsip per Tahun Ajaran
+              Backup, Arsip Sesi Pelajaran &amp; Mode Pantau (Read-Only)
             </h2>
           </div>
           <p className="text-xs text-slate-600 mt-1">
-            Unduh arsip database lengkap (JSON) atau laporan kontrol per siswa (CSV) berdasarkan periode Tahun Ajaran (Juli–Juni) untuk arsip sekolah dan audit.
+            Unduh backup file (JSON/CSV), arsipkan sesi pelajaran ke database sekaligus bersihkan data operasional untuk memulai sesi baru, pulihkan (timpa) data dari backup, atau aktifkan arsip dalam mode pantau baca-saja.
           </p>
         </div>
 
@@ -175,9 +252,10 @@ export const AcademicYearBackupPanel: React.FC<AcademicYearBackupPanelProps> = (
         </div>
       </div>
 
+      {/* Action 1: Export Files + Upload JSON Restore */}
       <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
         <div className="text-xs text-slate-600 font-mono tabular-nums">
-          Periode aktif:{' '}
+          Periode filter unduh:{' '}
           {backupPkg.periodStart && backupPkg.periodEnd
             ? `${backupPkg.periodStart} s.d. ${backupPkg.periodEnd}`
             : 'Seluruh rentang tanggal tersimpan'}
@@ -186,29 +264,171 @@ export const AcademicYearBackupPanel: React.FC<AcademicYearBackupPanelProps> = (
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
-            disabled={busy}
+            disabled={busy || isReadOnlyArchive}
             onClick={() => void handleDownloadCsv()}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-800 border border-slate-300 bg-white hover:bg-slate-50 rounded-lg disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-800 border border-slate-300 bg-white hover:bg-slate-50 rounded-lg disabled:opacity-50"
           >
             <FileSpreadsheet className="w-3.5 h-3.5" aria-hidden="true" />
-            Unduh Rekap Kontrol CSV (TA)
+            Unduh Rekap CSV
           </button>
           <button
             type="button"
-            disabled={busy}
+            disabled={busy || isReadOnlyArchive}
             onClick={() => void handleDownloadJson()}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg disabled:opacity-50"
           >
             <Download className="w-3.5 h-3.5" aria-hidden="true" />
-            Backup Arsip JSON ({selectedYear === 'all' ? 'Semua' : `TA ${selectedYear}`})
+            Unduh Backup JSON
+          </button>
+          <label className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-amber-900 bg-amber-50 border border-amber-300 hover:bg-amber-100 rounded-lg cursor-pointer">
+            <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Impor File JSON &amp; Timpa Aktif</span>
+            <input
+              type="file"
+              accept=".json,application/json"
+              disabled={busy || isReadOnlyArchive}
+              onChange={handleJsonUploadRestore}
+              className="sr-only"
+            />
+          </label>
+        </div>
+      </div>
+
+      {/* Action 2: Archive Current Session into Cloud SQL & Clean for New Session */}
+      <div className="rounded-xl border border-[#E7E0D3] bg-[#FAF8F4] p-4 space-y-3">
+        <div className="flex items-start gap-2.5">
+          <FolderArchive className="w-4 h-4 text-[#9A6B16] shrink-0 mt-0.5" aria-hidden="true" />
+          <div>
+            <h3 className="text-xs font-bold text-[#112238]">
+              Arsipkan Sesi Pelajaran &amp; Mulai Sesi Baru (Bersihkan Data Operasional)
+            </h3>
+            <p className="text-xs text-slate-600 mt-0.5">
+              Menyimpan seluruh snapshot sesi saat ini ke arsip permanen Cloud SQL, lalu membersihkan data absensi, jurnal, nilai, jadwal, penempatan, izin, dan warning agar sesi pelajaran berikutnya dimulai bersih (akun guru/siswa &amp; master lokasi tetap tersimpan).
+            </p>
+          </div>
+        </div>
+        <div className="flex flex-col sm:flex-row gap-2">
+          <input
+            type="text"
+            value={archiveTitle}
+            onChange={(e) => setArchiveTitle(e.target.value)}
+            placeholder="Nama label arsip, mis. Gelombang 1 TA 2026/2027"
+            className="flex-1 px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+          />
+          <button
+            type="button"
+            disabled={busy || isReadOnlyArchive}
+            onClick={() => void handleArchiveAndClean()}
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#112238] hover:bg-[#1C3557] rounded-lg disabled:opacity-50 shrink-0"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-[#E6C77A]" aria-hidden="true" />
+            Arsipkan &amp; Bersihkan Data Sesi Baru
           </button>
         </div>
+      </div>
+
+      {/* Action 3: Saved Session Archives List (Pantau Read-Only or Restore & Overwrite) */}
+      <div className="space-y-3 pt-2 border-t border-slate-100">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-xs font-bold text-slate-900">
+            Daftar Arsip Sesi Tersimpan ({archives.length})
+          </h3>
+          {db.activeArchive && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void setActiveArchiveView(null)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg"
+            >
+              <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+              Keluar Mode Pantau (Kembali Live)
+            </button>
+          )}
+        </div>
+
+        {archives.length === 0 ? (
+          <p className="text-xs text-slate-500">
+            Belum ada arsip sesi di database. Klik "Arsipkan &amp; Bersihkan Data Sesi Baru" saat pergantian periode atau tahun ajaran.
+          </p>
+        ) : (
+          <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
+            {archives.map((arc) => {
+              const isViewing = db.activeArchive?.id === arc.id;
+              return (
+                <div
+                  key={arc.id}
+                  className={`p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3 ${
+                    isViewing ? 'bg-amber-50' : 'bg-white'
+                  }`}
+                >
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-semibold text-slate-900">
+                        {arc.title}
+                      </span>
+                      <span className="text-[11px] font-mono text-slate-600">
+                        TA {arc.academicYear} · {arc.createdAt.replace('T', ' ')}
+                      </span>
+                      {isViewing && (
+                        <span className="text-[11px] font-semibold text-amber-800">
+                          [Sedang Dipantau Read-Only]
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-slate-600 font-mono mt-1">
+                      {arc.summary.totalUsers} user · {arc.summary.totalLocations} lokasi · {arc.summary.totalPlacements} penempatan · {arc.summary.totalAttendance} absensi · {arc.summary.totalJournals} jurnal
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2 shrink-0">
+                    {isViewing ? (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void setActiveArchiveView(null)}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                        Kembali ke Sesi Aktif
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={async () => {
+                          setBusy(true);
+                          const res = await setActiveArchiveView(arc.id);
+                          setBusy(false);
+                          onFeedback({ ok: res.ok, message: res.message });
+                        }}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-[#112238] bg-[#FBF5E8] border border-[#C99A3B] hover:bg-[#F2E5C6] rounded-lg"
+                      >
+                        <Eye className="w-3.5 h-3.5 text-[#9A6B16]" aria-hidden="true" />
+                        Pantau Saja (Read-Only)
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      disabled={busy || isReadOnlyArchive}
+                      onClick={() => void handleRestoreFromArchive(arc.id)}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-amber-900 border border-amber-300 bg-white hover:bg-amber-50 rounded-lg disabled:opacity-50"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                      Aktifkan &amp; Timpa Data Aktif
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {backupHistory.length > 0 && (
         <div className="pt-3 border-t border-slate-100 space-y-2">
           <span className="text-xs font-semibold text-slate-900 block">
-            Riwayat Backup Kontrol Terbaru
+            Riwayat Unduhan Backup Kontrol Terbaru
           </span>
           <div className="divide-y divide-slate-100 text-xs">
             {backupHistory.map((log) => (

@@ -9,23 +9,44 @@ import {
   Home,
   MapPin,
   Plus,
+  QrCode,
+  RefreshCw,
   RotateCcw,
   Settings,
   Shield,
+  Trash2,
+  Upload,
   Users,
 } from 'lucide-react';
 import { useAppStore } from '../../context/AppStore';
-import type { RoleCode, StudentPlacement, SystemSettings } from '../../domain/types';
+import type {
+  AttendanceRecord,
+  AttendanceValidation,
+  DailyJournal,
+  JournalReview,
+  PracticeLocation,
+  RoleCode,
+  StudentPlacement,
+  SystemSettings,
+  User,
+} from '../../domain/types';
 import { LayoutShell, type NavDestination } from '../LayoutShell';
 import { AcademicYearBackupPanel } from '../shared/AcademicYearBackupPanel';
 import { AttendanceJournalChartsPanel } from '../shared/AttendanceJournalChartsPanel';
 import { JournalRecapPanel } from '../shared/JournalRecapPanel';
 import { Modal } from '../shared/Modal';
 import { NotificationAlertPanel } from '../shared/NotificationAlertPanel';
+import {
+  AttendanceEditModal,
+  JournalAdminEditModal,
+  JournalReviewEditModal,
+  ValidationScoreEditModal,
+} from '../shared/OperationalRecordModals';
 import { PlacementEditModal } from '../shared/PlacementEditModal';
 import { RoleTutorialAndMindMapPage } from '../shared/RoleTutorialAndMindMapPage';
 import { ScheduleManagerPanel } from '../shared/ScheduleManagerPanel';
 import { StatusLabel } from '../shared/StatusLabel';
+import { StudentPortfolioRecapPanel } from '../shared/StudentPortfolioRecapPanel';
 import { ToastBanner, type FeedbackBanner } from '../shared/ToastBanner';
 import { UserAvatar } from '../shared/UserAvatar';
 
@@ -34,13 +55,23 @@ export const SuperAdminWorkspace: React.FC = () => {
     db,
     currentUser,
     today,
+    isReadOnlyArchive,
     createUserBySuperAdmin,
+    bulkCreateUsers,
+    updateUserBySuperAdmin,
+    deleteUserBySuperAdmin,
     updateUserAccountStatus,
     changeUserRole,
     resetUserPassword,
     savePracticeLocation,
+    deletePracticeLocation,
+    refreshLocationQr,
     updateSystemSettings,
     resetDemoDatabase,
+    deleteAttendanceRecord,
+    deleteDailyJournalRecord,
+    deleteValidationScore,
+    deleteJournalReview,
   } = useAppStore();
 
   const [activeTab, setActiveTab] = useState<string>('dashboard');
@@ -69,14 +100,40 @@ export const SuperAdminWorkspace: React.FC = () => {
   const [newAdminLocId, setNewAdminLocId] = useState(db.practiceLocations[0]?.id ?? '');
   const [newAdminPos, setNewAdminPos] = useState('Duty Manager / Pembimbing Lapangan');
 
-  // Location modal state
+  // Location modal state (create / edit / delete)
   const [locModalOpen, setLocModalOpen] = useState(false);
+  const [editingLocation, setEditingLocation] = useState<PracticeLocation | null>(null);
+  const [deletingLocation, setDeletingLocation] = useState<PracticeLocation | null>(null);
+  const [forceDeleteLocation, setForceDeleteLocation] = useState(false);
   const [locName, setLocName] = useState('');
   const [locSector, setLocSector] = useState('Perhotelan & Hospitality');
   const [locAddress, setLocAddress] = useState('');
   const [locLat, setLocLat] = useState('-8.694520');
   const [locLng, setLocLng] = useState('115.262310');
   const [locRadius, setLocRadius] = useState(150);
+
+  // Bulk register & Edit/Delete User state
+  const [bulkModalOpen, setBulkModalOpen] = useState(false);
+  const [bulkCsvText, setBulkCsvText] = useState('');
+  const [bulkDefaultPass, setBulkDefaultPass] = useState('demo123');
+  const [editingUser, setEditingUser] = useState<User | null>(null);
+  const [editUserName, setEditUserName] = useState('');
+  const [editUserEmail, setEditUserEmail] = useState('');
+  const [editUserPhone, setEditUserPhone] = useState('');
+  const [editUserIdNo, setEditUserIdNo] = useState('');
+  const [editStuClass, setEditStuClass] = useState('');
+  const [editStuTeacherId, setEditStuTeacherId] = useState('');
+  const [editTeacherDept, setEditTeacherDept] = useState('');
+  const [editAdminLocId, setEditAdminLocId] = useState('');
+  const [editAdminPos, setEditAdminPos] = useState('');
+  const [deletingUser, setDeletingUser] = useState<User | null>(null);
+
+  // Operational records sub-tab & edit modals (Attendance, Journals, Scores, Star Reviews)
+  const [recordSubTab, setRecordSubTab] = useState<'recap' | 'portfolio' | 'journals' | 'attendance'>('recap');
+  const [editingAtt, setEditingAtt] = useState<AttendanceRecord | null>(null);
+  const [editingJournal, setEditingJournal] = useState<DailyJournal | null>(null);
+  const [editingVal, setEditingVal] = useState<AttendanceValidation | null>(null);
+  const [editingReview, setEditingReview] = useState<JournalReview | null>(null);
 
   // Placement create/edit modal state
   const [plcModalOpen, setPlcModalOpen] = useState(false);
@@ -113,23 +170,68 @@ export const SuperAdminWorkspace: React.FC = () => {
   // System Settings local draft
   const [draftSettings, setDraftSettings] = useState<SystemSettings>(db.settings);
 
-  const handleCreateLocation = async (e: React.FormEvent) => {
+  const openCreateLocationModal = () => {
+    setEditingLocation(null);
+    setLocName('');
+    setLocSector('Perhotelan & Hospitality');
+    setLocAddress('');
+    setLocLat('-8.112500');
+    setLocLng('115.088200');
+    setLocRadius(150);
+    setLocModalOpen(true);
+  };
+
+  const openEditLocationModal = (loc: PracticeLocation) => {
+    setEditingLocation(loc);
+    setLocName(loc.name);
+    setLocSector(loc.industrySector);
+    setLocAddress(loc.address);
+    setLocLat(String(loc.latitude));
+    setLocLng(String(loc.longitude));
+    setLocRadius(loc.radiusMeters);
+    setLocModalOpen(true);
+  };
+
+  const handleSaveLocation = async (e: React.FormEvent) => {
     e.preventDefault();
     const res = await savePracticeLocation({
+      id: editingLocation?.id,
       name: locName,
       industrySector: locSector,
       address: locAddress,
-      latitude: Number(locLat) || -6.917464,
-      longitude: Number(locLng) || 107.611942,
+      latitude: Number(locLat) || -8.1125,
+      longitude: Number(locLng) || 115.0882,
       radiusMeters: locRadius,
     });
     setFeedback({ ok: res.ok, message: res.message });
     if (res.ok) {
       setLocModalOpen(false);
+      setEditingLocation(null);
       setLocName('');
       setLocSector('');
       setLocAddress('');
     }
+  };
+
+  const handleFillLocationGps = () => {
+    if (!navigator.geolocation) {
+      setFeedback({ ok: false, message: 'Browser tidak mendukung pembacaan GPS.' });
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setLocLat(pos.coords.latitude.toFixed(6));
+        setLocLng(pos.coords.longitude.toFixed(6));
+        setFeedback({
+          ok: true,
+          message: `Koordinat GPS saat ini berhasil diisikan (akurasi ±${Math.round(pos.coords.accuracy)} m).`,
+        });
+      },
+      (err) => {
+        setFeedback({ ok: false, message: `Gagal membaca GPS: ${err.message}` });
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
   };
 
   const handleCreateUser = async (e: React.FormEvent) => {
@@ -158,6 +260,53 @@ export const SuperAdminWorkspace: React.FC = () => {
     }
   };
 
+  const openEditUserModal = (u: User) => {
+    const stu = db.students.find((s) => s.userId === u.id);
+    const tch = db.teachers.find((t) => t.userId === u.id);
+    const adm = db.practiceAdmins.find((a) => a.userId === u.id);
+    setEditingUser(u);
+    setEditUserName(u.name);
+    setEditUserEmail(u.email);
+    setEditUserPhone(u.phone);
+    setEditUserIdNo(u.identityNumber);
+    setEditStuClass(stu?.className ?? 'XI Perhotelan 1');
+    setEditStuTeacherId(stu?.teacherId ?? '');
+    setEditTeacherDept(tch?.department ?? 'Perhotelan (HITS)');
+    setEditAdminLocId(adm?.locationId ?? db.practiceLocations[0]?.id ?? '');
+    setEditAdminPos(adm?.position ?? 'Pembimbing Lapangan');
+  };
+
+  const handleSaveEditUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingUser) return;
+    const res = await updateUserBySuperAdmin(editingUser.id, {
+      name: editUserName,
+      email: editUserEmail,
+      phone: editUserPhone,
+      identityNumber: editUserIdNo,
+      className: editingUser.role === 'siswa' ? editStuClass : undefined,
+      teacherId: editingUser.role === 'siswa' ? editStuTeacherId : undefined,
+      department: editingUser.role === 'guru' ? editTeacherDept : undefined,
+      locationId: editingUser.role === 'admin_industri' ? editAdminLocId : undefined,
+      position: editingUser.role === 'admin_industri' ? editAdminPos : undefined,
+    });
+    setFeedback({ ok: res.ok, message: res.message });
+    if (res.ok) setEditingUser(null);
+  };
+
+  const handleBulkCreate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const res = await bulkCreateUsers({
+      rawText: bulkCsvText,
+      defaultPassword: bulkDefaultPass || 'demo123',
+    });
+    setFeedback({ ok: res.ok, message: res.message });
+    if (res.ok) {
+      setBulkModalOpen(false);
+      setBulkCsvText('');
+    }
+  };
+
   const destinations: NavDestination[] = [
     { id: 'dashboard', label: 'Control Center', shortLabel: 'Kontrol', icon: Home },
     {
@@ -168,7 +317,7 @@ export const SuperAdminWorkspace: React.FC = () => {
       badgeCount: pendingApprovals.length,
     },
     { id: 'penempatan', label: 'Lokasi & Penempatan', shortLabel: 'Lokasi', icon: MapPin },
-    { id: 'jurnal', label: 'Rekap Jurnal HITS', shortLabel: 'Jurnal', icon: BookOpen },
+    { id: 'jurnal', label: 'Jurnal, Absensi & Nilai', shortLabel: 'Data Praktik', icon: BookOpen },
     { id: 'audit', label: 'Audit Trail & Login', shortLabel: 'Audit', icon: History },
     { id: 'settings', label: 'Pengaturan Sistem', shortLabel: 'Setelan', icon: Settings },
     { id: 'panduan', label: 'Tutorial & Mind Map Peran', shortLabel: 'Tutorial & Mind Map', icon: Compass },
@@ -291,20 +440,32 @@ export const SuperAdminWorkspace: React.FC = () => {
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <h1 className="text-xl font-bold text-slate-900">
-                Manajemen Pengguna &amp; Approval Registrasi
+                Manajemen Pengguna, Registrasi Masal &amp; Approval Akun
               </h1>
               <p className="text-sm text-slate-600 mt-0.5">
-                Input data Siswa, Guru Pembimbing, dan Admin Tempat Praktik dengan login default, atau verifikasi pendaftaran mandiri.
+                Daftarkan Siswa, Guru, dan Admin Praktik satuan atau masal (CSV), serta edit, bekukan, aktifkan, atau hapus akun.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => setUserModalOpen(true)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg self-start min-h-[40px]"
-            >
-              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-              Input Pengguna Baru
-            </button>
+            <div className="flex flex-wrap gap-2 self-start">
+              <button
+                type="button"
+                disabled={isReadOnlyArchive}
+                onClick={() => setBulkModalOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-800 border border-slate-300 bg-white hover:bg-slate-50 rounded-lg min-h-[40px] disabled:opacity-50"
+              >
+                <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                Registrasi Masal (CSV)
+              </button>
+              <button
+                type="button"
+                disabled={isReadOnlyArchive}
+                onClick={() => setUserModalOpen(true)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg min-h-[40px] disabled:opacity-50"
+              >
+                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                Input Pengguna Baru
+              </button>
+            </div>
           </div>
 
           {/* Pending Approvals */}
@@ -468,6 +629,7 @@ export const SuperAdminWorkspace: React.FC = () => {
                         <select
                           aria-label={`Ubah role ${u.name}`}
                           value={u.role}
+                          disabled={isReadOnlyArchive || u.id === currentUser?.id}
                           onChange={async (e) => {
                             const res = await changeUserRole(
                               u.id,
@@ -476,7 +638,7 @@ export const SuperAdminWorkspace: React.FC = () => {
                             );
                             setFeedback({ ok: res.ok, message: res.message });
                           }}
-                          className="px-2 py-1 text-xs border border-slate-300 rounded bg-white"
+                          className="px-2 py-1 text-xs border border-slate-300 rounded bg-white disabled:bg-slate-100"
                         >
                           <option value="siswa">Siswa</option>
                           <option value="admin_industri">Admin Industri</option>
@@ -487,48 +649,69 @@ export const SuperAdminWorkspace: React.FC = () => {
                       <td className="py-3 px-4">
                         <StatusLabel value={u.status} />
                       </td>
-                      <td className="py-3 px-4 text-right whitespace-nowrap space-x-2">
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            const res = await resetUserPassword(u.id);
-                            setFeedback({ ok: res.ok, message: res.message });
-                          }}
-                          className="px-2.5 py-1.5 text-xs font-semibold text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-100"
-                        >
-                          Reset Sandi
-                        </button>
-                        {u.status === 'active' ? (
+                      <td className="py-3 px-4 text-right whitespace-nowrap">
+                        <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
                           <button
                             type="button"
-                            onClick={async () => {
-                              const res = await updateUserAccountStatus(
-                                u.id,
-                                'locked',
-                                'Dibekukan oleh Super Admin'
-                              );
-                              setFeedback({ ok: res.ok, message: res.message });
-                            }}
-                            className="px-2.5 py-1.5 text-xs font-semibold text-red-700 border border-red-200 rounded-lg hover:bg-red-50"
+                            disabled={isReadOnlyArchive}
+                            onClick={() => openEditUserModal(u)}
+                            className="px-2.5 py-1.5 text-xs font-semibold text-blue-700 border border-blue-200 rounded-lg hover:bg-blue-50 disabled:opacity-50"
                           >
-                            Bekukan
+                            Edit
                           </button>
-                        ) : (
                           <button
                             type="button"
+                            disabled={isReadOnlyArchive}
                             onClick={async () => {
-                              const res = await updateUserAccountStatus(
-                                u.id,
-                                'active',
-                                'Diaktifkan kembali oleh Super Admin'
-                              );
+                              const res = await resetUserPassword(u.id);
                               setFeedback({ ok: res.ok, message: res.message });
                             }}
-                            className="px-2.5 py-1.5 text-xs font-semibold text-emerald-700 border border-emerald-200 rounded-lg hover:bg-emerald-50"
+                            className="px-2.5 py-1.5 text-xs font-semibold text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-100 disabled:opacity-50"
                           >
-                            Aktifkan
+                            Reset Sandi
                           </button>
-                        )}
+                          {u.status === 'active' ? (
+                            <button
+                              type="button"
+                              disabled={isReadOnlyArchive || u.id === currentUser?.id}
+                              onClick={async () => {
+                                const res = await updateUserAccountStatus(
+                                  u.id,
+                                  'locked',
+                                  'Dibekukan oleh Super Admin'
+                                );
+                                setFeedback({ ok: res.ok, message: res.message });
+                              }}
+                              className="px-2.5 py-1.5 text-xs font-semibold text-amber-800 border border-amber-200 rounded-lg hover:bg-amber-50 disabled:opacity-50"
+                            >
+                              Bekukan
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={isReadOnlyArchive}
+                              onClick={async () => {
+                                const res = await updateUserAccountStatus(
+                                  u.id,
+                                  'active',
+                                  'Diaktifkan kembali oleh Super Admin'
+                                );
+                                setFeedback({ ok: res.ok, message: res.message });
+                              }}
+                              className="px-2.5 py-1.5 text-xs font-semibold text-emerald-700 border border-emerald-200 rounded-lg hover:bg-emerald-50 disabled:opacity-50"
+                            >
+                              Aktifkan
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={isReadOnlyArchive || u.id === currentUser?.id}
+                            onClick={() => setDeletingUser(u)}
+                            className="px-2.5 py-1.5 text-xs font-semibold text-red-700 border border-red-200 rounded-lg hover:bg-red-50 disabled:opacity-50"
+                          >
+                            Hapus
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -554,15 +737,17 @@ export const SuperAdminWorkspace: React.FC = () => {
             <div className="flex gap-2">
               <button
                 type="button"
-                onClick={() => setLocModalOpen(true)}
-                className="px-3.5 py-2 text-xs font-semibold text-slate-800 border border-slate-300 bg-white hover:bg-slate-50 rounded-lg"
+                disabled={isReadOnlyArchive}
+                onClick={openCreateLocationModal}
+                className="px-3.5 py-2 text-xs font-semibold text-slate-800 border border-slate-300 bg-white hover:bg-slate-50 rounded-lg disabled:opacity-50"
               >
                 + Tambah Lokasi
               </button>
               <button
                 type="button"
+                disabled={isReadOnlyArchive}
                 onClick={() => setPlcModalOpen(true)}
-                className="px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg"
+                className="px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg disabled:opacity-50"
               >
                 + Terbitkan Penempatan
               </button>
@@ -575,25 +760,73 @@ export const SuperAdminWorkspace: React.FC = () => {
               const activeCount = db.placements.filter(
                 (p) => p.locationId === loc.id && p.status === 'Aktif'
               ).length;
+              const pendingCount = db.placements.filter(
+                (p) => p.locationId === loc.id && p.status === 'Menunggu Validasi Admin'
+              ).length;
               const shiftCount = db.locationShifts.filter((s) => s.locationId === loc.id).length;
               return (
                 <div
                   key={loc.id}
-                  className="bg-white border border-slate-200 rounded-xl p-4 space-y-2"
+                  className="bg-white border border-slate-200 rounded-xl p-4 space-y-2.5 flex flex-col justify-between"
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="text-sm font-semibold text-slate-900">{loc.name}</div>
-                    <span className="text-[11px] font-mono font-semibold text-blue-700 whitespace-nowrap">
-                      {activeCount} siswa · {shiftCount} shift
-                    </span>
+                  <div className="space-y-1.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="text-sm font-semibold text-slate-900">{loc.name}</div>
+                      <span className="text-[11px] font-mono font-semibold text-blue-700 whitespace-nowrap">
+                        {activeCount} aktif{pendingCount > 0 ? ` · ${pendingCount} tunggu` : ''} · {shiftCount} shift
+                      </span>
+                    </div>
+                    <div className="text-xs text-slate-600">{loc.industrySector}</div>
+                    <div className="text-xs text-slate-500">{loc.address}</div>
                   </div>
-                  <div className="text-xs text-slate-600">{loc.industrySector}</div>
-                  <div className="text-xs text-slate-500">{loc.address}</div>
-                  <div className="pt-2 border-t border-slate-100 flex justify-between text-xs font-mono tabular-nums text-slate-700">
-                    <span>
-                      {loc.latitude.toFixed(4)}, {loc.longitude.toFixed(4)}
-                    </span>
-                    <span>Radius {loc.radiusMeters}m</span>
+                  <div className="space-y-2 pt-2 border-t border-slate-100">
+                    <div className="flex justify-between text-xs font-mono tabular-nums text-slate-700">
+                      <span>
+                        {loc.latitude.toFixed(5)}, {loc.longitude.toFixed(5)}
+                      </span>
+                      <span>Radius {loc.radiusMeters}m</span>
+                    </div>
+                    <div className="flex items-center justify-between text-[11px] font-mono text-slate-600 bg-slate-50 rounded-lg px-2.5 py-1.5">
+                      <span className="inline-flex items-center gap-1">
+                        <QrCode className="w-3 h-3 text-slate-500" aria-hidden="true" />
+                        QR: {loc.dynamicQrCode}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={isReadOnlyArchive}
+                        onClick={async () => {
+                          const res = await refreshLocationQr(loc.id);
+                          setFeedback({ ok: res.ok, message: res.message });
+                        }}
+                        className="inline-flex items-center gap-1 text-blue-700 hover:underline font-sans font-semibold disabled:opacity-50"
+                      >
+                        <RefreshCw className="w-3 h-3" aria-hidden="true" />
+                        Perbarui QR
+                      </button>
+                    </div>
+                    <div className="flex items-center justify-end gap-2 pt-1">
+                      <button
+                        type="button"
+                        disabled={isReadOnlyArchive}
+                        onClick={() => openEditLocationModal(loc)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-blue-700 border border-blue-200 hover:bg-blue-50 rounded-lg disabled:opacity-50"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" aria-hidden="true" />
+                        Edit Lokasi
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isReadOnlyArchive}
+                        onClick={() => {
+                          setForceDeleteLocation(false);
+                          setDeletingLocation(loc);
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-red-700 border border-red-200 hover:bg-red-50 rounded-lg disabled:opacity-50"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        Hapus
+                      </button>
+                    </div>
                   </div>
                 </div>
               );
@@ -666,26 +899,290 @@ export const SuperAdminWorkspace: React.FC = () => {
         </div>
       )}
 
-      {/* 3B. REKAP JURNAL HITS */}
+      {/* 3B. JURNAL, ABSENSI & NILAI */}
       {activeTab === 'jurnal' && (
         <div className="space-y-6">
-          <div className="print:hidden">
-            <h1 className="text-xl font-bold text-slate-900">
-              Rekapitulasi &amp; Cetak Jurnal Praktik Siswa HITS
-            </h1>
-            <p className="text-sm text-slate-600 mt-0.5">
-              Pantau bukti tautan foto, tanda bintang dari Admin Industri &amp; Guru Pembimbing, serta cetak laporan mingguan atau bulanan.
-            </p>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 print:hidden">
+            <div>
+              <h1 className="text-xl font-bold text-slate-900">
+                Data Jurnal, Absensi &amp; Nilai Praktik HITS
+              </h1>
+              <p className="text-sm text-slate-600 mt-0.5">
+                Cetak rekap jurnal, serta edit atau hapus data absensi, jurnal harian, bintang, dan skor kompetensi.
+              </p>
+            </div>
+            <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg self-start">
+              <button
+                type="button"
+                onClick={() => setRecordSubTab('recap')}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-md ${
+                  recordSubTab === 'recap' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+                }`}
+              >
+                Rekap &amp; Cetak Jurnal
+              </button>
+              <button
+                type="button"
+                onClick={() => setRecordSubTab('portfolio')}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-md ${
+                  recordSubTab === 'portfolio' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+                }`}
+              >
+                Portofolio Siswa (Cetak)
+              </button>
+              <button
+                type="button"
+                onClick={() => setRecordSubTab('journals')}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-md ${
+                  recordSubTab === 'journals' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+                }`}
+              >
+                Edit/Hapus Jurnal &amp; ★ ({db.dailyJournals.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setRecordSubTab('attendance')}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-md ${
+                  recordSubTab === 'attendance' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+                }`}
+              >
+                Edit/Hapus Absensi &amp; Nilai ({db.attendanceRecords.length})
+              </button>
+            </div>
           </div>
-          <JournalRecapPanel
-            journals={db.dailyJournals}
-            reviews={db.journalReviews}
-            students={db.students}
-            locations={db.practiceLocations}
-            today={today}
-            title="Rekapitulasi Jurnal Harian Seluruh Siswa HITS"
-            onFeedback={setFeedback}
-          />
+
+          {recordSubTab === 'recap' && (
+            <JournalRecapPanel
+              journals={db.dailyJournals}
+              reviews={db.journalReviews}
+              students={db.students}
+              locations={db.practiceLocations}
+              today={today}
+              title="Rekapitulasi Jurnal Harian Seluruh Siswa HITS"
+              onFeedback={setFeedback}
+            />
+          )}
+
+          {recordSubTab === 'portfolio' && (
+            <StudentPortfolioRecapPanel
+              students={db.students}
+              users={db.users}
+              teachers={db.teachers}
+              locations={db.practiceLocations}
+              practiceAdmins={db.practiceAdmins}
+              placements={db.placements}
+              attendanceRecords={db.attendanceRecords}
+              attendanceValidations={db.attendanceValidations}
+              dailyJournals={db.dailyJournals}
+              journalReviews={db.journalReviews}
+              settings={db.settings}
+              today={today}
+              onFeedback={setFeedback}
+            />
+          )}
+
+          {recordSubTab === 'journals' && (
+            <div className="space-y-3">
+              {db.dailyJournals.length === 0 ? (
+                <div className="bg-white border border-slate-200 rounded-xl p-6 text-sm text-slate-600">
+                  Belum ada data jurnal harian pada sesi ini.
+                </div>
+              ) : (
+                db.dailyJournals.map((j) => {
+                  const stu = db.students.find((s) => s.id === j.studentId);
+                  const loc = db.practiceLocations.find((l) => l.id === j.locationId);
+                  const reviews = db.journalReviews.filter((r) => r.journalId === j.id);
+                  return (
+                    <article
+                      key={j.id}
+                      className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-2.5"
+                    >
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div>
+                          <h2 className="text-sm font-semibold text-slate-900">
+                            {stu?.name ?? j.studentId} · {j.competency}
+                          </h2>
+                          <p className="text-xs text-slate-600">
+                            {loc?.name ?? j.locationId} ·{' '}
+                            <span className="font-mono tabular-nums">{j.date}</span>
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <StatusLabel value={j.status} />
+                          <button
+                            type="button"
+                            disabled={isReadOnlyArchive}
+                            onClick={() => setEditingJournal(j)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-slate-700 border border-slate-300 hover:bg-slate-50 rounded-lg disabled:opacity-50"
+                          >
+                            <Edit3 className="w-3 h-3" aria-hidden="true" />
+                            Edit Jurnal
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isReadOnlyArchive}
+                            onClick={async () => {
+                              const res = await deleteDailyJournalRecord(j.id, 'Dihapus oleh Super Admin');
+                              setFeedback({ ok: res.ok, message: res.message });
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-red-700 border border-red-200 hover:bg-red-50 rounded-lg disabled:opacity-50"
+                          >
+                            <Trash2 className="w-3 h-3" aria-hidden="true" />
+                            Hapus Jurnal
+                          </button>
+                        </div>
+                      </div>
+                      <p className="text-xs text-slate-700">{j.activities}</p>
+                      {reviews.length > 0 && (
+                        <div className="pt-2 border-t border-slate-100 space-y-1.5">
+                          {reviews.map((r) => (
+                            <div
+                              key={r.id}
+                              className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-700"
+                            >
+                              <span>
+                                <strong className="font-semibold text-slate-900">
+                                  {r.reviewerName}:
+                                </strong>{' '}
+                                {r.comment}{' '}
+                                <span className="font-mono text-amber-700">({r.starRating}★)</span>
+                              </span>
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  disabled={isReadOnlyArchive}
+                                  onClick={() => setEditingReview(r)}
+                                  className="text-[11px] font-semibold text-blue-700 hover:underline disabled:opacity-50"
+                                >
+                                  Edit Nilai ★
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isReadOnlyArchive}
+                                  onClick={async () => {
+                                    const res = await deleteJournalReview(r.id, 'Dihapus oleh Super Admin');
+                                    setFeedback({ ok: res.ok, message: res.message });
+                                  }}
+                                  className="text-[11px] font-semibold text-red-700 hover:underline disabled:opacity-50"
+                                >
+                                  Hapus Nilai
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </article>
+                  );
+                })
+              )}
+            </div>
+          )}
+
+          {recordSubTab === 'attendance' && (
+            <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                      <th className="py-3 px-4">Tanggal</th>
+                      <th className="py-3 px-4">Siswa</th>
+                      <th className="py-3 px-4">Lokasi</th>
+                      <th className="py-3 px-4">In / Out</th>
+                      <th className="py-3 px-4">Status</th>
+                      <th className="py-3 px-4">Validasi</th>
+                      <th className="py-3 px-4 text-right">Edit / Hapus Data</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-sm">
+                    {db.attendanceRecords.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="py-6 px-4 text-center text-xs text-slate-500">
+                          Belum ada data absensi pada sesi ini.
+                        </td>
+                      </tr>
+                    ) : (
+                      db.attendanceRecords.map((att) => {
+                        const stu = db.students.find((s) => s.id === att.studentId);
+                        const loc = db.practiceLocations.find((l) => l.id === att.locationId);
+                        const existingVal = db.attendanceValidations.find(
+                          (v) => v.attendanceId === att.id
+                        );
+                        return (
+                          <tr key={att.id} className="hover:bg-slate-50">
+                            <td className="py-3 px-4 font-mono tabular-nums text-xs whitespace-nowrap">
+                              {att.date}
+                            </td>
+                            <td className="py-3 px-4 font-medium text-slate-900 whitespace-nowrap">
+                              {stu?.name ?? att.studentId}
+                            </td>
+                            <td className="py-3 px-4 text-xs text-slate-600">
+                              {loc?.name ?? att.locationId}
+                            </td>
+                            <td className="py-3 px-4 font-mono tabular-nums text-xs whitespace-nowrap">
+                              {att.checkInTime ?? '—'} / {att.checkOutTime ?? '—'}
+                            </td>
+                            <td className="py-3 px-4">
+                              <StatusLabel value={att.attendanceStatus} />
+                            </td>
+                            <td className="py-3 px-4">
+                              <StatusLabel value={att.validationStatus} />
+                            </td>
+                            <td className="py-3 px-4 text-right whitespace-nowrap">
+                              <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={isReadOnlyArchive}
+                                  onClick={() => setEditingAtt(att)}
+                                  className="px-2 py-1 text-xs font-semibold text-slate-700 border border-slate-300 hover:bg-slate-100 rounded-lg disabled:opacity-50"
+                                >
+                                  Edit Absen
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isReadOnlyArchive}
+                                  onClick={async () => {
+                                    const res = await deleteAttendanceRecord(att.id, 'Dihapus oleh Super Admin');
+                                    setFeedback({ ok: res.ok, message: res.message });
+                                  }}
+                                  className="px-2 py-1 text-xs font-semibold text-red-700 border border-red-200 hover:bg-red-50 rounded-lg disabled:opacity-50"
+                                >
+                                  Hapus
+                                </button>
+                                {existingVal && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      disabled={isReadOnlyArchive}
+                                      onClick={() => setEditingVal(existingVal)}
+                                      className="px-2 py-1 text-xs font-semibold text-blue-700 border border-blue-200 hover:bg-blue-50 rounded-lg disabled:opacity-50"
+                                    >
+                                      Edit Nilai
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={isReadOnlyArchive}
+                                      onClick={async () => {
+                                        const res = await deleteValidationScore(existingVal.id, 'Dihapus oleh Super Admin');
+                                        setFeedback({ ok: res.ok, message: res.message });
+                                      }}
+                                      className="px-2 py-1 text-xs font-semibold text-red-700 hover:bg-red-50 rounded-lg disabled:opacity-50"
+                                    >
+                                      Hapus Nilai
+                                    </button>
+                                  </>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -1005,16 +1502,20 @@ export const SuperAdminWorkspace: React.FC = () => {
         />
       )}
 
-      {/* Modal: Tambah Lokasi */}
+      {/* Modal: Tambah / Edit Lokasi */}
       <Modal
         open={locModalOpen}
-        onClose={() => setLocModalOpen(false)}
-        title="Tambah Lokasi Praktik Baru"
+        onClose={() => {
+          setLocModalOpen(false);
+          setEditingLocation(null);
+        }}
+        title={editingLocation ? `Edit Tempat Praktik: ${editingLocation.name}` : 'Tambah Lokasi Praktik Baru'}
+        subtitle="Atur nama tempat praktik, bidang industri, alamat, koordinat GPS geofence, dan radius presensi."
       >
-        <form onSubmit={handleCreateLocation} className="space-y-4">
+        <form onSubmit={handleSaveLocation} className="space-y-4">
           <div>
             <label htmlFor="loc-name" className="block text-xs font-semibold text-slate-700 mb-1">
-              Nama Perusahaan / Instansi
+              Nama Perusahaan / Tempat Praktik
             </label>
             <input
               id="loc-name"
@@ -1027,14 +1528,14 @@ export const SuperAdminWorkspace: React.FC = () => {
           </div>
           <div>
             <label htmlFor="loc-sec" className="block text-xs font-semibold text-slate-700 mb-1">
-              Bidang Industri
+              Bidang Industri / Sektor
             </label>
             <input
               id="loc-sec"
               type="text"
               value={locSector}
               onChange={(e) => setLocSector(e.target.value)}
-              placeholder="Teknologi Informasi / Manufaktur / Layanan"
+              placeholder="Perhotelan & Resort / Hospitality / Kuliner"
               className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
             />
           </div>
@@ -1051,60 +1552,161 @@ export const SuperAdminWorkspace: React.FC = () => {
               className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
             />
           </div>
-          <div className="grid grid-cols-3 gap-3">
-            <div>
-              <label htmlFor="loc-lat" className="block text-xs font-semibold text-slate-700 mb-1">
-                Latitude
-              </label>
-              <input
-                id="loc-lat"
-                type="text"
-                value={locLat}
-                onChange={(e) => setLocLat(e.target.value)}
-                className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
-              />
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-slate-700">Titik Lokasi GPS &amp; Radius</span>
+              <button
+                type="button"
+                onClick={handleFillLocationGps}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline"
+              >
+                <MapPin className="w-3.5 h-3.5" aria-hidden="true" />
+                Ambil Koordinat GPS Saat Ini
+              </button>
             </div>
-            <div>
-              <label htmlFor="loc-lng" className="block text-xs font-semibold text-slate-700 mb-1">
-                Longitude
-              </label>
-              <input
-                id="loc-lng"
-                type="text"
-                value={locLng}
-                onChange={(e) => setLocLng(e.target.value)}
-                className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
-              />
-            </div>
-            <div>
-              <label htmlFor="loc-rad" className="block text-xs font-semibold text-slate-700 mb-1">
-                Radius (m)
-              </label>
-              <input
-                id="loc-rad"
-                type="number"
-                value={locRadius}
-                onChange={(e) => setLocRadius(Number(e.target.value))}
-                className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
-              />
+            <div className="grid grid-cols-3 gap-3">
+              <div>
+                <label htmlFor="loc-lat" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Latitude
+                </label>
+                <input
+                  id="loc-lat"
+                  type="text"
+                  required
+                  value={locLat}
+                  onChange={(e) => setLocLat(e.target.value)}
+                  className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
+                />
+              </div>
+              <div>
+                <label htmlFor="loc-lng" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Longitude
+                </label>
+                <input
+                  id="loc-lng"
+                  type="text"
+                  required
+                  value={locLng}
+                  onChange={(e) => setLocLng(e.target.value)}
+                  className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
+                />
+              </div>
+              <div>
+                <label htmlFor="loc-rad" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Radius (m)
+                </label>
+                <input
+                  id="loc-rad"
+                  type="number"
+                  min={30}
+                  max={5000}
+                  required
+                  value={locRadius}
+                  onChange={(e) => setLocRadius(Number(e.target.value))}
+                  className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
+                />
+              </div>
             </div>
           </div>
           <div className="flex justify-end gap-2">
             <button
               type="button"
-              onClick={() => setLocModalOpen(false)}
+              onClick={() => {
+                setLocModalOpen(false);
+                setEditingLocation(null);
+              }}
               className="px-4 py-2 text-xs font-semibold text-slate-700 border border-slate-300 rounded-lg"
             >
               Batal
             </button>
             <button
               type="submit"
-              className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg"
+              disabled={isReadOnlyArchive}
+              className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg disabled:opacity-50"
             >
-              Simpan Lokasi
+              {editingLocation ? 'Simpan Perubahan Lokasi' : 'Simpan Lokasi Baru'}
             </button>
           </div>
         </form>
+      </Modal>
+
+      {/* Modal: Konfirmasi Hapus Tempat Praktik */}
+      <Modal
+        open={Boolean(deletingLocation)}
+        onClose={() => {
+          setDeletingLocation(null);
+          setForceDeleteLocation(false);
+        }}
+        title="Hapus Tempat Praktik"
+        subtitle={deletingLocation ? `${deletingLocation.name} · ${deletingLocation.address}` : undefined}
+      >
+        <div className="space-y-4">
+          {(() => {
+            const activeAtLoc = deletingLocation
+              ? db.placements.filter(
+                  (p) =>
+                    p.locationId === deletingLocation.id &&
+                    (p.status === 'Aktif' || p.status === 'Menunggu Validasi Admin')
+                ).length
+              : 0;
+            return (
+              <>
+                <p className="text-xs text-slate-700 leading-relaxed">
+                  Menghapus tempat praktik akan menghapus master lokasi beserta daftar shift dan penempatan terkait. Data absensi dan jurnal historis tetap tersimpan pada arsip/audit.
+                </p>
+                {activeAtLoc > 0 && (
+                  <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 space-y-2 text-xs text-amber-900">
+                    <p className="font-semibold">
+                      Peringatan: Masih terdapat {activeAtLoc} penempatan siswa aktif/menunggu validasi di lokasi ini.
+                    </p>
+                    <label className="flex items-start gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={forceDeleteLocation}
+                        onChange={(e) => setForceDeleteLocation(e.target.checked)}
+                        className="mt-0.5 rounded border-amber-400"
+                      />
+                      <span>
+                        Saya memahami risikonya dan ingin menghapus paksa lokasi beserta penempatan aktif di dalamnya.
+                      </span>
+                    </label>
+                  </div>
+                )}
+              </>
+            );
+          })()}
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setDeletingLocation(null);
+                setForceDeleteLocation(false);
+              }}
+              className="px-4 py-2 text-xs font-semibold text-slate-700 border border-slate-300 rounded-lg"
+            >
+              Batal
+            </button>
+            <button
+              type="button"
+              disabled={isReadOnlyArchive}
+              onClick={async () => {
+                if (!deletingLocation) return;
+                const res = await deletePracticeLocation(deletingLocation.id, {
+                  force: forceDeleteLocation,
+                  reason: 'Penghapusan lokasi praktik oleh Super Admin',
+                });
+                setFeedback({ ok: res.ok, message: res.message });
+                if (res.ok) {
+                  setDeletingLocation(null);
+                  setForceDeleteLocation(false);
+                }
+              }}
+              className="px-4 py-2 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 rounded-lg disabled:opacity-50"
+            >
+              Ya, Hapus Tempat Praktik
+            </button>
+          </div>
+        </div>
       </Modal>
 
       {/* Modal: Input Pengguna Baru oleh Super Admin */}
@@ -1327,6 +1929,316 @@ export const SuperAdminWorkspace: React.FC = () => {
           setEditingPlacement(null);
         }}
         initialPlacement={editingPlacement}
+        onFeedback={setFeedback}
+      />
+
+      {/* Modal: Registrasi Masal Pengguna (CSV/Tabel) */}
+      <Modal
+        open={bulkModalOpen}
+        onClose={() => setBulkModalOpen(false)}
+        title="Registrasi Masal Pengguna (Siswa, Guru, Admin Praktik)"
+        subtitle="Masukkan satu baris per akun dengan format: role, nama, email, nis_atau_nip, no_hp, kelas_atau_lokasi."
+        maxWidth="max-w-2xl"
+      >
+        <form onSubmit={handleBulkCreate} className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs text-slate-700">
+            <span>
+              Role valid: <code className="font-mono">siswa</code>, <code className="font-mono">guru</code>,{' '}
+              <code className="font-mono">admin_industri</code>
+            </span>
+            <button
+              type="button"
+              onClick={() =>
+                setBulkCsvText(
+                  'Role,Nama,Email,Identitas,Telepon,Kelas/Bidang/Lokasi\nsiswa,Kadek Putra,kadek.putra@smkhits.sch.id,20260901,08123456001,XI Perhotelan 1\nguru,Ni Luh Sari,sari.guru@smkhits.sch.id,199004122020122003,08123456002,Perhotelan (HITS)\nadmin_industri,I Wayan Budi,budi.hotel@thelovina.com,IND-LOV-01,08123456003,loc-1'
+                )
+              }
+              className="text-xs font-semibold text-blue-700 hover:underline"
+            >
+              Isi Contoh CSV
+            </button>
+          </div>
+          <div>
+            <label htmlFor="bulk-pass" className="block text-xs font-semibold text-slate-700 mb-1">
+              Password Default Seluruh Akun Baru
+            </label>
+            <input
+              id="bulk-pass"
+              type="text"
+              value={bulkDefaultPass}
+              onChange={(e) => setBulkDefaultPass(e.target.value)}
+              className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
+            />
+          </div>
+          <div>
+            <label htmlFor="bulk-raw" className="block text-xs font-semibold text-slate-700 mb-1">
+              Daftar Data Pengguna (CSV / Baris Tabel)
+            </label>
+            <textarea
+              id="bulk-raw"
+              rows={6}
+              required
+              value={bulkCsvText}
+              onChange={(e) => setBulkCsvText(e.target.value)}
+              placeholder="Contoh:&#10;siswa,Putu Ayu,ayu@smkhits.sch.id,20260201,0812345678,XI Perhotelan 1"
+              className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setBulkModalOpen(false)}
+              className="px-4 py-2 text-xs font-semibold text-slate-700 border border-slate-300 rounded-lg"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              disabled={isReadOnlyArchive}
+              className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg disabled:opacity-50"
+            >
+              Daftarkan Semua Akun
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Modal: Edit Akun Pengguna */}
+      <Modal
+        open={Boolean(editingUser)}
+        onClose={() => setEditingUser(null)}
+        title={`Edit Akun Pengguna (${editingUser?.role ?? ''})`}
+        subtitle="Perbarui identitas, email, kontak, pembimbing siswa, atau lokasi admin industri."
+      >
+        <form onSubmit={handleSaveEditUser} className="space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="eu-name" className="block text-xs font-semibold text-slate-700 mb-1">
+                Nama Lengkap
+              </label>
+              <input
+                id="eu-name"
+                type="text"
+                required
+                value={editUserName}
+                onChange={(e) => setEditUserName(e.target.value)}
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+              />
+            </div>
+            <div>
+              <label htmlFor="eu-id" className="block text-xs font-semibold text-slate-700 mb-1">
+                NIS / NIP / Kode Identitas
+              </label>
+              <input
+                id="eu-id"
+                type="text"
+                required
+                value={editUserIdNo}
+                onChange={(e) => setEditUserIdNo(e.target.value)}
+                className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="eu-email" className="block text-xs font-semibold text-slate-700 mb-1">
+                Email Login
+              </label>
+              <input
+                id="eu-email"
+                type="email"
+                required
+                value={editUserEmail}
+                onChange={(e) => setEditUserEmail(e.target.value)}
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+              />
+            </div>
+            <div>
+              <label htmlFor="eu-phone" className="block text-xs font-semibold text-slate-700 mb-1">
+                No. HP
+              </label>
+              <input
+                id="eu-phone"
+                type="text"
+                value={editUserPhone}
+                onChange={(e) => setEditUserPhone(e.target.value)}
+                className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
+              />
+            </div>
+          </div>
+          {editingUser?.role === 'siswa' && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-100">
+              <div>
+                <label htmlFor="eu-cls" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Kelas HITS
+                </label>
+                <input
+                  id="eu-cls"
+                  type="text"
+                  value={editStuClass}
+                  onChange={(e) => setEditStuClass(e.target.value)}
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                />
+              </div>
+              <div>
+                <label htmlFor="eu-tch" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Guru Pembimbing
+                </label>
+                <select
+                  id="eu-tch"
+                  value={editStuTeacherId}
+                  onChange={(e) => setEditStuTeacherId(e.target.value)}
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                >
+                  <option value="">Belum ditetapkan</option>
+                  {db.teachers.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          )}
+          {editingUser?.role === 'guru' && (
+            <div className="pt-2 border-t border-slate-100">
+              <label htmlFor="eu-dept" className="block text-xs font-semibold text-slate-700 mb-1">
+                Bidang / Mata Pelajaran
+              </label>
+              <input
+                id="eu-dept"
+                type="text"
+                value={editTeacherDept}
+                onChange={(e) => setEditTeacherDept(e.target.value)}
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+              />
+            </div>
+          )}
+          {editingUser?.role === 'admin_industri' && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-100">
+              <div>
+                <label htmlFor="eu-loc" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Tempat Praktik
+                </label>
+                <select
+                  id="eu-loc"
+                  value={editAdminLocId}
+                  onChange={(e) => setEditAdminLocId(e.target.value)}
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                >
+                  {db.practiceLocations.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {l.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label htmlFor="eu-pos" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Jabatan
+                </label>
+                <input
+                  id="eu-pos"
+                  type="text"
+                  value={editAdminPos}
+                  onChange={(e) => setEditAdminPos(e.target.value)}
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                />
+              </div>
+            </div>
+          )}
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setEditingUser(null)}
+              className="px-4 py-2 text-xs font-semibold text-slate-700 border border-slate-300 rounded-lg"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              disabled={isReadOnlyArchive}
+              className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg disabled:opacity-50"
+            >
+              Simpan Perubahan Akun
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Modal: Konfirmasi Hapus Akun */}
+      <Modal
+        open={Boolean(deletingUser)}
+        onClose={() => setDeletingUser(null)}
+        title="Hapus Akun Pengguna Secara Permanen"
+        subtitle={deletingUser ? `${deletingUser.name} (${deletingUser.email})` : undefined}
+      >
+        <div className="space-y-4">
+          <p className="text-xs text-slate-700 leading-relaxed">
+            Menghapus akun akan mencabut akses login dan membersihkan profil peran terkait secara permanen. Tindakan ini dicatat di Audit Trail.
+          </p>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setDeletingUser(null)}
+              className="px-4 py-2 text-xs font-semibold text-slate-700 border border-slate-300 rounded-lg"
+            >
+              Batal
+            </button>
+            <button
+              type="button"
+              disabled={isReadOnlyArchive}
+              onClick={async () => {
+                if (!deletingUser) return;
+                const res = await deleteUserBySuperAdmin(
+                  deletingUser.id,
+                  'Penghapusan akun oleh Super Admin'
+                );
+                setFeedback({ ok: res.ok, message: res.message });
+                if (res.ok) setDeletingUser(null);
+              }}
+              className="px-4 py-2 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 rounded-lg disabled:opacity-50"
+            >
+              Ya, Hapus Akun
+            </button>
+          </div>
+        </div>
+      </Modal>
+
+      <AttendanceEditModal
+        record={editingAtt}
+        studentName={db.students.find((s) => s.id === editingAtt?.studentId)?.name ?? 'Siswa'}
+        onClose={() => setEditingAtt(null)}
+        onFeedback={setFeedback}
+      />
+      <JournalAdminEditModal
+        journal={editingJournal}
+        studentName={db.students.find((s) => s.id === editingJournal?.studentId)?.name ?? 'Siswa'}
+        onClose={() => setEditingJournal(null)}
+        onFeedback={setFeedback}
+      />
+      <ValidationScoreEditModal
+        validation={editingVal}
+        studentName={
+          db.students.find(
+            (s) =>
+              s.id ===
+              db.attendanceRecords.find((a) => a.id === editingVal?.attendanceId)?.studentId
+          )?.name ?? 'Siswa'
+        }
+        onClose={() => setEditingVal(null)}
+        onFeedback={setFeedback}
+      />
+      <JournalReviewEditModal
+        review={editingReview}
+        studentName={
+          db.students.find(
+            (s) =>
+              s.id ===
+              db.dailyJournals.find((j) => j.id === editingReview?.journalId)?.studentId
+          )?.name ?? 'Siswa'
+        }
+        onClose={() => setEditingReview(null)}
         onFeedback={setFeedback}
       />
     </LayoutShell>

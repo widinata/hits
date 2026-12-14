@@ -25,6 +25,7 @@ const TONE_MAP: Record<string, Tone> = {
 
   Terlambat: 'warning',
   'Menunggu validasi': 'warning',
+  'Menunggu Validasi Admin': 'warning',
   'Waiting Verification': 'warning',
   'Late Submission': 'warning',
   'Revision Required': 'warning',

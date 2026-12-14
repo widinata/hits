@@ -5,11 +5,14 @@ import {
   buildRoleNotificationItems,
   calculateAttendanceSummary,
   calculateHaversineDistanceMeters,
+  canStudentEditJournal,
   canTransitionWarningStatus,
   computeCompetencyAverages,
   computeJournalStarSummary,
   computePublicMonthlyHighlights,
   detectAutomaticWarnings,
+  detectPlacementAndShiftConflict,
+  doShiftTimesOverlap,
   evaluateGpsCheckIn,
   evaluateGpsCheckOut,
   evaluateLeaveOrSickRequest,
@@ -20,6 +23,7 @@ import {
   getAcademicYearBounds,
   getAcademicYearForDate,
   getAvailableAcademicYears,
+  parseBulkUsersCsv,
   parseMonthlyScheduleCsv,
   sanitizeExternalHttpUrl,
   swapScheduleShifts,
@@ -711,7 +715,107 @@ test('computePublicMonthlyHighlights computes student/location counts and top st
   assert.equal(result.monthlyTop[1].topStudents[0].studentName, 'Raka Pratama');
 });
 
+test('canStudentEditJournal allows edit while unvalidated and locks after admin/teacher review', () => {
+  assert.equal(canStudentEditJournal('Draft'), true);
+  assert.equal(canStudentEditJournal('Submitted'), true);
+  assert.equal(canStudentEditJournal('Revision Required'), true);
+  assert.equal(canStudentEditJournal('Reviewed by Admin'), false);
+  assert.equal(canStudentEditJournal('Reviewed by Teacher'), false);
+  assert.equal(canStudentEditJournal('Completed'), false);
+});
 
+test('parseBulkUsersCsv parses siswa, guru, admin_industri rows and catches duplicates/invalid rows', () => {
+  const csv = [
+    'Role,Nama,Email,Identitas,Telepon,Kelas/Bidang/Jabatan,Password',
+    'siswa,Kadek Arta,kadek.arta@smkhits.sch.id,20260999,08123456789,XII HITS 2,hits2026',
+    'guru,Ni Luh Sari,luh.sari@smkhits.sch.id,198901012014022001,08198765432,Perhotelan,',
+    'admin praktek,Made Sutapa,made.sutapa@hotel.com,IND-99,08177788899,Front Office Manager,mentor123',
+    'siswa,Kadek Arta Duplikat,kadek.arta@smkhits.sch.id,20260998,08123456780,XII HITS 2,',
+    'super_admin,Tidak Sah,hack@smkhits.sch.id,ADM-1,08111111111,-,',
+  ].join('\n');
 
+  const parsed = parseBulkUsersCsv(csv, 'demo123');
+  assert.equal(parsed.validRows.length, 3);
+  assert.equal(parsed.errors.length, 2);
+  assert.equal(parsed.validRows[0].role, 'siswa');
+  assert.equal(parsed.validRows[0].defaultPassword, 'hits2026');
+  assert.equal(parsed.validRows[1].role, 'guru');
+  assert.equal(parsed.validRows[1].defaultPassword, 'demo123');
+  assert.equal(parsed.validRows[2].role, 'admin_industri');
+});
 
+test('detectPlacementAndShiftConflict blocks double location and overlapping double shift', () => {
+  const locations = [
+    {
+      id: 'loc-1',
+      name: 'Hotel Maya Sanur',
+      industrySector: 'Hotel',
+      address: 'Sanur',
+      latitude: -8.69,
+      longitude: 115.26,
+      radiusMeters: 150,
+      dynamicQrCode: 'QR-1',
+      qrUpdatedAt: '2026-12-01',
+    },
+    {
+      id: 'loc-2',
+      name: 'Padma Legian',
+      industrySector: 'Hotel',
+      address: 'Legian',
+      latitude: -8.70,
+      longitude: 115.16,
+      radiusMeters: 150,
+      dynamicQrCode: 'QR-2',
+      qrUpdatedAt: '2026-12-01',
+    },
+  ];
+  const placements = [
+    {
+      id: 'plc-1',
+      studentId: 'stu-1',
+      locationId: 'loc-1',
+      practiceAdminId: 'adm-1',
+      teacherId: 'tch-1',
+      startDate: '2026-12-01',
+      endDate: '2027-02-28',
+      practiceDays: [1, 2, 3, 4, 5],
+      shiftName: 'Shift Pagi',
+      checkInStart: '07:00',
+      checkOutEnd: '15:00',
+      radiusMeters: 150,
+      status: 'Aktif' as const,
+    },
+  ];
+
+  // Placing the same student at loc-2 without targeting plc-1 flags active_placement conflict
+  const conflictOther = detectPlacementAndShiftConflict({
+    studentId: 'stu-1',
+    targetLocationId: 'loc-2',
+    checkInStart: '14:00',
+    checkOutEnd: '22:00',
+    placements,
+    schedules: [],
+    locations,
+  });
+  assert.equal(conflictOther.hasConflict, true);
+  assert.equal(conflictOther.conflictType, 'active_placement');
+  assert.match(conflictOther.message ?? '', /Hotel Maya Sanur/);
+
+  // Updating the same placement (targetPlacementId === 'plc-1') does not self-conflict
+  const samePlacementUpdate = detectPlacementAndShiftConflict({
+    studentId: 'stu-1',
+    targetPlacementId: 'plc-1',
+    targetLocationId: 'loc-2',
+    checkInStart: '08:00',
+    checkOutEnd: '16:00',
+    placements,
+    schedules: [],
+    locations,
+  });
+  assert.equal(samePlacementUpdate.hasConflict, false);
+
+  // Double shift overlap check
+  assert.equal(doShiftTimesOverlap('07:00', '15:00', '14:00', '22:00'), true);
+  assert.equal(doShiftTimesOverlap('07:00', '15:00', '15:00', '23:00'), false);
+});
 

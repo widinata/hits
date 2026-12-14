@@ -318,6 +318,28 @@ export const systemSettings = pgTable('system_settings', {
   excludeExcusedFromDenominator: boolean('exclude_excused_from_denominator').notNull(),
   requireDynamicQr: boolean('require_dynamic_qr').notNull(),
   allowParentSickNote: boolean('allow_parent_sick_note').notNull(),
+  activeArchiveId: text('active_archive_id'),
+});
+
+export const sessionArchives = pgTable('session_archives', {
+  id: text('id').primaryKey(),
+  title: text('title').notNull(),
+  academicYear: text('academic_year').notNull(),
+  createdAt: text('created_at').notNull(),
+  createdByUserId: text('created_by_user_id').notNull(),
+  createdByName: text('created_by_name').notNull(),
+  summaryJson: jsonb('summary_json')
+    .$type<{
+      totalStudents: number;
+      totalPlacements: number;
+      totalAttendance: number;
+      totalJournals: number;
+      totalValidations: number;
+      totalUsers: number;
+      totalLocations: number;
+    }>()
+    .notNull(),
+  snapshotJson: jsonb('snapshot_json').$type<Record<string, unknown>>().notNull(),
 });
 
 export const usersRelations = relations(users, ({ many }) => ({
