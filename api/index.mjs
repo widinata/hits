@@ -4767,6 +4767,54 @@ async function updateUserAvatarDb(actor, avatarUrl) {
     throw new Error("Gagal menyimpan foto profil ke Cloud SQL.", { cause: error });
   }
 }
+async function changeOwnPasswordDb(actor, input) {
+  try {
+    const currentPassword = String(input.currentPassword ?? "");
+    const newPassword = String(input.newPassword ?? "");
+    const confirmPassword = String(input.confirmPassword ?? "");
+    if (!currentPassword) {
+      return { ok: false, message: "Kata sandi saat ini wajib diisi." };
+    }
+    if (newPassword.trim().length < 6) {
+      return { ok: false, message: "Kata sandi baru minimal 6 karakter." };
+    }
+    if (newPassword !== confirmPassword) {
+      return { ok: false, message: "Konfirmasi kata sandi baru tidak cocok." };
+    }
+    if (newPassword === currentPassword) {
+      return {
+        ok: false,
+        message: "Kata sandi baru tidak boleh sama dengan kata sandi saat ini."
+      };
+    }
+    const [target] = await db.select().from(users).where(eq2(users.id, actor.id)).limit(1);
+    if (!target) {
+      return { ok: false, message: "Akun pengguna tidak ditemukan." };
+    }
+    if (!verifyPassword(currentPassword, target.passwordHash)) {
+      return { ok: false, message: "Kata sandi saat ini salah." };
+    }
+    await db.update(users).set({ passwordHash: hashPassword(newPassword) }).where(eq2(users.id, actor.id));
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: "Ubah Kata Sandi Akun",
+        module: "Akun",
+        recordId: actor.id,
+        beforeData: "***",
+        afterData: "Kata sandi diperbarui oleh pemilik akun",
+        reason: "Pembaruan keamanan kata sandi pribadi",
+        result: "Berhasil"
+      })
+    );
+    return {
+      ok: true,
+      message: "Kata sandi akun Anda berhasil diperbarui."
+    };
+  } catch (error) {
+    console.error("changeOwnPasswordDb failed:", error);
+    throw new Error("Gagal memperbarui kata sandi akun.", { cause: error });
+  }
+}
 async function assignStudentTeacherDb(actor, input) {
   try {
     if (actor.role !== "guru" && actor.role !== "super_admin") {
@@ -5343,8 +5391,12 @@ async function updateUserBySuperAdminDb(actor, userId, input) {
     const cleanEmail = input.email.trim().toLowerCase();
     const cleanPhone = input.phone.trim() || target.phone;
     const cleanId = input.identityNumber.trim() || target.identityNumber;
+    const cleanNewPassword = (input.newPassword ?? "").trim();
     if (cleanName.length < 3 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       return { ok: false, message: "Nama lengkap atau email tidak valid." };
+    }
+    if (cleanNewPassword.length > 0 && cleanNewPassword.length < 6) {
+      return { ok: false, message: "Kata sandi baru minimal 6 karakter." };
     }
     const [dupEmail] = await db.select().from(users).where(eq2(users.email, cleanEmail)).limit(1);
     if (dupEmail && dupEmail.id !== target.id) {
@@ -5354,7 +5406,8 @@ async function updateUserBySuperAdminDb(actor, userId, input) {
       name: cleanName,
       email: cleanEmail,
       phone: cleanPhone,
-      identityNumber: cleanId
+      identityNumber: cleanId,
+      ...cleanNewPassword ? { passwordHash: hashPassword(cleanNewPassword) } : {}
     }).where(eq2(users.id, target.id));
     if (target.role === "siswa") {
       const [stu] = await db.select().from(students).where(eq2(students.userId, target.id)).limit(1);
@@ -5392,12 +5445,15 @@ async function updateUserBySuperAdminDb(actor, userId, input) {
         module: "Pengguna",
         recordId: target.id,
         beforeData: `${target.name} (${target.email})`,
-        afterData: `${cleanName} (${cleanEmail}) \xB7 ID: ${cleanId}`,
+        afterData: `${cleanName} (${cleanEmail}) \xB7 ID: ${cleanId}${cleanNewPassword ? " \xB7 Sandi diperbarui" : ""}`,
         reason: "Pembaruan data akun oleh Super Admin",
         result: "Berhasil"
       })
     );
-    return { ok: true, message: `Data akun ${cleanName} berhasil diperbarui.` };
+    return {
+      ok: true,
+      message: cleanNewPassword ? `Data akun & kata sandi ${cleanName} berhasil diperbarui.` : `Data akun ${cleanName} berhasil diperbarui.`
+    };
   } catch (error) {
     console.error("updateUserBySuperAdminDb failed:", error);
     throw new Error("Gagal memperbarui data akun.", { cause: error });
@@ -6941,6 +6997,26 @@ function createApiApp() {
       }
       const updatedActor = { ...actor, avatarUrl: result.avatarUrl ?? null };
       return await sendMutationWithState(updatedActor, res, result);
+    } catch (error) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+  app.patch("/api/actions/profile/password", requireAuth, async (req, res) => {
+    const actor = requireRole(req, res, ["siswa", "admin_industri", "guru", "super_admin"]);
+    if (!actor) return;
+    if (req.simOriginSuperAdminId) {
+      return res.status(403).json({
+        ok: false,
+        message: "Tidak dapat mengubah kata sandi akun saat mode uji coba peran aktif."
+      });
+    }
+    try {
+      const result = await changeOwnPasswordDb(actor, {
+        currentPassword: String(req.body?.currentPassword ?? ""),
+        newPassword: String(req.body?.newPassword ?? ""),
+        confirmPassword: String(req.body?.confirmPassword ?? "")
+      });
+      return await sendMutationWithState(actor, res, result);
     } catch (error) {
       return res.status(500).json({ ok: false, message: error.message });
     }

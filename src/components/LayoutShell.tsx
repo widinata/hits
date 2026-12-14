@@ -84,7 +84,7 @@ export const LayoutShell: React.FC<{
             className="mt-3 w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-200 bg-[#182E4B] hover:bg-[#1F3A5E] border border-[#2B486E] rounded-lg transition-colors disabled:opacity-50"
           >
             <Camera className="w-3.5 h-3.5 text-[#E6C77A]" aria-hidden="true" />
-            Ubah Foto Profil
+            Profil &amp; Kata Sandi
           </button>
         </div>
 
@@ -262,7 +262,7 @@ export const LayoutShell: React.FC<{
                 {currentUser.email}
               </span>
               <span className="text-[11px] font-semibold text-[#9A6B16]">
-                Foto Profil
+                Profil &amp; Sandi
               </span>
             </button>
           </div>

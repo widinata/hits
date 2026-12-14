@@ -306,6 +306,11 @@ interface AppContextValue {
     summaryLines: string[];
   }) => Promise<ActionResult>;
   updateProfileAvatar: (avatarUrl: string | null) => Promise<ActionResult>;
+  changeOwnPassword: (input: {
+    currentPassword: string;
+    newPassword: string;
+    confirmPassword: string;
+  }) => Promise<ActionResult>;
   resetDemoDatabase: () => Promise<ActionResult>;
 
   // Role Workflow & CRUD Extensions
@@ -374,6 +379,7 @@ interface AppContextValue {
       email: string;
       phone: string;
       identityNumber: string;
+      newPassword?: string;
       className?: string;
       major?: string;
       teacherId?: string;
@@ -911,6 +917,9 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
   const updateProfileAvatar: AppContextValue['updateProfileAvatar'] = (avatarUrl) =>
     apiAction('/api/actions/profile/avatar', 'PATCH', { avatarUrl });
 
+  const changeOwnPassword: AppContextValue['changeOwnPassword'] = (input) =>
+    apiAction('/api/actions/profile/password', 'PATCH', input);
+
   const resetDemoDatabase = async (): Promise<ActionResult> =>
     apiAction('/api/actions/reset-demo', 'POST');
 
@@ -1033,6 +1042,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
         recordAcademicYearBackup,
         sendEmailNotificationDigest,
         updateProfileAvatar,
+        changeOwnPassword,
         resetDemoDatabase,
         assignStudentTeacher,
         validatePlacementByAdmin,

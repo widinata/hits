@@ -121,6 +121,7 @@ export const SuperAdminWorkspace: React.FC = () => {
   const [editUserEmail, setEditUserEmail] = useState('');
   const [editUserPhone, setEditUserPhone] = useState('');
   const [editUserIdNo, setEditUserIdNo] = useState('');
+  const [editUserNewPassword, setEditUserNewPassword] = useState('');
   const [editStuClass, setEditStuClass] = useState('');
   const [editStuTeacherId, setEditStuTeacherId] = useState('');
   const [editTeacherDept, setEditTeacherDept] = useState('');
@@ -269,6 +270,7 @@ export const SuperAdminWorkspace: React.FC = () => {
     setEditUserEmail(u.email);
     setEditUserPhone(u.phone);
     setEditUserIdNo(u.identityNumber);
+    setEditUserNewPassword('');
     setEditStuClass(stu?.className ?? 'XI Perhotelan 1');
     setEditStuTeacherId(stu?.teacherId ?? '');
     setEditTeacherDept(tch?.department ?? 'Perhotelan (HITS)');
@@ -284,6 +286,7 @@ export const SuperAdminWorkspace: React.FC = () => {
       email: editUserEmail,
       phone: editUserPhone,
       identityNumber: editUserIdNo,
+      newPassword: editUserNewPassword.trim() || undefined,
       className: editingUser.role === 'siswa' ? editStuClass : undefined,
       teacherId: editingUser.role === 'siswa' ? editStuTeacherId : undefined,
       department: editingUser.role === 'guru' ? editTeacherDept : undefined,
@@ -2065,6 +2068,20 @@ export const SuperAdminWorkspace: React.FC = () => {
                 className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
               />
             </div>
+          </div>
+          <div>
+            <label htmlFor="eu-new-pw" className="block text-xs font-semibold text-slate-700 mb-1">
+              Kata Sandi Baru (Opsional, minimal 6 karakter)
+            </label>
+            <input
+              id="eu-new-pw"
+              type="password"
+              minLength={6}
+              value={editUserNewPassword}
+              onChange={(e) => setEditUserNewPassword(e.target.value)}
+              placeholder="Kosongkan jika tidak ingin mengubah kata sandi"
+              className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+            />
           </div>
           {editingUser?.role === 'siswa' && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-100">

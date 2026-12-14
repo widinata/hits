@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Camera, Link2, Trash2, Upload } from 'lucide-react';
+import { Camera, KeyRound, Link2, Trash2, Upload } from 'lucide-react';
 import { useAppStore } from '../../context/AppStore';
 import { validateAvatarImageUrl } from '../../domain/rules';
 import type { RoleCode } from '../../domain/types';
@@ -60,11 +60,16 @@ export const ProfilePhotoModal: React.FC<{
   open: boolean;
   onClose: () => void;
 }> = ({ open, onClose }) => {
-  const { currentUser, updateProfileAvatar } = useAppStore();
+  const { currentUser, isSimulatingRole, updateProfileAvatar, changeOwnPassword } =
+    useAppStore();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  const [tab, setTab] = useState<'avatar' | 'password'>('avatar');
   const [draftAvatar, setDraftAvatar] = useState<string>('');
   const [urlInput, setUrlInput] = useState<string>('');
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<FeedbackBanner | null>(null);
 
@@ -73,7 +78,11 @@ export const ProfilePhotoModal: React.FC<{
       const current = currentUser.avatarUrl ?? '';
       setDraftAvatar(current);
       setUrlInput(current.startsWith('https://') ? current : '');
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
       setFeedback(null);
+      setTab('avatar');
     }
   }, [open, currentUser]);
 
@@ -147,15 +156,69 @@ export const ProfilePhotoModal: React.FC<{
     setFeedback({ ok: res.ok, message: res.message });
   };
 
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    setFeedback(null);
+    const res = await changeOwnPassword({
+      currentPassword,
+      newPassword,
+      confirmPassword,
+    });
+    setSaving(false);
+    setFeedback({ ok: res.ok, message: res.message });
+    if (res.ok) {
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      window.setTimeout(() => {
+        onClose();
+      }, 650);
+    }
+  };
+
   return (
     <Modal
       open={open}
       onClose={onClose}
-      title="Pengaturan Foto Profil"
-      subtitle="Foto profil tersimpan di Cloud SQL dan tampil pada seluruh modul SimaPraktik HITS."
+      title="Pengaturan Profil & Kata Sandi"
+      subtitle="Kelola foto profil dan keamanan kata sandi akun SimaPraktik HITS Anda."
       maxWidth="max-w-lg"
     >
       <div className="space-y-5">
+        <div className="flex items-center gap-1 p-1 bg-[#F4EFE6] rounded-xl">
+          <button
+            type="button"
+            onClick={() => {
+              setTab('avatar');
+              setFeedback(null);
+            }}
+            className={`flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-3 text-xs font-semibold rounded-lg transition-colors ${
+              tab === 'avatar'
+                ? 'bg-white text-[#112238] shadow-xs'
+                : 'text-slate-600 hover:text-[#112238]'
+            }`}
+          >
+            <Camera className="w-3.5 h-3.5 text-[#9A6B16]" aria-hidden="true" />
+            Foto Profil
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setTab('password');
+              setFeedback(null);
+            }}
+            className={`flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-3 text-xs font-semibold rounded-lg transition-colors ${
+              tab === 'password'
+                ? 'bg-white text-[#112238] shadow-xs'
+                : 'text-slate-600 hover:text-[#112238]'
+            }`}
+          >
+            <KeyRound className="w-3.5 h-3.5 text-[#9A6B16]" aria-hidden="true" />
+            Ubah Kata Sandi
+          </button>
+        </div>
+
         <ToastBanner feedback={feedback} onDismiss={() => setFeedback(null)} />
 
         <div className="flex items-center gap-4 p-4 rounded-xl bg-[#FAF8F4] border border-[#E7E0D3]">
@@ -177,87 +240,172 @@ export const ProfilePhotoModal: React.FC<{
           </div>
         </div>
 
-        <div className="space-y-3">
-          <div className="flex flex-wrap gap-2">
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/jpeg,image/png,image/webp"
-              onChange={(e) => void handleFileChange(e)}
-              className="sr-only"
-              aria-label="Pilih file foto profil"
-            />
-            <button
-              type="button"
-              disabled={saving}
-              onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-[#112238] hover:bg-[#1B3352] rounded-lg transition-colors min-h-[40px]"
-            >
-              <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-              Unggah Foto (JPG / PNG / WebP)
-            </button>
-            {(draftAvatar || currentUser.avatarUrl) && (
+        {tab === 'avatar' ? (
+          <>
+            <div className="space-y-3">
+              <div className="flex flex-wrap gap-2">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  onChange={(e) => void handleFileChange(e)}
+                  className="sr-only"
+                  aria-label="Pilih file foto profil"
+                />
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-[#112238] hover:bg-[#1B3352] rounded-lg transition-colors min-h-[40px]"
+                >
+                  <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                  Unggah Foto (JPG / PNG / WebP)
+                </button>
+                {(draftAvatar || currentUser.avatarUrl) && (
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => void handleRemove()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-semibold text-red-700 border border-red-200 bg-white hover:bg-red-50 rounded-lg transition-colors min-h-[40px]"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    Hapus Foto
+                  </button>
+                )}
+              </div>
+              <p className="text-[11px] text-slate-600">
+                Foto dari perangkat otomatis dipotong persegi (256×256 px) dan dikompresi agar ringan.
+              </p>
+            </div>
+
+            <div className="pt-3 border-t border-[#E7E0D3] space-y-2">
+              <label
+                htmlFor="avatar-https-url"
+                className="flex items-center gap-1.5 text-xs font-semibold text-slate-700"
+              >
+                <Link2 className="w-3.5 h-3.5 text-[#9A6B16]" aria-hidden="true" />
+                Atau Gunakan Tautan Foto HTTPS
+              </label>
+              <div className="flex gap-2">
+                <input
+                  id="avatar-https-url"
+                  type="url"
+                  value={urlInput}
+                  onChange={(e) => setUrlInput(e.target.value)}
+                  placeholder="https://contoh.com/foto-profil.jpg"
+                  className="flex-1 px-3 py-2 text-xs border border-[#D8CEBC] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#B6862C]"
+                />
+                <button
+                  type="button"
+                  onClick={handleApplyUrl}
+                  className="px-3 py-2 text-xs font-semibold text-[#112238] border border-[#D8CEBC] bg-[#FAF8F4] hover:bg-[#F2EDE2] rounded-lg shrink-0"
+                >
+                  Pratinjau
+                </button>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-3 border-t border-[#E7E0D3]">
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-4 py-2 text-xs font-semibold text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-50 min-h-[40px]"
+              >
+                Batal
+              </button>
               <button
                 type="button"
                 disabled={saving}
-                onClick={() => void handleRemove()}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-semibold text-red-700 border border-red-200 bg-white hover:bg-red-50 rounded-lg transition-colors min-h-[40px]"
+                onClick={() => void handleSave()}
+                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#112238] hover:bg-[#1B3352] rounded-lg min-h-[40px] disabled:opacity-60"
               >
-                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                Hapus Foto
+                <Camera className="w-3.5 h-3.5" aria-hidden="true" />
+                {saving ? 'Menyimpan...' : 'Simpan Foto Profil'}
               </button>
+            </div>
+          </>
+        ) : (
+          <form onSubmit={handleChangePassword} className="space-y-4">
+            {isSimulatingRole && (
+              <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900">
+                Keluar dari mode uji coba terlebih dahulu untuk mengubah kata sandi akun Super Admin Anda.
+              </div>
             )}
-          </div>
-          <p className="text-[11px] text-slate-600">
-            Foto dari perangkat otomatis dipotong persegi (256×256 px) dan dikompresi agar ringan.
-          </p>
-        </div>
-
-        <div className="pt-3 border-t border-[#E7E0D3] space-y-2">
-          <label
-            htmlFor="avatar-https-url"
-            className="flex items-center gap-1.5 text-xs font-semibold text-slate-700"
-          >
-            <Link2 className="w-3.5 h-3.5 text-[#9A6B16]" aria-hidden="true" />
-            Atau Gunakan Tautan Foto HTTPS
-          </label>
-          <div className="flex gap-2">
-            <input
-              id="avatar-https-url"
-              type="url"
-              value={urlInput}
-              onChange={(e) => setUrlInput(e.target.value)}
-              placeholder="https://contoh.com/foto-profil.jpg"
-              className="flex-1 px-3 py-2 text-xs border border-[#D8CEBC] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#B6862C]"
-            />
-            <button
-              type="button"
-              onClick={handleApplyUrl}
-              className="px-3 py-2 text-xs font-semibold text-[#112238] border border-[#D8CEBC] bg-[#FAF8F4] hover:bg-[#F2EDE2] rounded-lg shrink-0"
-            >
-              Pratinjau
-            </button>
-          </div>
-        </div>
-
-        <div className="flex items-center justify-end gap-2 pt-3 border-t border-[#E7E0D3]">
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-4 py-2 text-xs font-semibold text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-50 min-h-[40px]"
-          >
-            Batal
-          </button>
-          <button
-            type="button"
-            disabled={saving}
-            onClick={() => void handleSave()}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#112238] hover:bg-[#1B3352] rounded-lg min-h-[40px] disabled:opacity-60"
-          >
-            <Camera className="w-3.5 h-3.5" aria-hidden="true" />
-            {saving ? 'Menyimpan...' : 'Simpan Foto Profil'}
-          </button>
-        </div>
+            <div>
+              <label
+                htmlFor="pw-current"
+                className="block text-xs font-semibold text-slate-700 mb-1"
+              >
+                Kata Sandi Saat Ini
+              </label>
+              <input
+                id="pw-current"
+                type="password"
+                required
+                disabled={saving || isSimulatingRole}
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+                placeholder="Masukkan kata sandi saat ini"
+                className="w-full px-3 py-2 text-xs border border-[#D8CEBC] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#B6862C] disabled:bg-slate-100"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="pw-new"
+                className="block text-xs font-semibold text-slate-700 mb-1"
+              >
+                Kata Sandi Baru (Minimal 6 karakter)
+              </label>
+              <input
+                id="pw-new"
+                type="password"
+                required
+                minLength={6}
+                disabled={saving || isSimulatingRole}
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                placeholder="Masukkan kata sandi baru"
+                className="w-full px-3 py-2 text-xs border border-[#D8CEBC] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#B6862C] disabled:bg-slate-100"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="pw-confirm"
+                className="block text-xs font-semibold text-slate-700 mb-1"
+              >
+                Konfirmasi Kata Sandi Baru
+              </label>
+              <input
+                id="pw-confirm"
+                type="password"
+                required
+                minLength={6}
+                disabled={saving || isSimulatingRole}
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                placeholder="Ulangi kata sandi baru"
+                className="w-full px-3 py-2 text-xs border border-[#D8CEBC] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#B6862C] disabled:bg-slate-100"
+              />
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-3 border-t border-[#E7E0D3]">
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-4 py-2 text-xs font-semibold text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-50 min-h-[40px]"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={saving || isSimulatingRole}
+                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#112238] hover:bg-[#1B3352] rounded-lg min-h-[40px] disabled:opacity-60"
+              >
+                <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
+                {saving ? 'Menyimpan...' : 'Simpan Kata Sandi Baru'}
+              </button>
+            </div>
+          </form>
+        )}
       </div>
     </Modal>
   );

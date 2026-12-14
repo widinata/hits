@@ -36,7 +36,7 @@ import type {
   WarningPriority,
   WarningStatus,
 } from '../domain/types.ts';
-import { hashPassword } from '../lib/security.ts';
+import { hashPassword, verifyPassword } from '../lib/security.ts';
 import { db } from './index.ts';
 import {
   captureFullDatabaseSnapshot,
@@ -2635,6 +2635,75 @@ export async function updateUserAvatarDb(
   }
 }
 
+export async function changeOwnPasswordDb(
+  actor: User,
+  input: {
+    currentPassword: string;
+    newPassword: string;
+    confirmPassword: string;
+  }
+): Promise<MutationResult> {
+  try {
+    const currentPassword = String(input.currentPassword ?? '');
+    const newPassword = String(input.newPassword ?? '');
+    const confirmPassword = String(input.confirmPassword ?? '');
+
+    if (!currentPassword) {
+      return { ok: false, message: 'Kata sandi saat ini wajib diisi.' };
+    }
+    if (newPassword.trim().length < 6) {
+      return { ok: false, message: 'Kata sandi baru minimal 6 karakter.' };
+    }
+    if (newPassword !== confirmPassword) {
+      return { ok: false, message: 'Konfirmasi kata sandi baru tidak cocok.' };
+    }
+    if (newPassword === currentPassword) {
+      return {
+        ok: false,
+        message: 'Kata sandi baru tidak boleh sama dengan kata sandi saat ini.',
+      };
+    }
+
+    const [target] = await db
+      .select()
+      .from(users)
+      .where(eq(users.id, actor.id))
+      .limit(1);
+    if (!target) {
+      return { ok: false, message: 'Akun pengguna tidak ditemukan.' };
+    }
+
+    if (!verifyPassword(currentPassword, target.passwordHash)) {
+      return { ok: false, message: 'Kata sandi saat ini salah.' };
+    }
+
+    await db
+      .update(users)
+      .set({ passwordHash: hashPassword(newPassword) })
+      .where(eq(users.id, actor.id));
+
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: 'Ubah Kata Sandi Akun',
+        module: 'Akun',
+        recordId: actor.id,
+        beforeData: '***',
+        afterData: 'Kata sandi diperbarui oleh pemilik akun',
+        reason: 'Pembaruan keamanan kata sandi pribadi',
+        result: 'Berhasil',
+      })
+    );
+
+    return {
+      ok: true,
+      message: 'Kata sandi akun Anda berhasil diperbarui.',
+    };
+  } catch (error) {
+    console.error('changeOwnPasswordDb failed:', error);
+    throw new Error('Gagal memperbarui kata sandi akun.', { cause: error });
+  }
+}
+
 export async function assignStudentTeacherDb(
   actor: User,
   input: { studentId: string; teacherId?: string }
@@ -3523,6 +3592,7 @@ export async function updateUserBySuperAdminDb(
     email: string;
     phone: string;
     identityNumber: string;
+    newPassword?: string;
     className?: string;
     major?: string;
     teacherId?: string;
@@ -3546,8 +3616,12 @@ export async function updateUserBySuperAdminDb(
     const cleanEmail = input.email.trim().toLowerCase();
     const cleanPhone = input.phone.trim() || target.phone;
     const cleanId = input.identityNumber.trim() || target.identityNumber;
+    const cleanNewPassword = (input.newPassword ?? '').trim();
     if (cleanName.length < 3 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       return { ok: false, message: 'Nama lengkap atau email tidak valid.' };
+    }
+    if (cleanNewPassword.length > 0 && cleanNewPassword.length < 6) {
+      return { ok: false, message: 'Kata sandi baru minimal 6 karakter.' };
     }
 
     const [dupEmail] = await db
@@ -3566,6 +3640,7 @@ export async function updateUserBySuperAdminDb(
         email: cleanEmail,
         phone: cleanPhone,
         identityNumber: cleanId,
+        ...(cleanNewPassword ? { passwordHash: hashPassword(cleanNewPassword) } : {}),
       })
       .where(eq(users.id, target.id));
 
@@ -3627,13 +3702,18 @@ export async function updateUserBySuperAdminDb(
         module: 'Pengguna',
         recordId: target.id,
         beforeData: `${target.name} (${target.email})`,
-        afterData: `${cleanName} (${cleanEmail}) · ID: ${cleanId}`,
+        afterData: `${cleanName} (${cleanEmail}) · ID: ${cleanId}${cleanNewPassword ? ' · Sandi diperbarui' : ''}`,
         reason: 'Pembaruan data akun oleh Super Admin',
         result: 'Berhasil',
       })
     );
 
-    return { ok: true, message: `Data akun ${cleanName} berhasil diperbarui.` };
+    return {
+      ok: true,
+      message: cleanNewPassword
+        ? `Data akun & kata sandi ${cleanName} berhasil diperbarui.`
+        : `Data akun ${cleanName} berhasil diperbarui.`,
+    };
   } catch (error) {
     console.error('updateUserBySuperAdminDb failed:', error);
     throw new Error('Gagal memperbarui data akun.', { cause: error });

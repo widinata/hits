@@ -5,6 +5,7 @@ import {
   archiveSessionAndCleanDb,
   assignStudentTeacherDb,
   bulkCreateUsersDb,
+  changeOwnPasswordDb,
   changeUserRoleDb,
   createManualWarningDb,
   createUserBySuperAdminDb,
@@ -1275,6 +1276,27 @@ export function createApiApp(): express.Express {
       }
       const updatedActor: User = { ...actor, avatarUrl: result.avatarUrl ?? null };
       return await sendMutationWithState(updatedActor, res, result);
+    } catch (error: any) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+
+  app.patch('/api/actions/profile/password', requireAuth, async (req: AuthRequest, res) => {
+    const actor = requireRole(req, res, ['siswa', 'admin_industri', 'guru', 'super_admin']);
+    if (!actor) return;
+    if (req.simOriginSuperAdminId) {
+      return res.status(403).json({
+        ok: false,
+        message: 'Tidak dapat mengubah kata sandi akun saat mode uji coba peran aktif.',
+      });
+    }
+    try {
+      const result = await changeOwnPasswordDb(actor, {
+        currentPassword: String(req.body?.currentPassword ?? ''),
+        newPassword: String(req.body?.newPassword ?? ''),
+        confirmPassword: String(req.body?.confirmPassword ?? ''),
+      });
+      return await sendMutationWithState(actor, res, result);
     } catch (error: any) {
       return res.status(500).json({ ok: false, message: error.message });
     }
