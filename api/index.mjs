@@ -1,20 +1,12 @@
 var __defProp = Object.defineProperty;
+var __getOwnPropNames = Object.getOwnPropertyNames;
+var __esm = (fn, res) => function __init() {
+  return fn && (res = (0, fn[__getOwnPropNames(fn)[0]])(fn = 0)), res;
+};
 var __export = (target, all) => {
   for (var name in all)
     __defProp(target, name, { get: all[name], enumerable: true });
 };
-
-// server.ts
-import "dotenv/config";
-import express from "express";
-import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { eq as eq3 } from "drizzle-orm";
-
-// src/db/index.ts
-import { drizzle } from "drizzle-orm/node-postgres";
-import { Pool } from "pg";
 
 // src/db/schema.ts
 var schema_exports = {};
@@ -52,322 +44,334 @@ import {
   pgTable,
   text
 } from "drizzle-orm/pg-core";
-var users = pgTable("users", {
-  id: text("id").primaryKey(),
-  uid: text("uid").unique(),
-  name: text("name").notNull(),
-  email: text("email").notNull().unique(),
-  phone: text("phone").notNull(),
-  passwordHash: text("password_hash").notNull(),
-  role: text("role").notNull(),
-  // super_admin | guru | admin_industri | siswa
-  status: text("status").notNull(),
-  // pending_otp | pending_approval | active | locked
-  identityNumber: text("identity_number").notNull(),
-  otpVerified: boolean("otp_verified").notNull().default(false),
-  avatarUrl: text("avatar_url"),
-  createdAt: text("created_at").notNull()
+var users, teachers, students, practiceLocations, locationShifts, practiceAdmins, placements, schedules, attendanceRecords, attendanceValidations, attendanceCorrections, leaveRequests, dailyJournals, journalReviews, warnings, activityLogs, loginLogs, systemSettings, sessionArchives, usersRelations, studentsRelations, dailyJournalsRelations, journalReviewsRelations;
+var init_schema = __esm({
+  "src/db/schema.ts"() {
+    users = pgTable("users", {
+      id: text("id").primaryKey(),
+      uid: text("uid").unique(),
+      name: text("name").notNull(),
+      email: text("email").notNull().unique(),
+      phone: text("phone").notNull(),
+      passwordHash: text("password_hash").notNull(),
+      role: text("role").notNull(),
+      // super_admin | guru | admin_industri | siswa
+      status: text("status").notNull(),
+      // pending_otp | pending_approval | active | locked
+      identityNumber: text("identity_number").notNull(),
+      otpVerified: boolean("otp_verified").notNull().default(false),
+      avatarUrl: text("avatar_url"),
+      createdAt: text("created_at").notNull()
+    });
+    teachers = pgTable("teachers", {
+      id: text("id").primaryKey(),
+      userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+      nip: text("nip").notNull(),
+      name: text("name").notNull(),
+      department: text("department").notNull()
+    });
+    students = pgTable("students", {
+      id: text("id").primaryKey(),
+      userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+      nis: text("nis").notNull(),
+      name: text("name").notNull(),
+      className: text("class_name").notNull(),
+      major: text("major").notNull(),
+      teacherId: text("teacher_id").notNull()
+    });
+    practiceLocations = pgTable("practice_locations", {
+      id: text("id").primaryKey(),
+      name: text("name").notNull(),
+      industrySector: text("industry_sector").notNull(),
+      address: text("address").notNull(),
+      latitude: doublePrecision("latitude").notNull(),
+      longitude: doublePrecision("longitude").notNull(),
+      radiusMeters: integer("radius_meters").notNull(),
+      dynamicQrCode: text("dynamic_qr_code").notNull(),
+      qrUpdatedAt: text("qr_updated_at").notNull()
+    });
+    locationShifts = pgTable("location_shifts", {
+      id: text("id").primaryKey(),
+      locationId: text("location_id").notNull().references(() => practiceLocations.id, { onDelete: "cascade" }),
+      shiftName: text("shift_name").notNull(),
+      startTime: text("start_time").notNull(),
+      endTime: text("end_time").notNull(),
+      description: text("description").notNull().default("")
+    });
+    practiceAdmins = pgTable("practice_admins", {
+      id: text("id").primaryKey(),
+      userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+      locationId: text("location_id").notNull().references(() => practiceLocations.id, { onDelete: "cascade" }),
+      name: text("name").notNull(),
+      position: text("position").notNull()
+    });
+    placements = pgTable("placements", {
+      id: text("id").primaryKey(),
+      studentId: text("student_id").notNull().references(() => students.id, { onDelete: "cascade" }),
+      locationId: text("location_id").notNull().references(() => practiceLocations.id, { onDelete: "cascade" }),
+      practiceAdminId: text("practice_admin_id").notNull(),
+      teacherId: text("teacher_id").notNull(),
+      startDate: text("start_date").notNull(),
+      endDate: text("end_date").notNull(),
+      practiceDays: jsonb("practice_days").$type().notNull(),
+      shiftName: text("shift_name").notNull(),
+      checkInStart: text("check_in_start").notNull(),
+      checkOutEnd: text("check_out_end").notNull(),
+      radiusMeters: integer("radius_meters").notNull(),
+      status: text("status").notNull()
+    });
+    schedules = pgTable("schedules", {
+      id: text("id").primaryKey(),
+      placementId: text("placement_id").notNull().references(() => placements.id, { onDelete: "cascade" }),
+      studentId: text("student_id").notNull().references(() => students.id, { onDelete: "cascade" }),
+      date: text("date").notNull(),
+      shiftName: text("shift_name").notNull(),
+      startTime: text("start_time").notNull(),
+      endTime: text("end_time").notNull(),
+      taskRole: text("task_role"),
+      isHoliday: boolean("is_holiday").notNull().default(false)
+    });
+    attendanceRecords = pgTable("attendance_records", {
+      id: text("id").primaryKey(),
+      studentId: text("student_id").notNull().references(() => students.id, { onDelete: "cascade" }),
+      placementId: text("placement_id").notNull(),
+      locationId: text("location_id").notNull(),
+      date: text("date").notNull(),
+      shiftName: text("shift_name").notNull(),
+      taskRole: text("task_role").notNull(),
+      checkInTime: text("check_in_time"),
+      checkOutTime: text("check_out_time"),
+      checkInLat: doublePrecision("check_in_lat"),
+      checkInLng: doublePrecision("check_in_lng"),
+      checkInAccuracyMeters: integer("check_in_accuracy_meters"),
+      distanceMeters: integer("distance_meters"),
+      deviceInfo: text("device_info").notNull(),
+      qrVerified: boolean("qr_verified").notNull().default(false),
+      photoProofName: text("photo_proof_name"),
+      attendanceStatus: text("attendance_status").notNull(),
+      validationStatus: text("validation_status").notNull(),
+      incompleteWarning: boolean("incomplete_warning").notNull().default(false)
+    });
+    attendanceValidations = pgTable("attendance_validations", {
+      id: text("id").primaryKey(),
+      attendanceId: text("attendance_id").notNull().references(() => attendanceRecords.id, { onDelete: "cascade" }),
+      validatorId: text("validator_id").notNull(),
+      checkInVerdict: text("check_in_verdict").notNull(),
+      checkOutVerdict: text("check_out_verdict").notNull(),
+      finalAttendanceStatus: text("final_attendance_status").notNull(),
+      activityAlignment: text("activity_alignment").notNull(),
+      scores: jsonb("scores").$type().notNull(),
+      notes: text("notes").notNull(),
+      followUpFlag: text("follow_up_flag").notNull(),
+      validatedAt: text("validated_at").notNull()
+    });
+    attendanceCorrections = pgTable("attendance_corrections", {
+      id: text("id").primaryKey(),
+      attendanceId: text("attendance_id").notNull().references(() => attendanceRecords.id, { onDelete: "cascade" }),
+      studentId: text("student_id").notNull(),
+      requestedByUserId: text("requested_by_user_id").notNull(),
+      issueType: text("issue_type").notNull(),
+      beforeSnapshot: jsonb("before_snapshot").$type().notNull(),
+      proposedChange: jsonb("proposed_change").$type().notNull(),
+      reason: text("reason").notNull(),
+      evidenceFileName: text("evidence_file_name"),
+      status: text("status").notNull(),
+      reviewedByUserId: text("reviewed_by_user_id"),
+      reviewedAt: text("reviewed_at"),
+      reviewNote: text("review_note"),
+      createdAt: text("created_at").notNull()
+    });
+    leaveRequests = pgTable("leave_requests", {
+      id: text("id").primaryKey(),
+      kind: text("kind").notNull(),
+      studentId: text("student_id").notNull().references(() => students.id, { onDelete: "cascade" }),
+      placementId: text("placement_id").notNull(),
+      targetDate: text("target_date").notNull(),
+      durationDays: integer("duration_days").notNull(),
+      reason: text("reason").notNull(),
+      letterType: text("letter_type").notNull(),
+      attachmentName: text("attachment_name").notNull(),
+      isLateRequest: boolean("is_late_request").notNull().default(false),
+      status: text("status").notNull(),
+      submittedAt: text("submitted_at").notNull(),
+      reviewedByUserId: text("reviewed_by_user_id"),
+      reviewNote: text("review_note")
+    });
+    dailyJournals = pgTable("daily_journals", {
+      id: text("id").primaryKey(),
+      studentId: text("student_id").notNull().references(() => students.id, { onDelete: "cascade" }),
+      placementId: text("placement_id").notNull(),
+      locationId: text("location_id").notNull(),
+      date: text("date").notNull(),
+      shiftName: text("shift_name").notNull(),
+      startTime: text("start_time").notNull(),
+      endTime: text("end_time").notNull(),
+      competency: text("competency").notNull(),
+      activities: text("activities").notNull(),
+      outcomes: text("outcomes").notNull(),
+      obstacles: text("obstacles").notNull(),
+      solutions: text("solutions").notNull(),
+      reflection: text("reflection").notNull(),
+      documentationName: text("documentation_name"),
+      evidenceUrl: text("evidence_url"),
+      status: text("status").notNull(),
+      attendanceMismatch: boolean("attendance_mismatch").notNull().default(false),
+      studentRevisionNote: text("student_revision_note"),
+      updatedAt: text("updated_at").notNull()
+    });
+    journalReviews = pgTable("journal_reviews", {
+      id: text("id").primaryKey(),
+      journalId: text("journal_id").notNull().references(() => dailyJournals.id, { onDelete: "cascade" }),
+      reviewerUserId: text("reviewer_user_id").notNull(),
+      reviewerRole: text("reviewer_role").notNull(),
+      reviewerName: text("reviewer_name").notNull(),
+      comment: text("comment").notNull(),
+      followUpInstruction: text("follow_up_instruction"),
+      starRating: integer("star_rating").notNull().default(5),
+      starNote: text("star_note"),
+      verdict: text("verdict").notNull(),
+      createdAt: text("created_at").notNull()
+    });
+    warnings = pgTable("warnings", {
+      id: text("id").primaryKey(),
+      studentId: text("student_id").notNull().references(() => students.id, { onDelete: "cascade" }),
+      locationId: text("location_id").notNull(),
+      teacherId: text("teacher_id").notNull(),
+      priority: text("priority").notNull(),
+      category: text("category").notNull(),
+      title: text("title").notNull(),
+      description: text("description").notNull(),
+      source: text("source").notNull(),
+      status: text("status").notNull(),
+      followUpNotes: text("follow_up_notes").notNull(),
+      studentResponse: text("student_response"),
+      createdAt: text("created_at").notNull(),
+      updatedAt: text("updated_at").notNull()
+    });
+    activityLogs = pgTable("activity_logs", {
+      id: text("id").primaryKey(),
+      timestamp: text("timestamp").notNull(),
+      userId: text("user_id").notNull(),
+      userName: text("user_name").notNull(),
+      userRole: text("user_role").notNull(),
+      action: text("action").notNull(),
+      module: text("module").notNull(),
+      recordId: text("record_id").notNull(),
+      beforeData: text("before_data"),
+      afterData: text("after_data"),
+      reason: text("reason").notNull(),
+      ipAddress: text("ip_address").notNull(),
+      device: text("device").notNull(),
+      result: text("result").notNull(),
+      approvalId: text("approval_id"),
+      isFlagged: boolean("is_flagged").notNull().default(false),
+      flagLabel: text("flag_label")
+    });
+    loginLogs = pgTable("login_logs", {
+      id: text("id").primaryKey(),
+      timestamp: text("timestamp").notNull(),
+      email: text("email").notNull(),
+      userName: text("user_name").notNull(),
+      role: text("role").notNull(),
+      status: text("status").notNull(),
+      ipAddress: text("ip_address").notNull(),
+      device: text("device").notNull(),
+      note: text("note").notNull()
+    });
+    systemSettings = pgTable("system_settings", {
+      id: text("id").primaryKey(),
+      lateGraceMinutes: integer("late_grace_minutes").notNull(),
+      defaultRadiusMeters: integer("default_radius_meters").notNull(),
+      maxGpsAccuracyMeters: integer("max_gps_accuracy_meters").notNull(),
+      lateRepeatThreshold: integer("late_repeat_threshold").notNull(),
+      consecutiveAlpaThreshold: integer("consecutive_alpa_threshold").notNull(),
+      validationDelayHours: integer("validation_delay_hours").notNull(),
+      overdueJournalDays: integer("overdue_journal_days").notNull(),
+      countLateAsPresent: boolean("count_late_as_present").notNull(),
+      excludeExcusedFromDenominator: boolean("exclude_excused_from_denominator").notNull(),
+      requireDynamicQr: boolean("require_dynamic_qr").notNull(),
+      allowParentSickNote: boolean("allow_parent_sick_note").notNull(),
+      activeArchiveId: text("active_archive_id")
+    });
+    sessionArchives = pgTable("session_archives", {
+      id: text("id").primaryKey(),
+      title: text("title").notNull(),
+      academicYear: text("academic_year").notNull(),
+      createdAt: text("created_at").notNull(),
+      createdByUserId: text("created_by_user_id").notNull(),
+      createdByName: text("created_by_name").notNull(),
+      summaryJson: jsonb("summary_json").$type().notNull(),
+      snapshotJson: jsonb("snapshot_json").$type().notNull()
+    });
+    usersRelations = relations(users, ({ many }) => ({
+      students: many(students),
+      teachers: many(teachers),
+      practiceAdmins: many(practiceAdmins)
+    }));
+    studentsRelations = relations(students, ({ one, many }) => ({
+      user: one(users, {
+        fields: [students.userId],
+        references: [users.id]
+      }),
+      placements: many(placements),
+      schedules: many(schedules),
+      attendanceRecords: many(attendanceRecords),
+      dailyJournals: many(dailyJournals),
+      leaveRequests: many(leaveRequests),
+      warnings: many(warnings)
+    }));
+    dailyJournalsRelations = relations(dailyJournals, ({ one, many }) => ({
+      student: one(students, {
+        fields: [dailyJournals.studentId],
+        references: [students.id]
+      }),
+      reviews: many(journalReviews)
+    }));
+    journalReviewsRelations = relations(journalReviews, ({ one }) => ({
+      journal: one(dailyJournals, {
+        fields: [journalReviews.journalId],
+        references: [dailyJournals.id]
+      })
+    }));
+  }
 });
-var teachers = pgTable("teachers", {
-  id: text("id").primaryKey(),
-  userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
-  nip: text("nip").notNull(),
-  name: text("name").notNull(),
-  department: text("department").notNull()
-});
-var students = pgTable("students", {
-  id: text("id").primaryKey(),
-  userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
-  nis: text("nis").notNull(),
-  name: text("name").notNull(),
-  className: text("class_name").notNull(),
-  major: text("major").notNull(),
-  teacherId: text("teacher_id").notNull()
-});
-var practiceLocations = pgTable("practice_locations", {
-  id: text("id").primaryKey(),
-  name: text("name").notNull(),
-  industrySector: text("industry_sector").notNull(),
-  address: text("address").notNull(),
-  latitude: doublePrecision("latitude").notNull(),
-  longitude: doublePrecision("longitude").notNull(),
-  radiusMeters: integer("radius_meters").notNull(),
-  dynamicQrCode: text("dynamic_qr_code").notNull(),
-  qrUpdatedAt: text("qr_updated_at").notNull()
-});
-var locationShifts = pgTable("location_shifts", {
-  id: text("id").primaryKey(),
-  locationId: text("location_id").notNull().references(() => practiceLocations.id, { onDelete: "cascade" }),
-  shiftName: text("shift_name").notNull(),
-  startTime: text("start_time").notNull(),
-  endTime: text("end_time").notNull(),
-  description: text("description").notNull().default("")
-});
-var practiceAdmins = pgTable("practice_admins", {
-  id: text("id").primaryKey(),
-  userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
-  locationId: text("location_id").notNull().references(() => practiceLocations.id, { onDelete: "cascade" }),
-  name: text("name").notNull(),
-  position: text("position").notNull()
-});
-var placements = pgTable("placements", {
-  id: text("id").primaryKey(),
-  studentId: text("student_id").notNull().references(() => students.id, { onDelete: "cascade" }),
-  locationId: text("location_id").notNull().references(() => practiceLocations.id, { onDelete: "cascade" }),
-  practiceAdminId: text("practice_admin_id").notNull(),
-  teacherId: text("teacher_id").notNull(),
-  startDate: text("start_date").notNull(),
-  endDate: text("end_date").notNull(),
-  practiceDays: jsonb("practice_days").$type().notNull(),
-  shiftName: text("shift_name").notNull(),
-  checkInStart: text("check_in_start").notNull(),
-  checkOutEnd: text("check_out_end").notNull(),
-  radiusMeters: integer("radius_meters").notNull(),
-  status: text("status").notNull()
-});
-var schedules = pgTable("schedules", {
-  id: text("id").primaryKey(),
-  placementId: text("placement_id").notNull().references(() => placements.id, { onDelete: "cascade" }),
-  studentId: text("student_id").notNull().references(() => students.id, { onDelete: "cascade" }),
-  date: text("date").notNull(),
-  shiftName: text("shift_name").notNull(),
-  startTime: text("start_time").notNull(),
-  endTime: text("end_time").notNull(),
-  taskRole: text("task_role"),
-  isHoliday: boolean("is_holiday").notNull().default(false)
-});
-var attendanceRecords = pgTable("attendance_records", {
-  id: text("id").primaryKey(),
-  studentId: text("student_id").notNull().references(() => students.id, { onDelete: "cascade" }),
-  placementId: text("placement_id").notNull(),
-  locationId: text("location_id").notNull(),
-  date: text("date").notNull(),
-  shiftName: text("shift_name").notNull(),
-  taskRole: text("task_role").notNull(),
-  checkInTime: text("check_in_time"),
-  checkOutTime: text("check_out_time"),
-  checkInLat: doublePrecision("check_in_lat"),
-  checkInLng: doublePrecision("check_in_lng"),
-  checkInAccuracyMeters: integer("check_in_accuracy_meters"),
-  distanceMeters: integer("distance_meters"),
-  deviceInfo: text("device_info").notNull(),
-  qrVerified: boolean("qr_verified").notNull().default(false),
-  photoProofName: text("photo_proof_name"),
-  attendanceStatus: text("attendance_status").notNull(),
-  validationStatus: text("validation_status").notNull(),
-  incompleteWarning: boolean("incomplete_warning").notNull().default(false)
-});
-var attendanceValidations = pgTable("attendance_validations", {
-  id: text("id").primaryKey(),
-  attendanceId: text("attendance_id").notNull().references(() => attendanceRecords.id, { onDelete: "cascade" }),
-  validatorId: text("validator_id").notNull(),
-  checkInVerdict: text("check_in_verdict").notNull(),
-  checkOutVerdict: text("check_out_verdict").notNull(),
-  finalAttendanceStatus: text("final_attendance_status").notNull(),
-  activityAlignment: text("activity_alignment").notNull(),
-  scores: jsonb("scores").$type().notNull(),
-  notes: text("notes").notNull(),
-  followUpFlag: text("follow_up_flag").notNull(),
-  validatedAt: text("validated_at").notNull()
-});
-var attendanceCorrections = pgTable("attendance_corrections", {
-  id: text("id").primaryKey(),
-  attendanceId: text("attendance_id").notNull().references(() => attendanceRecords.id, { onDelete: "cascade" }),
-  studentId: text("student_id").notNull(),
-  requestedByUserId: text("requested_by_user_id").notNull(),
-  issueType: text("issue_type").notNull(),
-  beforeSnapshot: jsonb("before_snapshot").$type().notNull(),
-  proposedChange: jsonb("proposed_change").$type().notNull(),
-  reason: text("reason").notNull(),
-  evidenceFileName: text("evidence_file_name"),
-  status: text("status").notNull(),
-  reviewedByUserId: text("reviewed_by_user_id"),
-  reviewedAt: text("reviewed_at"),
-  reviewNote: text("review_note"),
-  createdAt: text("created_at").notNull()
-});
-var leaveRequests = pgTable("leave_requests", {
-  id: text("id").primaryKey(),
-  kind: text("kind").notNull(),
-  studentId: text("student_id").notNull().references(() => students.id, { onDelete: "cascade" }),
-  placementId: text("placement_id").notNull(),
-  targetDate: text("target_date").notNull(),
-  durationDays: integer("duration_days").notNull(),
-  reason: text("reason").notNull(),
-  letterType: text("letter_type").notNull(),
-  attachmentName: text("attachment_name").notNull(),
-  isLateRequest: boolean("is_late_request").notNull().default(false),
-  status: text("status").notNull(),
-  submittedAt: text("submitted_at").notNull(),
-  reviewedByUserId: text("reviewed_by_user_id"),
-  reviewNote: text("review_note")
-});
-var dailyJournals = pgTable("daily_journals", {
-  id: text("id").primaryKey(),
-  studentId: text("student_id").notNull().references(() => students.id, { onDelete: "cascade" }),
-  placementId: text("placement_id").notNull(),
-  locationId: text("location_id").notNull(),
-  date: text("date").notNull(),
-  shiftName: text("shift_name").notNull(),
-  startTime: text("start_time").notNull(),
-  endTime: text("end_time").notNull(),
-  competency: text("competency").notNull(),
-  activities: text("activities").notNull(),
-  outcomes: text("outcomes").notNull(),
-  obstacles: text("obstacles").notNull(),
-  solutions: text("solutions").notNull(),
-  reflection: text("reflection").notNull(),
-  documentationName: text("documentation_name"),
-  evidenceUrl: text("evidence_url"),
-  status: text("status").notNull(),
-  attendanceMismatch: boolean("attendance_mismatch").notNull().default(false),
-  studentRevisionNote: text("student_revision_note"),
-  updatedAt: text("updated_at").notNull()
-});
-var journalReviews = pgTable("journal_reviews", {
-  id: text("id").primaryKey(),
-  journalId: text("journal_id").notNull().references(() => dailyJournals.id, { onDelete: "cascade" }),
-  reviewerUserId: text("reviewer_user_id").notNull(),
-  reviewerRole: text("reviewer_role").notNull(),
-  reviewerName: text("reviewer_name").notNull(),
-  comment: text("comment").notNull(),
-  followUpInstruction: text("follow_up_instruction"),
-  starRating: integer("star_rating").notNull().default(5),
-  starNote: text("star_note"),
-  verdict: text("verdict").notNull(),
-  createdAt: text("created_at").notNull()
-});
-var warnings = pgTable("warnings", {
-  id: text("id").primaryKey(),
-  studentId: text("student_id").notNull().references(() => students.id, { onDelete: "cascade" }),
-  locationId: text("location_id").notNull(),
-  teacherId: text("teacher_id").notNull(),
-  priority: text("priority").notNull(),
-  category: text("category").notNull(),
-  title: text("title").notNull(),
-  description: text("description").notNull(),
-  source: text("source").notNull(),
-  status: text("status").notNull(),
-  followUpNotes: text("follow_up_notes").notNull(),
-  studentResponse: text("student_response"),
-  createdAt: text("created_at").notNull(),
-  updatedAt: text("updated_at").notNull()
-});
-var activityLogs = pgTable("activity_logs", {
-  id: text("id").primaryKey(),
-  timestamp: text("timestamp").notNull(),
-  userId: text("user_id").notNull(),
-  userName: text("user_name").notNull(),
-  userRole: text("user_role").notNull(),
-  action: text("action").notNull(),
-  module: text("module").notNull(),
-  recordId: text("record_id").notNull(),
-  beforeData: text("before_data"),
-  afterData: text("after_data"),
-  reason: text("reason").notNull(),
-  ipAddress: text("ip_address").notNull(),
-  device: text("device").notNull(),
-  result: text("result").notNull(),
-  approvalId: text("approval_id"),
-  isFlagged: boolean("is_flagged").notNull().default(false),
-  flagLabel: text("flag_label")
-});
-var loginLogs = pgTable("login_logs", {
-  id: text("id").primaryKey(),
-  timestamp: text("timestamp").notNull(),
-  email: text("email").notNull(),
-  userName: text("user_name").notNull(),
-  role: text("role").notNull(),
-  status: text("status").notNull(),
-  ipAddress: text("ip_address").notNull(),
-  device: text("device").notNull(),
-  note: text("note").notNull()
-});
-var systemSettings = pgTable("system_settings", {
-  id: text("id").primaryKey(),
-  lateGraceMinutes: integer("late_grace_minutes").notNull(),
-  defaultRadiusMeters: integer("default_radius_meters").notNull(),
-  maxGpsAccuracyMeters: integer("max_gps_accuracy_meters").notNull(),
-  lateRepeatThreshold: integer("late_repeat_threshold").notNull(),
-  consecutiveAlpaThreshold: integer("consecutive_alpa_threshold").notNull(),
-  validationDelayHours: integer("validation_delay_hours").notNull(),
-  overdueJournalDays: integer("overdue_journal_days").notNull(),
-  countLateAsPresent: boolean("count_late_as_present").notNull(),
-  excludeExcusedFromDenominator: boolean("exclude_excused_from_denominator").notNull(),
-  requireDynamicQr: boolean("require_dynamic_qr").notNull(),
-  allowParentSickNote: boolean("allow_parent_sick_note").notNull(),
-  activeArchiveId: text("active_archive_id")
-});
-var sessionArchives = pgTable("session_archives", {
-  id: text("id").primaryKey(),
-  title: text("title").notNull(),
-  academicYear: text("academic_year").notNull(),
-  createdAt: text("created_at").notNull(),
-  createdByUserId: text("created_by_user_id").notNull(),
-  createdByName: text("created_by_name").notNull(),
-  summaryJson: jsonb("summary_json").$type().notNull(),
-  snapshotJson: jsonb("snapshot_json").$type().notNull()
-});
-var usersRelations = relations(users, ({ many }) => ({
-  students: many(students),
-  teachers: many(teachers),
-  practiceAdmins: many(practiceAdmins)
-}));
-var studentsRelations = relations(students, ({ one, many }) => ({
-  user: one(users, {
-    fields: [students.userId],
-    references: [users.id]
-  }),
-  placements: many(placements),
-  schedules: many(schedules),
-  attendanceRecords: many(attendanceRecords),
-  dailyJournals: many(dailyJournals),
-  leaveRequests: many(leaveRequests),
-  warnings: many(warnings)
-}));
-var dailyJournalsRelations = relations(dailyJournals, ({ one, many }) => ({
-  student: one(students, {
-    fields: [dailyJournals.studentId],
-    references: [students.id]
-  }),
-  reviews: many(journalReviews)
-}));
-var journalReviewsRelations = relations(journalReviews, ({ one }) => ({
-  journal: one(dailyJournals, {
-    fields: [journalReviews.journalId],
-    references: [dailyJournals.id]
-  })
-}));
 
 // src/db/index.ts
-var createPool = () => {
-  if (!global._postgresPool) {
-    const databaseUrl = process.env.DATABASE_URL?.trim();
-    global._postgresPool = databaseUrl ? new Pool({
-      connectionString: databaseUrl,
-      ssl: { rejectUnauthorized: false },
-      // Wajib untuk Neon & Supabase
-      max: 10,
-      connectionTimeoutMillis: 15e3
-    }) : new Pool({
-      host: process.env.SQL_HOST,
-      user: process.env.SQL_USER,
-      password: process.env.SQL_PASSWORD,
-      database: process.env.SQL_DB_NAME,
-      max: 10,
-      connectionTimeoutMillis: 15e3
-    });
-    global._postgresPool.on("error", (err) => {
-      console.error("Unexpected error on idle SQL pool client:", err);
-    });
+import { drizzle } from "drizzle-orm/node-postgres";
+import pg from "pg";
+var Pool, createPool, pool, db;
+var init_db = __esm({
+  "src/db/index.ts"() {
+    init_schema();
+    ({ Pool } = pg);
+    createPool = () => {
+      if (!global._postgresPool) {
+        const databaseUrl = process.env.DATABASE_URL?.trim();
+        const maxConnections = process.env.VERCEL ? 3 : 10;
+        global._postgresPool = databaseUrl ? new Pool({
+          connectionString: databaseUrl,
+          ssl: { rejectUnauthorized: false },
+          // Wajib untuk Neon & Supabase
+          max: maxConnections,
+          connectionTimeoutMillis: 15e3
+        }) : new Pool({
+          host: process.env.SQL_HOST,
+          user: process.env.SQL_USER,
+          password: process.env.SQL_PASSWORD,
+          database: process.env.SQL_DB_NAME,
+          max: maxConnections,
+          connectionTimeoutMillis: 15e3
+        });
+        global._postgresPool.on("error", (err) => {
+          console.error("Unexpected error on idle SQL pool client:", err);
+        });
+      }
+      return global._postgresPool;
+    };
+    pool = createPool();
+    db = drizzle(pool, { schema: schema_exports });
   }
-  return global._postgresPool;
-};
-var pool = createPool();
-var db = drizzle(pool, { schema: schema_exports });
-
-// src/db/mutations.ts
-import { and, eq as eq2 } from "drizzle-orm";
+});
 
 // src/data/seedData.ts
 function getTodayIsoDate() {
@@ -1540,6 +1544,10 @@ function createSeedDatabase() {
     settings
   };
 }
+var init_seedData = __esm({
+  "src/data/seedData.ts"() {
+  }
+});
 
 // src/domain/rules.ts
 function calculateHaversineDistanceMeters(lat1, lng1, lat2, lng2) {
@@ -1802,14 +1810,6 @@ function computeCompetencyAverages(validations) {
     count: n
   };
 }
-var WARNING_TRANSITIONS = {
-  New: ["Assigned", "In Progress", "Resolved", "Closed"],
-  Assigned: ["In Progress", "Waiting Response", "Resolved", "Closed"],
-  "In Progress": ["Waiting Response", "Resolved", "Closed"],
-  "Waiting Response": ["In Progress", "Resolved", "Closed"],
-  Resolved: ["Closed", "In Progress"],
-  Closed: ["In Progress"]
-};
 function canTransitionWarningStatus(from, to) {
   if (from === to) return true;
   return WARNING_TRANSITIONS[from]?.includes(to) ?? false;
@@ -1954,20 +1954,6 @@ function swapScheduleShifts(schedules2, scheduleIdA, scheduleIdB) {
     return item;
   });
 }
-var INDONESIAN_MONTHS = [
-  "Januari",
-  "Februari",
-  "Maret",
-  "April",
-  "Mei",
-  "Juni",
-  "Juli",
-  "Agustus",
-  "September",
-  "Oktober",
-  "November",
-  "Desember"
-];
 function formatMonthLabelId(monthKey) {
   const [yStr, mStr] = monthKey.split("-");
   const mIdx = Number(mStr) - 1;
@@ -2193,10 +2179,36 @@ function detectPlacementAndShiftConflict(input) {
     message: null
   };
 }
+var WARNING_TRANSITIONS, INDONESIAN_MONTHS;
+var init_rules = __esm({
+  "src/domain/rules.ts"() {
+    WARNING_TRANSITIONS = {
+      New: ["Assigned", "In Progress", "Resolved", "Closed"],
+      Assigned: ["In Progress", "Waiting Response", "Resolved", "Closed"],
+      "In Progress": ["Waiting Response", "Resolved", "Closed"],
+      "Waiting Response": ["In Progress", "Resolved", "Closed"],
+      Resolved: ["Closed", "In Progress"],
+      Closed: ["In Progress"]
+    };
+    INDONESIAN_MONTHS = [
+      "Januari",
+      "Februari",
+      "Maret",
+      "April",
+      "Mei",
+      "Juni",
+      "Juli",
+      "Agustus",
+      "September",
+      "Oktober",
+      "November",
+      "Desember"
+    ];
+  }
+});
 
 // src/lib/security.ts
 import crypto from "node:crypto";
-var RUNTIME_SESSION_SECRET = crypto.randomBytes(32).toString("hex");
 function getSessionSecret() {
   return process.env.SESSION_SECRET?.trim() || RUNTIME_SESSION_SECRET;
 }
@@ -2249,10 +2261,15 @@ function verifySessionToken(token) {
     return null;
   }
 }
+var RUNTIME_SESSION_SECRET;
+var init_security = __esm({
+  "src/lib/security.ts"() {
+    RUNTIME_SESSION_SECRET = crypto.randomBytes(32).toString("hex");
+  }
+});
 
 // src/db/repository.ts
 import { desc, eq, inArray } from "drizzle-orm";
-var seedPromise = null;
 function sanitizeUser(u) {
   return {
     id: u.id,
@@ -2901,8 +2918,20 @@ async function loadScopedDatabaseState(actor, options) {
     throw new Error("Failed to load system data from Cloud SQL.", { cause: error });
   }
 }
+var seedPromise;
+var init_repository = __esm({
+  "src/db/repository.ts"() {
+    init_seedData();
+    init_rules();
+    init_security();
+    init_db();
+    init_schema();
+    seedPromise = null;
+  }
+});
 
 // src/db/mutations.ts
+import { and, eq as eq2 } from "drizzle-orm";
 function nowHHmm() {
   const now = /* @__PURE__ */ new Date();
   return `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(
@@ -5562,113 +5591,149 @@ async function setActiveArchiveViewDb(actor, archiveId) {
     throw new Error("Gagal mengubah mode pantau arsip.", { cause: error });
   }
 }
-
-// src/lib/firebase-admin.ts
-import { getApps, initializeApp } from "firebase-admin/app";
-import { getAuth } from "firebase-admin/auth";
+var init_mutations = __esm({
+  "src/db/mutations.ts"() {
+    init_seedData();
+    init_rules();
+    init_security();
+    init_db();
+    init_repository();
+    init_schema();
+  }
+});
 
 // firebase-applet-config.json
-var firebase_applet_config_default = {
-  projectId: "firm-formula-26gf7",
-  appId: "1:618582080806:web:8b7e50b6b1d55baccb55e7",
-  apiKey: "AIzaSyBvGJ7h9TPdQL15n_xBH4ynKzsADS7yQ6U",
-  authDomain: "firm-formula-26gf7.firebaseapp.com",
-  firestoreDatabaseId: "ai-studio-simapraktiksiste-7570b372-4857-4056-b84e-9b5c0509debf",
-  storageBucket: "firm-formula-26gf7.firebasestorage.app",
-  messagingSenderId: "618582080806",
-  measurementId: "",
-  oAuthClientId: "618582080806-56po9k6lh87j38ddnlerg81jque8qcis.apps.googleusercontent.com",
-  recaptchaSiteKey: ""
-};
+var firebase_applet_config_default;
+var init_firebase_applet_config = __esm({
+  "firebase-applet-config.json"() {
+    firebase_applet_config_default = {
+      projectId: "firm-formula-26gf7",
+      appId: "1:618582080806:web:8b7e50b6b1d55baccb55e7",
+      apiKey: "AIzaSyBvGJ7h9TPdQL15n_xBH4ynKzsADS7yQ6U",
+      authDomain: "firm-formula-26gf7.firebaseapp.com",
+      firestoreDatabaseId: "ai-studio-simapraktiksiste-7570b372-4857-4056-b84e-9b5c0509debf",
+      storageBucket: "firm-formula-26gf7.firebasestorage.app",
+      messagingSenderId: "618582080806",
+      measurementId: "",
+      oAuthClientId: "618582080806-56po9k6lh87j38ddnlerg81jque8qcis.apps.googleusercontent.com",
+      recaptchaSiteKey: ""
+    };
+  }
+});
 
 // src/lib/firebase-admin.ts
-if (!getApps().length) {
-  initializeApp({
-    projectId: firebase_applet_config_default.projectId
-  });
+async function verifyFirebaseIdToken(token) {
+  const [{ getApps, initializeApp }, { getAuth }] = await Promise.all([
+    import("firebase-admin/app"),
+    import("firebase-admin/auth")
+  ]);
+  if (!getApps().length) {
+    initializeApp({
+      projectId: firebase_applet_config_default.projectId
+    });
+  }
+  return getAuth().verifyIdToken(token);
 }
-var adminAuth = getAuth();
+var init_firebase_admin = __esm({
+  "src/lib/firebase-admin.ts"() {
+    init_firebase_applet_config();
+  }
+});
 
 // src/middleware/auth.ts
-var requireAuth = async (req, res, next) => {
-  const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith("Bearer ")) {
-    return res.status(401).json({ error: "Unauthorized: Missing token" });
-  }
-  const token = authHeader.slice("Bearer ".length).trim();
-  if (!token) {
-    return res.status(401).json({ error: "Unauthorized: Empty token" });
-  }
-  try {
-    const decodedToken = await adminAuth.verifyIdToken(token);
-    if (!decodedToken.email) {
-      return res.status(401).json({ error: "Unauthorized: Email required in token" });
-    }
-    const dbUser = await getOrCreateFirebaseUser({
-      uid: decodedToken.uid,
-      email: decodedToken.email,
-      name: decodedToken.name
-    });
-    if (dbUser.status !== "active") {
-      return res.status(403).json({
-        error: dbUser.status === "pending_approval" ? "Akun Google Anda tercatat dan menunggu persetujuan Super Admin." : "Akun tidak aktif atau sedang dibekukan."
-      });
-    }
-    req.authUser = {
-      id: dbUser.id,
-      name: dbUser.name,
-      email: dbUser.email,
-      phone: dbUser.phone,
-      passwordHash: "",
-      role: dbUser.role,
-      status: dbUser.status,
-      identityNumber: dbUser.identityNumber,
-      otpVerified: dbUser.otpVerified,
-      avatarUrl: dbUser.avatarUrl ?? null,
-      createdAt: dbUser.createdAt
-    };
-    return next();
-  } catch {
-  }
-  const session = verifySessionToken(token);
-  if (!session) {
-    return res.status(401).json({ error: "Unauthorized: Invalid or expired token" });
-  }
-  try {
-    const dbUser = await findUserRecordById(session.userId);
-    if (!dbUser || dbUser.status !== "active") {
-      return res.status(401).json({ error: "Unauthorized: Account unavailable" });
-    }
-    if (session.simOriginSuperAdminId) {
-      const originAdmin = await findUserRecordById(session.simOriginSuperAdminId);
-      if (!originAdmin || originAdmin.status !== "active" || originAdmin.role !== "super_admin") {
-        return res.status(403).json({
-          error: "Sesi simulasi tidak valid: hanya Super Admin aktif yang diizinkan."
-        });
+var requireAuth;
+var init_auth = __esm({
+  "src/middleware/auth.ts"() {
+    init_repository();
+    init_firebase_admin();
+    init_security();
+    requireAuth = async (req, res, next) => {
+      const authHeader = req.headers.authorization;
+      if (!authHeader || !authHeader.startsWith("Bearer ")) {
+        return res.status(401).json({ error: "Unauthorized: Missing token" });
       }
-      req.simOriginSuperAdminId = originAdmin.id;
-    }
-    req.authUser = {
-      id: dbUser.id,
-      name: dbUser.name,
-      email: dbUser.email,
-      phone: dbUser.phone,
-      passwordHash: "",
-      role: dbUser.role,
-      status: dbUser.status,
-      identityNumber: dbUser.identityNumber,
-      otpVerified: dbUser.otpVerified,
-      avatarUrl: dbUser.avatarUrl ?? null,
-      createdAt: dbUser.createdAt
+      const token = authHeader.slice("Bearer ".length).trim();
+      if (!token) {
+        return res.status(401).json({ error: "Unauthorized: Empty token" });
+      }
+      try {
+        const decodedToken = await verifyFirebaseIdToken(token);
+        if (!decodedToken.email) {
+          return res.status(401).json({ error: "Unauthorized: Email required in token" });
+        }
+        const dbUser = await getOrCreateFirebaseUser({
+          uid: decodedToken.uid,
+          email: decodedToken.email,
+          name: decodedToken.name
+        });
+        if (dbUser.status !== "active") {
+          return res.status(403).json({
+            error: dbUser.status === "pending_approval" ? "Akun Google Anda tercatat dan menunggu persetujuan Super Admin." : "Akun tidak aktif atau sedang dibekukan."
+          });
+        }
+        req.authUser = {
+          id: dbUser.id,
+          name: dbUser.name,
+          email: dbUser.email,
+          phone: dbUser.phone,
+          passwordHash: "",
+          role: dbUser.role,
+          status: dbUser.status,
+          identityNumber: dbUser.identityNumber,
+          otpVerified: dbUser.otpVerified,
+          avatarUrl: dbUser.avatarUrl ?? null,
+          createdAt: dbUser.createdAt
+        };
+        return next();
+      } catch {
+      }
+      const session = verifySessionToken(token);
+      if (!session) {
+        return res.status(401).json({ error: "Unauthorized: Invalid or expired token" });
+      }
+      try {
+        const dbUser = await findUserRecordById(session.userId);
+        if (!dbUser || dbUser.status !== "active") {
+          return res.status(401).json({ error: "Unauthorized: Account unavailable" });
+        }
+        if (session.simOriginSuperAdminId) {
+          const originAdmin = await findUserRecordById(session.simOriginSuperAdminId);
+          if (!originAdmin || originAdmin.status !== "active" || originAdmin.role !== "super_admin") {
+            return res.status(403).json({
+              error: "Sesi simulasi tidak valid: hanya Super Admin aktif yang diizinkan."
+            });
+          }
+          req.simOriginSuperAdminId = originAdmin.id;
+        }
+        req.authUser = {
+          id: dbUser.id,
+          name: dbUser.name,
+          email: dbUser.email,
+          phone: dbUser.phone,
+          passwordHash: "",
+          role: dbUser.role,
+          status: dbUser.status,
+          identityNumber: dbUser.identityNumber,
+          otpVerified: dbUser.otpVerified,
+          avatarUrl: dbUser.avatarUrl ?? null,
+          createdAt: dbUser.createdAt
+        };
+        return next();
+      } catch (error) {
+        console.error("Error resolving authenticated user:", error);
+        return res.status(500).json({ error: "Authentication verification failed." });
+      }
     };
-    return next();
-  } catch (error) {
-    console.error("Error resolving authenticated user:", error);
-    return res.status(500).json({ error: "Authentication verification failed." });
   }
-};
+});
 
-// server.ts
+// src/apiApp.ts
+var apiApp_exports = {};
+__export(apiApp_exports, {
+  createApiApp: () => createApiApp
+});
+import express from "express";
+import { eq as eq3 } from "drizzle-orm";
 function requireRole(req, res, allowed) {
   const actor = req.authUser;
   if (!actor) {
@@ -5692,14 +5757,14 @@ async function sendMutationWithState(actor, res, result) {
   return res.json({ ...result, state, user: actor });
 }
 function createApiApp() {
-  const app2 = express();
-  app2.use(express.json({ limit: "15mb" }));
+  const app = express();
+  app.use(express.json({ limit: "15mb" }));
   const allowedOrigins = (process.env.CORS_ORIGIN || "").split(",").map((s) => s.trim().replace(/\/+$/, "")).filter(Boolean);
   const appUrlOrigin = process.env.APP_URL ? process.env.APP_URL.trim().replace(/\/+$/, "") : "";
   if (appUrlOrigin && !allowedOrigins.includes(appUrlOrigin)) {
     allowedOrigins.push(appUrlOrigin);
   }
-  app2.use((req, res, next) => {
+  app.use((req, res, next) => {
     const rawOrigin = req.headers.origin;
     const normalizedOrigin = rawOrigin ? rawOrigin.replace(/\/+$/, "") : "";
     const isDevLocal = process.env.NODE_ENV !== "production" || normalizedOrigin.startsWith("http://localhost:") || normalizedOrigin.startsWith("http://127.0.0.1:");
@@ -5720,10 +5785,10 @@ function createApiApp() {
     }
     next();
   });
-  app2.get("/api/health", (_req, res) => {
+  app.get("/api/health", (_req, res) => {
     res.json({ ok: true });
   });
-  app2.use("/api/actions", async (req, res, next) => {
+  app.use("/api/actions", async (req, res, next) => {
     if (req.path === "/archives/activate-view" || req.path === "/switch-demo-role") {
       return next();
     }
@@ -5736,7 +5801,7 @@ function createApiApp() {
     }
     return next();
   });
-  app2.get("/api/public/highlights", async (_req, res) => {
+  app.get("/api/public/highlights", async (_req, res) => {
     try {
       const highlights = await getPublicHighlights();
       return res.json({ ok: true, highlights });
@@ -5747,7 +5812,7 @@ function createApiApp() {
       });
     }
   });
-  app2.get("/api/auth/demo-directory", requireAuth, async (req, res) => {
+  app.get("/api/auth/demo-directory", requireAuth, async (req, res) => {
     const isAllowed = req.authUser?.role === "super_admin" || Boolean(req.simOriginSuperAdminId);
     if (!isAllowed) {
       return res.status(403).json({
@@ -5765,7 +5830,7 @@ function createApiApp() {
       });
     }
   });
-  app2.post("/api/auth/login", async (req, res) => {
+  app.post("/api/auth/login", async (req, res) => {
     try {
       await ensureSeededIfEmpty();
       const email = String(req.body?.email ?? "").trim().toLowerCase();
@@ -5865,7 +5930,7 @@ function createApiApp() {
         recordId: cleanUser.id,
         beforeData: null,
         afterData: `Role: ${cleanUser.role}`,
-        reason: "Autentikasi pengguna ke sistem Cloud SQL",
+        reason: "Autentikasi pengguna ke sistem database",
         ipAddress: req.ip || "web-client",
         device: "Web Browser",
         result: "Berhasil"
@@ -5886,7 +5951,7 @@ function createApiApp() {
       });
     }
   });
-  app2.post("/api/auth/register", async (req, res) => {
+  app.post("/api/auth/register", async (req, res) => {
     try {
       await ensureSeededIfEmpty();
       const rawRole = String(req.body?.role ?? "siswa");
@@ -5956,7 +6021,7 @@ function createApiApp() {
       });
     }
   });
-  app2.post("/api/auth/verify-otp", async (req, res) => {
+  app.post("/api/auth/verify-otp", async (req, res) => {
     try {
       const userId = String(req.body?.userId ?? "");
       const otpCode = String(req.body?.otpCode ?? "");
@@ -5999,7 +6064,7 @@ function createApiApp() {
       });
     }
   });
-  app2.get("/api/state", requireAuth, async (req, res) => {
+  app.get("/api/state", requireAuth, async (req, res) => {
     try {
       const actor = req.authUser;
       const state = await loadScopedDatabaseState(actor);
@@ -6016,7 +6081,7 @@ function createApiApp() {
       });
     }
   });
-  app2.post("/api/actions/switch-demo-role", requireAuth, async (req, res) => {
+  app.post("/api/actions/switch-demo-role", requireAuth, async (req, res) => {
     const actor = req.authUser;
     const isAllowed = actor.role === "super_admin" || Boolean(req.simOriginSuperAdminId);
     if (!isAllowed) {
@@ -6107,7 +6172,7 @@ function createApiApp() {
       });
     }
   });
-  app2.post("/api/auth/logout", requireAuth, async (req, res) => {
+  app.post("/api/auth/logout", requireAuth, async (req, res) => {
     try {
       const actor = req.authUser;
       await insertActivityLog({
@@ -6131,7 +6196,7 @@ function createApiApp() {
       res.json({ ok: true });
     }
   });
-  app2.post("/api/actions/check-in", requireAuth, async (req, res) => {
+  app.post("/api/actions/check-in", requireAuth, async (req, res) => {
     const actor = requireRole(req, res, ["siswa"]);
     if (!actor) return;
     try {
@@ -6141,7 +6206,7 @@ function createApiApp() {
       return res.status(500).json({ ok: false, message: error.message });
     }
   });
-  app2.post("/api/actions/check-out", requireAuth, async (req, res) => {
+  app.post("/api/actions/check-out", requireAuth, async (req, res) => {
     const actor = requireRole(req, res, ["siswa"]);
     if (!actor) return;
     try {
@@ -6155,7 +6220,7 @@ function createApiApp() {
       return res.status(500).json({ ok: false, message: error.message });
     }
   });
-  app2.post("/api/actions/corrections", requireAuth, async (req, res) => {
+  app.post("/api/actions/corrections", requireAuth, async (req, res) => {
     const actor = requireRole(req, res, ["siswa"]);
     if (!actor) return;
     try {
@@ -6165,7 +6230,7 @@ function createApiApp() {
       return res.status(500).json({ ok: false, message: error.message });
     }
   });
-  app2.post("/api/actions/leave-requests", requireAuth, async (req, res) => {
+  app.post("/api/actions/leave-requests", requireAuth, async (req, res) => {
     const actor = requireRole(req, res, ["siswa"]);
     if (!actor) return;
     try {
@@ -6175,7 +6240,7 @@ function createApiApp() {
       return res.status(500).json({ ok: false, message: error.message });
     }
   });
-  app2.post(
+  app.post(
     "/api/actions/leave-requests/:id/review",
     requireAuth,
     async (req, res) => {
@@ -6194,7 +6259,7 @@ function createApiApp() {
       }
     }
   );
-  app2.post("/api/actions/journals", requireAuth, async (req, res) => {
+  app.post("/api/actions/journals", requireAuth, async (req, res) => {
     const actor = requireRole(req, res, ["siswa"]);
     if (!actor) return;
     try {
@@ -6204,7 +6269,7 @@ function createApiApp() {
       return res.status(500).json({ ok: false, message: error.message });
     }
   });
-  app2.post(
+  app.post(
     "/api/actions/journals/:id/review",
     requireAuth,
     async (req, res) => {
@@ -6221,7 +6286,7 @@ function createApiApp() {
       }
     }
   );
-  app2.post("/api/actions/validations", requireAuth, async (req, res) => {
+  app.post("/api/actions/validations", requireAuth, async (req, res) => {
     const actor = requireRole(req, res, ["admin_industri", "super_admin"]);
     if (!actor) return;
     try {
@@ -6231,7 +6296,7 @@ function createApiApp() {
       return res.status(500).json({ ok: false, message: error.message });
     }
   });
-  app2.post(
+  app.post(
     "/api/actions/corrections/:id/review",
     requireAuth,
     async (req, res) => {
@@ -6250,7 +6315,7 @@ function createApiApp() {
       }
     }
   );
-  app2.post(
+  app.post(
     "/api/actions/locations/:id/refresh-qr",
     requireAuth,
     async (req, res) => {
@@ -6264,7 +6329,7 @@ function createApiApp() {
       }
     }
   );
-  app2.post(
+  app.post(
     "/api/actions/warnings/:id/status",
     requireAuth,
     async (req, res) => {
@@ -6282,7 +6347,7 @@ function createApiApp() {
       }
     }
   );
-  app2.post(
+  app.post(
     "/api/actions/warnings/:id/respond",
     requireAuth,
     async (req, res) => {
@@ -6300,7 +6365,7 @@ function createApiApp() {
       }
     }
   );
-  app2.post("/api/actions/warnings/scan", requireAuth, async (req, res) => {
+  app.post("/api/actions/warnings/scan", requireAuth, async (req, res) => {
     const actor = requireRole(req, res, ["guru", "super_admin"]);
     if (!actor) return;
     try {
@@ -6310,7 +6375,7 @@ function createApiApp() {
       return res.status(500).json({ ok: false, message: error.message });
     }
   });
-  app2.post("/api/actions/warnings", requireAuth, async (req, res) => {
+  app.post("/api/actions/warnings", requireAuth, async (req, res) => {
     const actor = requireRole(req, res, ["guru", "admin_industri", "super_admin"]);
     if (!actor) return;
     try {
@@ -6320,7 +6385,7 @@ function createApiApp() {
       return res.status(500).json({ ok: false, message: error.message });
     }
   });
-  app2.post(
+  app.post(
     "/api/actions/schedules/import",
     requireAuth,
     async (req, res) => {
@@ -6338,7 +6403,7 @@ function createApiApp() {
       }
     }
   );
-  app2.patch(
+  app.patch(
     "/api/actions/schedules/:id",
     requireAuth,
     async (req, res) => {
@@ -6355,7 +6420,7 @@ function createApiApp() {
       }
     }
   );
-  app2.post("/api/actions/schedules/swap", requireAuth, async (req, res) => {
+  app.post("/api/actions/schedules/swap", requireAuth, async (req, res) => {
     const actor = requireRole(req, res, ["admin_industri", "guru", "super_admin"]);
     if (!actor) return;
     try {
@@ -6370,7 +6435,7 @@ function createApiApp() {
       return res.status(500).json({ ok: false, message: error.message });
     }
   });
-  app2.post("/api/actions/location-shifts", requireAuth, async (req, res) => {
+  app.post("/api/actions/location-shifts", requireAuth, async (req, res) => {
     const actor = requireRole(req, res, ["admin_industri", "guru", "super_admin"]);
     if (!actor) return;
     try {
@@ -6380,7 +6445,7 @@ function createApiApp() {
       return res.status(500).json({ ok: false, message: error.message });
     }
   });
-  app2.delete("/api/actions/location-shifts/:id", requireAuth, async (req, res) => {
+  app.delete("/api/actions/location-shifts/:id", requireAuth, async (req, res) => {
     const actor = requireRole(req, res, ["admin_industri", "guru", "super_admin"]);
     if (!actor) return;
     try {
@@ -6390,7 +6455,7 @@ function createApiApp() {
       return res.status(500).json({ ok: false, message: error.message });
     }
   });
-  app2.post("/api/actions/users/bulk", requireAuth, async (req, res) => {
+  app.post("/api/actions/users/bulk", requireAuth, async (req, res) => {
     const actor = requireRole(req, res, ["super_admin"]);
     if (!actor) return;
     try {
@@ -6403,7 +6468,7 @@ function createApiApp() {
       return res.status(500).json({ ok: false, message: error.message });
     }
   });
-  app2.post("/api/actions/users", requireAuth, async (req, res) => {
+  app.post("/api/actions/users", requireAuth, async (req, res) => {
     const actor = requireRole(req, res, ["super_admin"]);
     if (!actor) return;
     try {
@@ -6413,7 +6478,7 @@ function createApiApp() {
       return res.status(500).json({ ok: false, message: error.message });
     }
   });
-  app2.patch("/api/actions/users/:id/status", requireAuth, async (req, res) => {
+  app.patch("/api/actions/users/:id/status", requireAuth, async (req, res) => {
     const actor = requireRole(req, res, ["super_admin"]);
     if (!actor) return;
     try {
@@ -6429,7 +6494,7 @@ function createApiApp() {
       return res.status(500).json({ ok: false, message: error.message });
     }
   });
-  app2.patch("/api/actions/users/:id/role", requireAuth, async (req, res) => {
+  app.patch("/api/actions/users/:id/role", requireAuth, async (req, res) => {
     const actor = requireRole(req, res, ["super_admin"]);
     if (!actor) return;
     try {
@@ -6444,7 +6509,7 @@ function createApiApp() {
       return res.status(500).json({ ok: false, message: error.message });
     }
   });
-  app2.post(
+  app.post(
     "/api/actions/users/:id/reset-password",
     requireAuth,
     async (req, res) => {
@@ -6458,7 +6523,7 @@ function createApiApp() {
       }
     }
   );
-  app2.patch("/api/actions/users/:id", requireAuth, async (req, res) => {
+  app.patch("/api/actions/users/:id", requireAuth, async (req, res) => {
     const actor = requireRole(req, res, ["super_admin"]);
     if (!actor) return;
     try {
@@ -6468,7 +6533,7 @@ function createApiApp() {
       return res.status(500).json({ ok: false, message: error.message });
     }
   });
-  app2.delete("/api/actions/users/:id", requireAuth, async (req, res) => {
+  app.delete("/api/actions/users/:id", requireAuth, async (req, res) => {
     const actor = requireRole(req, res, ["super_admin"]);
     if (!actor) return;
     try {
@@ -6482,7 +6547,7 @@ function createApiApp() {
       return res.status(500).json({ ok: false, message: error.message });
     }
   });
-  app2.post(
+  app.post(
     "/api/actions/students/:id/assign-teacher",
     requireAuth,
     async (req, res) => {
@@ -6499,7 +6564,7 @@ function createApiApp() {
       }
     }
   );
-  app2.post("/api/actions/locations", requireAuth, async (req, res) => {
+  app.post("/api/actions/locations", requireAuth, async (req, res) => {
     const actor = requireRole(req, res, ["admin_industri", "super_admin"]);
     if (!actor) return;
     try {
@@ -6509,7 +6574,7 @@ function createApiApp() {
       return res.status(500).json({ ok: false, message: error.message });
     }
   });
-  app2.delete("/api/actions/locations/:id", requireAuth, async (req, res) => {
+  app.delete("/api/actions/locations/:id", requireAuth, async (req, res) => {
     const actor = requireRole(req, res, ["super_admin"]);
     if (!actor) return;
     try {
@@ -6522,7 +6587,7 @@ function createApiApp() {
       return res.status(500).json({ ok: false, message: error.message });
     }
   });
-  app2.post("/api/actions/placements", requireAuth, async (req, res) => {
+  app.post("/api/actions/placements", requireAuth, async (req, res) => {
     const actor = requireRole(req, res, ["admin_industri", "guru", "super_admin"]);
     if (!actor) return;
     try {
@@ -6532,7 +6597,7 @@ function createApiApp() {
       return res.status(500).json({ ok: false, message: error.message });
     }
   });
-  app2.post(
+  app.post(
     "/api/actions/placements/:id/validate",
     requireAuth,
     async (req, res) => {
@@ -6550,7 +6615,7 @@ function createApiApp() {
       }
     }
   );
-  app2.patch("/api/actions/attendance/:id", requireAuth, async (req, res) => {
+  app.patch("/api/actions/attendance/:id", requireAuth, async (req, res) => {
     const actor = requireRole(req, res, ["guru", "admin_industri", "super_admin"]);
     if (!actor) return;
     try {
@@ -6563,7 +6628,7 @@ function createApiApp() {
       return res.status(500).json({ ok: false, message: error.message });
     }
   });
-  app2.delete("/api/actions/attendance/:id", requireAuth, async (req, res) => {
+  app.delete("/api/actions/attendance/:id", requireAuth, async (req, res) => {
     const actor = requireRole(req, res, ["guru", "admin_industri", "super_admin"]);
     if (!actor) return;
     try {
@@ -6577,7 +6642,7 @@ function createApiApp() {
       return res.status(500).json({ ok: false, message: error.message });
     }
   });
-  app2.patch("/api/actions/journals/:id", requireAuth, async (req, res) => {
+  app.patch("/api/actions/journals/:id", requireAuth, async (req, res) => {
     const actor = requireRole(req, res, ["guru", "admin_industri", "super_admin"]);
     if (!actor) return;
     try {
@@ -6590,7 +6655,7 @@ function createApiApp() {
       return res.status(500).json({ ok: false, message: error.message });
     }
   });
-  app2.delete("/api/actions/journals/:id", requireAuth, async (req, res) => {
+  app.delete("/api/actions/journals/:id", requireAuth, async (req, res) => {
     const actor = requireRole(req, res, ["guru", "admin_industri", "super_admin"]);
     if (!actor) return;
     try {
@@ -6604,7 +6669,7 @@ function createApiApp() {
       return res.status(500).json({ ok: false, message: error.message });
     }
   });
-  app2.patch("/api/actions/validations/:id", requireAuth, async (req, res) => {
+  app.patch("/api/actions/validations/:id", requireAuth, async (req, res) => {
     const actor = requireRole(req, res, ["guru", "admin_industri", "super_admin"]);
     if (!actor) return;
     try {
@@ -6617,7 +6682,7 @@ function createApiApp() {
       return res.status(500).json({ ok: false, message: error.message });
     }
   });
-  app2.delete("/api/actions/validations/:id", requireAuth, async (req, res) => {
+  app.delete("/api/actions/validations/:id", requireAuth, async (req, res) => {
     const actor = requireRole(req, res, ["guru", "admin_industri", "super_admin"]);
     if (!actor) return;
     try {
@@ -6631,7 +6696,7 @@ function createApiApp() {
       return res.status(500).json({ ok: false, message: error.message });
     }
   });
-  app2.patch("/api/actions/journal-reviews/:id", requireAuth, async (req, res) => {
+  app.patch("/api/actions/journal-reviews/:id", requireAuth, async (req, res) => {
     const actor = requireRole(req, res, ["guru", "admin_industri", "super_admin"]);
     if (!actor) return;
     try {
@@ -6644,7 +6709,7 @@ function createApiApp() {
       return res.status(500).json({ ok: false, message: error.message });
     }
   });
-  app2.delete("/api/actions/journal-reviews/:id", requireAuth, async (req, res) => {
+  app.delete("/api/actions/journal-reviews/:id", requireAuth, async (req, res) => {
     const actor = requireRole(req, res, ["guru", "admin_industri", "super_admin"]);
     if (!actor) return;
     try {
@@ -6658,7 +6723,7 @@ function createApiApp() {
       return res.status(500).json({ ok: false, message: error.message });
     }
   });
-  app2.post("/api/actions/archives/create-and-clean", requireAuth, async (req, res) => {
+  app.post("/api/actions/archives/create-and-clean", requireAuth, async (req, res) => {
     const actor = requireRole(req, res, ["super_admin"]);
     if (!actor) return;
     try {
@@ -6671,7 +6736,7 @@ function createApiApp() {
       return res.status(500).json({ ok: false, message: error.message });
     }
   });
-  app2.post("/api/actions/archives/restore", requireAuth, async (req, res) => {
+  app.post("/api/actions/archives/restore", requireAuth, async (req, res) => {
     const actor = requireRole(req, res, ["super_admin"]);
     if (!actor) return;
     try {
@@ -6684,7 +6749,7 @@ function createApiApp() {
       return res.status(500).json({ ok: false, message: error.message });
     }
   });
-  app2.post("/api/actions/archives/activate-view", requireAuth, async (req, res) => {
+  app.post("/api/actions/archives/activate-view", requireAuth, async (req, res) => {
     const actor = requireRole(req, res, ["super_admin"]);
     if (!actor) return;
     try {
@@ -6695,7 +6760,7 @@ function createApiApp() {
       return res.status(500).json({ ok: false, message: error.message });
     }
   });
-  app2.put("/api/actions/settings", requireAuth, async (req, res) => {
+  app.put("/api/actions/settings", requireAuth, async (req, res) => {
     const actor = requireRole(req, res, ["super_admin"]);
     if (!actor) return;
     try {
@@ -6709,7 +6774,7 @@ function createApiApp() {
       return res.status(500).json({ ok: false, message: error.message });
     }
   });
-  app2.post("/api/actions/backups/academic-year", requireAuth, async (req, res) => {
+  app.post("/api/actions/backups/academic-year", requireAuth, async (req, res) => {
     const actor = requireRole(req, res, ["super_admin"]);
     if (!actor) return;
     try {
@@ -6723,7 +6788,7 @@ function createApiApp() {
       return res.status(500).json({ ok: false, message: error.message });
     }
   });
-  app2.post("/api/actions/notifications/send-email", requireAuth, async (req, res) => {
+  app.post("/api/actions/notifications/send-email", requireAuth, async (req, res) => {
     const actor = requireRole(req, res, ["siswa", "admin_industri", "guru", "super_admin"]);
     if (!actor) return;
     try {
@@ -6737,7 +6802,7 @@ function createApiApp() {
       return res.status(500).json({ ok: false, message: error.message });
     }
   });
-  app2.patch("/api/actions/profile/avatar", requireAuth, async (req, res) => {
+  app.patch("/api/actions/profile/avatar", requireAuth, async (req, res) => {
     const actor = requireRole(req, res, ["siswa", "admin_industri", "guru", "super_admin"]);
     if (!actor) return;
     try {
@@ -6752,7 +6817,7 @@ function createApiApp() {
       return res.status(500).json({ ok: false, message: error.message });
     }
   });
-  app2.post("/api/actions/reset-demo", requireAuth, async (req, res) => {
+  app.post("/api/actions/reset-demo", requireAuth, async (req, res) => {
     const actor = requireRole(req, res, ["super_admin"]);
     if (!actor) return;
     try {
@@ -6760,7 +6825,7 @@ function createApiApp() {
       const state = await loadScopedDatabaseState(actor);
       return res.json({
         ok: true,
-        message: "Database Cloud SQL direset ke data awal Program HITS.",
+        message: "Database direset ke data awal Program HITS.",
         state,
         user: actor
       });
@@ -6768,92 +6833,50 @@ function createApiApp() {
       return res.status(500).json({ ok: false, message: error.message });
     }
   });
-  app2.use("/api", (_req, res) => {
+  app.use("/api", (_req, res) => {
     res.status(404).json({ ok: false, message: "Endpoint API tidak ditemukan." });
   });
-  return app2;
+  return app;
 }
-async function startStandaloneServer() {
-  const __filename = fileURLToPath(import.meta.url);
-  const __dirname = path.dirname(__filename);
-  const app2 = createApiApp();
-  const distPath = path.resolve(__dirname, "dist");
-  const distIndexPath = path.join(distPath, "index.html");
-  const hasBuiltClient = fs.existsSync(distIndexPath);
-  const isProduction = process.env.NODE_ENV === "production" || process.env.NODE_ENV !== "development" && hasBuiltClient;
-  if (!isProduction) {
-    const vitePromise = import("vite").then(
-      ({ createServer: createViteServer }) => createViteServer({
-        server: { middlewareMode: true },
-        appType: "spa"
-      })
-    ).catch((err) => {
-      console.error("Vite dev middleware initialization failed:", err);
-      return null;
-    });
-    app2.use(async (req, res, next) => {
-      try {
-        const vite = await vitePromise;
-        if (!vite) {
-          return res.status(503).send("Server frontend sedang disiapkan.");
-        }
-        vite.middlewares(req, res, next);
-      } catch (err) {
-        next(err);
-      }
-    });
-  } else if (hasBuiltClient) {
-    app2.use(express.static(distPath));
-    app2.get("*", (_req, res) => {
-      res.sendFile(distIndexPath);
-    });
-  } else {
-    const publicPath = path.resolve(__dirname, "public");
-    if (fs.existsSync(publicPath)) {
-      app2.use(express.static(publicPath));
-    }
-    app2.get("*", (_req, res) => {
-      const rootHtml = path.resolve(__dirname, "index.html");
-      if (fs.existsSync(rootHtml)) {
-        return res.sendFile(rootHtml);
-      }
-      return res.status(200).json({ ok: true, service: "SimaPraktik" });
-    });
+var init_apiApp = __esm({
+  "src/apiApp.ts"() {
+    init_db();
+    init_mutations();
+    init_repository();
+    init_schema();
+    init_rules();
+    init_security();
+    init_auth();
   }
-  const portArgIndex = process.argv.indexOf("--port");
-  const cliPort = portArgIndex !== -1 && process.argv[portArgIndex + 1] ? Number(process.argv[portArgIndex + 1]) : NaN;
-  const envPort = Number(process.env.PORT);
-  const PORT = Number.isFinite(cliPort) && cliPort > 0 ? cliPort : Number.isFinite(envPort) && envPort > 0 ? envPort : 3e3;
-  const httpServer = app2.listen(PORT, "0.0.0.0", () => {
-    console.log(`SimaPraktik server listening on http://0.0.0.0:${PORT}`);
-  });
-  httpServer.on("error", (err) => {
-    console.error("HTTP server listen error:", err);
-    process.exit(1);
-  });
-  const shutdown = () => {
-    httpServer.close(() => {
-      process.exit(0);
-    });
-  };
-  process.on("SIGTERM", shutdown);
-  process.on("SIGINT", shutdown);
-}
-var isServerlessRuntime = Boolean(
-  process.env.VERCEL || process.env.VERCEL_ENV || process.env.AWS_LAMBDA_FUNCTION_NAME
-);
-var currentFilePath = fileURLToPath(import.meta.url);
-var isDirectEntrypoint = Boolean(process.argv[1]) && path.resolve(process.argv[1]) === currentFilePath;
-if (!isServerlessRuntime && isDirectEntrypoint) {
-  startStandaloneServer().catch((err) => {
-    console.error("Fatal server startup error:", err);
-    process.exit(1);
-  });
-}
+});
 
 // src/vercelEntry.ts
-var app = createApiApp();
-var vercelEntry_default = app;
+var cachedApp = null;
+async function getApiApp() {
+  if (!cachedApp) {
+    const { createApiApp: createApiApp2 } = await Promise.resolve().then(() => (init_apiApp(), apiApp_exports));
+    cachedApp = createApiApp2();
+  }
+  return cachedApp;
+}
+async function handler(req, res) {
+  try {
+    const app = await getApiApp();
+    await new Promise((resolve) => {
+      res.once("finish", resolve);
+      res.once("close", resolve);
+      app(req, res);
+    });
+  } catch (error) {
+    console.error("Vercel API handler initialization error:", error);
+    if (!res.headersSent) {
+      res.status(500).json({
+        ok: false,
+        message: error?.message || "Gagal menginisialisasi fungsi API serverless."
+      });
+    }
+  }
+}
 export {
-  vercelEntry_default as default
+  handler as default
 };

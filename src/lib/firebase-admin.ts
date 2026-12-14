@@ -1,11 +1,16 @@
-import { getApps, initializeApp } from 'firebase-admin/app';
-import { getAuth } from 'firebase-admin/auth';
 import firebaseConfig from '../../firebase-applet-config.json' with { type: 'json' };
 
-if (!getApps().length) {
-  initializeApp({
-    projectId: firebaseConfig.projectId,
-  });
-}
+export async function verifyFirebaseIdToken(token: string) {
+  const [{ getApps, initializeApp }, { getAuth }] = await Promise.all([
+    import('firebase-admin/app'),
+    import('firebase-admin/auth'),
+  ]);
 
-export const adminAuth = getAuth();
+  if (!getApps().length) {
+    initializeApp({
+      projectId: firebaseConfig.projectId,
+    });
+  }
+
+  return getAuth().verifyIdToken(token);
+}

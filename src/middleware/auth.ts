@@ -4,7 +4,7 @@ import {
   getOrCreateFirebaseUser,
 } from '../db/repository.ts';
 import type { RoleCode, User } from '../domain/types.ts';
-import { adminAuth } from '../lib/firebase-admin.ts';
+import { verifyFirebaseIdToken } from '../lib/firebase-admin.ts';
 import { verifySessionToken } from '../lib/security.ts';
 
 export interface AuthRequest extends Request {
@@ -29,7 +29,7 @@ export const requireAuth = async (
 
   // 1. Try verifying as a Firebase ID Token first
   try {
-    const decodedToken = await adminAuth.verifyIdToken(token);
+    const decodedToken = await verifyFirebaseIdToken(token);
     if (!decodedToken.email) {
       return res.status(401).json({ error: 'Unauthorized: Email required in token' });
     }
