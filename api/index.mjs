@@ -1,0 +1,6859 @@
+var __defProp = Object.defineProperty;
+var __export = (target, all) => {
+  for (var name in all)
+    __defProp(target, name, { get: all[name], enumerable: true });
+};
+
+// server.ts
+import "dotenv/config";
+import express from "express";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { eq as eq3 } from "drizzle-orm";
+
+// src/db/index.ts
+import { drizzle } from "drizzle-orm/node-postgres";
+import { Pool } from "pg";
+
+// src/db/schema.ts
+var schema_exports = {};
+__export(schema_exports, {
+  activityLogs: () => activityLogs,
+  attendanceCorrections: () => attendanceCorrections,
+  attendanceRecords: () => attendanceRecords,
+  attendanceValidations: () => attendanceValidations,
+  dailyJournals: () => dailyJournals,
+  dailyJournalsRelations: () => dailyJournalsRelations,
+  journalReviews: () => journalReviews,
+  journalReviewsRelations: () => journalReviewsRelations,
+  leaveRequests: () => leaveRequests,
+  locationShifts: () => locationShifts,
+  loginLogs: () => loginLogs,
+  placements: () => placements,
+  practiceAdmins: () => practiceAdmins,
+  practiceLocations: () => practiceLocations,
+  schedules: () => schedules,
+  sessionArchives: () => sessionArchives,
+  students: () => students,
+  studentsRelations: () => studentsRelations,
+  systemSettings: () => systemSettings,
+  teachers: () => teachers,
+  users: () => users,
+  usersRelations: () => usersRelations,
+  warnings: () => warnings
+});
+import { relations } from "drizzle-orm";
+import {
+  boolean,
+  doublePrecision,
+  integer,
+  jsonb,
+  pgTable,
+  text
+} from "drizzle-orm/pg-core";
+var users = pgTable("users", {
+  id: text("id").primaryKey(),
+  uid: text("uid").unique(),
+  name: text("name").notNull(),
+  email: text("email").notNull().unique(),
+  phone: text("phone").notNull(),
+  passwordHash: text("password_hash").notNull(),
+  role: text("role").notNull(),
+  // super_admin | guru | admin_industri | siswa
+  status: text("status").notNull(),
+  // pending_otp | pending_approval | active | locked
+  identityNumber: text("identity_number").notNull(),
+  otpVerified: boolean("otp_verified").notNull().default(false),
+  avatarUrl: text("avatar_url"),
+  createdAt: text("created_at").notNull()
+});
+var teachers = pgTable("teachers", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  nip: text("nip").notNull(),
+  name: text("name").notNull(),
+  department: text("department").notNull()
+});
+var students = pgTable("students", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  nis: text("nis").notNull(),
+  name: text("name").notNull(),
+  className: text("class_name").notNull(),
+  major: text("major").notNull(),
+  teacherId: text("teacher_id").notNull()
+});
+var practiceLocations = pgTable("practice_locations", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  industrySector: text("industry_sector").notNull(),
+  address: text("address").notNull(),
+  latitude: doublePrecision("latitude").notNull(),
+  longitude: doublePrecision("longitude").notNull(),
+  radiusMeters: integer("radius_meters").notNull(),
+  dynamicQrCode: text("dynamic_qr_code").notNull(),
+  qrUpdatedAt: text("qr_updated_at").notNull()
+});
+var locationShifts = pgTable("location_shifts", {
+  id: text("id").primaryKey(),
+  locationId: text("location_id").notNull().references(() => practiceLocations.id, { onDelete: "cascade" }),
+  shiftName: text("shift_name").notNull(),
+  startTime: text("start_time").notNull(),
+  endTime: text("end_time").notNull(),
+  description: text("description").notNull().default("")
+});
+var practiceAdmins = pgTable("practice_admins", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  locationId: text("location_id").notNull().references(() => practiceLocations.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  position: text("position").notNull()
+});
+var placements = pgTable("placements", {
+  id: text("id").primaryKey(),
+  studentId: text("student_id").notNull().references(() => students.id, { onDelete: "cascade" }),
+  locationId: text("location_id").notNull().references(() => practiceLocations.id, { onDelete: "cascade" }),
+  practiceAdminId: text("practice_admin_id").notNull(),
+  teacherId: text("teacher_id").notNull(),
+  startDate: text("start_date").notNull(),
+  endDate: text("end_date").notNull(),
+  practiceDays: jsonb("practice_days").$type().notNull(),
+  shiftName: text("shift_name").notNull(),
+  checkInStart: text("check_in_start").notNull(),
+  checkOutEnd: text("check_out_end").notNull(),
+  radiusMeters: integer("radius_meters").notNull(),
+  status: text("status").notNull()
+});
+var schedules = pgTable("schedules", {
+  id: text("id").primaryKey(),
+  placementId: text("placement_id").notNull().references(() => placements.id, { onDelete: "cascade" }),
+  studentId: text("student_id").notNull().references(() => students.id, { onDelete: "cascade" }),
+  date: text("date").notNull(),
+  shiftName: text("shift_name").notNull(),
+  startTime: text("start_time").notNull(),
+  endTime: text("end_time").notNull(),
+  taskRole: text("task_role"),
+  isHoliday: boolean("is_holiday").notNull().default(false)
+});
+var attendanceRecords = pgTable("attendance_records", {
+  id: text("id").primaryKey(),
+  studentId: text("student_id").notNull().references(() => students.id, { onDelete: "cascade" }),
+  placementId: text("placement_id").notNull(),
+  locationId: text("location_id").notNull(),
+  date: text("date").notNull(),
+  shiftName: text("shift_name").notNull(),
+  taskRole: text("task_role").notNull(),
+  checkInTime: text("check_in_time"),
+  checkOutTime: text("check_out_time"),
+  checkInLat: doublePrecision("check_in_lat"),
+  checkInLng: doublePrecision("check_in_lng"),
+  checkInAccuracyMeters: integer("check_in_accuracy_meters"),
+  distanceMeters: integer("distance_meters"),
+  deviceInfo: text("device_info").notNull(),
+  qrVerified: boolean("qr_verified").notNull().default(false),
+  photoProofName: text("photo_proof_name"),
+  attendanceStatus: text("attendance_status").notNull(),
+  validationStatus: text("validation_status").notNull(),
+  incompleteWarning: boolean("incomplete_warning").notNull().default(false)
+});
+var attendanceValidations = pgTable("attendance_validations", {
+  id: text("id").primaryKey(),
+  attendanceId: text("attendance_id").notNull().references(() => attendanceRecords.id, { onDelete: "cascade" }),
+  validatorId: text("validator_id").notNull(),
+  checkInVerdict: text("check_in_verdict").notNull(),
+  checkOutVerdict: text("check_out_verdict").notNull(),
+  finalAttendanceStatus: text("final_attendance_status").notNull(),
+  activityAlignment: text("activity_alignment").notNull(),
+  scores: jsonb("scores").$type().notNull(),
+  notes: text("notes").notNull(),
+  followUpFlag: text("follow_up_flag").notNull(),
+  validatedAt: text("validated_at").notNull()
+});
+var attendanceCorrections = pgTable("attendance_corrections", {
+  id: text("id").primaryKey(),
+  attendanceId: text("attendance_id").notNull().references(() => attendanceRecords.id, { onDelete: "cascade" }),
+  studentId: text("student_id").notNull(),
+  requestedByUserId: text("requested_by_user_id").notNull(),
+  issueType: text("issue_type").notNull(),
+  beforeSnapshot: jsonb("before_snapshot").$type().notNull(),
+  proposedChange: jsonb("proposed_change").$type().notNull(),
+  reason: text("reason").notNull(),
+  evidenceFileName: text("evidence_file_name"),
+  status: text("status").notNull(),
+  reviewedByUserId: text("reviewed_by_user_id"),
+  reviewedAt: text("reviewed_at"),
+  reviewNote: text("review_note"),
+  createdAt: text("created_at").notNull()
+});
+var leaveRequests = pgTable("leave_requests", {
+  id: text("id").primaryKey(),
+  kind: text("kind").notNull(),
+  studentId: text("student_id").notNull().references(() => students.id, { onDelete: "cascade" }),
+  placementId: text("placement_id").notNull(),
+  targetDate: text("target_date").notNull(),
+  durationDays: integer("duration_days").notNull(),
+  reason: text("reason").notNull(),
+  letterType: text("letter_type").notNull(),
+  attachmentName: text("attachment_name").notNull(),
+  isLateRequest: boolean("is_late_request").notNull().default(false),
+  status: text("status").notNull(),
+  submittedAt: text("submitted_at").notNull(),
+  reviewedByUserId: text("reviewed_by_user_id"),
+  reviewNote: text("review_note")
+});
+var dailyJournals = pgTable("daily_journals", {
+  id: text("id").primaryKey(),
+  studentId: text("student_id").notNull().references(() => students.id, { onDelete: "cascade" }),
+  placementId: text("placement_id").notNull(),
+  locationId: text("location_id").notNull(),
+  date: text("date").notNull(),
+  shiftName: text("shift_name").notNull(),
+  startTime: text("start_time").notNull(),
+  endTime: text("end_time").notNull(),
+  competency: text("competency").notNull(),
+  activities: text("activities").notNull(),
+  outcomes: text("outcomes").notNull(),
+  obstacles: text("obstacles").notNull(),
+  solutions: text("solutions").notNull(),
+  reflection: text("reflection").notNull(),
+  documentationName: text("documentation_name"),
+  evidenceUrl: text("evidence_url"),
+  status: text("status").notNull(),
+  attendanceMismatch: boolean("attendance_mismatch").notNull().default(false),
+  studentRevisionNote: text("student_revision_note"),
+  updatedAt: text("updated_at").notNull()
+});
+var journalReviews = pgTable("journal_reviews", {
+  id: text("id").primaryKey(),
+  journalId: text("journal_id").notNull().references(() => dailyJournals.id, { onDelete: "cascade" }),
+  reviewerUserId: text("reviewer_user_id").notNull(),
+  reviewerRole: text("reviewer_role").notNull(),
+  reviewerName: text("reviewer_name").notNull(),
+  comment: text("comment").notNull(),
+  followUpInstruction: text("follow_up_instruction"),
+  starRating: integer("star_rating").notNull().default(5),
+  starNote: text("star_note"),
+  verdict: text("verdict").notNull(),
+  createdAt: text("created_at").notNull()
+});
+var warnings = pgTable("warnings", {
+  id: text("id").primaryKey(),
+  studentId: text("student_id").notNull().references(() => students.id, { onDelete: "cascade" }),
+  locationId: text("location_id").notNull(),
+  teacherId: text("teacher_id").notNull(),
+  priority: text("priority").notNull(),
+  category: text("category").notNull(),
+  title: text("title").notNull(),
+  description: text("description").notNull(),
+  source: text("source").notNull(),
+  status: text("status").notNull(),
+  followUpNotes: text("follow_up_notes").notNull(),
+  studentResponse: text("student_response"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull()
+});
+var activityLogs = pgTable("activity_logs", {
+  id: text("id").primaryKey(),
+  timestamp: text("timestamp").notNull(),
+  userId: text("user_id").notNull(),
+  userName: text("user_name").notNull(),
+  userRole: text("user_role").notNull(),
+  action: text("action").notNull(),
+  module: text("module").notNull(),
+  recordId: text("record_id").notNull(),
+  beforeData: text("before_data"),
+  afterData: text("after_data"),
+  reason: text("reason").notNull(),
+  ipAddress: text("ip_address").notNull(),
+  device: text("device").notNull(),
+  result: text("result").notNull(),
+  approvalId: text("approval_id"),
+  isFlagged: boolean("is_flagged").notNull().default(false),
+  flagLabel: text("flag_label")
+});
+var loginLogs = pgTable("login_logs", {
+  id: text("id").primaryKey(),
+  timestamp: text("timestamp").notNull(),
+  email: text("email").notNull(),
+  userName: text("user_name").notNull(),
+  role: text("role").notNull(),
+  status: text("status").notNull(),
+  ipAddress: text("ip_address").notNull(),
+  device: text("device").notNull(),
+  note: text("note").notNull()
+});
+var systemSettings = pgTable("system_settings", {
+  id: text("id").primaryKey(),
+  lateGraceMinutes: integer("late_grace_minutes").notNull(),
+  defaultRadiusMeters: integer("default_radius_meters").notNull(),
+  maxGpsAccuracyMeters: integer("max_gps_accuracy_meters").notNull(),
+  lateRepeatThreshold: integer("late_repeat_threshold").notNull(),
+  consecutiveAlpaThreshold: integer("consecutive_alpa_threshold").notNull(),
+  validationDelayHours: integer("validation_delay_hours").notNull(),
+  overdueJournalDays: integer("overdue_journal_days").notNull(),
+  countLateAsPresent: boolean("count_late_as_present").notNull(),
+  excludeExcusedFromDenominator: boolean("exclude_excused_from_denominator").notNull(),
+  requireDynamicQr: boolean("require_dynamic_qr").notNull(),
+  allowParentSickNote: boolean("allow_parent_sick_note").notNull(),
+  activeArchiveId: text("active_archive_id")
+});
+var sessionArchives = pgTable("session_archives", {
+  id: text("id").primaryKey(),
+  title: text("title").notNull(),
+  academicYear: text("academic_year").notNull(),
+  createdAt: text("created_at").notNull(),
+  createdByUserId: text("created_by_user_id").notNull(),
+  createdByName: text("created_by_name").notNull(),
+  summaryJson: jsonb("summary_json").$type().notNull(),
+  snapshotJson: jsonb("snapshot_json").$type().notNull()
+});
+var usersRelations = relations(users, ({ many }) => ({
+  students: many(students),
+  teachers: many(teachers),
+  practiceAdmins: many(practiceAdmins)
+}));
+var studentsRelations = relations(students, ({ one, many }) => ({
+  user: one(users, {
+    fields: [students.userId],
+    references: [users.id]
+  }),
+  placements: many(placements),
+  schedules: many(schedules),
+  attendanceRecords: many(attendanceRecords),
+  dailyJournals: many(dailyJournals),
+  leaveRequests: many(leaveRequests),
+  warnings: many(warnings)
+}));
+var dailyJournalsRelations = relations(dailyJournals, ({ one, many }) => ({
+  student: one(students, {
+    fields: [dailyJournals.studentId],
+    references: [students.id]
+  }),
+  reviews: many(journalReviews)
+}));
+var journalReviewsRelations = relations(journalReviews, ({ one }) => ({
+  journal: one(dailyJournals, {
+    fields: [journalReviews.journalId],
+    references: [dailyJournals.id]
+  })
+}));
+
+// src/db/index.ts
+var createPool = () => {
+  if (!global._postgresPool) {
+    const databaseUrl = process.env.DATABASE_URL?.trim();
+    global._postgresPool = databaseUrl ? new Pool({
+      connectionString: databaseUrl,
+      ssl: { rejectUnauthorized: false },
+      // Wajib untuk Neon & Supabase
+      max: 10,
+      connectionTimeoutMillis: 15e3
+    }) : new Pool({
+      host: process.env.SQL_HOST,
+      user: process.env.SQL_USER,
+      password: process.env.SQL_PASSWORD,
+      database: process.env.SQL_DB_NAME,
+      max: 10,
+      connectionTimeoutMillis: 15e3
+    });
+    global._postgresPool.on("error", (err) => {
+      console.error("Unexpected error on idle SQL pool client:", err);
+    });
+  }
+  return global._postgresPool;
+};
+var pool = createPool();
+var db = drizzle(pool, { schema: schema_exports });
+
+// src/db/mutations.ts
+import { and, eq as eq2 } from "drizzle-orm";
+
+// src/data/seedData.ts
+function getTodayIsoDate() {
+  const now = /* @__PURE__ */ new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+function addDaysIso(baseIso, offsetDays) {
+  const date = /* @__PURE__ */ new Date(`${baseIso}T12:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + offsetDays);
+  return date.toISOString().slice(0, 10);
+}
+function createSeedDatabase() {
+  const today = getTodayIsoDate();
+  const dMinus1 = addDaysIso(today, -1);
+  const dMinus2 = addDaysIso(today, -2);
+  const dMinus3 = addDaysIso(today, -3);
+  const dMinus4 = addDaysIso(today, -4);
+  const dMinus5 = addDaysIso(today, -5);
+  const dPlus2 = addDaysIso(today, 2);
+  const users2 = [
+    {
+      id: "usr-super",
+      name: "Hendra Wijaya, S.Kom.",
+      email: "superadmin@smkhits.sch.id",
+      phone: "081122334455",
+      passwordHash: "demo123",
+      role: "super_admin",
+      status: "active",
+      identityNumber: "ADM-HITS-001",
+      otpVerified: true,
+      createdAt: `${dMinus5}T07:00:00`
+    },
+    {
+      id: "usr-guru-1",
+      name: "I Gusti Bagus Sumarta",
+      email: "gusti.sumarta@smkhits.sch.id",
+      phone: "081234567801",
+      passwordHash: "demo123",
+      role: "guru",
+      status: "active",
+      identityNumber: "198105142006041009",
+      otpVerified: true,
+      createdAt: `${dMinus5}T07:05:00`
+    },
+    {
+      id: "usr-guru-2",
+      name: "Gede Eka Kusuma",
+      email: "gede.eka@smkhits.sch.id",
+      phone: "081234567802",
+      passwordHash: "demo123",
+      role: "guru",
+      status: "active",
+      identityNumber: "198608222010011012",
+      otpVerified: true,
+      createdAt: `${dMinus5}T07:08:00`
+    },
+    {
+      id: "usr-guru-3",
+      name: "I Kadek Wihendradinata",
+      email: "kadek.wihendra@smkhits.sch.id",
+      phone: "081234567803",
+      passwordHash: "demo123",
+      role: "guru",
+      status: "active",
+      identityNumber: "198911032014021005",
+      otpVerified: true,
+      createdAt: `${dMinus5}T07:10:00`
+    },
+    {
+      id: "usr-ind-1",
+      name: "Budi Santoso",
+      email: "budi.santoso@mayasanur.com",
+      phone: "081322445566",
+      passwordHash: "demo123",
+      role: "admin_industri",
+      status: "active",
+      identityNumber: "MENTOR-MAYA-01",
+      otpVerified: true,
+      createdAt: `${dMinus5}T07:15:00`
+    },
+    {
+      id: "usr-ind-2",
+      name: "Ni Luh Putu Sari",
+      email: "putu.sari@themulia.com",
+      phone: "081322445577",
+      passwordHash: "demo123",
+      role: "admin_industri",
+      status: "active",
+      identityNumber: "MENTOR-MULIA-02",
+      otpVerified: true,
+      createdAt: `${dMinus5}T07:20:00`
+    },
+    {
+      id: "usr-ind-3",
+      name: "Andika Pratama",
+      email: "andika@padmaresortlegian.com",
+      phone: "081322445588",
+      passwordHash: "demo123",
+      role: "admin_industri",
+      status: "active",
+      identityNumber: "MENTOR-PADMA-03",
+      otpVerified: true,
+      createdAt: `${dMinus5}T07:22:00`
+    },
+    {
+      id: "usr-sis-1",
+      name: "Raka Pratama",
+      email: "raka.pratama@siswa.smkhits.sch.id",
+      phone: "085611223301",
+      passwordHash: "demo123",
+      role: "siswa",
+      status: "active",
+      identityNumber: "20241001",
+      otpVerified: true,
+      createdAt: `${dMinus5}T07:30:00`
+    },
+    {
+      id: "usr-sis-2",
+      name: "Nadia Kusuma",
+      email: "nadia.kusuma@siswa.smkhits.sch.id",
+      phone: "085611223302",
+      passwordHash: "demo123",
+      role: "siswa",
+      status: "active",
+      identityNumber: "20241002",
+      otpVerified: true,
+      createdAt: `${dMinus5}T07:31:00`
+    },
+    {
+      id: "usr-sis-3",
+      name: "Bagus Setiawan",
+      email: "bagus.setiawan@siswa.smkhits.sch.id",
+      phone: "085611223303",
+      passwordHash: "demo123",
+      role: "siswa",
+      status: "active",
+      identityNumber: "20241003",
+      otpVerified: true,
+      createdAt: `${dMinus5}T07:32:00`
+    },
+    {
+      id: "usr-sis-4",
+      name: "Alya Putri Maharani",
+      email: "alya.putri@siswa.smkhits.sch.id",
+      phone: "085611223304",
+      passwordHash: "demo123",
+      role: "siswa",
+      status: "active",
+      identityNumber: "20241004",
+      otpVerified: true,
+      createdAt: `${dMinus5}T07:33:00`
+    },
+    {
+      id: "usr-pending-1",
+      name: "Dimas Anggara",
+      email: "dimas.anggara@siswa.smkhits.sch.id",
+      phone: "085699887766",
+      passwordHash: "demo123",
+      role: "siswa",
+      status: "pending_approval",
+      identityNumber: "20241018",
+      otpVerified: true,
+      createdAt: `${dMinus1}T14:20:00`
+    },
+    {
+      id: "usr-pending-2",
+      name: "Fajar Nugroho",
+      email: "fajar.nugroho@mayasanur.com",
+      phone: "081299887755",
+      passwordHash: "demo123",
+      role: "admin_industri",
+      status: "pending_approval",
+      identityNumber: "MENTOR-MAYA-09",
+      otpVerified: true,
+      createdAt: `${today}T06:45:00`
+    }
+  ];
+  const teachers2 = [
+    {
+      id: "tch-1",
+      userId: "usr-guru-1",
+      nip: "198105142006041009",
+      name: "I Gusti Bagus Sumarta",
+      department: "Guru Perhotelan"
+    },
+    {
+      id: "tch-2",
+      userId: "usr-guru-2",
+      nip: "198608222010011012",
+      name: "Gede Eka Kusuma",
+      department: "Guru Bahasa Inggris"
+    },
+    {
+      id: "tch-3",
+      userId: "usr-guru-3",
+      nip: "198911032014021005",
+      name: "I Kadek Wihendradinata",
+      department: "Guru Informatika"
+    }
+  ];
+  const practiceLocations2 = [
+    {
+      id: "loc-1",
+      name: "Hotel Maya Sanur Resort & Spa",
+      industrySector: "Perhotelan & Resort Bintang 5",
+      address: "Jl. Danau Tamblingan No. 89M, Sanur, Kec. Denpasar Selatan, Kota Denpasar",
+      latitude: -8.69452,
+      longitude: 115.26231,
+      radiusMeters: 150,
+      dynamicQrCode: "MAYA-SNR-8421",
+      qrUpdatedAt: `${today}T06:30:00`
+    },
+    {
+      id: "loc-2",
+      name: "The Mulia Resort & Villas Nusa Dua",
+      industrySector: "Hospitality, F&B & Front Office",
+      address: "Jl. Raya Nusa Dua Selatan, Kawasan Sawangan, Nusa Dua, Kab. Badung",
+      latitude: -8.81724,
+      longitude: 115.22185,
+      radiusMeters: 200,
+      dynamicQrCode: "MULIA-ND-3910",
+      qrUpdatedAt: `${today}T06:30:00`
+    },
+    {
+      id: "loc-3",
+      name: "Padma Resort Legian",
+      industrySector: "Perhotelan & Guest Experience",
+      address: "Jl. Padma No. 1, Legian, Kec. Kuta, Kab. Badung",
+      latitude: -8.70319,
+      longitude: 115.16642,
+      radiusMeters: 150,
+      dynamicQrCode: "PADMA-LG-5520",
+      qrUpdatedAt: `${today}T06:30:00`
+    }
+  ];
+  const locationShifts2 = [
+    {
+      id: "lsh-1",
+      locationId: "loc-1",
+      shiftName: "Shift 1 (Morning)",
+      startTime: "07:00",
+      endTime: "15:00",
+      description: "Operasional pagi Front Office & Breakfast Service"
+    },
+    {
+      id: "lsh-2",
+      locationId: "loc-1",
+      shiftName: "Shift 2 (Afternoon)",
+      startTime: "14:00",
+      endTime: "22:00",
+      description: "Operasional siang-malam Check-in & Guest Relation"
+    },
+    {
+      id: "lsh-3",
+      locationId: "loc-1",
+      shiftName: "Middle Shift",
+      startTime: "10:00",
+      endTime: "18:00",
+      description: "Dukungan peak check-out & check-in tamu"
+    },
+    {
+      id: "lsh-4",
+      locationId: "loc-2",
+      shiftName: "Shift 1 (Morning)",
+      startTime: "07:00",
+      endTime: "15:00",
+      description: "Pagi Housekeeping & Villa Preparation"
+    },
+    {
+      id: "lsh-5",
+      locationId: "loc-2",
+      shiftName: "Shift 2 (Afternoon)",
+      startTime: "14:00",
+      endTime: "22:00",
+      description: "Turndown service & VIP Suite Support"
+    },
+    {
+      id: "lsh-6",
+      locationId: "loc-3",
+      shiftName: "Shift 1 (Morning)",
+      startTime: "07:00",
+      endTime: "15:00",
+      description: "Sarapan pagi & Poolside F&B Service"
+    },
+    {
+      id: "lsh-7",
+      locationId: "loc-3",
+      shiftName: "Shift 2 (Afternoon)",
+      startTime: "14:00",
+      endTime: "22:00",
+      description: "Dinner service & Banquet Resto"
+    }
+  ];
+  const practiceAdmins2 = [
+    {
+      id: "padm-1",
+      userId: "usr-ind-1",
+      locationId: "loc-1",
+      name: "Budi Santoso",
+      position: "Front Office Manager"
+    },
+    {
+      id: "padm-2",
+      userId: "usr-ind-2",
+      locationId: "loc-2",
+      name: "Ni Luh Putu Sari",
+      position: "Executive Housekeeper"
+    },
+    {
+      id: "padm-3",
+      userId: "usr-ind-3",
+      locationId: "loc-3",
+      name: "Andika Pratama",
+      position: "F&B Service Manager"
+    }
+  ];
+  const students2 = [
+    {
+      id: "stu-1",
+      userId: "usr-sis-1",
+      nis: "20241001",
+      name: "Raka Pratama",
+      className: "XII Perhotelan HITS 1",
+      major: "Perhotelan (Program HITS)",
+      teacherId: "tch-1"
+    },
+    {
+      id: "stu-2",
+      userId: "usr-sis-2",
+      nis: "20241002",
+      name: "Nadia Kusuma",
+      className: "XII Perhotelan HITS 1",
+      major: "Perhotelan (Program HITS)",
+      teacherId: "tch-2"
+    },
+    {
+      id: "stu-3",
+      userId: "usr-sis-3",
+      nis: "20241003",
+      name: "Bagus Setiawan",
+      className: "XII Perhotelan HITS 2",
+      major: "Perhotelan (Program HITS)",
+      teacherId: "tch-3"
+    },
+    {
+      id: "stu-4",
+      userId: "usr-sis-4",
+      nis: "20241004",
+      name: "Alya Putri Maharani",
+      className: "XII Perhotelan HITS 2",
+      major: "Perhotelan (Program HITS)",
+      teacherId: "tch-1"
+    }
+  ];
+  const placements2 = [
+    {
+      id: "plc-1",
+      studentId: "stu-1",
+      locationId: "loc-1",
+      practiceAdminId: "padm-1",
+      teacherId: "tch-1",
+      startDate: addDaysIso(today, -30),
+      endDate: addDaysIso(today, 60),
+      practiceDays: [1, 2, 3, 4, 5, 6, 7],
+      shiftName: "Shift 1 (Morning)",
+      checkInStart: "07:00",
+      checkOutEnd: "15:00",
+      radiusMeters: 150,
+      status: "Aktif"
+    },
+    {
+      id: "plc-2",
+      studentId: "stu-2",
+      locationId: "loc-1",
+      practiceAdminId: "padm-1",
+      teacherId: "tch-2",
+      startDate: addDaysIso(today, -30),
+      endDate: addDaysIso(today, 60),
+      practiceDays: [1, 2, 3, 4, 5, 6, 7],
+      shiftName: "Shift 2 (Afternoon)",
+      checkInStart: "14:00",
+      checkOutEnd: "22:00",
+      radiusMeters: 150,
+      status: "Aktif"
+    },
+    {
+      id: "plc-3",
+      studentId: "stu-3",
+      locationId: "loc-2",
+      practiceAdminId: "padm-2",
+      teacherId: "tch-3",
+      startDate: addDaysIso(today, -30),
+      endDate: addDaysIso(today, 60),
+      practiceDays: [1, 2, 3, 4, 5, 6, 7],
+      shiftName: "Shift 1 (Morning)",
+      checkInStart: "07:00",
+      checkOutEnd: "15:00",
+      radiusMeters: 200,
+      status: "Aktif"
+    },
+    {
+      id: "plc-4",
+      studentId: "stu-4",
+      locationId: "loc-3",
+      practiceAdminId: "padm-3",
+      teacherId: "tch-1",
+      startDate: addDaysIso(today, -30),
+      endDate: addDaysIso(today, 60),
+      practiceDays: [1, 2, 3, 4, 5, 6, 7],
+      shiftName: "Shift 2 (Afternoon)",
+      checkInStart: "14:00",
+      checkOutEnd: "22:00",
+      radiusMeters: 150,
+      status: "Aktif"
+    }
+  ];
+  const defaultRoleByStudent = {
+    "stu-1": "Front Office / Receptionist",
+    "stu-2": "Guest Relation Officer",
+    "stu-3": "Housekeeping / Room Attendant",
+    "stu-4": "F&B Service / Waiter"
+  };
+  const schedules2 = [];
+  const yearMonth = today.slice(0, 7);
+  const [ymY, ymM] = yearMonth.split("-").map(Number);
+  const daysInMonth = new Date(Date.UTC(ymY, ymM, 0)).getUTCDate();
+  for (const plc of placements2) {
+    for (let day = 1; day <= daysInMonth; day++) {
+      const dateStr = `${yearMonth}-${String(day).padStart(2, "0")}`;
+      const weekday = (/* @__PURE__ */ new Date(`${dateStr}T12:00:00Z`)).getUTCDay();
+      const isOff = weekday === 0 && dateStr !== today;
+      schedules2.push({
+        id: `sch-${plc.studentId}-${dateStr}`,
+        placementId: plc.id,
+        studentId: plc.studentId,
+        date: dateStr,
+        shiftName: isOff ? "Libur" : plc.shiftName,
+        startTime: isOff ? "00:00" : plc.checkInStart,
+        endTime: isOff ? "00:00" : plc.checkOutEnd,
+        taskRole: isOff ? "-" : defaultRoleByStudent[plc.studentId] ?? "Front Office / Receptionist",
+        isHoliday: isOff
+      });
+    }
+  }
+  const attendanceRecords2 = [
+    // Raka Pratama (stu-1) - today belum check-in agar dapat langsung diuji dengan input Peran Tugas
+    {
+      id: "att-101",
+      studentId: "stu-1",
+      placementId: "plc-1",
+      locationId: "loc-1",
+      date: dMinus4,
+      shiftName: "Shift 1 (Morning)",
+      taskRole: "Front Office / Receptionist",
+      checkInTime: "06:54",
+      checkOutTime: "15:04",
+      checkInLat: -8.6945,
+      checkInLng: 115.2623,
+      checkInAccuracyMeters: 12,
+      distanceMeters: 4,
+      deviceInfo: "Android \xB7 Chrome Mobile",
+      qrVerified: true,
+      photoProofName: "selfie_raka_fo.jpg",
+      attendanceStatus: "Hadir",
+      validationStatus: "Valid",
+      incompleteWarning: false
+    },
+    {
+      id: "att-102",
+      studentId: "stu-1",
+      placementId: "plc-1",
+      locationId: "loc-1",
+      date: dMinus3,
+      shiftName: "Shift 1 (Morning)",
+      taskRole: "Concierge & Bellboy",
+      checkInTime: "07:15",
+      checkOutTime: "15:02",
+      checkInLat: -8.69454,
+      checkInLng: 115.26234,
+      checkInAccuracyMeters: 14,
+      distanceMeters: 6,
+      deviceInfo: "Android \xB7 Chrome Mobile",
+      qrVerified: true,
+      photoProofName: null,
+      attendanceStatus: "Terlambat",
+      validationStatus: "Valid",
+      incompleteWarning: false
+    },
+    {
+      id: "att-103",
+      studentId: "stu-1",
+      placementId: "plc-1",
+      locationId: "loc-1",
+      date: dMinus2,
+      shiftName: "Shift 1 (Morning)",
+      taskRole: "Front Office / Receptionist",
+      checkInTime: "06:55",
+      checkOutTime: "15:05",
+      checkInLat: -8.69451,
+      checkInLng: 115.26229,
+      checkInAccuracyMeters: 10,
+      distanceMeters: 5,
+      deviceInfo: "Android \xB7 Chrome Mobile",
+      qrVerified: true,
+      photoProofName: null,
+      attendanceStatus: "Hadir",
+      validationStatus: "Valid",
+      incompleteWarning: false
+    },
+    {
+      id: "att-104",
+      studentId: "stu-1",
+      placementId: "plc-1",
+      locationId: "loc-1",
+      date: dMinus1,
+      shiftName: "Shift 1 (Morning)",
+      taskRole: "Front Office / Receptionist",
+      checkInTime: "06:58",
+      checkOutTime: null,
+      checkInLat: -8.69453,
+      checkInLng: 115.26232,
+      checkInAccuracyMeters: 18,
+      distanceMeters: 6,
+      deviceInfo: "Android \xB7 Chrome Mobile",
+      qrVerified: false,
+      photoProofName: null,
+      attendanceStatus: "Hadir",
+      validationStatus: "Menunggu validasi",
+      incompleteWarning: true
+    },
+    // Nadia Kusuma (stu-2) - checked in today waiting validation by Budi Santoso
+    {
+      id: "att-201",
+      studentId: "stu-2",
+      placementId: "plc-2",
+      locationId: "loc-1",
+      date: dMinus2,
+      shiftName: "Shift 2 (Afternoon)",
+      taskRole: "Guest Relation Officer",
+      checkInTime: "13:51",
+      checkOutTime: "22:03",
+      checkInLat: -8.6945,
+      checkInLng: 115.2623,
+      checkInAccuracyMeters: 9,
+      distanceMeters: 4,
+      deviceInfo: "iPhone \xB7 Safari Mobile",
+      qrVerified: true,
+      photoProofName: null,
+      attendanceStatus: "Hadir",
+      validationStatus: "Valid",
+      incompleteWarning: false
+    },
+    {
+      id: "att-202",
+      studentId: "stu-2",
+      placementId: "plc-2",
+      locationId: "loc-1",
+      date: dMinus1,
+      shiftName: "Shift 2 (Afternoon)",
+      taskRole: "Guest Relation Officer",
+      checkInTime: "13:54",
+      checkOutTime: "22:08",
+      checkInLat: -8.69452,
+      checkInLng: 115.26233,
+      checkInAccuracyMeters: 11,
+      distanceMeters: 4,
+      deviceInfo: "iPhone \xB7 Safari Mobile",
+      qrVerified: true,
+      photoProofName: null,
+      attendanceStatus: "Hadir",
+      validationStatus: "Valid",
+      incompleteWarning: false
+    },
+    {
+      id: "att-203",
+      studentId: "stu-2",
+      placementId: "plc-2",
+      locationId: "loc-1",
+      date: today,
+      shiftName: "Shift 2 (Afternoon)",
+      taskRole: "Guest Relation Officer",
+      checkInTime: "13:52",
+      checkOutTime: null,
+      checkInLat: -8.69452,
+      checkInLng: 115.26231,
+      checkInAccuracyMeters: 8,
+      distanceMeters: 2,
+      deviceInfo: "iPhone \xB7 Safari Mobile",
+      qrVerified: true,
+      photoProofName: "checkin_nadia_gro.jpg",
+      attendanceStatus: "Hadir",
+      validationStatus: "Menunggu validasi",
+      incompleteWarning: false
+    },
+    // Bagus Setiawan (stu-3) - 2 consecutive Alpa + 1 late
+    {
+      id: "att-301",
+      studentId: "stu-3",
+      placementId: "plc-3",
+      locationId: "loc-2",
+      date: dMinus3,
+      shiftName: "Shift 1 (Morning)",
+      taskRole: "Housekeeping / Room Attendant",
+      checkInTime: "07:22",
+      checkOutTime: "15:02",
+      checkInLat: -8.81725,
+      checkInLng: 115.22186,
+      checkInAccuracyMeters: 22,
+      distanceMeters: 5,
+      deviceInfo: "Android \xB7 Chrome Mobile",
+      qrVerified: false,
+      photoProofName: null,
+      attendanceStatus: "Terlambat",
+      validationStatus: "Valid",
+      incompleteWarning: false
+    },
+    {
+      id: "att-302",
+      studentId: "stu-3",
+      placementId: "plc-3",
+      locationId: "loc-2",
+      date: dMinus2,
+      shiftName: "Shift 1 (Morning)",
+      taskRole: "Housekeeping / Room Attendant",
+      checkInTime: null,
+      checkOutTime: null,
+      checkInLat: null,
+      checkInLng: null,
+      checkInAccuracyMeters: null,
+      distanceMeters: null,
+      deviceInfo: "-",
+      qrVerified: false,
+      photoProofName: null,
+      attendanceStatus: "Alpa",
+      validationStatus: "Valid",
+      incompleteWarning: false
+    },
+    {
+      id: "att-303",
+      studentId: "stu-3",
+      placementId: "plc-3",
+      locationId: "loc-2",
+      date: dMinus1,
+      shiftName: "Shift 1 (Morning)",
+      taskRole: "Housekeeping / Room Attendant",
+      checkInTime: null,
+      checkOutTime: null,
+      checkInLat: null,
+      checkInLng: null,
+      checkInAccuracyMeters: null,
+      distanceMeters: null,
+      deviceInfo: "-",
+      qrVerified: false,
+      photoProofName: null,
+      attendanceStatus: "Alpa",
+      validationStatus: "Menunggu tindak lanjut guru",
+      incompleteWarning: false
+    },
+    // Alya Putri Maharani (stu-4) - Sick yesterday
+    {
+      id: "att-401",
+      studentId: "stu-4",
+      placementId: "plc-4",
+      locationId: "loc-3",
+      date: dMinus2,
+      shiftName: "Shift 2 (Afternoon)",
+      taskRole: "F&B Service / Waiter",
+      checkInTime: "13:52",
+      checkOutTime: "22:05",
+      checkInLat: -8.7032,
+      checkInLng: 115.16643,
+      checkInAccuracyMeters: 10,
+      distanceMeters: 3,
+      deviceInfo: "Android \xB7 Chrome Mobile",
+      qrVerified: true,
+      photoProofName: null,
+      attendanceStatus: "Hadir",
+      validationStatus: "Valid",
+      incompleteWarning: false
+    },
+    {
+      id: "att-402",
+      studentId: "stu-4",
+      placementId: "plc-4",
+      locationId: "loc-3",
+      date: dMinus1,
+      shiftName: "Shift 2 (Afternoon)",
+      taskRole: "F&B Service / Waiter",
+      checkInTime: null,
+      checkOutTime: null,
+      checkInLat: null,
+      checkInLng: null,
+      checkInAccuracyMeters: null,
+      distanceMeters: null,
+      deviceInfo: "-",
+      qrVerified: false,
+      photoProofName: null,
+      attendanceStatus: "Sakit",
+      validationStatus: "Valid",
+      incompleteWarning: false
+    }
+  ];
+  const attendanceValidations2 = [
+    {
+      id: "val-101",
+      attendanceId: "att-101",
+      validatorId: "padm-1",
+      checkInVerdict: "Valid",
+      checkOutVerdict: "Valid",
+      finalAttendanceStatus: "Hadir",
+      activityAlignment: "Sesuai",
+      scores: { sikap: 4, disiplin: 5, keterampilan: 4, inisiatif: 4 },
+      notes: "Cepat beradaptasi dalam proses check-in tamu internasional dan pengoperasian PMS Opera.",
+      followUpFlag: "Aman",
+      validatedAt: `${dMinus4}T15:30:00`
+    },
+    {
+      id: "val-102",
+      attendanceId: "att-102",
+      validatorId: "padm-1",
+      checkInVerdict: "Valid",
+      checkOutVerdict: "Valid",
+      finalAttendanceStatus: "Terlambat",
+      activityAlignment: "Sesuai",
+      scores: { sikap: 4, disiplin: 3, keterampilan: 4, inisiatif: 4 },
+      notes: "Datang terlambat 15 menit saat tugas Concierge & Bellboy, namun penanganan luggage tamu berjalan rapi.",
+      followUpFlag: "Perlu perhatian",
+      validatedAt: `${dMinus3}T15:40:00`
+    },
+    {
+      id: "val-103",
+      attendanceId: "att-103",
+      validatorId: "padm-1",
+      checkInVerdict: "Valid",
+      checkOutVerdict: "Valid",
+      finalAttendanceStatus: "Hadir",
+      activityAlignment: "Sesuai",
+      scores: { sikap: 5, disiplin: 4, keterampilan: 5, inisiatif: 4 },
+      notes: "Sangat teliti saat melakukan verifikasi paspor tamu dan update status kamar VIP di sistem.",
+      followUpFlag: "Aman",
+      validatedAt: `${dMinus2}T15:25:00`
+    },
+    {
+      id: "val-201",
+      attendanceId: "att-201",
+      validatorId: "padm-1",
+      checkInVerdict: "Valid",
+      checkOutVerdict: "Valid",
+      finalAttendanceStatus: "Hadir",
+      activityAlignment: "Sesuai",
+      scores: { sikap: 5, disiplin: 5, keterampilan: 4, inisiatif: 5 },
+      notes: "Komunikasi Bahasa Inggris dengan tamu VIP sangat baik dan responsif menangani permintaan khusus.",
+      followUpFlag: "Aman",
+      validatedAt: `${dMinus2}T22:15:00`
+    },
+    {
+      id: "val-301",
+      attendanceId: "att-301",
+      validatorId: "padm-2",
+      checkInVerdict: "Valid",
+      checkOutVerdict: "Valid",
+      finalAttendanceStatus: "Terlambat",
+      activityAlignment: "Sebagian",
+      scores: { sikap: 3, disiplin: 2, keterampilan: 3, inisiatif: 2 },
+      notes: "Terlambat masuk dan masih perlu pendampingan SOP making bed serta penataan amenities kamar suite.",
+      followUpFlag: "Perlu bimbingan",
+      validatedAt: `${dMinus3}T15:20:00`
+    },
+    {
+      id: "val-401",
+      attendanceId: "att-401",
+      validatorId: "padm-3",
+      checkInVerdict: "Valid",
+      checkOutVerdict: "Valid",
+      finalAttendanceStatus: "Hadir",
+      activityAlignment: "Sesuai",
+      scores: { sikap: 5, disiplin: 5, keterampilan: 4, inisiatif: 4 },
+      notes: "Pelayanan table setting dan taking order tamu makan malam ramah dan sesuai standar resort bintang 5.",
+      followUpFlag: "Aman",
+      validatedAt: `${dMinus2}T22:15:00`
+    }
+  ];
+  const attendanceCorrections2 = [
+    {
+      id: "cor-104",
+      attendanceId: "att-104",
+      studentId: "stu-1",
+      requestedByUserId: "usr-sis-1",
+      issueType: "Lupa check-out",
+      beforeSnapshot: {
+        checkInTime: "06:58",
+        checkOutTime: null,
+        attendanceStatus: "Hadir"
+      },
+      proposedChange: {
+        checkInTime: "06:58",
+        checkOutTime: "15:05",
+        attendanceStatus: "Hadir"
+      },
+      reason: "Membantu serah terima logbook Front Office dengan shift siang hingga selesai sehingga lupa menekan check-out.",
+      evidenceFileName: "foto_handover_frontoffice.jpg",
+      status: "Waiting Verification",
+      reviewedByUserId: null,
+      reviewedAt: null,
+      reviewNote: null,
+      createdAt: `${dMinus1}T17:15:00`
+    }
+  ];
+  const leaveRequests2 = [
+    {
+      id: "req-402",
+      kind: "sakit",
+      studentId: "stu-4",
+      placementId: "plc-4",
+      targetDate: dMinus1,
+      durationDays: 1,
+      reason: "Demam tinggi disertai flu berat, disarankan istirahat 1 hari oleh dokter klinik.",
+      letterType: "Surat Dokter",
+      attachmentName: "surat_dokter_alya.pdf",
+      isLateRequest: false,
+      status: "Approved",
+      submittedAt: `${dMinus1}T08:10:00`,
+      reviewedByUserId: "usr-guru-1",
+      reviewNote: "Disetujui, lekas sembuh dan istirahat cukup sebelum kembali bertugas di F&B."
+    },
+    {
+      id: "req-205",
+      kind: "izin",
+      studentId: "stu-2",
+      placementId: "plc-2",
+      targetDate: dPlus2,
+      durationDays: 1,
+      reason: "Mengikuti Uji Kompetensi Keahlian (UKK) Perhotelan & English Hospitality Assessment di sekolah.",
+      letterType: "Surat Keterangan Resmi",
+      attachmentName: "surat_tugas_ukk_nadia.pdf",
+      isLateRequest: false,
+      status: "Waiting Verification",
+      submittedAt: `${today}T07:20:00`,
+      reviewedByUserId: null,
+      reviewNote: null
+    }
+  ];
+  const dailyJournals2 = [
+    {
+      id: "jrn-101",
+      studentId: "stu-1",
+      placementId: "plc-1",
+      locationId: "loc-1",
+      date: dMinus2,
+      shiftName: "Shift 1 (Morning)",
+      startTime: "07:00",
+      endTime: "15:00",
+      competency: "Prosedur Check-in Tamu & Pengoperasian Property Management System (PMS)",
+      activities: "Menyambut 18 tamu rombongan check-in, memverifikasi kode booking dan paspor, serta menerbitkan keycard kamar melalui sistem PMS Front Office.",
+      outcomes: "Seluruh proses check-in rombongan selesai dalam 25 menit tanpa kesalahan penomoran kamar.",
+      obstacles: "Satu tamu meminta upgrade tipe kamar pemandangan laut saat tingkat hunian hampir penuh.",
+      solutions: "Berkoordinasi dengan Duty Manager & Housekeeping untuk memastikan ketersediaan kamar Lagoon Access.",
+      reflection: "Kecepatan koordinasi Front Office dan Housekeeping sangat menentukan kepuasan pertama tamu.",
+      documentationName: "log_fo_mayasanur.jpg",
+      evidenceUrl: "https://drive.google.com/drive/folders/demo-raka-fo-mayasanur",
+      status: "Reviewed by Teacher",
+      attendanceMismatch: false,
+      updatedAt: `${dMinus2}T16:10:00`
+    },
+    {
+      id: "jrn-102",
+      studentId: "stu-1",
+      placementId: "plc-1",
+      locationId: "loc-1",
+      date: dMinus1,
+      shiftName: "Shift 1 (Morning)",
+      startTime: "07:00",
+      endTime: "15:00",
+      competency: "Penanganan Check-out & Audit Tagihan Tamu (Guest Folio)",
+      activities: "Membantu memproses billing minibar dan spa tamu yang melakukan check-out serta menyusun laporan serah terima shift pagi ke shift siang.",
+      outcomes: "14 guest folio terverifikasi dan diselesaikan tanpa selisih transaksi kas.",
+      obstacles: "Tamu menanyakan biaya late check-out yang belum tercantum di catatan reservasi awal.",
+      solutions: "Menjelaskan kebijakan hotel secara sopan dan mengonfirmasi ulang email persetujuan reservasi.",
+      reflection: "Ketelitian membaca catatan reservasi mencegah kesalahpahaman pembayaran saat tamu hendak berangkat.",
+      documentationName: "rekap_guest_folio.png",
+      evidenceUrl: "https://drive.google.com/file/d/demo-raka-guest-folio/view",
+      status: "Submitted",
+      attendanceMismatch: true,
+      updatedAt: `${dMinus1}T16:45:00`
+    },
+    {
+      id: "jrn-201",
+      studentId: "stu-2",
+      placementId: "plc-2",
+      locationId: "loc-1",
+      date: dMinus1,
+      shiftName: "Shift 2 (Afternoon)",
+      startTime: "14:00",
+      endTime: "22:00",
+      competency: "Guest Relation & Courtesy Call Berbahasa Inggris",
+      activities: "Melakukan courtesy call kepada tamu honeymoon & VIP menggunakan Bahasa Inggris serta menyiapkan welcome amenity di kamar.",
+      outcomes: "8 tamu VIP memberikan tanggapan positif atas kesiapan kamar dan layanan concierge.",
+      obstacles: "Beberapa tamu memiliki permintaan diet khusus untuk sarapan keesokan hari.",
+      solutions: "Mencatat dietary requirement pada profil PMS dan meneruskannya ke tim F&B Kitchen.",
+      reflection: "Penguasaan hospitality English dan pencatatan detail preferensi tamu meningkatkan kualitas layanan personal.",
+      documentationName: null,
+      evidenceUrl: "https://www.instagram.com/p/demo-hits-hospitality/",
+      status: "Reviewed by Admin",
+      attendanceMismatch: false,
+      updatedAt: `${dMinus1}T22:25:00`
+    },
+    {
+      id: "jrn-401",
+      studentId: "stu-4",
+      placementId: "plc-4",
+      locationId: "loc-3",
+      date: dMinus2,
+      shiftName: "Shift 2 (Afternoon)",
+      startTime: "14:00",
+      endTime: "22:00",
+      competency: "Table Setting & Taking Order Ala Carte Dinner Service",
+      activities: "Menyiapkan set-up meja makan malam untuk 20 meja di restoran utama serta melakukan taking order menu pembuka dan utama.",
+      outcomes: "Pesanan tersaji tepat waktu sesuai urutan course tanpa keluhan tamu.",
+      obstacles: "Lonjakan kedatangan tamu bersamaan pukul 19:00 membuat antrean dapur cukup padat.",
+      solutions: "Menginformasikan estimasi waktu penyajian secara proaktif dan menawarkan complimentary bread.",
+      reflection: "Komunikasi yang proaktif menjaga kenyamanan tamu saat dapur sedang sibuk.",
+      documentationName: null,
+      evidenceUrl: "https://drive.google.com/drive/folders/demo-alya-fbservice",
+      status: "Reviewed by Admin",
+      attendanceMismatch: false,
+      updatedAt: `${dMinus2}T22:25:00`
+    }
+  ];
+  const journalReviews2 = [
+    {
+      id: "jrev-1",
+      journalId: "jrn-101",
+      reviewerUserId: "usr-ind-1",
+      reviewerRole: "admin_industri",
+      reviewerName: "Budi Santoso",
+      comment: "Penjelasan alur check-in rombongan dan koordinasi kamar sudah sesuai SOP Front Office Hotel Maya Sanur.",
+      starRating: 5,
+      starNote: "Sangat Baik \u2014 Dokumentasi rapi & prosedur PMS tepat",
+      verdict: "Reviewed",
+      createdAt: `${dMinus2}T17:00:00`
+    },
+    {
+      id: "jrev-2",
+      journalId: "jrn-101",
+      reviewerUserId: "usr-guru-1",
+      reviewerRole: "guru",
+      reviewerName: "I Gusti Bagus Sumarta",
+      comment: "Dokumentasi baik. Pertahankan etika hospitality dan catat juga istilah PMS yang dipelajari.",
+      followUpInstruction: "Tambahkan ringkasan SOP handling room upgrade pada jurnal berikutnya.",
+      starRating: 5,
+      starNote: "Teladan \u2014 Jurnal & bukti foto Drive lengkap",
+      verdict: "Completed",
+      createdAt: `${dMinus1}T09:10:00`
+    },
+    {
+      id: "jrev-3",
+      journalId: "jrn-401",
+      reviewerUserId: "usr-ind-3",
+      reviewerRole: "admin_industri",
+      reviewerName: "Andika Pratama",
+      comment: "Siswa mampu mengikuti sequence of service restoran dengan baik, terus latih upselling menu minuman.",
+      starRating: 4,
+      starNote: "Baik \u2014 Performa service konsisten",
+      verdict: "Reviewed",
+      createdAt: `${dMinus2}T22:40:00`
+    }
+  ];
+  const warnings2 = [
+    {
+      id: "wrn-1",
+      studentId: "stu-3",
+      locationId: "loc-2",
+      teacherId: "tch-3",
+      priority: "Critical",
+      category: "Risiko kedisiplinan",
+      title: "Alpa 2 hari berturut-turut",
+      description: "Bagus Setiawan tidak melakukan check-in dan tidak ada pengajuan izin/sakit selama 2 hari berturut-turut di departemen Housekeeping The Mulia Nusa Dua.",
+      source: "Otomatis",
+      status: "Assigned",
+      followUpNotes: "Guru pembimbing I Kadek Wihendradinata menghubungi orang tua & Executive Housekeeper.",
+      studentResponse: null,
+      createdAt: `${dMinus1}T16:05:00`,
+      updatedAt: `${today}T07:30:00`
+    },
+    {
+      id: "wrn-2",
+      studentId: "stu-1",
+      locationId: "loc-1",
+      teacherId: "tch-1",
+      priority: "Medium",
+      category: "Absensi tidak lengkap",
+      title: "1 absensi belum check-out",
+      description: `Raka Pratama melakukan check-in pada ${dMinus1} pukul 06:58 (Front Office / Receptionist) tanpa check-out. Permintaan koreksi telah diajukan.`,
+      source: "Otomatis",
+      status: "Waiting Response",
+      followUpNotes: "Menunggu verifikasi Front Office Manager atas permintaan koreksi lupa check-out.",
+      studentResponse: "Sudah mengajukan koreksi beserta foto handover shift Front Office.",
+      createdAt: `${dMinus1}T16:30:00`,
+      updatedAt: `${dMinus1}T17:16:00`
+    },
+    {
+      id: "wrn-3",
+      studentId: "stu-3",
+      locationId: "loc-2",
+      teacherId: "tch-3",
+      priority: "High",
+      category: "Kompetensi perlu bimbingan",
+      title: "Skor disiplin & keterampilan housekeeping perlu pendampingan",
+      description: "Executive Housekeeper Ni Luh Putu Sari menandai status Perlu bimbingan pada standar penataan kamar dan ketepatan waktu.",
+      source: "Manual",
+      status: "In Progress",
+      followUpNotes: "Dijadwalkan pembinaan kedisiplinan dan review SOP kamar bersama guru pembimbing.",
+      studentResponse: null,
+      createdAt: `${dMinus3}T16:30:00`,
+      updatedAt: `${dMinus2}T09:00:00`
+    }
+  ];
+  const activityLogs2 = [
+    {
+      id: "log-1",
+      timestamp: `${dMinus2}T06:55:12`,
+      userId: "usr-sis-1",
+      userName: "Raka Pratama",
+      userRole: "siswa",
+      action: "Check-in GPS",
+      module: "Absensi",
+      recordId: "att-103",
+      beforeData: null,
+      afterData: "Status: Hadir \xB7 Peran Tugas: Front Office / Receptionist \xB7 Jarak: 5m \xB7 QR Terverifikasi",
+      reason: "Absensi harian Shift 1 (Morning) Program HITS",
+      ipAddress: "103.147.22.14",
+      device: "Android \xB7 Chrome Mobile",
+      result: "Berhasil"
+    },
+    {
+      id: "log-2",
+      timestamp: `${dMinus2}T15:25:40`,
+      userId: "usr-ind-1",
+      userName: "Budi Santoso",
+      userRole: "admin_industri",
+      action: "Validasi & Evaluasi",
+      module: "Validasi",
+      recordId: "att-103",
+      beforeData: "Menunggu validasi",
+      afterData: "Valid \xB7 Rata-rata skor 4.5/5",
+      reason: "Pemeriksaan kehadiran dan pelayanan Front Office",
+      ipAddress: "180.252.88.19",
+      device: "Windows \xB7 Edge Desktop",
+      result: "Berhasil",
+      approvalId: "val-103"
+    },
+    {
+      id: "log-3",
+      timestamp: `${dMinus1}T17:15:08`,
+      userId: "usr-sis-1",
+      userName: "Raka Pratama",
+      userRole: "siswa",
+      action: "Pengajuan Koreksi Absensi",
+      module: "Absensi",
+      recordId: "cor-104",
+      beforeData: "Check-out: belum tercatat",
+      afterData: "Usulan Check-out: 15:05",
+      reason: "Lupa check-out setelah serah terima shift Front Office",
+      ipAddress: "103.147.22.14",
+      device: "Android \xB7 Chrome Mobile",
+      result: "Berhasil"
+    },
+    {
+      id: "log-4",
+      timestamp: `${dMinus1}T16:05:00`,
+      userId: "system",
+      userName: "Mesin Peringatan Otomatis",
+      userRole: "sistem",
+      action: "Deteksi Warning Critical",
+      module: "Warning",
+      recordId: "wrn-1",
+      beforeData: null,
+      afterData: "Alpa 2 hari berturut-turut (Bagus Setiawan)",
+      reason: "Melebihi ambang batas consecutiveAlpaThreshold = 2",
+      ipAddress: "127.0.0.1",
+      device: "Server Scheduler",
+      result: "Berhasil"
+    },
+    {
+      id: "log-5",
+      timestamp: `${today}T07:30:14`,
+      userId: "usr-guru-3",
+      userName: "I Kadek Wihendradinata",
+      userRole: "guru",
+      action: "Update Tindak Lanjut Warning",
+      module: "Guru",
+      recordId: "wrn-1",
+      beforeData: "Status: New",
+      afterData: "Status: Assigned \xB7 Menghubungi orang tua & mentor hotel",
+      reason: "Tindak lanjut kasus ketidakhadiran siswa HITS",
+      ipAddress: "114.124.195.8",
+      device: "macOS \xB7 Chrome Desktop",
+      result: "Berhasil"
+    }
+  ];
+  const loginLogs2 = [
+    {
+      id: "lin-1",
+      timestamp: `${today}T07:28:10`,
+      email: "gusti.sumarta@smkhits.sch.id",
+      userName: "I Gusti Bagus Sumarta",
+      role: "guru",
+      status: "Success",
+      ipAddress: "114.124.195.8",
+      device: "macOS \xB7 Chrome Desktop",
+      note: "Sesi aktif monitoring pagi Program HITS"
+    },
+    {
+      id: "lin-2",
+      timestamp: `${today}T13:45:02`,
+      email: "nadia.kusuma@siswa.smkhits.sch.id",
+      userName: "Nadia Kusuma",
+      role: "siswa",
+      status: "Success",
+      ipAddress: "103.147.22.90",
+      device: "iPhone \xB7 Safari Mobile",
+      note: "Login sebelum check-in GPS shift siang"
+    },
+    {
+      id: "lin-3",
+      timestamp: `${dMinus1}T22:14:33`,
+      email: "unknown.attacker@mail.test",
+      userName: "Tidak Dikenal",
+      role: "unknown",
+      status: "Failed",
+      ipAddress: "45.134.12.77",
+      device: "Linux \xB7 Automated Client",
+      note: "3x percobaan sandi salah"
+    }
+  ];
+  const settings = {
+    lateGraceMinutes: 10,
+    defaultRadiusMeters: 150,
+    maxGpsAccuracyMeters: 60,
+    lateRepeatThreshold: 3,
+    consecutiveAlpaThreshold: 2,
+    validationDelayHours: 24,
+    overdueJournalDays: 2,
+    countLateAsPresent: true,
+    excludeExcusedFromDenominator: true,
+    requireDynamicQr: false,
+    allowParentSickNote: true
+  };
+  return {
+    users: users2,
+    students: students2,
+    teachers: teachers2,
+    practiceLocations: practiceLocations2,
+    locationShifts: locationShifts2,
+    practiceAdmins: practiceAdmins2,
+    placements: placements2,
+    schedules: schedules2,
+    attendanceRecords: attendanceRecords2,
+    attendanceValidations: attendanceValidations2,
+    attendanceCorrections: attendanceCorrections2,
+    leaveRequests: leaveRequests2,
+    dailyJournals: dailyJournals2,
+    journalReviews: journalReviews2,
+    warnings: warnings2,
+    activityLogs: activityLogs2,
+    loginLogs: loginLogs2,
+    settings
+  };
+}
+
+// src/domain/rules.ts
+function calculateHaversineDistanceMeters(lat1, lng1, lat2, lng2) {
+  const R = 6371e3;
+  const toRad = (deg) => deg * Math.PI / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return Math.round(R * c);
+}
+function timeToMinutes(hhmm) {
+  const [h, m] = hhmm.split(":").map(Number);
+  if (Number.isNaN(h) || Number.isNaN(m)) return 0;
+  return h * 60 + m;
+}
+function evaluateGpsCheckIn(input) {
+  const distanceMeters = calculateHaversineDistanceMeters(
+    input.studentLat,
+    input.studentLng,
+    input.locationLat,
+    input.locationLng
+  );
+  const withinRadius = distanceMeters <= input.radiusMeters;
+  const gpsAccurateEnough = input.gpsAccuracyMeters <= input.maxGpsAccuracyMeters;
+  const qrMatched = !input.requireDynamicQr || Boolean(input.providedQrCode) && input.providedQrCode?.trim().toUpperCase() === input.expectedQrCode?.trim().toUpperCase();
+  const warnings2 = [];
+  if (!input.hasActiveSchedule) {
+    return {
+      allowed: false,
+      distanceMeters,
+      withinRadius,
+      gpsAccurateEnough,
+      qrMatched,
+      attendanceStatus: "Belum dijadwalkan",
+      warnings: warnings2,
+      rejectionReason: "Tidak ada jadwal praktik aktif pada tanggal ini."
+    };
+  }
+  if (!withinRadius) {
+    return {
+      allowed: false,
+      distanceMeters,
+      withinRadius,
+      gpsAccurateEnough,
+      qrMatched,
+      attendanceStatus: "Belum Absen",
+      warnings: warnings2,
+      rejectionReason: `Posisi berada ${distanceMeters}m dari lokasi praktik (batas radius ${input.radiusMeters}m). Ajukan koreksi jika GPS bermasalah.`
+    };
+  }
+  if (!qrMatched) {
+    return {
+      allowed: false,
+      distanceMeters,
+      withinRadius,
+      gpsAccurateEnough,
+      qrMatched,
+      attendanceStatus: "Belum Absen",
+      warnings: warnings2,
+      rejectionReason: "Kode QR dinamis lokasi praktik tidak cocok atau kosong."
+    };
+  }
+  if (!gpsAccurateEnough) {
+    warnings2.push(
+      `Akurasi GPS rendah (${input.gpsAccuracyMeters}m). Diperlukan verifikasi tambahan admin.`
+    );
+  }
+  const startMins = timeToMinutes(input.scheduledStartTime);
+  const actualMins = timeToMinutes(input.checkInTime);
+  const isLate = actualMins > startMins + input.lateGraceMinutes;
+  return {
+    allowed: true,
+    distanceMeters,
+    withinRadius,
+    gpsAccurateEnough,
+    qrMatched,
+    attendanceStatus: isLate ? "Terlambat" : "Hadir",
+    warnings: warnings2,
+    rejectionReason: null
+  };
+}
+function evaluateGpsCheckOut(params) {
+  const startM = timeToMinutes(params.scheduledStartTime);
+  let endM = timeToMinutes(params.scheduledEndTime);
+  let outM = timeToMinutes(params.checkOutTime);
+  if (endM <= startM) {
+    endM += 24 * 60;
+    if (outM < startM) {
+      outM += 24 * 60;
+    }
+  }
+  const diff = outM - endM;
+  if (diff < -15) {
+    return {
+      verdict: "Pulang Lebih Awal",
+      note: `Check-out ${params.checkOutTime} lebih awal ${Math.abs(diff)} menit dari jam pulang shift (${params.scheduledEndTime}).`
+    };
+  }
+  if (diff > 30) {
+    return {
+      verdict: "Lembur / Melebihi Jam Shift",
+      note: `Check-out ${params.checkOutTime} melebihi ${diff} menit dari jam pulang shift (${params.scheduledEndTime}).`
+    };
+  }
+  return {
+    verdict: "Sesuai Jadwal Shift",
+    note: `Check-out ${params.checkOutTime} sesuai pedoman jam pulang shift (${params.scheduledEndTime}).`
+  };
+}
+function sanitizeExternalHttpUrl(raw) {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed) {
+    return { valid: true, normalized: null };
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return {
+        valid: false,
+        normalized: null,
+        error: "Link bukti foto harus menggunakan protokol https:// atau http://."
+      };
+    }
+    return { valid: true, normalized: parsed.toString() };
+  } catch {
+    return {
+      valid: false,
+      normalized: null,
+      error: "Format link bukti foto tidak valid. Contoh: https://drive.google.com/..."
+    };
+  }
+}
+function validateAvatarImageUrl(raw) {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed) {
+    return { valid: true, normalized: null };
+  }
+  if (/^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
+    if (trimmed.length > 48e4) {
+      return {
+        valid: false,
+        normalized: null,
+        error: "Ukuran foto profil terlalu besar. Maksimal sekitar 350 KB."
+      };
+    }
+    return { valid: true, normalized: trimmed };
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:") {
+      return {
+        valid: false,
+        normalized: null,
+        error: "URL foto profil harus menggunakan protokol https:// atau unggah file gambar langsung."
+      };
+    }
+    return { valid: true, normalized: parsed.toString() };
+  } catch {
+    return {
+      valid: false,
+      normalized: null,
+      error: "Format foto profil tidak valid. Gunakan file JPG/PNG/WebP atau tautan https://."
+    };
+  }
+}
+function evaluateLeaveOrSickRequest(params) {
+  if (!params.targetDate) {
+    return {
+      valid: false,
+      isLateRequest: false,
+      initialStatus: "Draft",
+      error: "Tanggal praktik yang ditinggalkan wajib dipilih."
+    };
+  }
+  if (!params.reason.trim() || params.reason.trim().length < 5) {
+    return {
+      valid: false,
+      isLateRequest: false,
+      initialStatus: "Draft",
+      error: "Alasan pengajuan wajib diisi minimal 5 karakter."
+    };
+  }
+  if (!params.attachmentName.trim()) {
+    return {
+      valid: false,
+      isLateRequest: false,
+      initialStatus: "Revision Required",
+      error: "Surat keterangan (PDF/foto) wajib dilampirkan."
+    };
+  }
+  const target = (/* @__PURE__ */ new Date(`${params.targetDate}T00:00:00Z`)).getTime();
+  const submitted = (/* @__PURE__ */ new Date(`${params.submittedDate}T00:00:00Z`)).getTime();
+  const diffDays = Math.round((target - submitted) / (1e3 * 60 * 60 * 24));
+  if (params.kind === "izin") {
+    if (diffDays < 0) {
+      return {
+        valid: false,
+        isLateRequest: true,
+        initialStatus: "Late Submission",
+        error: "Izin terencana tidak dapat diajukan untuk tanggal yang sudah lewat."
+      };
+    }
+    const isLateRequest = diffDays < 1;
+    return {
+      valid: true,
+      isLateRequest,
+      initialStatus: isLateRequest ? "Late Submission" : "Waiting Verification",
+      error: null
+    };
+  }
+  if (diffDays < -1) {
+    return {
+      valid: true,
+      isLateRequest: true,
+      initialStatus: "Late Submission",
+      error: null
+    };
+  }
+  return {
+    valid: true,
+    isLateRequest: false,
+    initialStatus: "Waiting Verification",
+    error: null
+  };
+}
+function computeCompetencyAverages(validations) {
+  if (validations.length === 0) {
+    return {
+      sikap: 0,
+      disiplin: 0,
+      keterampilan: 0,
+      inisiatif: 0,
+      overall: 0,
+      count: 0
+    };
+  }
+  let sikap = 0;
+  let disiplin = 0;
+  let keterampilan = 0;
+  let inisiatif = 0;
+  for (const v of validations) {
+    sikap += v.scores.sikap;
+    disiplin += v.scores.disiplin;
+    keterampilan += v.scores.keterampilan;
+    inisiatif += v.scores.inisiatif;
+  }
+  const n = validations.length;
+  const avgSikap = Math.round(sikap / n * 10) / 10;
+  const avgDisiplin = Math.round(disiplin / n * 10) / 10;
+  const avgKeterampilan = Math.round(keterampilan / n * 10) / 10;
+  const avgInisiatif = Math.round(inisiatif / n * 10) / 10;
+  const overall = Math.round((avgSikap + avgDisiplin + avgKeterampilan + avgInisiatif) / 4 * 10) / 10;
+  return {
+    sikap: avgSikap,
+    disiplin: avgDisiplin,
+    keterampilan: avgKeterampilan,
+    inisiatif: avgInisiatif,
+    overall,
+    count: n
+  };
+}
+var WARNING_TRANSITIONS = {
+  New: ["Assigned", "In Progress", "Resolved", "Closed"],
+  Assigned: ["In Progress", "Waiting Response", "Resolved", "Closed"],
+  "In Progress": ["Waiting Response", "Resolved", "Closed"],
+  "Waiting Response": ["In Progress", "Resolved", "Closed"],
+  Resolved: ["Closed", "In Progress"],
+  Closed: ["In Progress"]
+};
+function canTransitionWarningStatus(from, to) {
+  if (from === to) return true;
+  return WARNING_TRANSITIONS[from]?.includes(to) ?? false;
+}
+function detectAutomaticWarnings(params) {
+  const newWarnings = [];
+  const hasOpenCategory = (studentId, category) => params.existingWarnings.some(
+    (w) => w.studentId === studentId && w.category === category && w.status !== "Resolved" && w.status !== "Closed"
+  );
+  for (const student of params.students) {
+    const placement = params.placements.find(
+      (p) => p.studentId === student.id && p.status === "Aktif"
+    );
+    if (!placement) continue;
+    const studentAtt = params.attendance.filter((a) => a.studentId === student.id).sort((a, b) => a.date.localeCompare(b.date));
+    const lateCount = studentAtt.filter((a) => a.attendanceStatus === "Terlambat").length;
+    if (lateCount >= params.settings.lateRepeatThreshold && !hasOpenCategory(student.id, "Keterlambatan berulang")) {
+      newWarnings.push({
+        studentId: student.id,
+        locationId: placement.locationId,
+        teacherId: student.teacherId,
+        priority: "High",
+        category: "Keterlambatan berulang",
+        title: `Terlambat ${lateCount}x pada periode praktik`,
+        description: `${student.name} tercatat terlambat sebanyak ${lateCount} kali (batas toleransi: ${params.settings.lateRepeatThreshold}x).`,
+        source: "Otomatis",
+        status: "New",
+        followUpNotes: "",
+        studentResponse: null
+      });
+    }
+    let maxConsecutiveAlpa = 0;
+    let streak = 0;
+    for (const a of studentAtt) {
+      if (a.attendanceStatus === "Alpa") {
+        streak++;
+        if (streak > maxConsecutiveAlpa) maxConsecutiveAlpa = streak;
+      } else {
+        streak = 0;
+      }
+    }
+    if (maxConsecutiveAlpa >= params.settings.consecutiveAlpaThreshold && !hasOpenCategory(student.id, "Risiko kedisiplinan")) {
+      newWarnings.push({
+        studentId: student.id,
+        locationId: placement.locationId,
+        teacherId: student.teacherId,
+        priority: "Critical",
+        category: "Risiko kedisiplinan",
+        title: `Alpa ${maxConsecutiveAlpa} hari berturut-turut`,
+        description: `${student.name} tidak hadir tanpa keterangan (Alpa) ${maxConsecutiveAlpa} hari berturut-turut.`,
+        source: "Otomatis",
+        status: "New",
+        followUpNotes: "",
+        studentResponse: null
+      });
+    }
+    const incompletePast = studentAtt.filter(
+      (a) => a.date < params.referenceDate && a.checkInTime && !a.checkOutTime
+    );
+    if (incompletePast.length > 0 && !hasOpenCategory(student.id, "Absensi tidak lengkap")) {
+      newWarnings.push({
+        studentId: student.id,
+        locationId: placement.locationId,
+        teacherId: student.teacherId,
+        priority: "Medium",
+        category: "Absensi tidak lengkap",
+        title: `${incompletePast.length} absensi belum check-out`,
+        description: `${student.name} melakukan check-in pada ${incompletePast[0].date} tanpa catatan check-out.`,
+        source: "Otomatis",
+        status: "New",
+        followUpNotes: "",
+        studentResponse: null
+      });
+    }
+    const attIds = new Set(studentAtt.map((a) => a.id));
+    const studentVals = params.validations.filter((v) => attIds.has(v.attendanceId));
+    const avg = computeCompetencyAverages(studentVals);
+    if (avg.count > 0 && avg.overall < 2.5 && !hasOpenCategory(student.id, "Kompetensi perlu bimbingan")) {
+      newWarnings.push({
+        studentId: student.id,
+        locationId: placement.locationId,
+        teacherId: student.teacherId,
+        priority: "High",
+        category: "Kompetensi perlu bimbingan",
+        title: `Skor evaluasi industri rendah (${avg.overall}/5)`,
+        description: `Rata-rata penilaian mentor industri untuk ${student.name} berada di bawah standar (${avg.overall}/5).`,
+        source: "Otomatis",
+        status: "New",
+        followUpNotes: "",
+        studentResponse: null
+      });
+    }
+  }
+  return newWarnings;
+}
+function validateRegistrationFields(input) {
+  if (input.role === "super_admin") {
+    return "Role Super Admin tidak tersedia melalui pendaftaran umum.";
+  }
+  if (input.name.trim().length < 3) {
+    return "Nama lengkap minimal 3 karakter.";
+  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.email.trim())) {
+    return "Format alamat email tidak valid.";
+  }
+  if (input.phone.replace(/\D/g, "").length < 9) {
+    return "Nomor HP minimal 9 digit angka.";
+  }
+  if (input.identityNumber.trim().length < 4) {
+    return "NIS / NIP / ID identitas wajib diisi.";
+  }
+  if (input.password.length < 6) {
+    return "Kata sandi minimal 6 karakter.";
+  }
+  return null;
+}
+function swapScheduleShifts(schedules2, scheduleIdA, scheduleIdB) {
+  const a = schedules2.find((s) => s.id === scheduleIdA);
+  const b = schedules2.find((s) => s.id === scheduleIdB);
+  if (!a || !b || a.id === b.id) return null;
+  return schedules2.map((item) => {
+    if (item.id === a.id) {
+      return {
+        ...item,
+        shiftName: b.shiftName,
+        startTime: b.startTime,
+        endTime: b.endTime,
+        taskRole: b.taskRole,
+        isHoliday: b.isHoliday
+      };
+    }
+    if (item.id === b.id) {
+      return {
+        ...item,
+        shiftName: a.shiftName,
+        startTime: a.startTime,
+        endTime: a.endTime,
+        taskRole: a.taskRole,
+        isHoliday: a.isHoliday
+      };
+    }
+    return item;
+  });
+}
+var INDONESIAN_MONTHS = [
+  "Januari",
+  "Februari",
+  "Maret",
+  "April",
+  "Mei",
+  "Juni",
+  "Juli",
+  "Agustus",
+  "September",
+  "Oktober",
+  "November",
+  "Desember"
+];
+function formatMonthLabelId(monthKey) {
+  const [yStr, mStr] = monthKey.split("-");
+  const mIdx = Number(mStr) - 1;
+  const monthName = INDONESIAN_MONTHS[mIdx] ?? monthKey;
+  return yStr ? `${monthName} ${yStr}` : monthKey;
+}
+function computePublicMonthlyHighlights(input) {
+  const studentMap = new Map(input.students.map((s) => [s.id, s]));
+  const locationMap = new Map(input.locations.map((l) => [l.id, l]));
+  const activePlacementByStudent = /* @__PURE__ */ new Map();
+  for (const plc of input.placements) {
+    if (plc.status === "Aktif" || !activePlacementByStudent.has(plc.studentId)) {
+      activePlacementByStudent.set(plc.studentId, plc);
+    }
+  }
+  const journalMap = new Map(input.journals.map((j) => [j.id, j]));
+  const attendanceMap = new Map(input.attendance.map((a) => [a.id, a]));
+  const monthBuckets = /* @__PURE__ */ new Map();
+  const ensureBucket = (monthKey, studentId) => {
+    let byStu = monthBuckets.get(monthKey);
+    if (!byStu) {
+      byStu = /* @__PURE__ */ new Map();
+      monthBuckets.set(monthKey, byStu);
+    }
+    let b = byStu.get(studentId);
+    if (!b) {
+      b = {
+        studentId,
+        totalStars: 0,
+        reviewCount: 0,
+        scoreSum: 0,
+        scoreCount: 0
+      };
+      byStu.set(studentId, b);
+    }
+    return b;
+  };
+  for (const rev of input.journalReviews) {
+    const jrn = journalMap.get(rev.journalId);
+    if (!jrn || !jrn.date || jrn.date.length < 7) continue;
+    if (!studentMap.has(jrn.studentId)) continue;
+    const monthKey = jrn.date.slice(0, 7);
+    const bucket = ensureBucket(monthKey, jrn.studentId);
+    const stars = Math.max(0, Math.min(5, Number(rev.starRating) || 0));
+    bucket.totalStars += stars;
+    bucket.reviewCount += 1;
+  }
+  for (const val of input.validations) {
+    const att = attendanceMap.get(val.attendanceId);
+    if (!att || !att.date || att.date.length < 7) continue;
+    if (!studentMap.has(att.studentId)) continue;
+    const monthKey = att.date.slice(0, 7);
+    const bucket = ensureBucket(monthKey, att.studentId);
+    const avg = (Number(val.scores.sikap || 0) + Number(val.scores.disiplin || 0) + Number(val.scores.keterampilan || 0) + Number(val.scores.inisiatif || 0)) / 4;
+    if (avg > 0) {
+      bucket.scoreSum += avg;
+      bucket.scoreCount += 1;
+    }
+  }
+  const maxMonths = input.maxMonths ?? 6;
+  const sortedMonths = Array.from(monthBuckets.keys()).sort((a, b) => b.localeCompare(a)).slice(0, maxMonths);
+  const monthlyTop = sortedMonths.map((monthKey) => {
+    const byStu = monthBuckets.get(monthKey);
+    const ranked = Array.from(byStu.values()).map((b) => {
+      const stu = studentMap.get(b.studentId);
+      const plc = activePlacementByStudent.get(b.studentId);
+      const loc = plc ? locationMap.get(plc.locationId) : void 0;
+      return {
+        studentId: b.studentId,
+        studentName: stu.name,
+        className: stu.className,
+        locationName: loc?.name ?? "Mitra Industri HITS",
+        totalStars: b.totalStars,
+        reviewCount: b.reviewCount,
+        avgScore: b.scoreCount > 0 ? Math.round(b.scoreSum / b.scoreCount * 10) / 10 : 0
+      };
+    }).sort((a, b) => {
+      if (b.totalStars !== a.totalStars) return b.totalStars - a.totalStars;
+      if (b.avgScore !== a.avgScore) return b.avgScore - a.avgScore;
+      if (b.reviewCount !== a.reviewCount) return b.reviewCount - a.reviewCount;
+      return a.studentName.localeCompare(b.studentName);
+    }).slice(0, 3);
+    return {
+      monthKey,
+      monthLabel: formatMonthLabelId(monthKey),
+      topStudents: ranked
+    };
+  });
+  return {
+    totalStudents: input.students.length,
+    totalLocations: input.locations.length,
+    totalActivePlacements: input.placements.filter((p) => p.status === "Aktif").length,
+    monthlyTop
+  };
+}
+function canStudentEditJournal(status) {
+  return status === "Draft" || status === "Submitted" || status === "Revision Required";
+}
+function parseBulkUsersCsv(rawText, defaultPasswordFallback = "demo123") {
+  const lines = rawText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (lines.length === 0) {
+    return { validRows: [], errors: ["Daftar pengguna masal masih kosong."] };
+  }
+  const validRows = [];
+  const errors = [];
+  const seenEmails = /* @__PURE__ */ new Set();
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const delim = line.includes("	") ? "	" : line.includes(";") && !line.includes(",") ? ";" : ",";
+    const cols = line.split(delim).map((c) => c.trim().replace(/^"|"$/g, ""));
+    if (i === 0 && (cols[0]?.toLowerCase().includes("role") || cols[0]?.toLowerCase().includes("peran") || cols[2]?.toLowerCase().includes("email"))) {
+      continue;
+    }
+    if (cols.length < 4) {
+      errors.push(
+        `Baris ${i + 1}: minimal 4 kolom (Role, Nama, Email, NIS/NIP/ID).`
+      );
+      continue;
+    }
+    const rawRole = (cols[0] ?? "").toLowerCase();
+    let role = null;
+    if (rawRole === "siswa" || rawRole === "student" || rawRole === "murid") {
+      role = "siswa";
+    } else if (rawRole === "guru" || rawRole === "teacher" || rawRole === "pembimbing") {
+      role = "guru";
+    } else if (rawRole === "admin_industri" || rawRole === "admin industri" || rawRole === "admin praktek" || rawRole === "admin praktik" || rawRole === "admin") {
+      role = "admin_industri";
+    }
+    if (!role) {
+      errors.push(
+        `Baris ${i + 1}: role "${cols[0]}" tidak dikenali (gunakan siswa, guru, atau admin_industri).`
+      );
+      continue;
+    }
+    const name = (cols[1] ?? "").trim();
+    const email = (cols[2] ?? "").trim().toLowerCase();
+    const identityNumber = (cols[3] ?? "").trim();
+    const phone = (cols[4] ?? "").trim() || "081200000000";
+    const extraInfo = (cols[5] ?? "").trim();
+    const rowPass = (cols[6] ?? "").trim() || defaultPasswordFallback || "demo123";
+    if (name.length < 3) {
+      errors.push(`Baris ${i + 1}: nama "${name}" minimal 3 karakter.`);
+      continue;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      errors.push(`Baris ${i + 1}: email "${email}" tidak valid.`);
+      continue;
+    }
+    if (seenEmails.has(email)) {
+      errors.push(`Baris ${i + 1}: email "${email}" duplikat di daftar impor.`);
+      continue;
+    }
+    if (identityNumber.length < 4) {
+      errors.push(`Baris ${i + 1}: NIS/NIP/ID "${identityNumber}" minimal 4 karakter.`);
+      continue;
+    }
+    if (rowPass.length < 6) {
+      errors.push(`Baris ${i + 1}: password minimal 6 karakter.`);
+      continue;
+    }
+    seenEmails.add(email);
+    validRows.push({
+      role,
+      name,
+      email,
+      identityNumber,
+      phone,
+      extraInfo,
+      defaultPassword: rowPass
+    });
+  }
+  return { validRows, errors };
+}
+function normalizeMinutesRange(startHHmm, endHHmm) {
+  const s = timeToMinutes(startHHmm);
+  let e = timeToMinutes(endHHmm);
+  if (e <= s) e += 24 * 60;
+  return [s, e];
+}
+function doShiftTimesOverlap(aStart, aEnd, bStart, bEnd) {
+  const [s1, e1] = normalizeMinutesRange(aStart, aEnd);
+  const [s2, e2] = normalizeMinutesRange(bStart, bEnd);
+  return s1 < e2 && s2 < e1;
+}
+function detectPlacementAndShiftConflict(input) {
+  const activeStatuses = /* @__PURE__ */ new Set([
+    "Aktif",
+    "Menunggu Validasi Admin"
+  ]);
+  const otherActive = input.placements.find(
+    (p) => p.studentId === input.studentId && p.id !== (input.targetPlacementId ?? "") && activeStatuses.has(p.status)
+  );
+  if (otherActive) {
+    const locName = input.locations.find((l) => l.id === otherActive.locationId)?.name ?? otherActive.locationId;
+    const sameLoc = otherActive.locationId === input.targetLocationId;
+    return {
+      hasConflict: true,
+      conflictType: "active_placement",
+      conflictingPlacement: otherActive,
+      conflictingSchedule: null,
+      message: sameLoc ? `Siswa sudah memiliki penempatan ${otherActive.status} di ${locName} (${otherActive.shiftName} ${otherActive.checkInStart}\u2013${otherActive.checkOutEnd}). Ubah data yang ada atau tarik penempatan sebelumnya.` : `Siswa masih terdaftar (${otherActive.status}) di ${locName} (${otherActive.shiftName} ${otherActive.checkInStart}\u2013${otherActive.checkOutEnd}). Untuk mencegah double tempat & double shift, tarik siswa dari tempat sebelumnya terlebih dahulu.`
+    };
+  }
+  if (input.targetDate) {
+    const conflictingSch = input.schedules.find(
+      (s) => s.studentId === input.studentId && s.date === input.targetDate && !s.isHoliday && s.placementId !== (input.targetPlacementId ?? "") && doShiftTimesOverlap(s.startTime, s.endTime, input.checkInStart, input.checkOutEnd)
+    );
+    if (conflictingSch) {
+      return {
+        hasConflict: true,
+        conflictType: "double_shift",
+        conflictingPlacement: null,
+        conflictingSchedule: conflictingSch,
+        message: `Jadwal bentrok (double shift) pada ${input.targetDate}: siswa sudah terjadwal ${conflictingSch.shiftName} (${conflictingSch.startTime}\u2013${conflictingSch.endTime}).`
+      };
+    }
+  }
+  return {
+    hasConflict: false,
+    conflictType: "none",
+    conflictingPlacement: null,
+    conflictingSchedule: null,
+    message: null
+  };
+}
+
+// src/lib/security.ts
+import crypto from "node:crypto";
+var RUNTIME_SESSION_SECRET = crypto.randomBytes(32).toString("hex");
+function getSessionSecret() {
+  return process.env.SESSION_SECRET?.trim() || RUNTIME_SESSION_SECRET;
+}
+function hashPassword(password) {
+  const salt = crypto.randomBytes(16).toString("hex");
+  const derived = crypto.scryptSync(password, salt, 64).toString("hex");
+  return `scrypt$${salt}$${derived}`;
+}
+function verifyPassword(password, storedHash) {
+  if (!storedHash.startsWith("scrypt$")) {
+    return false;
+  }
+  const parts = storedHash.split("$");
+  if (parts.length !== 3) return false;
+  const [, salt, originalHex] = parts;
+  const derivedBuf = crypto.scryptSync(password, salt, 64);
+  const originalBuf = Buffer.from(originalHex, "hex");
+  if (derivedBuf.length !== originalBuf.length) return false;
+  return crypto.timingSafeEqual(derivedBuf, originalBuf);
+}
+function signSessionToken(input) {
+  const payload = {
+    ...input,
+    exp: Date.now() + 24 * 60 * 60 * 1e3
+  };
+  const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+  const sig = crypto.createHmac("sha256", getSessionSecret()).update(encoded).digest("base64url");
+  return `${encoded}.${sig}`;
+}
+function verifySessionToken(token) {
+  const parts = token.split(".");
+  if (parts.length !== 2) return null;
+  const [encoded, providedSig] = parts;
+  if (!encoded || !providedSig) return null;
+  const expectedSig = crypto.createHmac("sha256", getSessionSecret()).update(encoded).digest("base64url");
+  const a = Buffer.from(providedSig, "utf8");
+  const b = Buffer.from(expectedSig, "utf8");
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(
+      Buffer.from(encoded, "base64url").toString("utf8")
+    );
+    if (!parsed.userId || !parsed.exp || Date.now() > parsed.exp) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+// src/db/repository.ts
+import { desc, eq, inArray } from "drizzle-orm";
+var seedPromise = null;
+function sanitizeUser(u) {
+  return {
+    id: u.id,
+    name: u.name,
+    email: u.email,
+    phone: u.phone,
+    passwordHash: "",
+    role: u.role,
+    status: u.status,
+    identityNumber: u.identityNumber,
+    otpVerified: u.otpVerified,
+    avatarUrl: u.avatarUrl ?? null,
+    createdAt: u.createdAt
+  };
+}
+async function seedDatabaseRows() {
+  const seed = createSeedDatabase();
+  await db.insert(users).values(
+    seed.users.map((u) => ({
+      id: u.id,
+      uid: null,
+      name: u.name,
+      email: u.email.toLowerCase(),
+      phone: u.phone,
+      passwordHash: hashPassword(u.passwordHash),
+      role: u.role,
+      status: u.status,
+      identityNumber: u.identityNumber,
+      otpVerified: u.otpVerified,
+      createdAt: u.createdAt
+    }))
+  ).onConflictDoNothing();
+  await db.insert(teachers).values(seed.teachers).onConflictDoNothing();
+  await db.insert(students).values(seed.students).onConflictDoNothing();
+  await db.insert(practiceLocations).values(seed.practiceLocations).onConflictDoNothing();
+  await db.insert(locationShifts).values(seed.locationShifts).onConflictDoNothing();
+  await db.insert(practiceAdmins).values(seed.practiceAdmins).onConflictDoNothing();
+  await db.insert(placements).values(seed.placements).onConflictDoNothing();
+  await db.insert(schedules).values(
+    seed.schedules.map((s) => ({
+      id: s.id,
+      placementId: s.placementId,
+      studentId: s.studentId,
+      date: s.date,
+      shiftName: s.shiftName,
+      startTime: s.startTime,
+      endTime: s.endTime,
+      taskRole: s.taskRole ?? null,
+      isHoliday: Boolean(s.isHoliday)
+    }))
+  ).onConflictDoNothing();
+  await db.insert(attendanceRecords).values(seed.attendanceRecords).onConflictDoNothing();
+  await db.insert(attendanceValidations).values(seed.attendanceValidations).onConflictDoNothing();
+  await db.insert(attendanceCorrections).values(seed.attendanceCorrections).onConflictDoNothing();
+  await db.insert(leaveRequests).values(seed.leaveRequests).onConflictDoNothing();
+  await db.insert(dailyJournals).values(seed.dailyJournals).onConflictDoNothing();
+  await db.insert(journalReviews).values(seed.journalReviews).onConflictDoNothing();
+  await db.insert(warnings).values(seed.warnings).onConflictDoNothing();
+  await db.insert(activityLogs).values(seed.activityLogs).onConflictDoNothing();
+  await db.insert(loginLogs).values(seed.loginLogs).onConflictDoNothing();
+  await db.insert(systemSettings).values({
+    id: "default",
+    ...seed.settings,
+    activeArchiveId: null
+  }).onConflictDoNothing();
+}
+async function ensureSeededIfEmpty() {
+  if (seedPromise) {
+    return seedPromise;
+  }
+  seedPromise = (async () => {
+    try {
+      const existing = await db.select({ id: users.id }).from(users).limit(1);
+      if (existing.length === 0) {
+        await seedDatabaseRows();
+      } else {
+        const existingShifts = await db.select({ id: locationShifts.id }).from(locationShifts).limit(1);
+        if (existingShifts.length === 0) {
+          const seed = createSeedDatabase();
+          await db.insert(locationShifts).values(seed.locationShifts).onConflictDoNothing();
+        }
+      }
+    } catch (error) {
+      seedPromise = null;
+      console.error("Failed ensuring seed data in Cloud SQL:", error);
+      throw new Error("Database initialization failed. Please try again later.", {
+        cause: error
+      });
+    }
+  })();
+  return seedPromise;
+}
+async function resetAllToSeedData() {
+  try {
+    await db.delete(journalReviews);
+    await db.delete(dailyJournals);
+    await db.delete(attendanceCorrections);
+    await db.delete(attendanceValidations);
+    await db.delete(attendanceRecords);
+    await db.delete(leaveRequests);
+    await db.delete(schedules);
+    await db.delete(placements);
+    await db.delete(warnings);
+    await db.delete(practiceAdmins);
+    await db.delete(locationShifts);
+    await db.delete(students);
+    await db.delete(teachers);
+    await db.delete(practiceLocations);
+    await db.delete(activityLogs);
+    await db.delete(loginLogs);
+    await db.delete(systemSettings);
+    await db.delete(users);
+    seedPromise = null;
+    await seedDatabaseRows();
+  } catch (error) {
+    console.error("Failed resetting Cloud SQL seed data:", error);
+    throw new Error("Failed to reset database.", { cause: error });
+  }
+}
+async function findUserRecordByEmail(email) {
+  try {
+    await ensureSeededIfEmpty();
+    const rows = await db.select().from(users).where(eq(users.email, email.trim().toLowerCase())).limit(1);
+    return rows[0] ?? null;
+  } catch (error) {
+    console.error("Database query failed (findUserRecordByEmail):", error);
+    throw new Error("Database query failed. Please try again later.", { cause: error });
+  }
+}
+async function findUserRecordById(id) {
+  try {
+    await ensureSeededIfEmpty();
+    const rows = await db.select().from(users).where(eq(users.id, id)).limit(1);
+    return rows[0] ?? null;
+  } catch (error) {
+    console.error("Database query failed (findUserRecordById):", error);
+    throw new Error("Database query failed. Please try again later.", { cause: error });
+  }
+}
+async function getOrCreateFirebaseUser(input) {
+  try {
+    await ensureSeededIfEmpty();
+    const normalizedEmail = input.email.trim().toLowerCase();
+    const byUid = await db.select().from(users).where(eq(users.uid, input.uid)).limit(1);
+    if (byUid[0]) {
+      return byUid[0];
+    }
+    const byEmail = await db.select().from(users).where(eq(users.email, normalizedEmail)).limit(1);
+    if (byEmail[0]) {
+      const updated = await db.update(users).set({ uid: input.uid, otpVerified: true }).where(eq(users.id, byEmail[0].id)).returning();
+      return updated[0];
+    }
+    const adminEmail = (process.env.ADMIN_EMAIL?.trim() || "dinata.wihendra@gmail.com").toLowerCase();
+    const isInitialAdmin = normalizedEmail === adminEmail;
+    const newId = `usr-fb-${Date.now()}`;
+    const inserted = await db.insert(users).values({
+      id: newId,
+      uid: input.uid,
+      name: input.name?.trim() || normalizedEmail.split("@")[0] || "Pengguna Google",
+      email: normalizedEmail,
+      phone: "-",
+      passwordHash: hashPassword(`fb-${input.uid}`),
+      role: isInitialAdmin ? "super_admin" : "siswa",
+      status: isInitialAdmin ? "active" : "pending_approval",
+      identityNumber: isInitialAdmin ? "ADM-GOOGLE-001" : `G-${Date.now().toString().slice(-6)}`,
+      otpVerified: true,
+      createdAt: (/* @__PURE__ */ new Date()).toISOString().slice(0, 19)
+    }).onConflictDoUpdate({
+      target: users.uid,
+      set: { email: normalizedEmail }
+    }).returning();
+    return inserted[0];
+  } catch (error) {
+    console.error("Database query failed (getOrCreateFirebaseUser):", error);
+    throw new Error("Failed to synchronize user account.", { cause: error });
+  }
+}
+async function insertLoginLog(entry) {
+  try {
+    await db.insert(loginLogs).values(entry);
+  } catch (error) {
+    console.error("Failed inserting login log:", error);
+  }
+}
+async function insertActivityLog(entry) {
+  try {
+    await db.insert(activityLogs).values({
+      ...entry,
+      beforeData: entry.beforeData ?? null,
+      afterData: entry.afterData ?? null,
+      approvalId: entry.approvalId ?? null,
+      isFlagged: Boolean(entry.isFlagged),
+      flagLabel: entry.flagLabel ?? null
+    });
+  } catch (error) {
+    console.error("Failed inserting activity log:", error);
+    throw new Error("Failed to record audit log.", { cause: error });
+  }
+}
+async function getPublicDemoDirectory() {
+  try {
+    await ensureSeededIfEmpty();
+    const demoIds = [
+      "usr-sis-1",
+      "usr-ind-1",
+      "usr-guru-1",
+      "usr-guru-2",
+      "usr-guru-3",
+      "usr-super"
+    ];
+    const [demoUsers, teacherRows] = await Promise.all([
+      db.select().from(users).where(inArray(users.id, demoIds)),
+      db.select().from(teachers)
+    ]);
+    const teacherByUser = new Map(teacherRows.map((t) => [t.userId, t.department]));
+    const orderMap = new Map(demoIds.map((id, idx) => [id, idx]));
+    return demoUsers.filter((u) => u.status === "active").sort((a, b) => (orderMap.get(a.id) ?? 99) - (orderMap.get(b.id) ?? 99)).map((u) => ({
+      id: u.id,
+      name: u.name,
+      email: u.email,
+      role: u.role,
+      department: teacherByUser.get(u.id) ?? null,
+      avatarUrl: u.avatarUrl ?? null
+    }));
+  } catch (error) {
+    console.error("Database query failed (getPublicDemoDirectory):", error);
+    throw new Error("Database query failed. Please try again later.", { cause: error });
+  }
+}
+async function isArchiveReadOnlyActive() {
+  try {
+    const rows = await db.select({ activeArchiveId: systemSettings.activeArchiveId }).from(systemSettings).where(eq(systemSettings.id, "default")).limit(1);
+    return Boolean(rows[0]?.activeArchiveId);
+  } catch {
+    return false;
+  }
+}
+async function captureFullDatabaseSnapshot() {
+  await ensureSeededIfEmpty();
+  const [
+    userRows,
+    studentRows,
+    teacherRows,
+    locationRows,
+    locationShiftRows,
+    adminRows,
+    placementRows,
+    scheduleRows,
+    attendanceRows,
+    validationRows,
+    correctionRows,
+    leaveRows,
+    journalRows,
+    reviewRows,
+    warningRows,
+    activityRows,
+    loginRows,
+    settingRows
+  ] = await Promise.all([
+    db.select().from(users),
+    db.select().from(students),
+    db.select().from(teachers),
+    db.select().from(practiceLocations),
+    db.select().from(locationShifts),
+    db.select().from(practiceAdmins),
+    db.select().from(placements),
+    db.select().from(schedules),
+    db.select().from(attendanceRecords),
+    db.select().from(attendanceValidations),
+    db.select().from(attendanceCorrections),
+    db.select().from(leaveRequests),
+    db.select().from(dailyJournals),
+    db.select().from(journalReviews),
+    db.select().from(warnings),
+    db.select().from(activityLogs).orderBy(desc(activityLogs.timestamp)),
+    db.select().from(loginLogs).orderBy(desc(loginLogs.timestamp)),
+    db.select().from(systemSettings).where(eq(systemSettings.id, "default")).limit(1)
+  ]);
+  const settingsObj = settingRows[0] ? {
+    lateGraceMinutes: settingRows[0].lateGraceMinutes,
+    defaultRadiusMeters: settingRows[0].defaultRadiusMeters,
+    maxGpsAccuracyMeters: settingRows[0].maxGpsAccuracyMeters,
+    lateRepeatThreshold: settingRows[0].lateRepeatThreshold,
+    consecutiveAlpaThreshold: settingRows[0].consecutiveAlpaThreshold,
+    validationDelayHours: settingRows[0].validationDelayHours,
+    overdueJournalDays: settingRows[0].overdueJournalDays,
+    countLateAsPresent: settingRows[0].countLateAsPresent,
+    excludeExcusedFromDenominator: settingRows[0].excludeExcusedFromDenominator,
+    requireDynamicQr: settingRows[0].requireDynamicQr,
+    allowParentSickNote: settingRows[0].allowParentSickNote
+  } : createSeedDatabase().settings;
+  const snapshot = {
+    users: userRows,
+    students: studentRows,
+    teachers: teacherRows,
+    practiceLocations: locationRows,
+    locationShifts: locationShiftRows,
+    practiceAdmins: adminRows,
+    placements: placementRows.map((p) => ({
+      ...p,
+      status: p.status
+    })),
+    schedules: scheduleRows.map((s) => ({
+      id: s.id,
+      placementId: s.placementId,
+      studentId: s.studentId,
+      date: s.date,
+      shiftName: s.shiftName,
+      startTime: s.startTime,
+      endTime: s.endTime,
+      taskRole: s.taskRole ?? void 0,
+      isHoliday: s.isHoliday
+    })),
+    attendanceRecords: attendanceRows.map((a) => ({
+      ...a,
+      attendanceStatus: a.attendanceStatus,
+      validationStatus: a.validationStatus
+    })),
+    attendanceValidations: validationRows.map((v) => ({
+      ...v,
+      checkInVerdict: v.checkInVerdict,
+      checkOutVerdict: v.checkOutVerdict,
+      finalAttendanceStatus: v.finalAttendanceStatus,
+      activityAlignment: v.activityAlignment,
+      followUpFlag: v.followUpFlag
+    })),
+    attendanceCorrections: correctionRows.map((c) => ({
+      ...c,
+      issueType: c.issueType,
+      beforeSnapshot: {
+        ...c.beforeSnapshot,
+        attendanceStatus: c.beforeSnapshot.attendanceStatus
+      },
+      proposedChange: {
+        ...c.proposedChange,
+        attendanceStatus: c.proposedChange.attendanceStatus
+      },
+      status: c.status
+    })),
+    leaveRequests: leaveRows.map((l) => ({
+      ...l,
+      kind: l.kind,
+      letterType: l.letterType,
+      status: l.status
+    })),
+    dailyJournals: journalRows.map((j) => ({
+      ...j,
+      evidenceUrl: j.evidenceUrl ?? null,
+      status: j.status,
+      studentRevisionNote: j.studentRevisionNote ?? void 0
+    })),
+    journalReviews: reviewRows.map((r) => ({
+      ...r,
+      reviewerRole: r.reviewerRole,
+      followUpInstruction: r.followUpInstruction ?? void 0,
+      starRating: r.starRating,
+      starNote: r.starNote ?? void 0,
+      verdict: r.verdict
+    })),
+    warnings: warningRows.map((w) => ({
+      ...w,
+      priority: w.priority,
+      source: w.source,
+      status: w.status
+    })),
+    activityLogs: activityRows.map((l) => ({
+      ...l,
+      userRole: l.userRole,
+      module: l.module,
+      result: l.result,
+      approvalId: l.approvalId ?? void 0,
+      isFlagged: l.isFlagged,
+      flagLabel: l.flagLabel ?? void 0
+    })),
+    loginLogs: loginRows.map((l) => ({
+      ...l,
+      role: l.role,
+      status: l.status
+    })),
+    settings: settingsObj
+  };
+  const summary = {
+    totalStudents: snapshot.students.length,
+    totalPlacements: snapshot.placements.length,
+    totalAttendance: snapshot.attendanceRecords.length,
+    totalJournals: snapshot.dailyJournals.length,
+    totalValidations: snapshot.attendanceValidations.length + snapshot.journalReviews.length,
+    totalUsers: snapshot.users.length,
+    totalLocations: snapshot.practiceLocations.length
+  };
+  return { snapshot, summary };
+}
+async function getPublicHighlights() {
+  try {
+    await ensureSeededIfEmpty();
+    const [settingRow] = await db.select({ activeArchiveId: systemSettings.activeArchiveId }).from(systemSettings).where(eq(systemSettings.id, "default")).limit(1);
+    if (settingRow?.activeArchiveId) {
+      const [archiveRow] = await db.select().from(sessionArchives).where(eq(sessionArchives.id, settingRow.activeArchiveId)).limit(1);
+      if (archiveRow?.snapshotJson) {
+        const snap = archiveRow.snapshotJson;
+        return computePublicMonthlyHighlights({
+          students: snap.students ?? [],
+          locations: snap.practiceLocations ?? [],
+          placements: snap.placements ?? [],
+          journals: snap.dailyJournals ?? [],
+          journalReviews: snap.journalReviews ?? [],
+          attendance: snap.attendanceRecords ?? [],
+          validations: snap.attendanceValidations ?? []
+        });
+      }
+    }
+    const [
+      allStudents,
+      allLocations,
+      allPlacements,
+      allJournals,
+      allReviews,
+      allAttendance,
+      allValidations
+    ] = await Promise.all([
+      db.select().from(students),
+      db.select().from(practiceLocations),
+      db.select().from(placements),
+      db.select().from(dailyJournals),
+      db.select().from(journalReviews),
+      db.select().from(attendanceRecords),
+      db.select().from(attendanceValidations)
+    ]);
+    return computePublicMonthlyHighlights({
+      students: allStudents,
+      locations: allLocations,
+      placements: allPlacements,
+      journals: allJournals,
+      journalReviews: allReviews,
+      attendance: allAttendance,
+      validations: allValidations
+    });
+  } catch (error) {
+    console.error("Database query failed (getPublicHighlights):", error);
+    throw new Error("Failed to load public highlights.", { cause: error });
+  }
+}
+function scopeStateForActor(actor, fullState, sessionArchiveList, activeArchive) {
+  const cleanUsers = fullState.users.map(sanitizeUser);
+  const {
+    students: allStudents,
+    teachers: allTeachers,
+    practiceLocations: allLocations,
+    locationShifts: allLocationShifts,
+    practiceAdmins: allAdmins,
+    placements: allPlacements,
+    schedules: allSchedules,
+    attendanceRecords: allAttendance,
+    attendanceValidations: allValidations,
+    attendanceCorrections: allCorrections,
+    leaveRequests: allLeaves,
+    dailyJournals: allJournals,
+    journalReviews: allReviews,
+    warnings: allWarnings,
+    activityLogs: allActivityLogs,
+    loginLogs: allLoginLogs,
+    settings: settingsObj
+  } = fullState;
+  if (actor.role === "super_admin") {
+    return {
+      users: cleanUsers,
+      students: allStudents,
+      teachers: allTeachers,
+      practiceLocations: allLocations,
+      locationShifts: allLocationShifts,
+      practiceAdmins: allAdmins,
+      placements: allPlacements,
+      schedules: allSchedules,
+      attendanceRecords: allAttendance,
+      attendanceValidations: allValidations,
+      attendanceCorrections: allCorrections,
+      leaveRequests: allLeaves,
+      dailyJournals: allJournals,
+      journalReviews: allReviews,
+      warnings: allWarnings,
+      activityLogs: allActivityLogs,
+      loginLogs: allLoginLogs,
+      settings: settingsObj,
+      sessionArchives: sessionArchiveList,
+      activeArchive
+    };
+  }
+  if (actor.role === "guru") {
+    return {
+      users: cleanUsers.map((u) => ({ ...u, phone: "" })),
+      students: allStudents,
+      teachers: allTeachers,
+      practiceLocations: allLocations,
+      locationShifts: allLocationShifts,
+      practiceAdmins: allAdmins,
+      placements: allPlacements,
+      schedules: allSchedules,
+      attendanceRecords: allAttendance,
+      attendanceValidations: allValidations,
+      attendanceCorrections: allCorrections,
+      leaveRequests: allLeaves,
+      dailyJournals: allJournals,
+      journalReviews: allReviews,
+      warnings: allWarnings,
+      activityLogs: allActivityLogs.filter(
+        (l) => l.userId === actor.id || l.isFlagged || l.module !== "Akun"
+      ),
+      loginLogs: [],
+      settings: settingsObj,
+      sessionArchives: [],
+      activeArchive
+    };
+  }
+  if (actor.role === "admin_industri") {
+    const padm = allAdmins.find((pa) => pa.userId === actor.id);
+    const locId = padm?.locationId;
+    const locPlacements = locId ? allPlacements.filter((p) => p.locationId === locId) : [];
+    const stuIds = new Set(locPlacements.map((p) => p.studentId));
+    const locAtt = allAttendance.filter((a) => stuIds.has(a.studentId));
+    const attIds2 = new Set(locAtt.map((a) => a.id));
+    const locJournals = allJournals.filter((j) => stuIds.has(j.studentId));
+    const jrnIds2 = new Set(locJournals.map((j) => j.id));
+    return {
+      users: cleanUsers.map((u) => ({ ...u, phone: u.id === actor.id ? u.phone : "" })),
+      students: allStudents.filter((s) => stuIds.has(s.id)),
+      teachers: allTeachers,
+      practiceLocations: allLocations,
+      locationShifts: allLocationShifts,
+      practiceAdmins: allAdmins,
+      placements: locPlacements,
+      schedules: allSchedules.filter((s) => stuIds.has(s.studentId)),
+      attendanceRecords: locAtt,
+      attendanceValidations: allValidations.filter((v) => attIds2.has(v.attendanceId)),
+      attendanceCorrections: allCorrections.filter((c) => stuIds.has(c.studentId)),
+      leaveRequests: allLeaves.filter((l) => stuIds.has(l.studentId)),
+      dailyJournals: locJournals,
+      journalReviews: allReviews.filter((r) => jrnIds2.has(r.journalId)),
+      warnings: allWarnings.filter((w) => stuIds.has(w.studentId)),
+      activityLogs: allActivityLogs.filter(
+        (l) => l.userId === actor.id || l.isFlagged && (l.module === "Penempatan" || l.module === "Jadwal")
+      ),
+      loginLogs: [],
+      settings: settingsObj,
+      sessionArchives: [],
+      activeArchive
+    };
+  }
+  const stu = allStudents.find((s) => s.userId === actor.id);
+  const stuId = stu?.id ?? "";
+  const stuAtt = allAttendance.filter((a) => a.studentId === stuId);
+  const attIds = new Set(stuAtt.map((a) => a.id));
+  const stuJournals = allJournals.filter((j) => j.studentId === stuId);
+  const jrnIds = new Set(stuJournals.map((j) => j.id));
+  return {
+    users: cleanUsers.filter((u) => u.id === actor.id || u.role === "guru" || u.role === "admin_industri").map((u) => ({ ...u, phone: u.id === actor.id ? u.phone : "" })),
+    students: stu ? [stu] : [],
+    teachers: allTeachers,
+    practiceLocations: allLocations,
+    locationShifts: allLocationShifts,
+    practiceAdmins: allAdmins,
+    placements: allPlacements.filter((p) => p.studentId === stuId),
+    schedules: allSchedules.filter((s) => s.studentId === stuId),
+    attendanceRecords: stuAtt,
+    attendanceValidations: allValidations.filter((v) => attIds.has(v.attendanceId)),
+    attendanceCorrections: allCorrections.filter((c) => c.studentId === stuId),
+    leaveRequests: allLeaves.filter((l) => l.studentId === stuId),
+    dailyJournals: stuJournals,
+    journalReviews: allReviews.filter((r) => jrnIds.has(r.journalId)),
+    warnings: allWarnings.filter((w) => w.studentId === stuId),
+    activityLogs: allActivityLogs.filter((l) => l.userId === actor.id),
+    loginLogs: [],
+    settings: settingsObj,
+    sessionArchives: [],
+    activeArchive
+  };
+}
+async function loadScopedDatabaseState(actor, options) {
+  try {
+    await ensureSeededIfEmpty();
+    const [settingRows, archiveMetaRows] = await Promise.all([
+      db.select().from(systemSettings).where(eq(systemSettings.id, "default")).limit(1),
+      db.select({
+        id: sessionArchives.id,
+        title: sessionArchives.title,
+        academicYear: sessionArchives.academicYear,
+        createdAt: sessionArchives.createdAt,
+        createdByUserId: sessionArchives.createdByUserId,
+        createdByName: sessionArchives.createdByName,
+        summaryJson: sessionArchives.summaryJson
+      }).from(sessionArchives).orderBy(desc(sessionArchives.createdAt))
+    ]);
+    const archiveList = archiveMetaRows.map((a) => ({
+      id: a.id,
+      title: a.title,
+      academicYear: a.academicYear,
+      createdAt: a.createdAt,
+      createdByUserId: a.createdByUserId,
+      createdByName: a.createdByName,
+      summary: a.summaryJson
+    }));
+    const activeArchiveId = options?.forceLive ? null : settingRows[0]?.activeArchiveId ?? null;
+    if (activeArchiveId) {
+      const [activeRow] = await db.select().from(sessionArchives).where(eq(sessionArchives.id, activeArchiveId)).limit(1);
+      if (activeRow?.snapshotJson) {
+        const snap = activeRow.snapshotJson;
+        const activeMeta = {
+          id: activeRow.id,
+          title: activeRow.title,
+          academicYear: activeRow.academicYear,
+          createdAt: activeRow.createdAt,
+          createdByUserId: activeRow.createdByUserId,
+          createdByName: activeRow.createdByName,
+          summary: activeRow.summaryJson
+        };
+        const archivedFullState = {
+          users: (snap.users ?? []).map(sanitizeUser),
+          students: snap.students ?? [],
+          teachers: snap.teachers ?? [],
+          practiceLocations: snap.practiceLocations ?? [],
+          locationShifts: snap.locationShifts ?? [],
+          practiceAdmins: snap.practiceAdmins ?? [],
+          placements: snap.placements ?? [],
+          schedules: snap.schedules ?? [],
+          attendanceRecords: snap.attendanceRecords ?? [],
+          attendanceValidations: snap.attendanceValidations ?? [],
+          attendanceCorrections: snap.attendanceCorrections ?? [],
+          leaveRequests: snap.leaveRequests ?? [],
+          dailyJournals: snap.dailyJournals ?? [],
+          journalReviews: snap.journalReviews ?? [],
+          warnings: snap.warnings ?? [],
+          activityLogs: snap.activityLogs ?? [],
+          loginLogs: snap.loginLogs ?? [],
+          settings: snap.settings ?? createSeedDatabase().settings
+        };
+        return scopeStateForActor(actor, archivedFullState, archiveList, activeMeta);
+      }
+    }
+    const { snapshot } = await captureFullDatabaseSnapshot();
+    const liveFullState = {
+      ...snapshot,
+      users: snapshot.users.map(sanitizeUser)
+    };
+    return scopeStateForActor(actor, liveFullState, archiveList, null);
+  } catch (error) {
+    console.error("Database query failed (loadScopedDatabaseState):", error);
+    throw new Error("Failed to load system data from Cloud SQL.", { cause: error });
+  }
+}
+
+// src/db/mutations.ts
+function nowHHmm() {
+  const now = /* @__PURE__ */ new Date();
+  return `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(
+    2,
+    "0"
+  )}`;
+}
+function nowIso() {
+  return (/* @__PURE__ */ new Date()).toISOString().slice(0, 19);
+}
+function buildAuditEntry(actor, entry) {
+  return {
+    id: `log-${Date.now()}-${Math.floor(Math.random() * 1e3)}`,
+    timestamp: nowIso(),
+    userId: actor?.id ?? "system",
+    userName: actor?.name ?? "Sistem",
+    userRole: actor?.role ?? "sistem",
+    ipAddress: "server-api",
+    device: "Cloud SQL Backend",
+    ...entry
+  };
+}
+async function resolveActorStudent(actor, requestedStudentId) {
+  const [stu] = await db.select().from(students).where(eq2(students.id, requestedStudentId)).limit(1);
+  if (!stu) return null;
+  if (actor.role === "siswa" && stu.userId !== actor.id) {
+    return "FORBIDDEN";
+  }
+  return stu;
+}
+async function performGpsCheckInDb(actor, input) {
+  try {
+    const cleanTaskRole = input.taskRole.trim();
+    if (!cleanTaskRole) {
+      return {
+        ok: false,
+        message: "Peran tugas praktik wajib dipilih atau diisi saat absen."
+      };
+    }
+    const stuCheck = await resolveActorStudent(actor, input.studentId);
+    if (stuCheck === "FORBIDDEN") {
+      return { ok: false, message: "Tidak diizinkan melakukan absensi untuk siswa lain." };
+    }
+    if (!stuCheck) {
+      return { ok: false, message: "Data siswa tidak ditemukan." };
+    }
+    const today = getTodayIsoDate();
+    const [placement] = await db.select().from(placements).where(and(eq2(placements.studentId, input.studentId), eq2(placements.status, "Aktif"))).limit(1);
+    if (!placement) {
+      return { ok: false, message: "Siswa belum memiliki penempatan praktik aktif." };
+    }
+    const [location] = await db.select().from(practiceLocations).where(eq2(practiceLocations.id, placement.locationId)).limit(1);
+    if (!location) {
+      return { ok: false, message: "Lokasi praktik tidak ditemukan." };
+    }
+    const [schedule] = await db.select().from(schedules).where(and(eq2(schedules.studentId, input.studentId), eq2(schedules.date, today))).limit(1);
+    const [existingToday] = await db.select().from(attendanceRecords).where(
+      and(
+        eq2(attendanceRecords.studentId, input.studentId),
+        eq2(attendanceRecords.date, today)
+      )
+    ).limit(1);
+    if (existingToday && existingToday.checkInTime) {
+      return { ok: false, message: "Check-in hari ini sudah tercatat." };
+    }
+    const [settingsRow] = await db.select().from(systemSettings).where(eq2(systemSettings.id, "default")).limit(1);
+    const nowTime = input.customTime || nowHHmm();
+    const evalRes = evaluateGpsCheckIn({
+      studentLat: input.lat,
+      studentLng: input.lng,
+      locationLat: location.latitude,
+      locationLng: location.longitude,
+      radiusMeters: placement.radiusMeters,
+      gpsAccuracyMeters: input.accuracyMeters,
+      maxGpsAccuracyMeters: settingsRow?.maxGpsAccuracyMeters ?? 80,
+      scheduledStartTime: schedule?.startTime ?? placement.checkInStart,
+      checkInTime: nowTime,
+      lateGraceMinutes: settingsRow?.lateGraceMinutes ?? 10,
+      hasActiveSchedule: Boolean(schedule && !schedule.isHoliday),
+      requireDynamicQr: settingsRow?.requireDynamicQr ?? true,
+      providedQrCode: input.qrCode,
+      expectedQrCode: location.dynamicQrCode
+    });
+    if (!evalRes.allowed) {
+      return {
+        ok: false,
+        message: evalRes.rejectionReason || "Check-in ditolak oleh aturan sistem."
+      };
+    }
+    const recordId = `att-${Date.now()}`;
+    await db.insert(attendanceRecords).values({
+      id: recordId,
+      studentId: input.studentId,
+      placementId: placement.id,
+      locationId: location.id,
+      date: today,
+      shiftName: schedule?.shiftName ?? placement.shiftName,
+      taskRole: cleanTaskRole,
+      checkInTime: nowTime,
+      checkOutTime: null,
+      checkInLat: input.lat,
+      checkInLng: input.lng,
+      checkInAccuracyMeters: input.accuracyMeters,
+      distanceMeters: evalRes.distanceMeters,
+      deviceInfo: "Web / Mobile Browser",
+      qrVerified: Boolean(input.qrCode) && input.qrCode?.trim().toUpperCase() === location.dynamicQrCode.toUpperCase(),
+      photoProofName: input.photoProofName ?? null,
+      attendanceStatus: evalRes.attendanceStatus,
+      validationStatus: "Menunggu validasi",
+      incompleteWarning: false
+    });
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: "Check-in GPS",
+        module: "Absensi",
+        recordId,
+        beforeData: null,
+        afterData: `Status: ${evalRes.attendanceStatus} \xB7 Peran Tugas: ${cleanTaskRole} \xB7 Jam: ${nowTime} \xB7 Jarak: ${evalRes.distanceMeters}m`,
+        reason: "Absensi masuk sesuai jadwal praktik HITS",
+        result: "Berhasil"
+      })
+    );
+    const warnNote = evalRes.warnings.length > 0 ? ` Catatan: ${evalRes.warnings[0]}` : "";
+    return {
+      ok: true,
+      message: `Check-in berhasil (${evalRes.attendanceStatus} \xB7 Tugas: ${cleanTaskRole}, jarak ${evalRes.distanceMeters}m). Menunggu validasi admin tempat praktik.${warnNote}`
+    };
+  } catch (error) {
+    console.error("performGpsCheckInDb failed:", error);
+    throw new Error("Gagal menyimpan check-in ke database.", { cause: error });
+  }
+}
+async function performCheckOutDb(actor, attendanceId, customTime) {
+  try {
+    const [rec] = await db.select().from(attendanceRecords).where(eq2(attendanceRecords.id, attendanceId)).limit(1);
+    if (!rec) return { ok: false, message: "Data absensi tidak ditemukan." };
+    const stuCheck = await resolveActorStudent(actor, rec.studentId);
+    if (stuCheck === "FORBIDDEN") {
+      return { ok: false, message: "Tidak diizinkan check-out untuk siswa lain." };
+    }
+    if (rec.checkOutTime) {
+      return { ok: false, message: "Check-out sudah tercatat sebelumnya." };
+    }
+    const outTime = customTime || nowHHmm();
+    const [schedule] = await db.select().from(schedules).where(and(eq2(schedules.studentId, rec.studentId), eq2(schedules.date, rec.date))).limit(1);
+    const [placement] = await db.select().from(placements).where(eq2(placements.id, rec.placementId)).limit(1);
+    const schStart = schedule?.startTime ?? placement?.checkInStart ?? "07:00";
+    const schEnd = schedule?.endTime ?? placement?.checkOutEnd ?? "15:00";
+    const outEval = evaluateGpsCheckOut({
+      checkOutTime: outTime,
+      scheduledStartTime: schStart,
+      scheduledEndTime: schEnd
+    });
+    await db.update(attendanceRecords).set({ checkOutTime: outTime, incompleteWarning: false }).where(eq2(attendanceRecords.id, attendanceId));
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: `Check-out Praktik (${outEval.verdict})`,
+        module: "Absensi",
+        recordId: attendanceId,
+        beforeData: `Check-in: ${rec.checkInTime} \xB7 Check-out: -`,
+        afterData: `Check-in: ${rec.checkInTime} \xB7 Check-out: ${outTime} (Shift ${schStart}-${schEnd})`,
+        reason: outEval.note,
+        result: "Berhasil"
+      })
+    );
+    return { ok: true, message: outEval.note };
+  } catch (error) {
+    console.error("performCheckOutDb failed:", error);
+    throw new Error("Gagal menyimpan check-out ke database.", { cause: error });
+  }
+}
+async function submitAttendanceCorrectionDb(actor, input) {
+  try {
+    if (!input.reason.trim() || input.reason.trim().length < 5) {
+      return { ok: false, message: "Alasan koreksi wajib diisi minimal 5 karakter." };
+    }
+    const stuCheck = await resolveActorStudent(actor, input.studentId);
+    if (stuCheck === "FORBIDDEN") {
+      return { ok: false, message: "Tidak diizinkan mengajukan koreksi untuk siswa lain." };
+    }
+    const [rec] = await db.select().from(attendanceRecords).where(eq2(attendanceRecords.id, input.attendanceId)).limit(1);
+    if (!rec) return { ok: false, message: "Data absensi tidak ditemukan." };
+    const corrId = `cor-${Date.now()}`;
+    await db.insert(attendanceCorrections).values({
+      id: corrId,
+      attendanceId: rec.id,
+      studentId: input.studentId,
+      requestedByUserId: actor.id,
+      issueType: input.issueType,
+      beforeSnapshot: {
+        checkInTime: rec.checkInTime,
+        checkOutTime: rec.checkOutTime,
+        attendanceStatus: rec.attendanceStatus
+      },
+      proposedChange: {
+        checkInTime: input.proposedCheckIn,
+        checkOutTime: input.proposedCheckOut,
+        attendanceStatus: input.proposedStatus
+      },
+      reason: input.reason.trim(),
+      evidenceFileName: input.evidenceFileName,
+      status: "Waiting Verification",
+      reviewedByUserId: null,
+      reviewedAt: null,
+      reviewNote: null,
+      createdAt: nowIso()
+    });
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: "Ajukan Koreksi Absensi",
+        module: "Absensi",
+        recordId: corrId,
+        beforeData: `In: ${rec.checkInTime ?? "-"}, Out: ${rec.checkOutTime ?? "-"}`,
+        afterData: `Usulan In: ${input.proposedCheckIn ?? "-"}, Out: ${input.proposedCheckOut ?? "-"}`,
+        reason: input.reason.trim(),
+        result: "Berhasil"
+      })
+    );
+    return { ok: true, message: "Permintaan koreksi dikirim ke validator." };
+  } catch (error) {
+    console.error("submitAttendanceCorrectionDb failed:", error);
+    throw new Error("Gagal menyimpan permintaan koreksi.", { cause: error });
+  }
+}
+async function submitLeaveOrSickRequestDb(actor, input) {
+  try {
+    const stuCheck = await resolveActorStudent(actor, input.studentId);
+    if (stuCheck === "FORBIDDEN") {
+      return { ok: false, message: "Tidak diizinkan mengajukan izin untuk siswa lain." };
+    }
+    const [placement] = await db.select().from(placements).where(and(eq2(placements.studentId, input.studentId), eq2(placements.status, "Aktif"))).limit(1);
+    if (!placement) {
+      return { ok: false, message: "Penempatan aktif tidak ditemukan." };
+    }
+    const today = getTodayIsoDate();
+    const evalRes = evaluateLeaveOrSickRequest({
+      kind: input.kind,
+      targetDate: input.targetDate,
+      submittedDate: today,
+      attachmentName: input.attachmentName,
+      reason: input.reason
+    });
+    if (!evalRes.valid) {
+      return { ok: false, message: evalRes.error || "Pengajuan belum lengkap." };
+    }
+    const reqId = `req-${Date.now()}`;
+    await db.insert(leaveRequests).values({
+      id: reqId,
+      kind: input.kind,
+      studentId: input.studentId,
+      placementId: placement.id,
+      targetDate: input.targetDate,
+      durationDays: Math.max(1, input.durationDays),
+      reason: input.reason.trim(),
+      letterType: input.letterType,
+      attachmentName: input.attachmentName.trim(),
+      isLateRequest: evalRes.isLateRequest,
+      status: evalRes.initialStatus,
+      submittedAt: nowIso(),
+      reviewedByUserId: null,
+      reviewNote: null
+    });
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: input.kind === "izin" ? "Pengajuan Izin" : "Pengajuan Sakit",
+        module: input.kind === "izin" ? "Izin" : "Sakit",
+        recordId: reqId,
+        beforeData: null,
+        afterData: `Tanggal: ${input.targetDate} \xB7 Status: ${evalRes.initialStatus}`,
+        reason: input.reason.trim(),
+        result: "Berhasil"
+      })
+    );
+    return {
+      ok: true,
+      message: evalRes.isLateRequest ? "Pengajuan terkirim sebagai Late Submission (< H-1) dan memerlukan persetujuan khusus." : "Pengajuan berhasil dikirim untuk verifikasi."
+    };
+  } catch (error) {
+    console.error("submitLeaveOrSickRequestDb failed:", error);
+    throw new Error("Gagal menyimpan pengajuan izin/sakit.", { cause: error });
+  }
+}
+async function reviewLeaveOrSickRequestDb(actor, requestId, decision, note) {
+  try {
+    const [req] = await db.select().from(leaveRequests).where(eq2(leaveRequests.id, requestId)).limit(1);
+    if (!req) return { ok: false, message: "Pengajuan tidak ditemukan." };
+    const [placement] = await db.select().from(placements).where(eq2(placements.id, req.placementId)).limit(1);
+    await db.update(leaveRequests).set({
+      status: decision,
+      reviewedByUserId: actor.id,
+      reviewNote: note.trim() || null
+    }).where(eq2(leaveRequests.id, requestId));
+    if (decision === "Approved" && placement) {
+      const newStatus = req.kind === "izin" ? "Izin" : "Sakit";
+      for (let i = 0; i < req.durationDays; i++) {
+        const targetDay = addDaysIso(req.targetDate, i);
+        const [existing] = await db.select().from(attendanceRecords).where(
+          and(
+            eq2(attendanceRecords.studentId, req.studentId),
+            eq2(attendanceRecords.date, targetDay)
+          )
+        ).limit(1);
+        if (existing) {
+          await db.update(attendanceRecords).set({ attendanceStatus: newStatus, validationStatus: "Valid" }).where(eq2(attendanceRecords.id, existing.id));
+        } else {
+          const [sch] = await db.select().from(schedules).where(
+            and(eq2(schedules.studentId, req.studentId), eq2(schedules.date, targetDay))
+          ).limit(1);
+          await db.insert(attendanceRecords).values({
+            id: `att-${Date.now()}-${i}`,
+            studentId: req.studentId,
+            placementId: placement.id,
+            locationId: placement.locationId,
+            date: targetDay,
+            shiftName: placement.shiftName,
+            taskRole: sch?.taskRole ?? "Tugas Terjadwal",
+            checkInTime: null,
+            checkOutTime: null,
+            checkInLat: null,
+            checkInLng: null,
+            checkInAccuracyMeters: null,
+            distanceMeters: null,
+            deviceInfo: "-",
+            qrVerified: false,
+            photoProofName: req.attachmentName,
+            attendanceStatus: newStatus,
+            validationStatus: "Valid",
+            incompleteWarning: false
+          });
+        }
+      }
+    }
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: `Verifikasi ${req.kind === "izin" ? "Izin" : "Sakit"} (${decision})`,
+        module: req.kind === "izin" ? "Izin" : "Sakit",
+        recordId: requestId,
+        beforeData: `Status: ${req.status}`,
+        afterData: `Status: ${decision}`,
+        reason: note.trim() || "Pemeriksaan dokumen pengajuan",
+        result: "Berhasil"
+      })
+    );
+    return { ok: true, message: `Status pengajuan diperbarui menjadi ${decision}.` };
+  } catch (error) {
+    console.error("reviewLeaveOrSickRequestDb failed:", error);
+    throw new Error("Gagal memverifikasi pengajuan izin/sakit.", { cause: error });
+  }
+}
+async function saveDailyJournalDb(actor, input) {
+  try {
+    if (!input.competency.trim() || !input.activities.trim() || !input.outcomes.trim()) {
+      return {
+        ok: false,
+        message: "Kompetensi, deskripsi kegiatan, dan hasil pembelajaran wajib diisi."
+      };
+    }
+    const urlCheck = sanitizeExternalHttpUrl(input.evidenceUrl);
+    if (!urlCheck.valid) {
+      return {
+        ok: false,
+        message: urlCheck.error || "Link bukti foto Drive / media sosial tidak valid."
+      };
+    }
+    const stuCheck = await resolveActorStudent(actor, input.studentId);
+    if (stuCheck === "FORBIDDEN") {
+      return { ok: false, message: "Tidak diizinkan mengubah jurnal siswa lain." };
+    }
+    const [placement] = await db.select().from(placements).where(and(eq2(placements.studentId, input.studentId), eq2(placements.status, "Aktif"))).limit(1);
+    if (!placement) return { ok: false, message: "Penempatan aktif tidak ditemukan." };
+    const [matchingAtt] = await db.select().from(attendanceRecords).where(
+      and(
+        eq2(attendanceRecords.studentId, input.studentId),
+        eq2(attendanceRecords.date, input.date)
+      )
+    ).limit(1);
+    const attendanceMismatch = !matchingAtt || matchingAtt.validationStatus !== "Valid" || matchingAtt.incompleteWarning;
+    const journalId = input.id || `jrn-${Date.now()}`;
+    const [existing] = await db.select().from(dailyJournals).where(eq2(dailyJournals.id, journalId)).limit(1);
+    if (existing) {
+      if (existing.studentId !== input.studentId) {
+        return { ok: false, message: "Data jurnal tidak sesuai dengan akun siswa." };
+      }
+      if (actor.role === "siswa" && !canStudentEditJournal(existing.status)) {
+        return {
+          ok: false,
+          message: "Jurnal sudah divalidasi atau diberi penilaian oleh pembimbing sehingga tidak dapat diubah lagi oleh siswa."
+        };
+      }
+    }
+    const nextStatus = input.submit ? "Submitted" : "Draft";
+    const payload = {
+      id: journalId,
+      studentId: input.studentId,
+      placementId: placement.id,
+      locationId: placement.locationId,
+      date: input.date,
+      shiftName: placement.shiftName,
+      startTime: input.startTime,
+      endTime: input.endTime,
+      competency: input.competency.trim(),
+      activities: input.activities.trim(),
+      outcomes: input.outcomes.trim(),
+      obstacles: input.obstacles.trim() || "-",
+      solutions: input.solutions.trim() || "-",
+      reflection: input.reflection.trim() || "-",
+      documentationName: input.documentationName,
+      evidenceUrl: urlCheck.normalized,
+      status: nextStatus,
+      attendanceMismatch,
+      studentRevisionNote: input.revisionNote ?? null,
+      updatedAt: nowIso()
+    };
+    if (existing) {
+      await db.update(dailyJournals).set(payload).where(eq2(dailyJournals.id, journalId));
+    } else {
+      await db.insert(dailyJournals).values(payload);
+    }
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: input.submit ? "Kirim Jurnal Harian" : "Simpan Draft Jurnal",
+        module: "Jurnal",
+        recordId: journalId,
+        beforeData: existing ? `Status: ${existing.status}` : null,
+        afterData: `Tanggal: ${input.date} \xB7 Status: ${nextStatus}${urlCheck.normalized ? " \xB7 Link Bukti Terlampir" : ""}`,
+        reason: input.revisionNote || "Dokumentasi kegiatan praktik harian",
+        result: "Berhasil"
+      })
+    );
+    return {
+      ok: true,
+      message: input.submit ? "Jurnal harian berhasil dikirim ke mentor industri & guru." : "Draft jurnal berhasil disimpan."
+    };
+  } catch (error) {
+    console.error("saveDailyJournalDb failed:", error);
+    throw new Error("Gagal menyimpan jurnal harian.", { cause: error });
+  }
+}
+async function reviewJournalDb(actor, input) {
+  try {
+    if (!input.comment.trim()) {
+      return { ok: false, message: "Komentar review wajib diisi." };
+    }
+    const [journal] = await db.select().from(dailyJournals).where(eq2(dailyJournals.id, input.journalId)).limit(1);
+    if (!journal) return { ok: false, message: "Jurnal tidak ditemukan." };
+    const rawStars = Number(input.starRating ?? 5);
+    const starRating = Number.isFinite(rawStars) ? Math.min(5, Math.max(1, Math.round(rawStars))) : 5;
+    const starNote = input.starNote?.trim() || null;
+    const isTeacher = actor.role === "guru" || actor.role === "super_admin";
+    const nextStatus = input.verdict === "Revision Required" ? "Revision Required" : input.verdict === "Completed" ? "Completed" : isTeacher ? "Reviewed by Teacher" : "Reviewed by Admin";
+    await db.update(dailyJournals).set({ status: nextStatus, updatedAt: nowIso() }).where(eq2(dailyJournals.id, journal.id));
+    await db.insert(journalReviews).values({
+      id: `jrev-${Date.now()}`,
+      journalId: journal.id,
+      reviewerUserId: actor.id,
+      reviewerRole: isTeacher ? "guru" : "admin_industri",
+      reviewerName: actor.name,
+      comment: input.comment.trim(),
+      followUpInstruction: input.followUpInstruction?.trim() || null,
+      starRating,
+      starNote,
+      verdict: input.verdict,
+      createdAt: nowIso()
+    });
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: `Review Jurnal (${nextStatus} \xB7 ${starRating}\u2605)`,
+        module: isTeacher ? "Guru" : "Jurnal",
+        recordId: journal.id,
+        beforeData: `Status: ${journal.status}`,
+        afterData: `Status: ${nextStatus} \xB7 Bintang: ${starRating}/5${starNote ? ` (${starNote})` : ""}`,
+        reason: input.comment.trim(),
+        result: "Berhasil"
+      })
+    );
+    return { ok: true, message: `Review & tanda bintang (${starRating}\u2605) tersimpan.` };
+  } catch (error) {
+    console.error("reviewJournalDb failed:", error);
+    throw new Error("Gagal menyimpan review jurnal.", { cause: error });
+  }
+}
+async function validateAttendanceAndEvaluateDb(actor, input) {
+  try {
+    const [att] = await db.select().from(attendanceRecords).where(eq2(attendanceRecords.id, input.attendanceId)).limit(1);
+    if (!att) return { ok: false, message: "Data absensi tidak ditemukan." };
+    const [padm] = await db.select().from(practiceAdmins).where(eq2(practiceAdmins.userId, actor.id)).limit(1);
+    const [existingVal] = await db.select().from(attendanceValidations).where(eq2(attendanceValidations.attendanceId, att.id)).limit(1);
+    const valId = existingVal?.id ?? `val-${Date.now()}`;
+    const nextValidationStatus = input.checkInVerdict === "Tidak Valid" ? "Ditolak" : input.checkInVerdict === "Perlu Klarifikasi" ? "Menunggu tindak lanjut guru" : "Valid";
+    await db.update(attendanceRecords).set({
+      attendanceStatus: input.finalAttendanceStatus,
+      validationStatus: nextValidationStatus
+    }).where(eq2(attendanceRecords.id, att.id));
+    const valPayload = {
+      id: valId,
+      attendanceId: att.id,
+      validatorId: padm?.id ?? actor.id,
+      checkInVerdict: input.checkInVerdict,
+      checkOutVerdict: input.checkOutVerdict,
+      finalAttendanceStatus: input.finalAttendanceStatus,
+      activityAlignment: input.activityAlignment,
+      scores: input.scores,
+      notes: input.notes.trim(),
+      followUpFlag: input.followUpFlag,
+      validatedAt: nowIso()
+    };
+    if (existingVal) {
+      await db.update(attendanceValidations).set(valPayload).where(eq2(attendanceValidations.id, valId));
+    } else {
+      await db.insert(attendanceValidations).values(valPayload);
+    }
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: "Validasi & Penilaian Industri",
+        module: "Validasi",
+        recordId: att.id,
+        beforeData: `Status: ${att.attendanceStatus} (${att.validationStatus})`,
+        afterData: `Status: ${input.finalAttendanceStatus} (${nextValidationStatus}) \xB7 Skor rata-rata ${Math.round(
+          (input.scores.sikap + input.scores.disiplin + input.scores.keterampilan + input.scores.inisiatif) / 4 * 10
+        ) / 10}/5`,
+        reason: input.notes.trim() || "Validasi harian mentor tempat praktik",
+        result: "Berhasil",
+        approvalId: valId
+      })
+    );
+    return { ok: true, message: "Validasi absensi dan evaluasi berhasil disimpan." };
+  } catch (error) {
+    console.error("validateAttendanceAndEvaluateDb failed:", error);
+    throw new Error("Gagal menyimpan validasi absensi.", { cause: error });
+  }
+}
+async function reviewCorrectionRequestDb(actor, correctionId, decision, note) {
+  try {
+    const [corr] = await db.select().from(attendanceCorrections).where(eq2(attendanceCorrections.id, correctionId)).limit(1);
+    if (!corr) return { ok: false, message: "Permintaan koreksi tidak ditemukan." };
+    const [rec] = await db.select().from(attendanceRecords).where(eq2(attendanceRecords.id, corr.attendanceId)).limit(1);
+    if (!rec) return { ok: false, message: "Record absensi terkait tidak ditemukan." };
+    await db.update(attendanceCorrections).set({
+      status: decision,
+      reviewedByUserId: actor.id,
+      reviewedAt: nowIso(),
+      reviewNote: note.trim() || null
+    }).where(eq2(attendanceCorrections.id, correctionId));
+    if (decision === "Approved") {
+      await db.update(attendanceRecords).set({
+        checkInTime: corr.proposedChange.checkInTime,
+        checkOutTime: corr.proposedChange.checkOutTime,
+        attendanceStatus: corr.proposedChange.attendanceStatus,
+        validationStatus: actor.role === "super_admin" || actor.role === "guru" ? "Absen dikoreksi oleh admin" : "Absen diperbaiki",
+        incompleteWarning: false
+      }).where(eq2(attendanceRecords.id, rec.id));
+    }
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: `${decision === "Approved" ? "Setujui" : "Tolak"} Koreksi Absensi`,
+        module: "Absensi",
+        recordId: rec.id,
+        beforeData: `In: ${rec.checkInTime ?? "-"}, Out: ${rec.checkOutTime ?? "-"}, Status: ${rec.attendanceStatus}`,
+        afterData: decision === "Approved" ? `In: ${corr.proposedChange.checkInTime ?? "-"}, Out: ${corr.proposedChange.checkOutTime ?? "-"}, Status: ${corr.proposedChange.attendanceStatus}` : "Ditolak (data tetap seperti semula)",
+        reason: note.trim() || corr.reason,
+        result: "Berhasil",
+        approvalId: correctionId
+      })
+    );
+    return {
+      ok: true,
+      message: decision === "Approved" ? "Koreksi absensi disetujui dan riwayat audit tercatat." : "Permintaan koreksi ditolak."
+    };
+  } catch (error) {
+    console.error("reviewCorrectionRequestDb failed:", error);
+    throw new Error("Gagal memverifikasi koreksi absensi.", { cause: error });
+  }
+}
+async function refreshLocationQrDb(actor, locationId) {
+  try {
+    const [loc] = await db.select().from(practiceLocations).where(eq2(practiceLocations.id, locationId)).limit(1);
+    if (!loc) return { ok: false, message: "Lokasi tidak ditemukan." };
+    const prefix = loc.dynamicQrCode.split("-").slice(0, 2).join("-") || "PRK";
+    const nextCode = `${prefix}-${Math.floor(1e3 + Math.random() * 9e3)}`;
+    await db.update(practiceLocations).set({ dynamicQrCode: nextCode, qrUpdatedAt: nowIso() }).where(eq2(practiceLocations.id, locationId));
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: "Perbarui QR Dinamis Lokasi",
+        module: "Penempatan",
+        recordId: locationId,
+        beforeData: loc.dynamicQrCode,
+        afterData: nextCode,
+        reason: "Rotasi token QR absensi lokasi",
+        result: "Berhasil"
+      })
+    );
+    return { ok: true, message: `Kode QR baru diterbitkan: ${nextCode}` };
+  } catch (error) {
+    console.error("refreshLocationQrDb failed:", error);
+    throw new Error("Gagal memperbarui QR lokasi.", { cause: error });
+  }
+}
+async function updateWarningStatusDb(actor, input) {
+  try {
+    const [wrn] = await db.select().from(warnings).where(eq2(warnings.id, input.warningId)).limit(1);
+    if (!wrn) return { ok: false, message: "Warning tidak ditemukan." };
+    if (!canTransitionWarningStatus(wrn.status, input.nextStatus)) {
+      return {
+        ok: false,
+        message: `Transisi status dari ${wrn.status} ke ${input.nextStatus} tidak diizinkan oleh alur.`
+      };
+    }
+    await db.update(warnings).set({
+      status: input.nextStatus,
+      followUpNotes: input.followUpNotes.trim() || wrn.followUpNotes,
+      updatedAt: nowIso()
+    }).where(eq2(warnings.id, input.warningId));
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: `Update Warning (${input.nextStatus})`,
+        module: "Warning",
+        recordId: wrn.id,
+        beforeData: `Status: ${wrn.status}`,
+        afterData: `Status: ${input.nextStatus}`,
+        reason: input.followUpNotes.trim() || "Tindak lanjut guru/admin",
+        result: "Berhasil"
+      })
+    );
+    return { ok: true, message: `Status warning diperbarui menjadi ${input.nextStatus}.` };
+  } catch (error) {
+    console.error("updateWarningStatusDb failed:", error);
+    throw new Error("Gagal memperbarui status warning.", { cause: error });
+  }
+}
+async function respondToWarningDb(actor, warningId, responseText) {
+  try {
+    if (!responseText.trim()) {
+      return { ok: false, message: "Tanggapan siswa wajib diisi." };
+    }
+    const [wrn] = await db.select().from(warnings).where(eq2(warnings.id, warningId)).limit(1);
+    if (!wrn) return { ok: false, message: "Warning tidak ditemukan." };
+    const stuCheck = await resolveActorStudent(actor, wrn.studentId);
+    if (stuCheck === "FORBIDDEN") {
+      return { ok: false, message: "Tidak diizinkan menanggapi warning siswa lain." };
+    }
+    await db.update(warnings).set({
+      studentResponse: responseText.trim(),
+      status: wrn.status === "Waiting Response" ? "In Progress" : wrn.status,
+      updatedAt: nowIso()
+    }).where(eq2(warnings.id, warningId));
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: "Respons Siswa terhadap Warning",
+        module: "Warning",
+        recordId: warningId,
+        beforeData: wrn.studentResponse,
+        afterData: responseText.trim(),
+        reason: "Klarifikasi & komitmen perbaikan siswa",
+        result: "Berhasil"
+      })
+    );
+    return { ok: true, message: "Tanggapan berhasil dikirim ke guru pembimbing." };
+  } catch (error) {
+    console.error("respondToWarningDb failed:", error);
+    throw new Error("Gagal mengirim tanggapan warning.", { cause: error });
+  }
+}
+async function createManualWarningDb(actor, input) {
+  try {
+    if (!input.title.trim() || !input.description.trim()) {
+      return { ok: false, message: "Judul dan deskripsi masalah wajib diisi." };
+    }
+    const [student] = await db.select().from(students).where(eq2(students.id, input.studentId)).limit(1);
+    const [placement] = await db.select().from(placements).where(and(eq2(placements.studentId, input.studentId), eq2(placements.status, "Aktif"))).limit(1);
+    if (!student || !placement) {
+      return { ok: false, message: "Data siswa atau penempatan aktif tidak ditemukan." };
+    }
+    const wrnId = `wrn-${Date.now()}`;
+    const ts = nowIso();
+    await db.insert(warnings).values({
+      id: wrnId,
+      studentId: student.id,
+      locationId: placement.locationId,
+      teacherId: student.teacherId,
+      priority: input.priority,
+      category: input.category,
+      title: input.title.trim(),
+      description: input.description.trim(),
+      source: "Manual",
+      status: "New",
+      followUpNotes: "",
+      studentResponse: null,
+      createdAt: ts,
+      updatedAt: ts
+    });
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: "Buat Warning Manual",
+        module: "Warning",
+        recordId: wrnId,
+        beforeData: null,
+        afterData: `[${input.priority}] ${input.title.trim()}`,
+        reason: input.description.trim(),
+        result: "Berhasil"
+      })
+    );
+    return { ok: true, message: "Warning baru berhasil dibuat." };
+  } catch (error) {
+    console.error("createManualWarningDb failed:", error);
+    throw new Error("Gagal membuat warning manual.", { cause: error });
+  }
+}
+async function runAutoWarningScanDb(actor) {
+  try {
+    const fullState = await loadScopedDatabaseState({
+      ...actor,
+      role: "super_admin"
+    });
+    const today = getTodayIsoDate();
+    const detected = detectAutomaticWarnings({
+      students: fullState.students,
+      placements: fullState.placements,
+      schedules: fullState.schedules,
+      attendance: fullState.attendanceRecords,
+      journals: fullState.dailyJournals,
+      validations: fullState.attendanceValidations,
+      existingWarnings: fullState.warnings,
+      settings: fullState.settings,
+      referenceDate: today
+    });
+    if (detected.length === 0) {
+      return { ok: true, count: 0, message: "Tidak ada peringatan baru yang terdeteksi." };
+    }
+    const nowTs = nowIso();
+    const created = detected.map((d, idx) => ({
+      ...d,
+      id: `wrn-auto-${Date.now()}-${idx}`,
+      createdAt: nowTs,
+      updatedAt: nowTs
+    }));
+    await db.insert(warnings).values(created);
+    await insertActivityLog(
+      buildAuditEntry(null, {
+        action: "Pemindaian Warning Otomatis",
+        module: "Warning",
+        recordId: created.map((c) => c.id).join(","),
+        beforeData: null,
+        afterData: `${created.length} peringatan baru terdeteksi`,
+        reason: "Evaluasi aturan kedisiplinan & kelengkapan absensi",
+        result: "Berhasil"
+      })
+    );
+    return {
+      ok: true,
+      count: created.length,
+      message: `${created.length} peringatan otomatis baru ditambahkan.`
+    };
+  } catch (error) {
+    console.error("runAutoWarningScanDb failed:", error);
+    throw new Error("Gagal menjalankan pemindaian warning otomatis.", { cause: error });
+  }
+}
+async function updateUserAccountStatusDb(actor, userId, nextStatus, reason, bindLocationId) {
+  try {
+    const [target] = await db.select().from(users).where(eq2(users.id, userId)).limit(1);
+    if (!target) return { ok: false, message: "Pengguna tidak ditemukan." };
+    await db.update(users).set({ status: nextStatus }).where(eq2(users.id, userId));
+    if (nextStatus === "active") {
+      if (target.role === "siswa") {
+        const existingStu = await db.select().from(students).where(eq2(students.userId, target.id)).limit(1);
+        if (existingStu.length === 0) {
+          const [firstTeacher] = await db.select().from(teachers).limit(1);
+          await db.insert(students).values({
+            id: `stu-${Date.now()}`,
+            userId: target.id,
+            nis: target.identityNumber,
+            name: target.name,
+            className: "XII Perhotelan HITS 1",
+            major: "Perhotelan (Program HITS)",
+            teacherId: firstTeacher?.id ?? "tch-1"
+          });
+        }
+      } else if (target.role === "guru") {
+        const existingTch = await db.select().from(teachers).where(eq2(teachers.userId, target.id)).limit(1);
+        if (existingTch.length === 0) {
+          await db.insert(teachers).values({
+            id: `tch-${Date.now()}`,
+            userId: target.id,
+            nip: target.identityNumber,
+            name: target.name,
+            department: "Guru Perhotelan (Program HITS)"
+          });
+        }
+      } else if (target.role === "admin_industri") {
+        const existingAdm = await db.select().from(practiceAdmins).where(eq2(practiceAdmins.userId, target.id)).limit(1);
+        if (existingAdm.length === 0) {
+          const [firstLoc] = await db.select().from(practiceLocations).limit(1);
+          await db.insert(practiceAdmins).values({
+            id: `padm-${Date.now()}`,
+            userId: target.id,
+            locationId: bindLocationId || firstLoc?.id || "loc-1",
+            name: target.name,
+            position: "Mentor Industri"
+          });
+        }
+      }
+    }
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: `Ubah Status Akun (${nextStatus})`,
+        module: "Pengguna",
+        recordId: userId,
+        beforeData: `Status: ${target.status}`,
+        afterData: `Status: ${nextStatus}${bindLocationId ? ` \xB7 Lokasi: ${bindLocationId}` : ""}`,
+        reason: reason.trim() || "Keputusan administrasi Super Admin",
+        result: "Berhasil"
+      })
+    );
+    return { ok: true, message: `Status akun ${target.name} diubah menjadi ${nextStatus}.` };
+  } catch (error) {
+    console.error("updateUserAccountStatusDb failed:", error);
+    throw new Error("Gagal mengubah status akun.", { cause: error });
+  }
+}
+async function changeUserRoleDb(actor, userId, nextRole, reason) {
+  try {
+    const [target] = await db.select().from(users).where(eq2(users.id, userId)).limit(1);
+    if (!target) return { ok: false, message: "Pengguna tidak ditemukan." };
+    if (target.id === actor.id && nextRole !== "super_admin") {
+      return { ok: false, message: "Tidak dapat menurunkan role Super Admin Anda sendiri." };
+    }
+    await db.update(users).set({ role: nextRole }).where(eq2(users.id, userId));
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: "Perubahan Role Pengguna",
+        module: "Role",
+        recordId: userId,
+        beforeData: `Role: ${target.role}`,
+        afterData: `Role: ${nextRole}`,
+        reason: reason.trim() || "Penyesuaian hak akses",
+        result: "Berhasil"
+      })
+    );
+    return { ok: true, message: `Role ${target.name} diubah menjadi ${nextRole}.` };
+  } catch (error) {
+    console.error("changeUserRoleDb failed:", error);
+    throw new Error("Gagal mengubah role pengguna.", { cause: error });
+  }
+}
+async function resetUserPasswordDb(actor, userId) {
+  try {
+    const [target] = await db.select().from(users).where(eq2(users.id, userId)).limit(1);
+    if (!target) return { ok: false, message: "Pengguna tidak ditemukan." };
+    await db.update(users).set({ passwordHash: hashPassword("demo123") }).where(eq2(users.id, userId));
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: "Reset Kata Sandi Pengguna",
+        module: "Pengguna",
+        recordId: userId,
+        beforeData: "***",
+        afterData: "Reset ke kata sandi standar sementara",
+        reason: "Permintaan pemulihan akses akun",
+        result: "Berhasil"
+      })
+    );
+    return {
+      ok: true,
+      message: `Kata sandi ${target.name} direset ke sandi sementara (demo123).`
+    };
+  } catch (error) {
+    console.error("resetUserPasswordDb failed:", error);
+    throw new Error("Gagal mereset kata sandi.", { cause: error });
+  }
+}
+async function createUserBySuperAdminDb(actor, input) {
+  try {
+    if (actor.role !== "super_admin") {
+      return { ok: false, message: "Hanya Super Admin yang dapat menambah akun langsung." };
+    }
+    const cleanName = input.name.trim();
+    const cleanEmail = input.email.trim().toLowerCase();
+    const cleanPhone = input.phone.trim() || "081200000000";
+    const cleanId = input.identityNumber.trim();
+    const defaultPass = (input.defaultPassword ?? "").trim() || "demo123";
+    if (cleanName.length < 3) {
+      return { ok: false, message: "Nama lengkap minimal 3 karakter." };
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      return { ok: false, message: "Format alamat email tidak valid." };
+    }
+    if (cleanId.length < 4) {
+      return { ok: false, message: "NIS / NIP / ID Mentor minimal 4 karakter." };
+    }
+    if (defaultPass.length < 6) {
+      return { ok: false, message: "Kata sandi default minimal 6 karakter." };
+    }
+    const [existing] = await db.select().from(users).where(eq2(users.email, cleanEmail)).limit(1);
+    if (existing) {
+      return { ok: false, message: `Email ${cleanEmail} sudah terdaftar di sistem.` };
+    }
+    const userId = `usr-${Date.now()}`;
+    const ts = nowIso();
+    await db.insert(users).values({
+      id: userId,
+      uid: null,
+      name: cleanName,
+      email: cleanEmail,
+      phone: cleanPhone,
+      passwordHash: hashPassword(defaultPass),
+      role: input.role,
+      status: "active",
+      identityNumber: cleanId,
+      otpVerified: true,
+      createdAt: ts
+    });
+    if (input.role === "siswa") {
+      const [firstTeacher] = await db.select().from(teachers).limit(1);
+      await db.insert(students).values({
+        id: `stu-${Date.now()}`,
+        userId,
+        nis: cleanId,
+        name: cleanName,
+        className: input.className?.trim() || "XII Perhotelan HITS 1",
+        major: input.major?.trim() || "Perhotelan (Program HITS)",
+        teacherId: input.teacherId || firstTeacher?.id || "tch-1"
+      });
+    } else if (input.role === "guru") {
+      await db.insert(teachers).values({
+        id: `tch-${Date.now()}`,
+        userId,
+        nip: cleanId,
+        name: cleanName,
+        department: input.department?.trim() || "Guru Perhotelan (Program HITS)"
+      });
+    } else if (input.role === "admin_industri") {
+      const [firstLoc] = await db.select().from(practiceLocations).limit(1);
+      await db.insert(practiceAdmins).values({
+        id: `padm-${Date.now()}`,
+        userId,
+        locationId: input.locationId || firstLoc?.id || "loc-1",
+        name: cleanName,
+        position: input.position?.trim() || "Supervisor / Mentor Industri"
+      });
+    }
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: `Input ${input.role === "siswa" ? "Siswa" : input.role === "guru" ? "Guru" : "Admin Tempat Praktik"} Baru`,
+        module: "Pengguna",
+        recordId: userId,
+        beforeData: null,
+        afterData: `${cleanName} (${cleanEmail}) \xB7 Role: ${input.role} \xB7 Login default aktif`,
+        reason: "Penambahan data pengguna langsung oleh Super Admin dari tabel direktori",
+        result: "Berhasil"
+      })
+    );
+    return {
+      ok: true,
+      message: `Akun ${cleanName} (${input.role}) berhasil ditambahkan dan aktif dengan sandi default "${defaultPass}".`
+    };
+  } catch (error) {
+    console.error("createUserBySuperAdminDb failed:", error);
+    throw new Error("Gagal menambahkan pengguna baru.", { cause: error });
+  }
+}
+async function saveLocationShiftDb(actor, input) {
+  try {
+    if (!["super_admin", "admin_industri", "guru"].includes(actor.role)) {
+      return { ok: false, message: "Tidak memiliki izin mengelola shift tempat praktik." };
+    }
+    if (!input.locationId || !input.shiftName.trim()) {
+      return { ok: false, message: "Tempat praktik dan nama shift wajib diisi." };
+    }
+    if (!/^\d{2}:\d{2}$/.test(input.startTime) || !/^\d{2}:\d{2}$/.test(input.endTime)) {
+      return { ok: false, message: "Format jam masuk dan pulang harus HH:mm." };
+    }
+    if (actor.role === "admin_industri") {
+      const [padm] = await db.select().from(practiceAdmins).where(eq2(practiceAdmins.userId, actor.id)).limit(1);
+      if (padm && padm.locationId !== input.locationId) {
+        return {
+          ok: false,
+          message: "Admin Tempat Praktik hanya dapat mengatur shift untuk lokasi tugasnya."
+        };
+      }
+    }
+    const [loc] = await db.select().from(practiceLocations).where(eq2(practiceLocations.id, input.locationId)).limit(1);
+    if (!loc) return { ok: false, message: "Tempat praktik tidak ditemukan." };
+    const shiftId = input.id || `lsh-${Date.now()}`;
+    const [existing] = await db.select().from(locationShifts).where(eq2(locationShifts.id, shiftId)).limit(1);
+    const payload = {
+      id: shiftId,
+      locationId: input.locationId,
+      shiftName: input.shiftName.trim(),
+      startTime: input.startTime,
+      endTime: input.endTime,
+      description: input.description?.trim() || ""
+    };
+    if (existing) {
+      await db.update(locationShifts).set(payload).where(eq2(locationShifts.id, shiftId));
+    } else {
+      await db.insert(locationShifts).values(payload);
+    }
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: existing ? "Ubah Shift Tempat Praktik" : "Tambah Shift Tempat Praktik",
+        module: "Jadwal",
+        recordId: shiftId,
+        beforeData: existing ? `${loc.name}: ${existing.shiftName} (${existing.startTime}-${existing.endTime})` : null,
+        afterData: `${loc.name}: ${payload.shiftName} (${payload.startTime}-${payload.endTime})`,
+        reason: "Pengaturan pedoman jam shift tempat praktik",
+        result: "Berhasil",
+        isFlagged: true,
+        flagLabel: "Perubahan Pedoman Shift Lokasi"
+      })
+    );
+    return {
+      ok: true,
+      message: `Shift ${payload.shiftName} (${payload.startTime}\u2013${payload.endTime}) untuk ${loc.name} tersimpan.`
+    };
+  } catch (error) {
+    console.error("saveLocationShiftDb failed:", error);
+    throw new Error("Gagal menyimpan shift tempat praktik.", { cause: error });
+  }
+}
+async function deleteLocationShiftDb(actor, shiftId) {
+  try {
+    if (!["super_admin", "admin_industri", "guru"].includes(actor.role)) {
+      return { ok: false, message: "Tidak memiliki izin menghapus shift." };
+    }
+    const [existing] = await db.select().from(locationShifts).where(eq2(locationShifts.id, shiftId)).limit(1);
+    if (!existing) return { ok: false, message: "Shift tidak ditemukan." };
+    if (actor.role === "admin_industri") {
+      const [padm] = await db.select().from(practiceAdmins).where(eq2(practiceAdmins.userId, actor.id)).limit(1);
+      if (padm && padm.locationId !== existing.locationId) {
+        return {
+          ok: false,
+          message: "Tidak diizinkan menghapus shift milik lokasi lain."
+        };
+      }
+    }
+    await db.delete(locationShifts).where(eq2(locationShifts.id, shiftId));
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: "Hapus Shift Tempat Praktik",
+        module: "Jadwal",
+        recordId: shiftId,
+        beforeData: `${existing.shiftName} (${existing.startTime}-${existing.endTime})`,
+        afterData: "Dihapus",
+        reason: "Penghapusan daftar shift tempat praktik",
+        result: "Berhasil",
+        isFlagged: true,
+        flagLabel: "Perubahan Pedoman Shift Lokasi"
+      })
+    );
+    return { ok: true, message: `Shift ${existing.shiftName} berhasil dihapus.` };
+  } catch (error) {
+    console.error("deleteLocationShiftDb failed:", error);
+    throw new Error("Gagal menghapus shift tempat praktik.", { cause: error });
+  }
+}
+async function savePracticeLocationDb(actor, input) {
+  try {
+    if (actor.role !== "super_admin" && actor.role !== "admin_industri") {
+      return {
+        ok: false,
+        message: "Hanya Admin Tempat Praktik atau Super Admin yang dapat mengelola lokasi praktik."
+      };
+    }
+    if (!input.name.trim() || !input.address.trim()) {
+      return { ok: false, message: "Nama dan alamat tempat praktik wajib diisi." };
+    }
+    const lat = Number(input.latitude);
+    const lng = Number(input.longitude);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+      return { ok: false, message: "Koordinat Latitude/Longitude tidak valid." };
+    }
+    const locId = input.id || `loc-${Date.now()}`;
+    const [existing] = await db.select().from(practiceLocations).where(eq2(practiceLocations.id, locId)).limit(1);
+    let actorAdminRow;
+    if (actor.role === "admin_industri") {
+      const rows = await db.select().from(practiceAdmins).where(eq2(practiceAdmins.userId, actor.id)).limit(1);
+      actorAdminRow = rows[0];
+      if (existing && actorAdminRow && actorAdminRow.locationId !== existing.id) {
+        return {
+          ok: false,
+          message: "Admin Tempat Praktik hanya dapat mengubah identitas lokasi yang menjadi tugasnya."
+        };
+      }
+    }
+    const payload = {
+      id: locId,
+      name: input.name.trim(),
+      industrySector: input.industrySector.trim() || "Industri Mitra",
+      address: input.address.trim(),
+      latitude: lat,
+      longitude: lng,
+      radiusMeters: Math.max(30, Number(input.radiusMeters) || 120),
+      dynamicQrCode: existing?.dynamicQrCode ?? `PRK-${Math.floor(1e3 + Math.random() * 9e3)}`,
+      qrUpdatedAt: existing?.qrUpdatedAt ?? nowIso()
+    };
+    if (existing) {
+      await db.update(practiceLocations).set(payload).where(eq2(practiceLocations.id, locId));
+    } else {
+      await db.insert(practiceLocations).values(payload);
+      await db.insert(locationShifts).values({
+        id: `lsh-${locId}-1`,
+        locationId: locId,
+        shiftName: "Shift Pagi",
+        startTime: "08:00",
+        endTime: "16:00",
+        description: "Shift operasional standar tempat praktik"
+      });
+    }
+    if (actor.role === "admin_industri") {
+      if (actorAdminRow) {
+        if (actorAdminRow.locationId !== locId) {
+          await db.update(practiceAdmins).set({ locationId: locId }).where(eq2(practiceAdmins.id, actorAdminRow.id));
+        }
+      } else {
+        await db.insert(practiceAdmins).values({
+          id: `padm-${Date.now()}`,
+          userId: actor.id,
+          locationId: locId,
+          name: actor.name,
+          position: "Supervisor / Admin Tempat Praktik"
+        });
+      }
+    }
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: existing ? "Perbarui Lokasi Praktik" : "Tambah Lokasi Praktik",
+        module: "Penempatan",
+        recordId: locId,
+        beforeData: existing ? `${existing.name} (${existing.radiusMeters}m)` : null,
+        afterData: `${payload.name} (${payload.radiusMeters}m) \xB7 GPS: ${lat.toFixed(5)}, ${lng.toFixed(5)}`,
+        reason: actor.role === "admin_industri" ? "Penentuan identitas & titik lokasi GPS oleh Admin Tempat Praktik" : "Pengelolaan data mitra tempat praktik oleh Super Admin",
+        result: "Berhasil"
+      })
+    );
+    return { ok: true, message: `Identitas & lokasi ${payload.name} berhasil disimpan.` };
+  } catch (error) {
+    console.error("savePracticeLocationDb failed:", error);
+    throw new Error("Gagal menyimpan lokasi praktik.", { cause: error });
+  }
+}
+async function deletePracticeLocationDb(actor, locationId, options) {
+  try {
+    if (actor.role !== "super_admin") {
+      return {
+        ok: false,
+        message: "Hanya Super Admin yang dapat menghapus data tempat praktik."
+      };
+    }
+    const [loc] = await db.select().from(practiceLocations).where(eq2(practiceLocations.id, locationId)).limit(1);
+    if (!loc) {
+      return { ok: false, message: "Data tempat praktik tidak ditemukan." };
+    }
+    const relatedPlacements = await db.select().from(placements).where(eq2(placements.locationId, locationId));
+    const activeCount = relatedPlacements.filter(
+      (p) => p.status === "Aktif" || p.status === "Menunggu Validasi Admin"
+    ).length;
+    if (activeCount > 0 && !options?.force) {
+      return {
+        ok: false,
+        message: `Lokasi ${loc.name} masih memiliki ${activeCount} siswa aktif/menunggu validasi. Pindahkan siswa atau centang konfirmasi hapus paksa terlebih dahulu.`
+      };
+    }
+    await db.delete(practiceLocations).where(eq2(practiceLocations.id, locationId));
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: `Hapus Tempat Praktik (${loc.name})`,
+        module: "Penempatan",
+        recordId: locationId,
+        beforeData: `${loc.name} \xB7 ${loc.address} (${relatedPlacements.length} riwayat penempatan)`,
+        afterData: "Dihapus permanen oleh Super Admin",
+        reason: options?.reason?.trim() || "Penghapusan data mitra tempat praktik",
+        result: "Berhasil",
+        isFlagged: true,
+        flagLabel: "Hapus Lokasi Praktik"
+      })
+    );
+    return {
+      ok: true,
+      message: `Tempat praktik ${loc.name} beserta shift terkait berhasil dihapus.`
+    };
+  } catch (error) {
+    console.error("deletePracticeLocationDb failed:", error);
+    throw new Error("Gagal menghapus tempat praktik.", { cause: error });
+  }
+}
+async function savePlacementDb(actor, input) {
+  try {
+    if (!["super_admin", "admin_industri", "guru"].includes(actor.role)) {
+      return { ok: false, message: "Tidak memiliki izin mengubah data praktik siswa." };
+    }
+    const [stu] = await db.select().from(students).where(eq2(students.id, input.studentId)).limit(1);
+    if (!stu) {
+      return { ok: false, message: "Data siswa tidak ditemukan." };
+    }
+    if (actor.role === "guru") {
+      const [tch] = await db.select().from(teachers).where(eq2(teachers.userId, actor.id)).limit(1);
+      if (!tch) {
+        return { ok: false, message: "Profil guru pembimbing tidak ditemukan." };
+      }
+      if (stu.teacherId !== tch.id) {
+        return {
+          ok: false,
+          message: "Siswa ini belum menjadi siswa bimbingan Anda. Pilih sebagai siswa bimbingan terlebih dahulu."
+        };
+      }
+    }
+    const studentPlacements = await db.select().from(placements).where(eq2(placements.studentId, input.studentId));
+    const studentSchedules = await db.select().from(schedules).where(eq2(schedules.studentId, input.studentId));
+    const allLocs = await db.select().from(practiceLocations);
+    const allAdmins = await db.select().from(practiceAdmins);
+    const existing = input.id ? studentPlacements.find((r) => r.id === input.id) : void 0;
+    if (actor.role === "admin_industri") {
+      const [padm] = await db.select().from(practiceAdmins).where(eq2(practiceAdmins.userId, actor.id)).limit(1);
+      if (padm && existing && existing.locationId !== padm.locationId) {
+        return {
+          ok: false,
+          message: "Admin Tempat Praktik hanya dapat mengubah data siswa di lokasinya saat ini."
+        };
+      }
+      if (padm && !existing && input.locationId !== padm.locationId) {
+        return {
+          ok: false,
+          message: "Admin Tempat Praktik tidak dapat menerbitkan penempatan baru di lokasi lain."
+        };
+      }
+    }
+    const plcId = input.id || `plc-${Date.now()}`;
+    const today = getTodayIsoDate();
+    const requestedStatus = input.status ?? existing?.status ?? (actor.role === "guru" ? "Menunggu Validasi Admin" : "Aktif");
+    const targetIsActiveOrPending = requestedStatus === "Aktif" || requestedStatus === "Menunggu Validasi Admin";
+    let pulledLocationsSummary = [];
+    if (targetIsActiveOrPending) {
+      const conflict = detectPlacementAndShiftConflict({
+        studentId: input.studentId,
+        targetPlacementId: plcId,
+        targetLocationId: input.locationId,
+        targetDate: today,
+        checkInStart: input.checkInStart,
+        checkOutEnd: input.checkOutEnd,
+        placements: studentPlacements.map((p) => ({
+          ...p,
+          status: p.status
+        })),
+        schedules: studentSchedules.map((s) => ({
+          ...s,
+          taskRole: s.taskRole ?? void 0
+        })),
+        locations: allLocs
+      });
+      if (conflict.hasConflict) {
+        if (!input.pullFromPrevious) {
+          return {
+            ok: false,
+            message: conflict.message || "Terdeteksi potensi double tempat atau double shift untuk siswa ini."
+          };
+        }
+        if (actor.role === "admin_industri" && conflict.conflictingPlacement && conflict.conflictingPlacement.locationId !== input.locationId) {
+          return {
+            ok: false,
+            message: "Admin Tempat Praktik tidak dapat menarik siswa dari lokasi industri lain. Pemindahan siswa antar tempat praktik dilakukan oleh Guru Pembimbing atau Super Admin."
+          };
+        }
+        const activeToClose = studentPlacements.filter(
+          (p) => p.id !== plcId && (p.status === "Aktif" || p.status === "Menunggu Validasi Admin")
+        );
+        for (const oldPlc of activeToClose) {
+          const oldLocName = allLocs.find((l) => l.id === oldPlc.locationId)?.name ?? oldPlc.locationId;
+          pulledLocationsSummary.push(`${oldLocName} (${oldPlc.shiftName})`);
+          await db.update(placements).set({ status: "Perubahan Penempatan" }).where(eq2(placements.id, oldPlc.id));
+          const oldSchedules = studentSchedules.filter(
+            (s) => s.placementId === oldPlc.id && s.date >= today
+          );
+          for (const oldSch of oldSchedules) {
+            await db.delete(schedules).where(eq2(schedules.id, oldSch.id));
+          }
+        }
+      }
+    }
+    const prevLocName = allLocs.find((l) => l.id === existing?.locationId)?.name ?? existing?.locationId;
+    const nextLoc = allLocs.find((l) => l.id === input.locationId);
+    const nextLocName = nextLoc?.name ?? input.locationId;
+    const matchedAdmin = allAdmins.find(
+      (a) => a.id === input.practiceAdminId && a.locationId === input.locationId
+    );
+    const resolvedAdminId = matchedAdmin?.id ?? allAdmins.find((a) => a.locationId === input.locationId)?.id ?? input.practiceAdminId;
+    const locationChanged = Boolean(existing && existing.locationId !== input.locationId);
+    const effectiveStatus = actor.role === "guru" ? !existing || locationChanged ? "Menunggu Validasi Admin" : requestedStatus === "Aktif" && existing.status !== "Aktif" ? "Menunggu Validasi Admin" : requestedStatus : requestedStatus;
+    const payload = {
+      id: plcId,
+      studentId: input.studentId,
+      locationId: input.locationId,
+      practiceAdminId: resolvedAdminId,
+      teacherId: input.teacherId || stu.teacherId || "tch-1",
+      startDate: input.startDate || existing?.startDate || today,
+      endDate: input.endDate || existing?.endDate || addDaysIso(today, 60),
+      practiceDays: [1, 2, 3, 4, 5, 6, 7],
+      shiftName: input.shiftName,
+      checkInStart: input.checkInStart,
+      checkOutEnd: input.checkOutEnd,
+      radiusMeters: nextLoc?.radiusMeters ?? input.radiusMeters ?? 150,
+      status: effectiveStatus
+    };
+    if (existing) {
+      await db.update(placements).set(payload).where(eq2(placements.id, plcId));
+    } else {
+      await db.insert(placements).values(payload);
+    }
+    if (effectiveStatus === "Aktif") {
+      const [todaySch] = await db.select().from(schedules).where(and(eq2(schedules.studentId, input.studentId), eq2(schedules.date, today))).limit(1);
+      if (todaySch) {
+        await db.update(schedules).set({
+          placementId: plcId,
+          shiftName: input.shiftName,
+          startTime: input.checkInStart,
+          endTime: input.checkOutEnd
+        }).where(eq2(schedules.id, todaySch.id));
+      } else {
+        await db.insert(schedules).values({
+          id: `sch-${input.studentId}-${Date.now()}`,
+          placementId: plcId,
+          studentId: input.studentId,
+          date: today,
+          shiftName: input.shiftName,
+          startTime: input.checkInStart,
+          endTime: input.checkOutEnd,
+          taskRole: null,
+          isHoliday: false
+        });
+      }
+    }
+    const shiftChanged = Boolean(
+      existing && (existing.shiftName !== input.shiftName || existing.checkInStart !== input.checkInStart || existing.checkOutEnd !== input.checkOutEnd)
+    );
+    const flagLabel = pulledLocationsSummary.length > 0 ? "Penarikan & Pemindahan Siswa" : locationChanged && shiftChanged ? "Perubahan Tempat Praktik & Shift" : locationChanged ? "Perubahan Tempat Praktik" : shiftChanged ? "Perubahan Shift Praktik" : "Penempatan Praktik Baru";
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: pulledLocationsSummary.length > 0 ? `Tarik & Pindahkan Siswa (${stu.name})` : existing ? `Ubah Data Praktik Siswa (${stu.name})` : `Ajukan Penempatan Siswa (${stu.name})`,
+        module: "Penempatan",
+        recordId: plcId,
+        beforeData: pulledLocationsSummary.length > 0 ? `Ditarik dari: ${pulledLocationsSummary.join("; ")}` : existing ? `${stu.name} \xB7 Lokasi: ${prevLocName} \xB7 Status: ${existing.status}` : null,
+        afterData: `${stu.name} \xB7 Lokasi: ${nextLocName} \xB7 Status: ${effectiveStatus} \xB7 Shift: ${input.shiftName} (${input.checkInStart}\u2013${input.checkOutEnd})`,
+        reason: (input.reason ?? "").trim() || "Pengaturan penempatan & shift praktik siswa HITS",
+        result: "Berhasil",
+        isFlagged: true,
+        flagLabel
+      })
+    );
+    const pullNotice = pulledLocationsSummary.length > 0 ? ` Siswa berhasil ditarik dari ${pulledLocationsSummary.join(", ")}.` : "";
+    return {
+      ok: true,
+      message: effectiveStatus === "Menunggu Validasi Admin" ? `Penempatan ${stu.name} di ${nextLocName} tersimpan dan menunggu validasi Admin Tempat Praktik.${pullNotice}` : `Data praktik ${stu.name} berhasil diperbarui (${effectiveStatus}).${pullNotice}`
+    };
+  } catch (error) {
+    console.error("savePlacementDb failed:", error);
+    throw new Error("Gagal menyimpan penempatan siswa.", { cause: error });
+  }
+}
+async function importMonthlySchedulesDb(actor, rows, sourceFileName) {
+  try {
+    if (!["admin_industri", "guru", "super_admin"].includes(actor.role)) {
+      return {
+        ok: false,
+        message: "Hanya Admin Tempat Praktik, Guru, atau Super Admin yang dapat memetakan jadwal bulanan."
+      };
+    }
+    if (rows.length === 0) {
+      return { ok: false, message: "Tidak ada baris jadwal valid yang dapat diimpor." };
+    }
+    const allPlacements = await db.select().from(placements);
+    const activePlacementByStudent = new Map(
+      allPlacements.filter((p) => p.status === "Aktif" || p.status === "Menunggu Validasi Admin").map((p) => [p.studentId, p])
+    );
+    for (const row of rows) {
+      const activePlc = activePlacementByStudent.get(row.studentId);
+      if (activePlc && activePlc.id !== row.placementId) {
+        return {
+          ok: false,
+          message: `Pencegahan double shift: ${row.studentName} saat ini aktif pada penempatan lain. Periksa kembali tempat aktif siswa sebelum memetakan jadwal.`
+        };
+      }
+    }
+    if (actor.role === "admin_industri") {
+      const [padm] = await db.select().from(practiceAdmins).where(eq2(practiceAdmins.userId, actor.id)).limit(1);
+      if (padm) {
+        const ownPlacements = allPlacements.filter(
+          (p) => p.locationId === padm.locationId
+        );
+        const allowedStu = new Set(ownPlacements.map((p) => p.studentId));
+        const invalidRow = rows.find((r) => !allowedStu.has(r.studentId));
+        if (invalidRow) {
+          return {
+            ok: false,
+            message: `Siswa ${invalidRow.studentName} tidak terdaftar di lokasi praktik Anda.`
+          };
+        }
+      }
+    }
+    const existingAll = await db.select().from(schedules);
+    let updatedCount = 0;
+    let createdCount = 0;
+    for (const row of rows) {
+      const existing = existingAll.find(
+        (s) => s.studentId === row.studentId && s.date === row.date
+      );
+      if (existing) {
+        await db.update(schedules).set({
+          placementId: row.placementId,
+          shiftName: row.shiftName,
+          startTime: row.startTime,
+          endTime: row.endTime,
+          taskRole: row.taskRole,
+          isHoliday: row.isHoliday
+        }).where(eq2(schedules.id, existing.id));
+        updatedCount++;
+      } else {
+        await db.insert(schedules).values({
+          id: `sch-${row.studentId}-${row.date}-${Math.floor(Math.random() * 1e3)}`,
+          placementId: row.placementId,
+          studentId: row.studentId,
+          date: row.date,
+          shiftName: row.shiftName,
+          startTime: row.startTime,
+          endTime: row.endTime,
+          taskRole: row.taskRole,
+          isHoliday: row.isHoliday
+        });
+        createdCount++;
+      }
+    }
+    const studentNames = Array.from(new Set(rows.map((r) => r.studentName))).slice(0, 3).join(", ");
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: "Pemetaan Jadwal Bulanan Siswa",
+        module: "Jadwal",
+        recordId: sourceFileName || "pemetaan_jadwal",
+        beforeData: `${existingAll.length} total entri jadwal`,
+        afterData: `${rows.length} hari dipetakan (${createdCount} baru, ${updatedCount} diperbarui) \xB7 Siswa: ${studentNames}`,
+        reason: `Pemetaan jadwal 1 bulan (${sourceFileName}) sebagai pedoman absen masuk & keluar`,
+        result: "Berhasil",
+        isFlagged: true,
+        flagLabel: "Pemetaan Jadwal Bulanan"
+      })
+    );
+    return {
+      ok: true,
+      message: `Berhasil memetakan ${rows.length} jadwal harian (${createdCount} baru, ${updatedCount} diperbarui).`
+    };
+  } catch (error) {
+    console.error("importMonthlySchedulesDb failed:", error);
+    throw new Error("Gagal mengimpor jadwal bulanan.", { cause: error });
+  }
+}
+async function updateDailyScheduleDb(actor, input) {
+  try {
+    if (!["admin_industri", "guru", "super_admin"].includes(actor.role)) {
+      return {
+        ok: false,
+        message: "Hanya Admin Tempat Praktik, Guru, atau Super Admin yang dapat mengubah jadwal shift."
+      };
+    }
+    const [target] = await db.select().from(schedules).where(eq2(schedules.id, input.scheduleId)).limit(1);
+    if (!target) {
+      return { ok: false, message: "Jadwal harian tidak ditemukan." };
+    }
+    if (!input.isHoliday && (!input.startTime || !input.endTime)) {
+      return { ok: false, message: "Jam masuk dan jam pulang shift wajib diisi." };
+    }
+    const [stu] = await db.select().from(students).where(eq2(students.id, target.studentId)).limit(1);
+    await db.update(schedules).set({
+      shiftName: input.shiftName.trim() || target.shiftName,
+      startTime: input.isHoliday ? "00:00" : input.startTime,
+      endTime: input.isHoliday ? "00:00" : input.endTime,
+      taskRole: input.taskRole.trim() || target.taskRole,
+      isHoliday: input.isHoliday
+    }).where(eq2(schedules.id, input.scheduleId));
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: `Edit Shift Harian (${stu?.name ?? target.studentId})`,
+        module: "Jadwal",
+        recordId: target.id,
+        beforeData: `${stu?.name ?? target.studentId} (${target.date}): ${target.isHoliday ? "Libur" : `${target.shiftName} ${target.startTime}-${target.endTime} [${target.taskRole ?? "-"}]`}`,
+        afterData: `${stu?.name ?? target.studentId} (${target.date}): ${input.isHoliday ? "Libur" : `${input.shiftName} ${input.startTime}-${input.endTime} [${input.taskRole}]`}`,
+        reason: input.reason.trim() || "Penyesuaian jadwal shift harian",
+        result: "Berhasil",
+        isFlagged: true,
+        flagLabel: "Perubahan Shift Harian"
+      })
+    );
+    return {
+      ok: true,
+      message: `Jadwal ${stu?.name ?? "siswa"} tanggal ${target.date} berhasil diperbarui dan ditandai pada histori.`
+    };
+  } catch (error) {
+    console.error("updateDailyScheduleDb failed:", error);
+    throw new Error("Gagal memperbarui jadwal harian.", { cause: error });
+  }
+}
+async function swapDailyShiftsDb(actor, scheduleIdA, scheduleIdB, reason) {
+  try {
+    if (!["admin_industri", "guru", "super_admin"].includes(actor.role)) {
+      return {
+        ok: false,
+        message: "Hanya Admin Tempat Praktik, Guru, atau Super Admin yang dapat menukar shift."
+      };
+    }
+    if (!reason.trim() || reason.trim().length < 4) {
+      return {
+        ok: false,
+        message: "Alasan tukar shift wajib diisi minimal 4 karakter."
+      };
+    }
+    const allSchedulesRows = await db.select().from(schedules);
+    const domainSchedules = allSchedulesRows.map((s) => ({
+      id: s.id,
+      placementId: s.placementId,
+      studentId: s.studentId,
+      date: s.date,
+      shiftName: s.shiftName,
+      startTime: s.startTime,
+      endTime: s.endTime,
+      taskRole: s.taskRole ?? void 0,
+      isHoliday: s.isHoliday
+    }));
+    const a = domainSchedules.find((s) => s.id === scheduleIdA);
+    const b = domainSchedules.find((s) => s.id === scheduleIdB);
+    const swapped = swapScheduleShifts(domainSchedules, scheduleIdA, scheduleIdB);
+    if (!a || !b || !swapped) {
+      return {
+        ok: false,
+        message: "Pilih dua jadwal shift yang berbeda untuk ditukar."
+      };
+    }
+    const nextA = swapped.find((s) => s.id === scheduleIdA);
+    const nextB = swapped.find((s) => s.id === scheduleIdB);
+    await db.update(schedules).set({
+      shiftName: nextA.shiftName,
+      startTime: nextA.startTime,
+      endTime: nextA.endTime,
+      taskRole: nextA.taskRole ?? null,
+      isHoliday: Boolean(nextA.isHoliday)
+    }).where(eq2(schedules.id, scheduleIdA));
+    await db.update(schedules).set({
+      shiftName: nextB.shiftName,
+      startTime: nextB.startTime,
+      endTime: nextB.endTime,
+      taskRole: nextB.taskRole ?? null,
+      isHoliday: Boolean(nextB.isHoliday)
+    }).where(eq2(schedules.id, scheduleIdB));
+    const [stuA] = await db.select().from(students).where(eq2(students.id, a.studentId)).limit(1);
+    const [stuB] = await db.select().from(students).where(eq2(students.id, b.studentId)).limit(1);
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: "Tukar Shift Praktik",
+        module: "Jadwal",
+        recordId: `${a.id}<->${b.id}`,
+        beforeData: `${stuA?.name ?? a.studentId} (${a.date}: ${a.shiftName}) <-> ${stuB?.name ?? b.studentId} (${b.date}: ${b.shiftName})`,
+        afterData: `${stuA?.name ?? a.studentId} (${a.date}: ${b.shiftName}) <-> ${stuB?.name ?? b.studentId} (${b.date}: ${a.shiftName})`,
+        reason: reason.trim(),
+        result: "Berhasil",
+        isFlagged: true,
+        flagLabel: "Tukar Shift Praktik"
+      })
+    );
+    return {
+      ok: true,
+      message: `Shift berhasil ditukar antara ${stuA?.name ?? a.studentId} (${a.date}) dan ${stuB?.name ?? b.studentId} (${b.date}).`
+    };
+  } catch (error) {
+    console.error("swapDailyShiftsDb failed:", error);
+    throw new Error("Gagal menukar shift praktik.", { cause: error });
+  }
+}
+async function updateSystemSettingsDb(actor, next, reason) {
+  try {
+    const [prev] = await db.select().from(systemSettings).where(eq2(systemSettings.id, "default")).limit(1);
+    await db.insert(systemSettings).values({ id: "default", ...next }).onConflictDoUpdate({
+      target: systemSettings.id,
+      set: next
+    });
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: "Perbarui Konfigurasi Sistem",
+        module: "Sistem",
+        recordId: "system_settings",
+        beforeData: prev ? `Grace: ${prev.lateGraceMinutes}m, QR: ${prev.requireDynamicQr}` : null,
+        afterData: `Grace: ${next.lateGraceMinutes}m, QR: ${next.requireDynamicQr}`,
+        reason: reason.trim() || "Penyesuaian kebijakan aturan sekolah",
+        result: "Berhasil"
+      })
+    );
+    return { ok: true, message: "Pengaturan sistem diperbarui." };
+  } catch (error) {
+    console.error("updateSystemSettingsDb failed:", error);
+    throw new Error("Gagal menyimpan konfigurasi sistem.", { cause: error });
+  }
+}
+async function recordAcademicYearBackupDb(actor, input) {
+  try {
+    if (actor.role !== "super_admin") {
+      return {
+        ok: false,
+        message: "Hanya Super Admin yang dapat melakukan arsip backup tahun ajaran."
+      };
+    }
+    const cleanYear = String(input.academicYear ?? "").trim() || "Semua Tahun Ajaran";
+    const cleanFormat = input.format === "CSV" ? "CSV" : "JSON";
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: `Backup Data Tahun Ajaran (${cleanFormat})`,
+        module: "Sistem",
+        recordId: `backup-${cleanYear.replace(/\//g, "-")}`,
+        beforeData: null,
+        afterData: `Tahun Ajaran: ${cleanYear} \xB7 ${input.summaryText.slice(0, 180)}`,
+        reason: `Arsip kontrol data per tahun ajaran (${cleanYear})`,
+        result: "Berhasil"
+      })
+    );
+    return {
+      ok: true,
+      message: `Backup ${cleanFormat} Tahun Ajaran ${cleanYear} berhasil diunduh dan dicatat di Audit Trail.`
+    };
+  } catch (error) {
+    console.error("recordAcademicYearBackupDb failed:", error);
+    throw new Error("Gagal mencatat backup tahun ajaran.", { cause: error });
+  }
+}
+async function sendEmailNotificationDigestDb(actor, input) {
+  try {
+    const requestedEmail = String(input.targetEmail ?? "").trim().toLowerCase();
+    const recipient = actor.role === "super_admin" && requestedEmail ? requestedEmail : actor.email.toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient)) {
+      return { ok: false, message: "Alamat email tujuan notifikasi tidak valid." };
+    }
+    const cleanSubject = String(input.subject ?? "").trim().slice(0, 140) || "Ringkasan Notifikasi SimaPraktik HITS";
+    const lines = Array.isArray(input.summaryLines) ? input.summaryLines.map((l) => String(l).trim()).filter(Boolean).slice(0, 20) : [];
+    if (lines.length === 0) {
+      return { ok: false, message: "Tidak ada item notifikasi yang perlu dikirim ke email." };
+    }
+    let deliveredViaApi = false;
+    const resendKey = process.env.RESEND_API_KEY?.trim();
+    if (resendKey) {
+      try {
+        const fromAddress = process.env.EMAIL_FROM?.trim() || "SimaPraktik HITS <onboarding@resend.dev>";
+        const resp = await fetch("https://api.resend.com/emails", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${resendKey}`,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            from: fromAddress,
+            to: [recipient],
+            subject: cleanSubject,
+            text: `Halo ${actor.name},
+
+Berikut ringkasan notifikasi SimaPraktik HITS:
+
+${lines.map((l, i) => `${i + 1}. ${l}`).join("\n")}
+
+Salam,
+SimaPraktik Program HITS`
+          })
+        });
+        deliveredViaApi = resp.ok;
+      } catch (err) {
+        console.warn("Optional RESEND_API_KEY email delivery fallback:", err);
+      }
+    }
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: "Kirim Ringkasan Notifikasi Email",
+        module: "Sistem",
+        recordId: `notif-${actor.id}`,
+        beforeData: null,
+        afterData: `Tujuan: ${recipient} \xB7 ${lines.length} notifikasi \xB7 Mode: ${deliveredViaApi ? "Email API" : "Draft Email & Browser"}`,
+        reason: cleanSubject,
+        result: "Berhasil"
+      })
+    );
+    return {
+      ok: true,
+      deliveredViaApi,
+      message: deliveredViaApi ? `Ringkasan ${lines.length} notifikasi berhasil dikirim ke ${recipient}.` : `Ringkasan ${lines.length} notifikasi untuk ${recipient} dicatat. Membuka draf email jika tersedia di perangkat.`
+    };
+  } catch (error) {
+    console.error("sendEmailNotificationDigestDb failed:", error);
+    throw new Error("Gagal memproses notifikasi email.", { cause: error });
+  }
+}
+async function updateUserAvatarDb(actor, avatarUrl) {
+  try {
+    const check = validateAvatarImageUrl(avatarUrl);
+    if (!check.valid) {
+      return {
+        ok: false,
+        message: check.error || "Format foto profil tidak valid."
+      };
+    }
+    await db.update(users).set({ avatarUrl: check.normalized }).where(eq2(users.id, actor.id));
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: check.normalized ? "Perbarui Foto Profil" : "Hapus Foto Profil",
+        module: "Akun",
+        recordId: actor.id,
+        beforeData: actor.avatarUrl ? "Foto profil terpasang" : "Belum ada foto",
+        afterData: check.normalized ? "Foto profil baru tersimpan" : "Foto profil dihapus",
+        reason: "Pembaruan foto profil pengguna",
+        result: "Berhasil"
+      })
+    );
+    return {
+      ok: true,
+      avatarUrl: check.normalized,
+      message: check.normalized ? "Foto profil berhasil diperbarui." : "Foto profil berhasil dihapus."
+    };
+  } catch (error) {
+    console.error("updateUserAvatarDb failed:", error);
+    throw new Error("Gagal menyimpan foto profil ke Cloud SQL.", { cause: error });
+  }
+}
+async function assignStudentTeacherDb(actor, input) {
+  try {
+    if (actor.role !== "guru" && actor.role !== "super_admin") {
+      return { ok: false, message: "Hanya Guru atau Super Admin yang dapat memetakan siswa bimbingan." };
+    }
+    const [stu] = await db.select().from(students).where(eq2(students.id, input.studentId)).limit(1);
+    if (!stu) {
+      return { ok: false, message: "Data siswa tidak ditemukan." };
+    }
+    let resolvedTeacherId = input.teacherId?.trim() || "";
+    if (actor.role === "guru") {
+      const [myTeacher] = await db.select().from(teachers).where(eq2(teachers.userId, actor.id)).limit(1);
+      if (!myTeacher) {
+        return { ok: false, message: "Profil guru tidak ditemukan untuk akun Anda." };
+      }
+      resolvedTeacherId = myTeacher.id;
+    }
+    const [tch] = await db.select().from(teachers).where(eq2(teachers.id, resolvedTeacherId)).limit(1);
+    if (!tch) {
+      return { ok: false, message: "Guru pembimbing tujuan tidak ditemukan." };
+    }
+    const prevTeacherId = stu.teacherId;
+    await db.update(students).set({ teacherId: tch.id }).where(eq2(students.id, stu.id));
+    await db.update(placements).set({ teacherId: tch.id }).where(eq2(placements.studentId, stu.id));
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: `Pemetaan Guru Pembimbing (${stu.name})`,
+        module: "Guru",
+        recordId: stu.id,
+        beforeData: `Teacher ID: ${prevTeacherId}`,
+        afterData: `Guru Pembimbing: ${tch.name} (${tch.id})`,
+        reason: actor.role === "guru" ? "Guru memilih siswa ke daftar bimbingan" : "Pemetaan pembimbing oleh Super Admin",
+        result: "Berhasil"
+      })
+    );
+    return {
+      ok: true,
+      message: `${stu.name} kini dipetakan ke guru pembimbing ${tch.name}.`
+    };
+  } catch (error) {
+    console.error("assignStudentTeacherDb failed:", error);
+    throw new Error("Gagal memetakan guru pembimbing.", { cause: error });
+  }
+}
+async function validatePlacementByAdminDb(actor, input) {
+  try {
+    if (actor.role !== "admin_industri" && actor.role !== "super_admin") {
+      return { ok: false, message: "Hanya Admin Tempat Praktik atau Super Admin yang dapat memvalidasi penempatan." };
+    }
+    const [plc] = await db.select().from(placements).where(eq2(placements.id, input.placementId)).limit(1);
+    if (!plc) {
+      return { ok: false, message: "Data penempatan tidak ditemukan." };
+    }
+    let boundAdminId = plc.practiceAdminId;
+    if (actor.role === "admin_industri") {
+      const [padm] = await db.select().from(practiceAdmins).where(eq2(practiceAdmins.userId, actor.id)).limit(1);
+      if (!padm || padm.locationId !== plc.locationId) {
+        return {
+          ok: false,
+          message: "Admin Tempat Praktik hanya dapat memvalidasi siswa yang ditempatkan di lokasinya."
+        };
+      }
+      boundAdminId = padm.id;
+    }
+    const nextStatus = input.decision === "Ditolak" ? "Ditolak" : "Aktif";
+    await db.update(placements).set({
+      status: nextStatus,
+      practiceAdminId: boundAdminId
+    }).where(eq2(placements.id, plc.id));
+    if (nextStatus === "Aktif") {
+      const today = getTodayIsoDate();
+      const [todaySch] = await db.select().from(schedules).where(and(eq2(schedules.studentId, plc.studentId), eq2(schedules.date, today))).limit(1);
+      if (!todaySch) {
+        await db.insert(schedules).values({
+          id: `sch-${plc.studentId}-${Date.now()}`,
+          placementId: plc.id,
+          studentId: plc.studentId,
+          date: today,
+          shiftName: plc.shiftName,
+          startTime: plc.checkInStart,
+          endTime: plc.checkOutEnd,
+          taskRole: null,
+          isHoliday: false
+        });
+      }
+    }
+    const [stu] = await db.select().from(students).where(eq2(students.id, plc.studentId)).limit(1);
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: `Validasi Penempatan Siswa (${nextStatus})`,
+        module: "Penempatan",
+        recordId: plc.id,
+        beforeData: `Status: ${plc.status}`,
+        afterData: `${stu?.name ?? plc.studentId} \xB7 Status: ${nextStatus}`,
+        reason: input.note?.trim() || "Validasi penempatan siswa oleh Admin Tempat Praktik",
+        result: "Berhasil",
+        isFlagged: true,
+        flagLabel: `Penempatan ${nextStatus}`
+      })
+    );
+    return {
+      ok: true,
+      message: nextStatus === "Aktif" ? `Penempatan ${stu?.name ?? "siswa"} disetujui dan berstatus Aktif.` : `Penempatan ${stu?.name ?? "siswa"} ditandai Ditolak.`
+    };
+  } catch (error) {
+    console.error("validatePlacementByAdminDb failed:", error);
+    throw new Error("Gagal memvalidasi penempatan siswa.", { cause: error });
+  }
+}
+async function assertCanManageStudentRecord(actor, studentId, locationIdHint) {
+  if (actor.role === "super_admin") {
+    return { ok: true, message: "OK" };
+  }
+  if (actor.role === "guru") {
+    const [tch] = await db.select().from(teachers).where(eq2(teachers.userId, actor.id)).limit(1);
+    const [stu] = await db.select().from(students).where(eq2(students.id, studentId)).limit(1);
+    if (!tch || !stu || stu.teacherId !== tch.id) {
+      return {
+        ok: false,
+        message: "Guru hanya dapat mengubah/menghapus data milik siswa bimbingannya."
+      };
+    }
+    return { ok: true, message: "OK" };
+  }
+  if (actor.role === "admin_industri") {
+    const [padm] = await db.select().from(practiceAdmins).where(eq2(practiceAdmins.userId, actor.id)).limit(1);
+    if (!padm) {
+      return { ok: false, message: "Profil Admin Tempat Praktik tidak ditemukan." };
+    }
+    if (locationIdHint && locationIdHint !== padm.locationId) {
+      return {
+        ok: false,
+        message: "Admin Tempat Praktik hanya dapat mengubah/menghapus data di lokasi tugasnya."
+      };
+    }
+    const stuPlacements = await db.select().from(placements).where(eq2(placements.studentId, studentId));
+    if (!stuPlacements.some((p) => p.locationId === padm.locationId)) {
+      return {
+        ok: false,
+        message: "Siswa tersebut tidak terdaftar di tempat praktik Anda."
+      };
+    }
+    return { ok: true, message: "OK" };
+  }
+  return { ok: false, message: "Hak akses tidak mencukupi untuk mengubah data ini." };
+}
+async function updateAttendanceRecordDb(actor, input) {
+  try {
+    const [rec] = await db.select().from(attendanceRecords).where(eq2(attendanceRecords.id, input.attendanceId)).limit(1);
+    if (!rec) return { ok: false, message: "Data absensi tidak ditemukan." };
+    const authCheck = await assertCanManageStudentRecord(actor, rec.studentId, rec.locationId);
+    if (!authCheck.ok) return authCheck;
+    const cleanDate = input.date?.trim() || rec.date;
+    const cleanShift = input.shiftName?.trim() || rec.shiftName;
+    const cleanTask = input.taskRole?.trim() || rec.taskRole;
+    const cleanIn = input.checkInTime !== void 0 ? input.checkInTime?.trim() || null : rec.checkInTime;
+    const cleanOut = input.checkOutTime !== void 0 ? input.checkOutTime?.trim() || null : rec.checkOutTime;
+    const nextAttendanceStatus = input.attendanceStatus ?? rec.attendanceStatus;
+    const nextValidationStatus = input.validationStatus ?? rec.validationStatus;
+    await db.update(attendanceRecords).set({
+      date: cleanDate,
+      shiftName: cleanShift,
+      taskRole: cleanTask,
+      checkInTime: cleanIn,
+      checkOutTime: cleanOut,
+      attendanceStatus: nextAttendanceStatus,
+      validationStatus: nextValidationStatus
+    }).where(eq2(attendanceRecords.id, rec.id));
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: "Edit Data Absensi",
+        module: "Absensi",
+        recordId: rec.id,
+        beforeData: `${rec.date} \xB7 In: ${rec.checkInTime ?? "-"} \xB7 Out: ${rec.checkOutTime ?? "-"} \xB7 ${rec.attendanceStatus} (${rec.validationStatus})`,
+        afterData: `${cleanDate} \xB7 In: ${cleanIn || "-"} \xB7 Out: ${cleanOut || "-"} \xB7 ${nextAttendanceStatus} (${nextValidationStatus})`,
+        reason: input.reason?.trim() || "Koreksi administratif data absensi",
+        result: "Berhasil",
+        isFlagged: true,
+        flagLabel: "Edit Absensi"
+      })
+    );
+    return { ok: true, message: "Data absensi berhasil diperbarui." };
+  } catch (error) {
+    console.error("updateAttendanceRecordDb failed:", error);
+    throw new Error("Gagal memperbarui data absensi.", { cause: error });
+  }
+}
+async function deleteAttendanceRecordDb(actor, attendanceId, reason) {
+  try {
+    const [rec] = await db.select().from(attendanceRecords).where(eq2(attendanceRecords.id, attendanceId)).limit(1);
+    if (!rec) return { ok: false, message: "Data absensi tidak ditemukan." };
+    const authCheck = await assertCanManageStudentRecord(actor, rec.studentId, rec.locationId);
+    if (!authCheck.ok) return authCheck;
+    await db.delete(attendanceRecords).where(eq2(attendanceRecords.id, rec.id));
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: "Hapus Data Absensi",
+        module: "Absensi",
+        recordId: rec.id,
+        beforeData: `${rec.date} \xB7 In: ${rec.checkInTime ?? "-"} \xB7 Status: ${rec.attendanceStatus}`,
+        afterData: "Dihapus permanen",
+        reason: reason?.trim() || "Penghapusan entri absensi oleh pembimbing/admin",
+        result: "Berhasil",
+        isFlagged: true,
+        flagLabel: "Hapus Absensi"
+      })
+    );
+    return { ok: true, message: "Data absensi berhasil dihapus." };
+  } catch (error) {
+    console.error("deleteAttendanceRecordDb failed:", error);
+    throw new Error("Gagal menghapus data absensi.", { cause: error });
+  }
+}
+async function updateDailyJournalRecordDb(actor, input) {
+  try {
+    const [jrn] = await db.select().from(dailyJournals).where(eq2(dailyJournals.id, input.journalId)).limit(1);
+    if (!jrn) return { ok: false, message: "Data jurnal tidak ditemukan." };
+    const authCheck = await assertCanManageStudentRecord(actor, jrn.studentId, jrn.locationId);
+    if (!authCheck.ok) return authCheck;
+    const urlCheck = sanitizeExternalHttpUrl(input.evidenceUrl);
+    if (!urlCheck.valid) {
+      return { ok: false, message: urlCheck.error || "Link bukti foto tidak valid." };
+    }
+    const nextDate = input.date?.trim() || jrn.date;
+    const nextComp = input.competency?.trim() || jrn.competency;
+    const nextAct = input.activities?.trim() || jrn.activities;
+    const nextOut = input.outcomes?.trim() || jrn.outcomes;
+    const nextStatus = input.status ?? jrn.status;
+    await db.update(dailyJournals).set({
+      date: nextDate,
+      competency: nextComp,
+      activities: nextAct,
+      outcomes: nextOut,
+      obstacles: input.obstacles?.trim() || jrn.obstacles || "-",
+      solutions: input.solutions?.trim() || jrn.solutions || "-",
+      reflection: input.reflection?.trim() || jrn.reflection || "-",
+      evidenceUrl: input.evidenceUrl !== void 0 ? urlCheck.normalized : jrn.evidenceUrl,
+      status: nextStatus,
+      updatedAt: nowIso()
+    }).where(eq2(dailyJournals.id, jrn.id));
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: "Edit Jurnal Harian",
+        module: "Jurnal",
+        recordId: jrn.id,
+        beforeData: `${jrn.date} \xB7 ${jrn.competency} (${jrn.status})`,
+        afterData: `${nextDate} \xB7 ${nextComp} (${nextStatus})`,
+        reason: input.reason?.trim() || "Pembaruan jurnal oleh guru/admin",
+        result: "Berhasil",
+        isFlagged: true,
+        flagLabel: "Edit Jurnal"
+      })
+    );
+    return { ok: true, message: "Data jurnal berhasil diperbarui." };
+  } catch (error) {
+    console.error("updateDailyJournalRecordDb failed:", error);
+    throw new Error("Gagal memperbarui data jurnal.", { cause: error });
+  }
+}
+async function deleteDailyJournalRecordDb(actor, journalId, reason) {
+  try {
+    const [jrn] = await db.select().from(dailyJournals).where(eq2(dailyJournals.id, journalId)).limit(1);
+    if (!jrn) return { ok: false, message: "Data jurnal tidak ditemukan." };
+    const authCheck = await assertCanManageStudentRecord(actor, jrn.studentId, jrn.locationId);
+    if (!authCheck.ok) return authCheck;
+    await db.delete(dailyJournals).where(eq2(dailyJournals.id, jrn.id));
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: "Hapus Jurnal Harian",
+        module: "Jurnal",
+        recordId: jrn.id,
+        beforeData: `${jrn.date} \xB7 ${jrn.competency}`,
+        afterData: "Dihapus permanen",
+        reason: reason?.trim() || "Penghapusan entri jurnal oleh pembimbing/admin",
+        result: "Berhasil",
+        isFlagged: true,
+        flagLabel: "Hapus Jurnal"
+      })
+    );
+    return { ok: true, message: "Jurnal dan review terkait berhasil dihapus." };
+  } catch (error) {
+    console.error("deleteDailyJournalRecordDb failed:", error);
+    throw new Error("Gagal menghapus data jurnal.", { cause: error });
+  }
+}
+async function updateValidationScoreDb(actor, input) {
+  try {
+    const [val] = await db.select().from(attendanceValidations).where(eq2(attendanceValidations.id, input.validationId)).limit(1);
+    if (!val) return { ok: false, message: "Data nilai/validasi absensi tidak ditemukan." };
+    const [att] = await db.select().from(attendanceRecords).where(eq2(attendanceRecords.id, val.attendanceId)).limit(1);
+    if (att) {
+      const authCheck = await assertCanManageStudentRecord(actor, att.studentId, att.locationId);
+      if (!authCheck.ok) return authCheck;
+    } else if (actor.role !== "super_admin") {
+      return { ok: false, message: "Data absensi induk tidak ditemukan." };
+    }
+    const clampScore = (n, fallback) => Math.min(5, Math.max(1, Math.round(Number(n ?? fallback) || fallback)));
+    const nextScores = {
+      sikap: clampScore(input.scores?.sikap, val.scores.sikap),
+      disiplin: clampScore(input.scores?.disiplin, val.scores.disiplin),
+      keterampilan: clampScore(input.scores?.keterampilan, val.scores.keterampilan),
+      inisiatif: clampScore(input.scores?.inisiatif, val.scores.inisiatif)
+    };
+    const nextInVerdict = input.checkInVerdict ?? val.checkInVerdict;
+    const nextOutVerdict = input.checkOutVerdict ?? val.checkOutVerdict;
+    const nextFinalAtt = input.finalAttendanceStatus ?? val.finalAttendanceStatus;
+    const nextAlign = input.activityAlignment ?? val.activityAlignment;
+    const nextFollowUp = input.followUpFlag ?? val.followUpFlag;
+    const nextNotes = input.notes !== void 0 ? input.notes.trim() : val.notes;
+    await db.update(attendanceValidations).set({
+      checkInVerdict: nextInVerdict,
+      checkOutVerdict: nextOutVerdict,
+      finalAttendanceStatus: nextFinalAtt,
+      activityAlignment: nextAlign,
+      scores: nextScores,
+      notes: nextNotes,
+      followUpFlag: nextFollowUp,
+      validatedAt: nowIso()
+    }).where(eq2(attendanceValidations.id, val.id));
+    if (att) {
+      const nextValidationStatus = nextInVerdict === "Tidak Valid" ? "Ditolak" : nextInVerdict === "Perlu Klarifikasi" ? "Menunggu tindak lanjut guru" : "Valid";
+      await db.update(attendanceRecords).set({
+        attendanceStatus: nextFinalAtt,
+        validationStatus: nextValidationStatus
+      }).where(eq2(attendanceRecords.id, att.id));
+    }
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: "Edit Penilaian Kompetensi",
+        module: "Validasi",
+        recordId: val.id,
+        beforeData: `Sikap:${val.scores.sikap} Disiplin:${val.scores.disiplin} Keterampilan:${val.scores.keterampilan} Inisiatif:${val.scores.inisiatif}`,
+        afterData: `Sikap:${nextScores.sikap} Disiplin:${nextScores.disiplin} Keterampilan:${nextScores.keterampilan} Inisiatif:${nextScores.inisiatif}`,
+        reason: input.reason?.trim() || "Perubahan nilai kompetensi oleh pembimbing/admin",
+        result: "Berhasil",
+        isFlagged: true,
+        flagLabel: "Edit Nilai"
+      })
+    );
+    return { ok: true, message: "Data penilaian kompetensi berhasil diperbarui." };
+  } catch (error) {
+    console.error("updateValidationScoreDb failed:", error);
+    throw new Error("Gagal memperbarui data penilaian.", { cause: error });
+  }
+}
+async function deleteValidationScoreDb(actor, validationId, reason) {
+  try {
+    const [val] = await db.select().from(attendanceValidations).where(eq2(attendanceValidations.id, validationId)).limit(1);
+    if (!val) return { ok: false, message: "Data penilaian tidak ditemukan." };
+    const [att] = await db.select().from(attendanceRecords).where(eq2(attendanceRecords.id, val.attendanceId)).limit(1);
+    if (att) {
+      const authCheck = await assertCanManageStudentRecord(actor, att.studentId, att.locationId);
+      if (!authCheck.ok) return authCheck;
+    } else if (actor.role !== "super_admin") {
+      return { ok: false, message: "Data absensi induk tidak ditemukan." };
+    }
+    await db.delete(attendanceValidations).where(eq2(attendanceValidations.id, val.id));
+    if (att) {
+      await db.update(attendanceRecords).set({ validationStatus: "Menunggu validasi" }).where(eq2(attendanceRecords.id, att.id));
+    }
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: "Hapus Penilaian Kompetensi",
+        module: "Validasi",
+        recordId: val.id,
+        beforeData: `Attendance: ${val.attendanceId} \xB7 Sikap:${val.scores.sikap}`,
+        afterData: "Dihapus (status absen kembali Menunggu validasi)",
+        reason: reason?.trim() || "Penghapusan penilaian kompetensi",
+        result: "Berhasil",
+        isFlagged: true,
+        flagLabel: "Hapus Nilai"
+      })
+    );
+    return { ok: true, message: "Data penilaian berhasil dihapus." };
+  } catch (error) {
+    console.error("deleteValidationScoreDb failed:", error);
+    throw new Error("Gagal menghapus data penilaian.", { cause: error });
+  }
+}
+async function updateJournalReviewDb(actor, input) {
+  try {
+    const [rev] = await db.select().from(journalReviews).where(eq2(journalReviews.id, input.reviewId)).limit(1);
+    if (!rev) return { ok: false, message: "Data review & bintang jurnal tidak ditemukan." };
+    const [jrn] = await db.select().from(dailyJournals).where(eq2(dailyJournals.id, rev.journalId)).limit(1);
+    if (jrn) {
+      const authCheck = await assertCanManageStudentRecord(actor, jrn.studentId, jrn.locationId);
+      if (!authCheck.ok) return authCheck;
+    } else if (actor.role !== "super_admin") {
+      return { ok: false, message: "Jurnal induk tidak ditemukan." };
+    }
+    const starRating = Math.min(5, Math.max(1, Math.round(Number(input.starRating ?? rev.starRating) || 5)));
+    const nextVerdict = input.verdict ?? rev.verdict;
+    await db.update(journalReviews).set({
+      comment: input.comment?.trim() || rev.comment,
+      followUpInstruction: input.followUpInstruction !== void 0 ? input.followUpInstruction?.trim() || null : rev.followUpInstruction,
+      starRating,
+      starNote: input.starNote !== void 0 ? input.starNote?.trim() || null : rev.starNote,
+      verdict: nextVerdict
+    }).where(eq2(journalReviews.id, rev.id));
+    if (jrn) {
+      const nextStatus = nextVerdict === "Revision Required" ? "Revision Required" : nextVerdict === "Completed" ? "Completed" : rev.reviewerRole === "guru" ? "Reviewed by Teacher" : "Reviewed by Admin";
+      await db.update(dailyJournals).set({ status: nextStatus, updatedAt: nowIso() }).where(eq2(dailyJournals.id, jrn.id));
+    }
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: "Edit Nilai Bintang Jurnal",
+        module: "Jurnal",
+        recordId: rev.id,
+        beforeData: `Bintang: ${rev.starRating}/5 \xB7 Verdict: ${rev.verdict}`,
+        afterData: `Bintang: ${starRating}/5 \xB7 Verdict: ${nextVerdict}`,
+        reason: input.reason?.trim() || "Pembaruan penilaian bintang jurnal",
+        result: "Berhasil",
+        isFlagged: true,
+        flagLabel: "Edit Nilai Bintang"
+      })
+    );
+    return { ok: true, message: "Nilai bintang & review jurnal diperbarui." };
+  } catch (error) {
+    console.error("updateJournalReviewDb failed:", error);
+    throw new Error("Gagal memperbarui nilai bintang jurnal.", { cause: error });
+  }
+}
+async function deleteJournalReviewDb(actor, reviewId, reason) {
+  try {
+    const [rev] = await db.select().from(journalReviews).where(eq2(journalReviews.id, reviewId)).limit(1);
+    if (!rev) return { ok: false, message: "Data review jurnal tidak ditemukan." };
+    const [jrn] = await db.select().from(dailyJournals).where(eq2(dailyJournals.id, rev.journalId)).limit(1);
+    if (jrn) {
+      const authCheck = await assertCanManageStudentRecord(actor, jrn.studentId, jrn.locationId);
+      if (!authCheck.ok) return authCheck;
+    } else if (actor.role !== "super_admin") {
+      return { ok: false, message: "Jurnal induk tidak ditemukan." };
+    }
+    await db.delete(journalReviews).where(eq2(journalReviews.id, rev.id));
+    if (jrn) {
+      const remaining = await db.select().from(journalReviews).where(eq2(journalReviews.journalId, jrn.id));
+      if (remaining.length === 0) {
+        await db.update(dailyJournals).set({ status: "Submitted", updatedAt: nowIso() }).where(eq2(dailyJournals.id, jrn.id));
+      }
+    }
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: "Hapus Nilai Bintang Jurnal",
+        module: "Jurnal",
+        recordId: rev.id,
+        beforeData: `Jurnal: ${rev.journalId} \xB7 ${rev.starRating}\u2605`,
+        afterData: "Dihapus",
+        reason: reason?.trim() || "Penghapusan penilaian bintang jurnal",
+        result: "Berhasil",
+        isFlagged: true,
+        flagLabel: "Hapus Nilai Bintang"
+      })
+    );
+    return { ok: true, message: "Penilaian bintang jurnal berhasil dihapus." };
+  } catch (error) {
+    console.error("deleteJournalReviewDb failed:", error);
+    throw new Error("Gagal menghapus review jurnal.", { cause: error });
+  }
+}
+async function bulkCreateUsersDb(actor, input) {
+  try {
+    if (actor.role !== "super_admin") {
+      return { ok: false, message: "Hanya Super Admin yang dapat melakukan registrasi masal." };
+    }
+    const existingUsers = await db.select().from(users);
+    const existingEmailSet = new Set(existingUsers.map((u) => u.email.toLowerCase()));
+    const parsed = parseBulkUsersCsv(input.rawText, input.defaultPassword || "demo123");
+    const allErrors = [...parsed.errors];
+    const rowsToInsert = parsed.validRows.filter((row) => {
+      if (existingEmailSet.has(row.email.toLowerCase())) {
+        allErrors.push(`Email "${row.email}" sudah terdaftar di sistem.`);
+        return false;
+      }
+      existingEmailSet.add(row.email.toLowerCase());
+      return true;
+    });
+    if (rowsToInsert.length === 0) {
+      return {
+        ok: false,
+        errors: allErrors,
+        message: allErrors[0] || "Tidak ada baris valid untuk diimpor."
+      };
+    }
+    const [allTeachers, allLocs] = await Promise.all([
+      db.select().from(teachers),
+      db.select().from(practiceLocations)
+    ]);
+    const defaultTeacherId = allTeachers[0]?.id || "tch-1";
+    const defaultLocId = allLocs[0]?.id || "loc-1";
+    const ts = nowIso();
+    let createdCount = 0;
+    for (let i = 0; i < rowsToInsert.length; i++) {
+      const row = rowsToInsert[i];
+      const uidSuffix = `${Date.now()}-${i}`;
+      const newUserId = `usr-bulk-${uidSuffix}`;
+      await db.insert(users).values({
+        id: newUserId,
+        uid: null,
+        name: row.name,
+        email: row.email,
+        phone: row.phone,
+        passwordHash: hashPassword(row.defaultPassword),
+        role: row.role,
+        status: "active",
+        identityNumber: row.identityNumber,
+        otpVerified: true,
+        createdAt: ts
+      });
+      if (row.role === "siswa") {
+        const matchedTch = row.extraInfo ? allTeachers.find(
+          (t) => t.id === row.extraInfo || t.name.toLowerCase().includes(row.extraInfo.toLowerCase())
+        ) : void 0;
+        await db.insert(students).values({
+          id: `stu-bulk-${uidSuffix}`,
+          userId: newUserId,
+          nis: row.identityNumber,
+          name: row.name,
+          className: row.extraInfo || "XII Perhotelan HITS 1",
+          major: "Perhotelan (Program HITS)",
+          teacherId: matchedTch?.id || defaultTeacherId
+        });
+      } else if (row.role === "guru") {
+        await db.insert(teachers).values({
+          id: `tch-bulk-${uidSuffix}`,
+          userId: newUserId,
+          nip: row.identityNumber,
+          name: row.name,
+          department: row.extraInfo || "Guru Perhotelan (Program HITS)"
+        });
+      } else if (row.role === "admin_industri") {
+        const matchedLoc = row.extraInfo ? allLocs.find(
+          (l) => l.id === row.extraInfo || l.name.toLowerCase().includes(row.extraInfo.toLowerCase())
+        ) : void 0;
+        await db.insert(practiceAdmins).values({
+          id: `padm-bulk-${uidSuffix}`,
+          userId: newUserId,
+          locationId: matchedLoc?.id || defaultLocId,
+          name: row.name,
+          position: row.extraInfo || "Supervisor / Mentor Industri"
+        });
+      }
+      createdCount++;
+    }
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: `Registrasi Masal (${createdCount} Akun)`,
+        module: "Pengguna",
+        recordId: `bulk-${Date.now()}`,
+        beforeData: null,
+        afterData: `${createdCount} akun ditambahkan \xB7 ${allErrors.length} baris dilewati`,
+        reason: "Impor pengguna masal oleh Super Admin",
+        result: "Berhasil"
+      })
+    );
+    return {
+      ok: true,
+      count: createdCount,
+      errors: allErrors,
+      message: allErrors.length > 0 ? `${createdCount} akun berhasil ditambahkan (${allErrors.length} baris dilewati: ${allErrors[0]}).` : `${createdCount} akun baru berhasil ditambahkan secara masal dan aktif.`
+    };
+  } catch (error) {
+    console.error("bulkCreateUsersDb failed:", error);
+    throw new Error("Gagal melakukan registrasi masal pengguna.", { cause: error });
+  }
+}
+async function updateUserBySuperAdminDb(actor, userId, input) {
+  try {
+    if (actor.role !== "super_admin") {
+      return { ok: false, message: "Hanya Super Admin yang dapat mengedit akun." };
+    }
+    const [target] = await db.select().from(users).where(eq2(users.id, userId)).limit(1);
+    if (!target) return { ok: false, message: "Pengguna tidak ditemukan." };
+    const cleanName = input.name.trim();
+    const cleanEmail = input.email.trim().toLowerCase();
+    const cleanPhone = input.phone.trim() || target.phone;
+    const cleanId = input.identityNumber.trim() || target.identityNumber;
+    if (cleanName.length < 3 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      return { ok: false, message: "Nama lengkap atau email tidak valid." };
+    }
+    const [dupEmail] = await db.select().from(users).where(eq2(users.email, cleanEmail)).limit(1);
+    if (dupEmail && dupEmail.id !== target.id) {
+      return { ok: false, message: `Email ${cleanEmail} sudah dipakai oleh akun lain.` };
+    }
+    await db.update(users).set({
+      name: cleanName,
+      email: cleanEmail,
+      phone: cleanPhone,
+      identityNumber: cleanId
+    }).where(eq2(users.id, target.id));
+    if (target.role === "siswa") {
+      const [stu] = await db.select().from(students).where(eq2(students.userId, target.id)).limit(1);
+      if (stu) {
+        await db.update(students).set({
+          name: cleanName,
+          nis: cleanId,
+          className: input.className?.trim() || stu.className,
+          major: input.major?.trim() || stu.major,
+          teacherId: input.teacherId?.trim() || stu.teacherId
+        }).where(eq2(students.id, stu.id));
+      }
+    } else if (target.role === "guru") {
+      const [tch] = await db.select().from(teachers).where(eq2(teachers.userId, target.id)).limit(1);
+      if (tch) {
+        await db.update(teachers).set({
+          name: cleanName,
+          nip: cleanId,
+          department: input.department?.trim() || tch.department
+        }).where(eq2(teachers.id, tch.id));
+      }
+    } else if (target.role === "admin_industri") {
+      const [padm] = await db.select().from(practiceAdmins).where(eq2(practiceAdmins.userId, target.id)).limit(1);
+      if (padm) {
+        await db.update(practiceAdmins).set({
+          name: cleanName,
+          locationId: input.locationId?.trim() || padm.locationId,
+          position: input.position?.trim() || padm.position
+        }).where(eq2(practiceAdmins.id, padm.id));
+      }
+    }
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: `Edit Profil Akun (${cleanName})`,
+        module: "Pengguna",
+        recordId: target.id,
+        beforeData: `${target.name} (${target.email})`,
+        afterData: `${cleanName} (${cleanEmail}) \xB7 ID: ${cleanId}`,
+        reason: "Pembaruan data akun oleh Super Admin",
+        result: "Berhasil"
+      })
+    );
+    return { ok: true, message: `Data akun ${cleanName} berhasil diperbarui.` };
+  } catch (error) {
+    console.error("updateUserBySuperAdminDb failed:", error);
+    throw new Error("Gagal memperbarui data akun.", { cause: error });
+  }
+}
+async function deleteUserBySuperAdminDb(actor, userId, reason) {
+  try {
+    if (actor.role !== "super_admin") {
+      return { ok: false, message: "Hanya Super Admin yang dapat menghapus akun." };
+    }
+    if (userId === actor.id) {
+      return { ok: false, message: "Tidak dapat menghapus akun Super Admin yang sedang login." };
+    }
+    const [target] = await db.select().from(users).where(eq2(users.id, userId)).limit(1);
+    if (!target) return { ok: false, message: "Akun tidak ditemukan." };
+    if (target.role === "super_admin") {
+      const superAdmins = await db.select().from(users).where(eq2(users.role, "super_admin"));
+      if (superAdmins.length <= 1) {
+        return { ok: false, message: "Minimal harus tersisa satu akun Super Admin aktif." };
+      }
+    }
+    await db.delete(users).where(eq2(users.id, target.id));
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: `Hapus Akun (${target.name})`,
+        module: "Pengguna",
+        recordId: target.id,
+        beforeData: `${target.name} (${target.email}) \xB7 Role: ${target.role}`,
+        afterData: "Dihapus permanen dari sistem",
+        reason: reason?.trim() || "Penghapusan akun oleh Super Admin",
+        result: "Berhasil",
+        isFlagged: true,
+        flagLabel: "Hapus Akun"
+      })
+    );
+    return { ok: true, message: `Akun ${target.name} berhasil dihapus dari sistem.` };
+  } catch (error) {
+    console.error("deleteUserBySuperAdminDb failed:", error);
+    throw new Error("Gagal menghapus akun pengguna.", { cause: error });
+  }
+}
+async function archiveSessionAndCleanDb(actor, input) {
+  try {
+    if (actor.role !== "super_admin") {
+      return {
+        ok: false,
+        message: "Hanya Super Admin yang dapat mengarsipkan sesi dan membersihkan data."
+      };
+    }
+    const cleanTitle = input.title.trim() || `Arsip Sesi ${input.academicYear || "Aktif"}`;
+    const cleanYear = input.academicYear.trim() || "2025/2026";
+    const { snapshot, summary } = await captureFullDatabaseSnapshot();
+    const archiveId = `arc-${Date.now()}`;
+    await db.insert(sessionArchives).values({
+      id: archiveId,
+      title: cleanTitle,
+      academicYear: cleanYear,
+      createdAt: nowIso(),
+      createdByUserId: actor.id,
+      createdByName: actor.name,
+      summaryJson: summary,
+      snapshotJson: snapshot
+    });
+    await db.delete(journalReviews);
+    await db.delete(dailyJournals);
+    await db.delete(attendanceCorrections);
+    await db.delete(attendanceValidations);
+    await db.delete(attendanceRecords);
+    await db.delete(leaveRequests);
+    await db.delete(schedules);
+    await db.delete(placements);
+    await db.delete(warnings);
+    await db.update(systemSettings).set({ activeArchiveId: null }).where(eq2(systemSettings.id, "default"));
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: `Arsipkan Sesi & Bersihkan Data (${cleanYear})`,
+        module: "Sistem",
+        recordId: archiveId,
+        beforeData: `Absen:${summary.totalAttendance}, Jurnal:${summary.totalJournals}, Penempatan:${summary.totalPlacements}`,
+        afterData: `Tersimpan di arsip "${cleanTitle}" \xB7 Sesi operasional baru dibersihkan`,
+        reason: "Pergantian tahun ajaran / sesi praktik baru",
+        result: "Berhasil",
+        isFlagged: true,
+        flagLabel: "Arsip & Reset Sesi"
+      })
+    );
+    return {
+      ok: true,
+      message: `Sesi "${cleanTitle}" (${cleanYear}) berhasil diarsipkan dan data operasional dibersihkan untuk sesi baru.`
+    };
+  } catch (error) {
+    console.error("archiveSessionAndCleanDb failed:", error);
+    throw new Error("Gagal mengarsipkan dan membersihkan sesi pelajaran.", { cause: error });
+  }
+}
+function normalizeUploadedBackupPayload(raw) {
+  if (Array.isArray(raw.users) && Array.isArray(raw.students)) {
+    return raw;
+  }
+  const master = raw.masterData;
+  const records = raw.academicYearRecords;
+  if (master && records && Array.isArray(master.users)) {
+    return {
+      users: master.users ?? [],
+      students: master.students ?? [],
+      teachers: master.teachers ?? [],
+      practiceLocations: master.practiceLocations ?? [],
+      locationShifts: master.locationShifts ?? [],
+      practiceAdmins: master.practiceAdmins ?? [],
+      placements: records.placements ?? [],
+      schedules: records.schedules ?? [],
+      attendanceRecords: records.attendanceRecords ?? [],
+      attendanceValidations: records.attendanceValidations ?? [],
+      attendanceCorrections: records.attendanceCorrections ?? [],
+      leaveRequests: records.leaveRequests ?? [],
+      dailyJournals: records.dailyJournals ?? [],
+      journalReviews: records.journalReviews ?? [],
+      warnings: records.warnings ?? [],
+      activityLogs: records.activityLogs ?? [],
+      loginLogs: records.loginLogs ?? [],
+      settings: master.settings ?? {}
+    };
+  }
+  return null;
+}
+async function restoreSessionBackupDb(actor, input) {
+  try {
+    if (actor.role !== "super_admin") {
+      return { ok: false, message: "Hanya Super Admin yang dapat memulihkan backup data." };
+    }
+    let snap = null;
+    let sourceLabel = "File Backup JSON";
+    if (input.archiveId) {
+      const [arc] = await db.select().from(sessionArchives).where(eq2(sessionArchives.id, input.archiveId)).limit(1);
+      if (!arc) return { ok: false, message: "Arsip sesi yang dipilih tidak ditemukan." };
+      snap = normalizeUploadedBackupPayload(arc.snapshotJson);
+      sourceLabel = `${arc.title} (${arc.academicYear})`;
+    } else if (input.snapshotData && typeof input.snapshotData === "object") {
+      snap = normalizeUploadedBackupPayload(input.snapshotData);
+    }
+    if (!snap || !Array.isArray(snap.users) || snap.users.length === 0) {
+      return {
+        ok: false,
+        message: "Format data backup tidak valid atau tidak memuat data pengguna."
+      };
+    }
+    const currentUserRows = await db.select().from(users);
+    const hashById = new Map(currentUserRows.map((u) => [u.id, u.passwordHash]));
+    const hashByEmail = new Map(currentUserRows.map((u) => [u.email.toLowerCase(), u.passwordHash]));
+    const fallbackHash = hashPassword("demo123");
+    const restoredUsers = snap.users.map((u) => {
+      const existingHash = (u.passwordHash && u.passwordHash.trim().length > 10 ? u.passwordHash : "") || hashById.get(u.id) || hashByEmail.get(u.email.toLowerCase()) || fallbackHash;
+      return {
+        id: u.id,
+        uid: u.uid ?? null,
+        name: u.name,
+        email: u.email.toLowerCase(),
+        phone: u.phone ?? "-",
+        passwordHash: existingHash,
+        role: u.role,
+        status: u.status,
+        identityNumber: u.identityNumber,
+        otpVerified: Boolean(u.otpVerified),
+        avatarUrl: u.avatarUrl ?? null,
+        createdAt: u.createdAt || nowIso()
+      };
+    });
+    if (!restoredUsers.some((u) => u.id === actor.id || u.email === actor.email.toLowerCase())) {
+      const actorRow = currentUserRows.find((u) => u.id === actor.id);
+      if (actorRow) restoredUsers.push(actorRow);
+    }
+    await db.delete(journalReviews);
+    await db.delete(dailyJournals);
+    await db.delete(attendanceCorrections);
+    await db.delete(attendanceValidations);
+    await db.delete(attendanceRecords);
+    await db.delete(leaveRequests);
+    await db.delete(schedules);
+    await db.delete(placements);
+    await db.delete(warnings);
+    await db.delete(practiceAdmins);
+    await db.delete(locationShifts);
+    await db.delete(students);
+    await db.delete(teachers);
+    await db.delete(practiceLocations);
+    await db.delete(activityLogs);
+    await db.delete(loginLogs);
+    await db.delete(users);
+    await db.insert(users).values(restoredUsers).onConflictDoNothing();
+    if (snap.teachers.length > 0) await db.insert(teachers).values(snap.teachers).onConflictDoNothing();
+    if (snap.students.length > 0) await db.insert(students).values(snap.students).onConflictDoNothing();
+    if (snap.practiceLocations.length > 0) {
+      await db.insert(practiceLocations).values(snap.practiceLocations).onConflictDoNothing();
+    }
+    if (snap.locationShifts.length > 0) {
+      await db.insert(locationShifts).values(snap.locationShifts).onConflictDoNothing();
+    }
+    if (snap.practiceAdmins.length > 0) {
+      await db.insert(practiceAdmins).values(snap.practiceAdmins).onConflictDoNothing();
+    }
+    if (snap.placements.length > 0) {
+      await db.insert(placements).values(snap.placements).onConflictDoNothing();
+    }
+    if (snap.schedules.length > 0) {
+      await db.insert(schedules).values(
+        snap.schedules.map((s) => ({
+          id: s.id,
+          placementId: s.placementId,
+          studentId: s.studentId,
+          date: s.date,
+          shiftName: s.shiftName,
+          startTime: s.startTime,
+          endTime: s.endTime,
+          taskRole: s.taskRole ?? null,
+          isHoliday: Boolean(s.isHoliday)
+        }))
+      ).onConflictDoNothing();
+    }
+    if (snap.attendanceRecords.length > 0) {
+      await db.insert(attendanceRecords).values(snap.attendanceRecords).onConflictDoNothing();
+    }
+    if (snap.attendanceValidations.length > 0) {
+      await db.insert(attendanceValidations).values(snap.attendanceValidations).onConflictDoNothing();
+    }
+    if (snap.attendanceCorrections.length > 0) {
+      await db.insert(attendanceCorrections).values(snap.attendanceCorrections).onConflictDoNothing();
+    }
+    if (snap.leaveRequests.length > 0) {
+      await db.insert(leaveRequests).values(snap.leaveRequests).onConflictDoNothing();
+    }
+    if (snap.dailyJournals.length > 0) {
+      await db.insert(dailyJournals).values(snap.dailyJournals).onConflictDoNothing();
+    }
+    if (snap.journalReviews.length > 0) {
+      await db.insert(journalReviews).values(snap.journalReviews).onConflictDoNothing();
+    }
+    if (snap.warnings.length > 0) {
+      await db.insert(warnings).values(snap.warnings).onConflictDoNothing();
+    }
+    if (snap.activityLogs.length > 0) {
+      await db.insert(activityLogs).values(snap.activityLogs.slice(0, 500)).onConflictDoNothing();
+    }
+    if (snap.loginLogs.length > 0) {
+      await db.insert(loginLogs).values(snap.loginLogs.slice(0, 200)).onConflictDoNothing();
+    }
+    if (snap.settings && typeof snap.settings.lateGraceMinutes === "number") {
+      await db.update(systemSettings).set({ ...snap.settings, activeArchiveId: null }).where(eq2(systemSettings.id, "default"));
+    } else {
+      await db.update(systemSettings).set({ activeArchiveId: null }).where(eq2(systemSettings.id, "default"));
+    }
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: `Pulihkan & Timpa Data Backup (${sourceLabel})`,
+        module: "Sistem",
+        recordId: input.archiveId || "json-restore",
+        beforeData: "Database aktif sebelumnya",
+        afterData: `Dipulihkan: ${restoredUsers.length} user, ${snap.placements.length} penempatan, ${snap.attendanceRecords.length} absensi, ${snap.dailyJournals.length} jurnal`,
+        reason: "Aktivasi ulang data backup oleh Super Admin (menimpa data aktif)",
+        result: "Berhasil",
+        isFlagged: true,
+        flagLabel: "Restore Backup"
+      })
+    );
+    return {
+      ok: true,
+      message: `Data backup "${sourceLabel}" berhasil dipulihkan dan menimpa data aktif.`
+    };
+  } catch (error) {
+    console.error("restoreSessionBackupDb failed:", error);
+    throw new Error("Gagal memulihkan backup data.", { cause: error });
+  }
+}
+async function setActiveArchiveViewDb(actor, archiveId) {
+  try {
+    if (actor.role !== "super_admin") {
+      return {
+        ok: false,
+        message: "Hanya Super Admin yang dapat mengaktifkan atau menutup Mode Pantau Arsip."
+      };
+    }
+    let archiveTitle = "Sesi Aktif Live";
+    if (archiveId) {
+      const [arc] = await db.select().from(sessionArchives).where(eq2(sessionArchives.id, archiveId)).limit(1);
+      if (!arc) {
+        return { ok: false, message: "Arsip sesi yang dipilih tidak ditemukan." };
+      }
+      archiveTitle = `${arc.title} (${arc.academicYear})`;
+    }
+    await db.update(systemSettings).set({ activeArchiveId: archiveId || null }).where(eq2(systemSettings.id, "default"));
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: archiveId ? `Aktifkan Mode Pantau Arsip (${archiveTitle})` : "Kembali ke Sesi Aktif Live",
+        module: "Sistem",
+        recordId: archiveId || "live-session",
+        beforeData: null,
+        afterData: archiveId ? `Mode Pantau Read-Only: ${archiveTitle}` : "Mode Operasi Aktif Normal",
+        reason: "Kontrol pemantauan arsip sesi oleh Super Admin",
+        result: "Berhasil"
+      })
+    );
+    return {
+      ok: true,
+      message: archiveId ? `Mode Pantau Arsip (Read-Only) aktif untuk "${archiveTitle}". Semua pengubahan data dikunci sementara.` : "Berhasil kembali ke sesi data aktif normal (Mode Edit aktif)."
+    };
+  } catch (error) {
+    console.error("setActiveArchiveViewDb failed:", error);
+    throw new Error("Gagal mengubah mode pantau arsip.", { cause: error });
+  }
+}
+
+// src/lib/firebase-admin.ts
+import { getApps, initializeApp } from "firebase-admin/app";
+import { getAuth } from "firebase-admin/auth";
+
+// firebase-applet-config.json
+var firebase_applet_config_default = {
+  projectId: "firm-formula-26gf7",
+  appId: "1:618582080806:web:8b7e50b6b1d55baccb55e7",
+  apiKey: "AIzaSyBvGJ7h9TPdQL15n_xBH4ynKzsADS7yQ6U",
+  authDomain: "firm-formula-26gf7.firebaseapp.com",
+  firestoreDatabaseId: "ai-studio-simapraktiksiste-7570b372-4857-4056-b84e-9b5c0509debf",
+  storageBucket: "firm-formula-26gf7.firebasestorage.app",
+  messagingSenderId: "618582080806",
+  measurementId: "",
+  oAuthClientId: "618582080806-56po9k6lh87j38ddnlerg81jque8qcis.apps.googleusercontent.com",
+  recaptchaSiteKey: ""
+};
+
+// src/lib/firebase-admin.ts
+if (!getApps().length) {
+  initializeApp({
+    projectId: firebase_applet_config_default.projectId
+  });
+}
+var adminAuth = getAuth();
+
+// src/middleware/auth.ts
+var requireAuth = async (req, res, next) => {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith("Bearer ")) {
+    return res.status(401).json({ error: "Unauthorized: Missing token" });
+  }
+  const token = authHeader.slice("Bearer ".length).trim();
+  if (!token) {
+    return res.status(401).json({ error: "Unauthorized: Empty token" });
+  }
+  try {
+    const decodedToken = await adminAuth.verifyIdToken(token);
+    if (!decodedToken.email) {
+      return res.status(401).json({ error: "Unauthorized: Email required in token" });
+    }
+    const dbUser = await getOrCreateFirebaseUser({
+      uid: decodedToken.uid,
+      email: decodedToken.email,
+      name: decodedToken.name
+    });
+    if (dbUser.status !== "active") {
+      return res.status(403).json({
+        error: dbUser.status === "pending_approval" ? "Akun Google Anda tercatat dan menunggu persetujuan Super Admin." : "Akun tidak aktif atau sedang dibekukan."
+      });
+    }
+    req.authUser = {
+      id: dbUser.id,
+      name: dbUser.name,
+      email: dbUser.email,
+      phone: dbUser.phone,
+      passwordHash: "",
+      role: dbUser.role,
+      status: dbUser.status,
+      identityNumber: dbUser.identityNumber,
+      otpVerified: dbUser.otpVerified,
+      avatarUrl: dbUser.avatarUrl ?? null,
+      createdAt: dbUser.createdAt
+    };
+    return next();
+  } catch {
+  }
+  const session = verifySessionToken(token);
+  if (!session) {
+    return res.status(401).json({ error: "Unauthorized: Invalid or expired token" });
+  }
+  try {
+    const dbUser = await findUserRecordById(session.userId);
+    if (!dbUser || dbUser.status !== "active") {
+      return res.status(401).json({ error: "Unauthorized: Account unavailable" });
+    }
+    if (session.simOriginSuperAdminId) {
+      const originAdmin = await findUserRecordById(session.simOriginSuperAdminId);
+      if (!originAdmin || originAdmin.status !== "active" || originAdmin.role !== "super_admin") {
+        return res.status(403).json({
+          error: "Sesi simulasi tidak valid: hanya Super Admin aktif yang diizinkan."
+        });
+      }
+      req.simOriginSuperAdminId = originAdmin.id;
+    }
+    req.authUser = {
+      id: dbUser.id,
+      name: dbUser.name,
+      email: dbUser.email,
+      phone: dbUser.phone,
+      passwordHash: "",
+      role: dbUser.role,
+      status: dbUser.status,
+      identityNumber: dbUser.identityNumber,
+      otpVerified: dbUser.otpVerified,
+      avatarUrl: dbUser.avatarUrl ?? null,
+      createdAt: dbUser.createdAt
+    };
+    return next();
+  } catch (error) {
+    console.error("Error resolving authenticated user:", error);
+    return res.status(500).json({ error: "Authentication verification failed." });
+  }
+};
+
+// server.ts
+function requireRole(req, res, allowed) {
+  const actor = req.authUser;
+  if (!actor) {
+    res.status(401).json({ ok: false, message: "Autentikasi diperlukan." });
+    return null;
+  }
+  if (!allowed.includes(actor.role)) {
+    res.status(403).json({
+      ok: false,
+      message: "Anda tidak memiliki hak akses untuk tindakan ini."
+    });
+    return null;
+  }
+  return actor;
+}
+async function sendMutationWithState(actor, res, result) {
+  if (!result.ok) {
+    return res.status(400).json(result);
+  }
+  const state = await loadScopedDatabaseState(actor);
+  return res.json({ ...result, state, user: actor });
+}
+function createApiApp() {
+  const app2 = express();
+  app2.use(express.json({ limit: "15mb" }));
+  const allowedOrigins = (process.env.CORS_ORIGIN || "").split(",").map((s) => s.trim().replace(/\/+$/, "")).filter(Boolean);
+  const appUrlOrigin = process.env.APP_URL ? process.env.APP_URL.trim().replace(/\/+$/, "") : "";
+  if (appUrlOrigin && !allowedOrigins.includes(appUrlOrigin)) {
+    allowedOrigins.push(appUrlOrigin);
+  }
+  app2.use((req, res, next) => {
+    const rawOrigin = req.headers.origin;
+    const normalizedOrigin = rawOrigin ? rawOrigin.replace(/\/+$/, "") : "";
+    const isDevLocal = process.env.NODE_ENV !== "production" || normalizedOrigin.startsWith("http://localhost:") || normalizedOrigin.startsWith("http://127.0.0.1:");
+    if (normalizedOrigin && (allowedOrigins.includes(normalizedOrigin) || isDevLocal)) {
+      res.setHeader("Access-Control-Allow-Origin", rawOrigin);
+      res.setHeader("Vary", "Origin");
+      res.setHeader(
+        "Access-Control-Allow-Methods",
+        "GET,POST,PATCH,PUT,DELETE,OPTIONS"
+      );
+      res.setHeader(
+        "Access-Control-Allow-Headers",
+        "Content-Type, Authorization"
+      );
+    }
+    if (req.method === "OPTIONS") {
+      return res.sendStatus(204);
+    }
+    next();
+  });
+  app2.get("/api/health", (_req, res) => {
+    res.json({ ok: true });
+  });
+  app2.use("/api/actions", async (req, res, next) => {
+    if (req.path === "/archives/activate-view" || req.path === "/switch-demo-role") {
+      return next();
+    }
+    const readOnly = await isArchiveReadOnlyActive();
+    if (readOnly) {
+      return res.status(403).json({
+        ok: false,
+        message: "Mode Pantau Arsip (Read-Only) sedang aktif. Data arsip tidak dapat diubah, ditambah, atau dihapus."
+      });
+    }
+    return next();
+  });
+  app2.get("/api/public/highlights", async (_req, res) => {
+    try {
+      const highlights = await getPublicHighlights();
+      return res.json({ ok: true, highlights });
+    } catch (error) {
+      return res.status(500).json({
+        ok: false,
+        message: error?.message || "Gagal memuat ringkasan dasbor praktik."
+      });
+    }
+  });
+  app2.get("/api/auth/demo-directory", requireAuth, async (req, res) => {
+    const isAllowed = req.authUser?.role === "super_admin" || Boolean(req.simOriginSuperAdminId);
+    if (!isAllowed) {
+      return res.status(403).json({
+        ok: false,
+        message: "Daftar peran uji coba hanya dapat diakses oleh Super Admin."
+      });
+    }
+    try {
+      const directory = await getPublicDemoDirectory();
+      return res.json({ ok: true, directory });
+    } catch (error) {
+      return res.status(500).json({
+        ok: false,
+        message: error?.message || "Gagal memuat daftar peran uji coba."
+      });
+    }
+  });
+  app2.post("/api/auth/login", async (req, res) => {
+    try {
+      await ensureSeededIfEmpty();
+      const email = String(req.body?.email ?? "").trim().toLowerCase();
+      const password = String(req.body?.password ?? "");
+      const note = String(req.body?.note ?? "Login kredensial berhasil");
+      if (!email || !password) {
+        return res.status(400).json({
+          ok: false,
+          message: "Email dan kata sandi wajib diisi."
+        });
+      }
+      const userRow = await findUserRecordByEmail(email);
+      const ts = (/* @__PURE__ */ new Date()).toISOString().slice(0, 19);
+      if (!userRow) {
+        await insertLoginLog({
+          id: `lin-${Date.now()}`,
+          timestamp: ts,
+          email,
+          userName: "Tidak Dikenal",
+          role: "unknown",
+          status: "Failed",
+          ipAddress: req.ip || "web-client",
+          device: "Web Browser",
+          note: "Email tidak terdaftar"
+        });
+        return res.status(401).json({ ok: false, message: "Email tidak terdaftar dalam sistem." });
+      }
+      if (userRow.status === "locked") {
+        return res.status(403).json({
+          ok: false,
+          message: "Akun sedang dibekukan oleh Super Admin. Hubungi administrator sekolah."
+        });
+      }
+      if (userRow.status === "pending_otp") {
+        return res.status(403).json({
+          ok: false,
+          message: "Akun belum menyelesaikan verifikasi OTP kontak."
+        });
+      }
+      if (userRow.status === "pending_approval") {
+        return res.status(403).json({
+          ok: false,
+          message: "Akun menunggu persetujuan Super Admin sebelum dapat digunakan."
+        });
+      }
+      if (!verifyPassword(password, userRow.passwordHash)) {
+        await insertLoginLog({
+          id: `lin-${Date.now()}`,
+          timestamp: ts,
+          email: userRow.email,
+          userName: userRow.name,
+          role: userRow.role,
+          status: "Failed",
+          ipAddress: req.ip || "web-client",
+          device: "Web Browser",
+          note: "Kata sandi tidak sesuai"
+        });
+        return res.status(401).json({ ok: false, message: "Kata sandi salah." });
+      }
+      const cleanUser = {
+        id: userRow.id,
+        name: userRow.name,
+        email: userRow.email,
+        phone: userRow.phone,
+        passwordHash: "",
+        role: userRow.role,
+        status: userRow.status,
+        identityNumber: userRow.identityNumber,
+        otpVerified: userRow.otpVerified,
+        avatarUrl: userRow.avatarUrl ?? null,
+        createdAt: userRow.createdAt
+      };
+      const token = signSessionToken({
+        userId: cleanUser.id,
+        role: cleanUser.role,
+        email: cleanUser.email
+      });
+      await insertLoginLog({
+        id: `lin-${Date.now()}`,
+        timestamp: ts,
+        email: cleanUser.email,
+        userName: cleanUser.name,
+        role: cleanUser.role,
+        status: "Success",
+        ipAddress: req.ip || "web-client",
+        device: "Web Browser",
+        note
+      });
+      await insertActivityLog({
+        id: `log-${Date.now()}`,
+        timestamp: ts,
+        userId: cleanUser.id,
+        userName: cleanUser.name,
+        userRole: cleanUser.role,
+        action: "Login Pengguna",
+        module: "Akun",
+        recordId: cleanUser.id,
+        beforeData: null,
+        afterData: `Role: ${cleanUser.role}`,
+        reason: "Autentikasi pengguna ke sistem Cloud SQL",
+        ipAddress: req.ip || "web-client",
+        device: "Web Browser",
+        result: "Berhasil"
+      });
+      const state = await loadScopedDatabaseState(cleanUser);
+      return res.json({
+        ok: true,
+        message: `Selamat datang, ${cleanUser.name}.`,
+        token,
+        user: cleanUser,
+        state
+      });
+    } catch (error) {
+      console.error("Login error:", error);
+      return res.status(500).json({
+        ok: false,
+        message: error?.message || "Gagal melakukan autentikasi."
+      });
+    }
+  });
+  app2.post("/api/auth/register", async (req, res) => {
+    try {
+      await ensureSeededIfEmpty();
+      const rawRole = String(req.body?.role ?? "siswa");
+      if (rawRole !== "siswa" && rawRole !== "guru" && rawRole !== "admin_industri") {
+        return res.status(400).json({
+          ok: false,
+          message: "Peran pendaftaran tidak diizinkan."
+        });
+      }
+      const input = {
+        name: String(req.body?.name ?? ""),
+        email: String(req.body?.email ?? ""),
+        phone: String(req.body?.phone ?? ""),
+        password: String(req.body?.password ?? ""),
+        identityNumber: String(req.body?.identityNumber ?? ""),
+        role: rawRole
+      };
+      const validationErr = validateRegistrationFields(input);
+      if (validationErr) {
+        return res.status(400).json({ ok: false, message: validationErr });
+      }
+      const existing = await findUserRecordByEmail(input.email);
+      if (existing) {
+        return res.status(400).json({ ok: false, message: "Email sudah terdaftar di sistem." });
+      }
+      const newUserId = `usr-${Date.now()}`;
+      const ts = (/* @__PURE__ */ new Date()).toISOString().slice(0, 19);
+      await db.insert(users).values({
+        id: newUserId,
+        uid: null,
+        name: input.name.trim(),
+        email: input.email.trim().toLowerCase(),
+        phone: input.phone.trim(),
+        passwordHash: hashPassword(input.password),
+        role: input.role,
+        status: "pending_otp",
+        identityNumber: input.identityNumber.trim(),
+        otpVerified: false,
+        createdAt: ts
+      });
+      await insertActivityLog({
+        id: `log-${Date.now()}`,
+        timestamp: ts,
+        userId: newUserId,
+        userName: input.name.trim(),
+        userRole: input.role,
+        action: "Registrasi Akun Baru",
+        module: "Akun",
+        recordId: newUserId,
+        beforeData: null,
+        afterData: `Role diminta: ${input.role} \xB7 Status: pending_otp`,
+        reason: "Pendaftaran mandiri pengguna",
+        ipAddress: req.ip || "web-client",
+        device: "Web Browser",
+        result: "Berhasil"
+      });
+      return res.json({
+        ok: true,
+        message: "Pendaftaran tercatat. Lanjutkan verifikasi OTP kode 123456.",
+        pendingUserId: newUserId
+      });
+    } catch (error) {
+      console.error("Register error:", error);
+      return res.status(500).json({
+        ok: false,
+        message: error?.message || "Gagal mendaftarkan akun baru."
+      });
+    }
+  });
+  app2.post("/api/auth/verify-otp", async (req, res) => {
+    try {
+      const userId = String(req.body?.userId ?? "");
+      const otpCode = String(req.body?.otpCode ?? "");
+      if (otpCode.trim() !== "123456") {
+        return res.status(400).json({
+          ok: false,
+          message: "Kode OTP tidak valid. Gunakan kode uji 123456."
+        });
+      }
+      const target = await findUserRecordById(userId);
+      if (!target) {
+        return res.status(404).json({ ok: false, message: "Akun tidak ditemukan." });
+      }
+      await db.update(users).set({ otpVerified: true, status: "pending_approval" }).where(eq3(users.id, userId));
+      await insertActivityLog({
+        id: `log-${Date.now()}`,
+        timestamp: (/* @__PURE__ */ new Date()).toISOString().slice(0, 19),
+        userId: target.id,
+        userName: target.name,
+        userRole: target.role,
+        action: "Verifikasi OTP Kontak",
+        module: "Akun",
+        recordId: userId,
+        beforeData: "pending_otp",
+        afterData: "pending_approval (menunggu persetujuan Super Admin)",
+        reason: "Konfirmasi kepemilikan email/HP",
+        ipAddress: req.ip || "web-client",
+        device: "Web Browser",
+        result: "Berhasil"
+      });
+      return res.json({
+        ok: true,
+        message: "Verifikasi OTP berhasil. Akun kini menunggu persetujuan Super Admin."
+      });
+    } catch (error) {
+      console.error("Verify OTP error:", error);
+      return res.status(500).json({
+        ok: false,
+        message: error?.message || "Gagal memverifikasi OTP."
+      });
+    }
+  });
+  app2.get("/api/state", requireAuth, async (req, res) => {
+    try {
+      const actor = req.authUser;
+      const state = await loadScopedDatabaseState(actor);
+      res.json({
+        ok: true,
+        user: actor,
+        state,
+        simOriginSuperAdminId: req.simOriginSuperAdminId ?? null
+      });
+    } catch (error) {
+      res.status(500).json({
+        ok: false,
+        message: error?.message || "Gagal memuat data sistem."
+      });
+    }
+  });
+  app2.post("/api/actions/switch-demo-role", requireAuth, async (req, res) => {
+    const actor = req.authUser;
+    const isAllowed = actor.role === "super_admin" || Boolean(req.simOriginSuperAdminId);
+    if (!isAllowed) {
+      return res.status(403).json({
+        ok: false,
+        message: "Peran uji coba hanya dapat diakses oleh Super Admin."
+      });
+    }
+    try {
+      await ensureSeededIfEmpty();
+      const targetUserId = String(req.body?.targetUserId ?? "").trim();
+      const originAdminId = req.simOriginSuperAdminId ?? actor.id;
+      const allowedDemoIds = /* @__PURE__ */ new Set([
+        "usr-sis-1",
+        "usr-ind-1",
+        "usr-guru-1",
+        "usr-guru-2",
+        "usr-guru-3",
+        "usr-super",
+        originAdminId
+      ]);
+      if (!targetUserId || !allowedDemoIds.has(targetUserId)) {
+        return res.status(400).json({
+          ok: false,
+          message: "Akun peran uji coba tidak valid."
+        });
+      }
+      const targetRow = await findUserRecordById(targetUserId);
+      if (!targetRow || targetRow.status !== "active") {
+        return res.status(404).json({
+          ok: false,
+          message: "Akun target simulasi tidak aktif atau tidak ditemukan."
+        });
+      }
+      const cleanTarget = {
+        id: targetRow.id,
+        name: targetRow.name,
+        email: targetRow.email,
+        phone: targetRow.phone,
+        passwordHash: "",
+        role: targetRow.role,
+        status: targetRow.status,
+        identityNumber: targetRow.identityNumber,
+        otpVerified: targetRow.otpVerified,
+        avatarUrl: targetRow.avatarUrl ?? null,
+        createdAt: targetRow.createdAt
+      };
+      const returningToOrigin = cleanTarget.id === originAdminId;
+      const nextToken = signSessionToken({
+        userId: cleanTarget.id,
+        role: cleanTarget.role,
+        email: cleanTarget.email,
+        simOriginSuperAdminId: returningToOrigin ? void 0 : originAdminId
+      });
+      const ts = (/* @__PURE__ */ new Date()).toISOString().slice(0, 19);
+      await insertActivityLog({
+        id: `log-${Date.now()}`,
+        timestamp: ts,
+        userId: originAdminId,
+        userName: actor.name,
+        userRole: actor.role,
+        action: returningToOrigin ? "Kembali ke Akun Super Admin" : `Simulasi Peran Uji Coba (${cleanTarget.role})`,
+        module: "Akun",
+        recordId: cleanTarget.id,
+        beforeData: `Aktif: ${actor.name} (${actor.role})`,
+        afterData: `Tampilan: ${cleanTarget.name} (${cleanTarget.role})`,
+        reason: "Pengujian alur kerja peran oleh Super Admin",
+        ipAddress: req.ip || "web-client",
+        device: "Web Browser",
+        result: "Berhasil",
+        isFlagged: !returningToOrigin,
+        flagLabel: returningToOrigin ? void 0 : "Simulasi Peran"
+      });
+      const state = await loadScopedDatabaseState(cleanTarget);
+      return res.json({
+        ok: true,
+        message: returningToOrigin ? `Kembali ke akun Super Admin (${cleanTarget.name}).` : `Mode uji coba aktif sebagai ${cleanTarget.name} (${cleanTarget.role}).`,
+        token: nextToken,
+        user: cleanTarget,
+        state,
+        simOriginSuperAdminId: returningToOrigin ? null : originAdminId
+      });
+    } catch (error) {
+      console.error("Switch demo role error:", error);
+      return res.status(500).json({
+        ok: false,
+        message: error?.message || "Gagal berpindah peran uji coba."
+      });
+    }
+  });
+  app2.post("/api/auth/logout", requireAuth, async (req, res) => {
+    try {
+      const actor = req.authUser;
+      await insertActivityLog({
+        id: `log-${Date.now()}`,
+        timestamp: (/* @__PURE__ */ new Date()).toISOString().slice(0, 19),
+        userId: actor.id,
+        userName: actor.name,
+        userRole: actor.role,
+        action: "Logout Pengguna",
+        module: "Akun",
+        recordId: actor.id,
+        beforeData: "Sesi aktif",
+        afterData: "Sesi ditutup",
+        reason: "Keluar dari aplikasi",
+        ipAddress: req.ip || "web-client",
+        device: "Web Browser",
+        result: "Berhasil"
+      });
+      res.json({ ok: true });
+    } catch {
+      res.json({ ok: true });
+    }
+  });
+  app2.post("/api/actions/check-in", requireAuth, async (req, res) => {
+    const actor = requireRole(req, res, ["siswa"]);
+    if (!actor) return;
+    try {
+      const result = await performGpsCheckInDb(actor, req.body);
+      return await sendMutationWithState(actor, res, result);
+    } catch (error) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+  app2.post("/api/actions/check-out", requireAuth, async (req, res) => {
+    const actor = requireRole(req, res, ["siswa"]);
+    if (!actor) return;
+    try {
+      const result = await performCheckOutDb(
+        actor,
+        String(req.body?.attendanceId ?? ""),
+        req.body?.customTime
+      );
+      return await sendMutationWithState(actor, res, result);
+    } catch (error) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+  app2.post("/api/actions/corrections", requireAuth, async (req, res) => {
+    const actor = requireRole(req, res, ["siswa"]);
+    if (!actor) return;
+    try {
+      const result = await submitAttendanceCorrectionDb(actor, req.body);
+      return await sendMutationWithState(actor, res, result);
+    } catch (error) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+  app2.post("/api/actions/leave-requests", requireAuth, async (req, res) => {
+    const actor = requireRole(req, res, ["siswa"]);
+    if (!actor) return;
+    try {
+      const result = await submitLeaveOrSickRequestDb(actor, req.body);
+      return await sendMutationWithState(actor, res, result);
+    } catch (error) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+  app2.post(
+    "/api/actions/leave-requests/:id/review",
+    requireAuth,
+    async (req, res) => {
+      const actor = requireRole(req, res, ["admin_industri", "guru", "super_admin"]);
+      if (!actor) return;
+      try {
+        const result = await reviewLeaveOrSickRequestDb(
+          actor,
+          String(req.params.id),
+          req.body?.decision,
+          String(req.body?.note ?? "")
+        );
+        return await sendMutationWithState(actor, res, result);
+      } catch (error) {
+        return res.status(500).json({ ok: false, message: error.message });
+      }
+    }
+  );
+  app2.post("/api/actions/journals", requireAuth, async (req, res) => {
+    const actor = requireRole(req, res, ["siswa"]);
+    if (!actor) return;
+    try {
+      const result = await saveDailyJournalDb(actor, req.body);
+      return await sendMutationWithState(actor, res, result);
+    } catch (error) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+  app2.post(
+    "/api/actions/journals/:id/review",
+    requireAuth,
+    async (req, res) => {
+      const actor = requireRole(req, res, ["admin_industri", "guru", "super_admin"]);
+      if (!actor) return;
+      try {
+        const result = await reviewJournalDb(actor, {
+          ...req.body,
+          journalId: String(req.params.id)
+        });
+        return await sendMutationWithState(actor, res, result);
+      } catch (error) {
+        return res.status(500).json({ ok: false, message: error.message });
+      }
+    }
+  );
+  app2.post("/api/actions/validations", requireAuth, async (req, res) => {
+    const actor = requireRole(req, res, ["admin_industri", "super_admin"]);
+    if (!actor) return;
+    try {
+      const result = await validateAttendanceAndEvaluateDb(actor, req.body);
+      return await sendMutationWithState(actor, res, result);
+    } catch (error) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+  app2.post(
+    "/api/actions/corrections/:id/review",
+    requireAuth,
+    async (req, res) => {
+      const actor = requireRole(req, res, ["admin_industri", "guru", "super_admin"]);
+      if (!actor) return;
+      try {
+        const result = await reviewCorrectionRequestDb(
+          actor,
+          String(req.params.id),
+          req.body?.decision,
+          String(req.body?.note ?? "")
+        );
+        return await sendMutationWithState(actor, res, result);
+      } catch (error) {
+        return res.status(500).json({ ok: false, message: error.message });
+      }
+    }
+  );
+  app2.post(
+    "/api/actions/locations/:id/refresh-qr",
+    requireAuth,
+    async (req, res) => {
+      const actor = requireRole(req, res, ["admin_industri", "super_admin"]);
+      if (!actor) return;
+      try {
+        const result = await refreshLocationQrDb(actor, String(req.params.id));
+        return await sendMutationWithState(actor, res, result);
+      } catch (error) {
+        return res.status(500).json({ ok: false, message: error.message });
+      }
+    }
+  );
+  app2.post(
+    "/api/actions/warnings/:id/status",
+    requireAuth,
+    async (req, res) => {
+      const actor = requireRole(req, res, ["guru", "admin_industri", "super_admin"]);
+      if (!actor) return;
+      try {
+        const result = await updateWarningStatusDb(actor, {
+          warningId: String(req.params.id),
+          nextStatus: req.body?.nextStatus,
+          followUpNotes: String(req.body?.followUpNotes ?? "")
+        });
+        return await sendMutationWithState(actor, res, result);
+      } catch (error) {
+        return res.status(500).json({ ok: false, message: error.message });
+      }
+    }
+  );
+  app2.post(
+    "/api/actions/warnings/:id/respond",
+    requireAuth,
+    async (req, res) => {
+      const actor = requireRole(req, res, ["siswa"]);
+      if (!actor) return;
+      try {
+        const result = await respondToWarningDb(
+          actor,
+          String(req.params.id),
+          String(req.body?.responseText ?? "")
+        );
+        return await sendMutationWithState(actor, res, result);
+      } catch (error) {
+        return res.status(500).json({ ok: false, message: error.message });
+      }
+    }
+  );
+  app2.post("/api/actions/warnings/scan", requireAuth, async (req, res) => {
+    const actor = requireRole(req, res, ["guru", "super_admin"]);
+    if (!actor) return;
+    try {
+      const result = await runAutoWarningScanDb(actor);
+      return await sendMutationWithState(actor, res, result);
+    } catch (error) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+  app2.post("/api/actions/warnings", requireAuth, async (req, res) => {
+    const actor = requireRole(req, res, ["guru", "admin_industri", "super_admin"]);
+    if (!actor) return;
+    try {
+      const result = await createManualWarningDb(actor, req.body);
+      return await sendMutationWithState(actor, res, result);
+    } catch (error) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+  app2.post(
+    "/api/actions/schedules/import",
+    requireAuth,
+    async (req, res) => {
+      const actor = requireRole(req, res, ["admin_industri", "guru", "super_admin"]);
+      if (!actor) return;
+      try {
+        const result = await importMonthlySchedulesDb(
+          actor,
+          Array.isArray(req.body?.rows) ? req.body.rows : [],
+          String(req.body?.sourceFileName ?? "jadwal.csv")
+        );
+        return await sendMutationWithState(actor, res, result);
+      } catch (error) {
+        return res.status(500).json({ ok: false, message: error.message });
+      }
+    }
+  );
+  app2.patch(
+    "/api/actions/schedules/:id",
+    requireAuth,
+    async (req, res) => {
+      const actor = requireRole(req, res, ["admin_industri", "guru", "super_admin"]);
+      if (!actor) return;
+      try {
+        const result = await updateDailyScheduleDb(actor, {
+          ...req.body,
+          scheduleId: String(req.params.id)
+        });
+        return await sendMutationWithState(actor, res, result);
+      } catch (error) {
+        return res.status(500).json({ ok: false, message: error.message });
+      }
+    }
+  );
+  app2.post("/api/actions/schedules/swap", requireAuth, async (req, res) => {
+    const actor = requireRole(req, res, ["admin_industri", "guru", "super_admin"]);
+    if (!actor) return;
+    try {
+      const result = await swapDailyShiftsDb(
+        actor,
+        String(req.body?.scheduleIdA ?? ""),
+        String(req.body?.scheduleIdB ?? ""),
+        String(req.body?.reason ?? "")
+      );
+      return await sendMutationWithState(actor, res, result);
+    } catch (error) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+  app2.post("/api/actions/location-shifts", requireAuth, async (req, res) => {
+    const actor = requireRole(req, res, ["admin_industri", "guru", "super_admin"]);
+    if (!actor) return;
+    try {
+      const result = await saveLocationShiftDb(actor, req.body);
+      return await sendMutationWithState(actor, res, result);
+    } catch (error) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+  app2.delete("/api/actions/location-shifts/:id", requireAuth, async (req, res) => {
+    const actor = requireRole(req, res, ["admin_industri", "guru", "super_admin"]);
+    if (!actor) return;
+    try {
+      const result = await deleteLocationShiftDb(actor, String(req.params.id));
+      return await sendMutationWithState(actor, res, result);
+    } catch (error) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+  app2.post("/api/actions/users/bulk", requireAuth, async (req, res) => {
+    const actor = requireRole(req, res, ["super_admin"]);
+    if (!actor) return;
+    try {
+      const result = await bulkCreateUsersDb(actor, {
+        rawText: String(req.body?.rawText ?? ""),
+        defaultPassword: req.body?.defaultPassword ? String(req.body.defaultPassword) : void 0
+      });
+      return await sendMutationWithState(actor, res, result);
+    } catch (error) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+  app2.post("/api/actions/users", requireAuth, async (req, res) => {
+    const actor = requireRole(req, res, ["super_admin"]);
+    if (!actor) return;
+    try {
+      const result = await createUserBySuperAdminDb(actor, req.body);
+      return await sendMutationWithState(actor, res, result);
+    } catch (error) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+  app2.patch("/api/actions/users/:id/status", requireAuth, async (req, res) => {
+    const actor = requireRole(req, res, ["super_admin"]);
+    if (!actor) return;
+    try {
+      const result = await updateUserAccountStatusDb(
+        actor,
+        String(req.params.id),
+        req.body?.nextStatus,
+        String(req.body?.reason ?? ""),
+        req.body?.bindLocationId
+      );
+      return await sendMutationWithState(actor, res, result);
+    } catch (error) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+  app2.patch("/api/actions/users/:id/role", requireAuth, async (req, res) => {
+    const actor = requireRole(req, res, ["super_admin"]);
+    if (!actor) return;
+    try {
+      const result = await changeUserRoleDb(
+        actor,
+        String(req.params.id),
+        req.body?.nextRole,
+        String(req.body?.reason ?? "")
+      );
+      return await sendMutationWithState(actor, res, result);
+    } catch (error) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+  app2.post(
+    "/api/actions/users/:id/reset-password",
+    requireAuth,
+    async (req, res) => {
+      const actor = requireRole(req, res, ["super_admin"]);
+      if (!actor) return;
+      try {
+        const result = await resetUserPasswordDb(actor, String(req.params.id));
+        return await sendMutationWithState(actor, res, result);
+      } catch (error) {
+        return res.status(500).json({ ok: false, message: error.message });
+      }
+    }
+  );
+  app2.patch("/api/actions/users/:id", requireAuth, async (req, res) => {
+    const actor = requireRole(req, res, ["super_admin"]);
+    if (!actor) return;
+    try {
+      const result = await updateUserBySuperAdminDb(actor, String(req.params.id), req.body);
+      return await sendMutationWithState(actor, res, result);
+    } catch (error) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+  app2.delete("/api/actions/users/:id", requireAuth, async (req, res) => {
+    const actor = requireRole(req, res, ["super_admin"]);
+    if (!actor) return;
+    try {
+      const result = await deleteUserBySuperAdminDb(
+        actor,
+        String(req.params.id),
+        String(req.body?.reason ?? "")
+      );
+      return await sendMutationWithState(actor, res, result);
+    } catch (error) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+  app2.post(
+    "/api/actions/students/:id/assign-teacher",
+    requireAuth,
+    async (req, res) => {
+      const actor = requireRole(req, res, ["guru", "super_admin"]);
+      if (!actor) return;
+      try {
+        const result = await assignStudentTeacherDb(actor, {
+          studentId: String(req.params.id),
+          teacherId: req.body?.teacherId ? String(req.body.teacherId) : void 0
+        });
+        return await sendMutationWithState(actor, res, result);
+      } catch (error) {
+        return res.status(500).json({ ok: false, message: error.message });
+      }
+    }
+  );
+  app2.post("/api/actions/locations", requireAuth, async (req, res) => {
+    const actor = requireRole(req, res, ["admin_industri", "super_admin"]);
+    if (!actor) return;
+    try {
+      const result = await savePracticeLocationDb(actor, req.body);
+      return await sendMutationWithState(actor, res, result);
+    } catch (error) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+  app2.delete("/api/actions/locations/:id", requireAuth, async (req, res) => {
+    const actor = requireRole(req, res, ["super_admin"]);
+    if (!actor) return;
+    try {
+      const result = await deletePracticeLocationDb(actor, String(req.params.id), {
+        force: Boolean(req.body?.force),
+        reason: req.body?.reason ? String(req.body.reason) : void 0
+      });
+      return await sendMutationWithState(actor, res, result);
+    } catch (error) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+  app2.post("/api/actions/placements", requireAuth, async (req, res) => {
+    const actor = requireRole(req, res, ["admin_industri", "guru", "super_admin"]);
+    if (!actor) return;
+    try {
+      const result = await savePlacementDb(actor, req.body);
+      return await sendMutationWithState(actor, res, result);
+    } catch (error) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+  app2.post(
+    "/api/actions/placements/:id/validate",
+    requireAuth,
+    async (req, res) => {
+      const actor = requireRole(req, res, ["admin_industri", "super_admin"]);
+      if (!actor) return;
+      try {
+        const result = await validatePlacementByAdminDb(actor, {
+          placementId: String(req.params.id),
+          decision: req.body?.decision === "Ditolak" ? "Ditolak" : "Aktif",
+          note: req.body?.note ? String(req.body.note) : void 0
+        });
+        return await sendMutationWithState(actor, res, result);
+      } catch (error) {
+        return res.status(500).json({ ok: false, message: error.message });
+      }
+    }
+  );
+  app2.patch("/api/actions/attendance/:id", requireAuth, async (req, res) => {
+    const actor = requireRole(req, res, ["guru", "admin_industri", "super_admin"]);
+    if (!actor) return;
+    try {
+      const result = await updateAttendanceRecordDb(actor, {
+        ...req.body,
+        attendanceId: String(req.params.id)
+      });
+      return await sendMutationWithState(actor, res, result);
+    } catch (error) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+  app2.delete("/api/actions/attendance/:id", requireAuth, async (req, res) => {
+    const actor = requireRole(req, res, ["guru", "admin_industri", "super_admin"]);
+    if (!actor) return;
+    try {
+      const result = await deleteAttendanceRecordDb(
+        actor,
+        String(req.params.id),
+        String(req.body?.reason ?? "")
+      );
+      return await sendMutationWithState(actor, res, result);
+    } catch (error) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+  app2.patch("/api/actions/journals/:id", requireAuth, async (req, res) => {
+    const actor = requireRole(req, res, ["guru", "admin_industri", "super_admin"]);
+    if (!actor) return;
+    try {
+      const result = await updateDailyJournalRecordDb(actor, {
+        ...req.body,
+        journalId: String(req.params.id)
+      });
+      return await sendMutationWithState(actor, res, result);
+    } catch (error) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+  app2.delete("/api/actions/journals/:id", requireAuth, async (req, res) => {
+    const actor = requireRole(req, res, ["guru", "admin_industri", "super_admin"]);
+    if (!actor) return;
+    try {
+      const result = await deleteDailyJournalRecordDb(
+        actor,
+        String(req.params.id),
+        String(req.body?.reason ?? "")
+      );
+      return await sendMutationWithState(actor, res, result);
+    } catch (error) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+  app2.patch("/api/actions/validations/:id", requireAuth, async (req, res) => {
+    const actor = requireRole(req, res, ["guru", "admin_industri", "super_admin"]);
+    if (!actor) return;
+    try {
+      const result = await updateValidationScoreDb(actor, {
+        ...req.body,
+        validationId: String(req.params.id)
+      });
+      return await sendMutationWithState(actor, res, result);
+    } catch (error) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+  app2.delete("/api/actions/validations/:id", requireAuth, async (req, res) => {
+    const actor = requireRole(req, res, ["guru", "admin_industri", "super_admin"]);
+    if (!actor) return;
+    try {
+      const result = await deleteValidationScoreDb(
+        actor,
+        String(req.params.id),
+        String(req.body?.reason ?? "")
+      );
+      return await sendMutationWithState(actor, res, result);
+    } catch (error) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+  app2.patch("/api/actions/journal-reviews/:id", requireAuth, async (req, res) => {
+    const actor = requireRole(req, res, ["guru", "admin_industri", "super_admin"]);
+    if (!actor) return;
+    try {
+      const result = await updateJournalReviewDb(actor, {
+        ...req.body,
+        reviewId: String(req.params.id)
+      });
+      return await sendMutationWithState(actor, res, result);
+    } catch (error) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+  app2.delete("/api/actions/journal-reviews/:id", requireAuth, async (req, res) => {
+    const actor = requireRole(req, res, ["guru", "admin_industri", "super_admin"]);
+    if (!actor) return;
+    try {
+      const result = await deleteJournalReviewDb(
+        actor,
+        String(req.params.id),
+        String(req.body?.reason ?? "")
+      );
+      return await sendMutationWithState(actor, res, result);
+    } catch (error) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+  app2.post("/api/actions/archives/create-and-clean", requireAuth, async (req, res) => {
+    const actor = requireRole(req, res, ["super_admin"]);
+    if (!actor) return;
+    try {
+      const result = await archiveSessionAndCleanDb(actor, {
+        title: String(req.body?.title ?? ""),
+        academicYear: String(req.body?.academicYear ?? "")
+      });
+      return await sendMutationWithState(actor, res, result);
+    } catch (error) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+  app2.post("/api/actions/archives/restore", requireAuth, async (req, res) => {
+    const actor = requireRole(req, res, ["super_admin"]);
+    if (!actor) return;
+    try {
+      const result = await restoreSessionBackupDb(actor, {
+        archiveId: req.body?.archiveId ? String(req.body.archiveId) : void 0,
+        snapshotData: req.body?.snapshotData && typeof req.body.snapshotData === "object" ? req.body.snapshotData : void 0
+      });
+      return await sendMutationWithState(actor, res, result);
+    } catch (error) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+  app2.post("/api/actions/archives/activate-view", requireAuth, async (req, res) => {
+    const actor = requireRole(req, res, ["super_admin"]);
+    if (!actor) return;
+    try {
+      const archiveId = req.body?.archiveId ? String(req.body.archiveId) : null;
+      const result = await setActiveArchiveViewDb(actor, archiveId);
+      return await sendMutationWithState(actor, res, result);
+    } catch (error) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+  app2.put("/api/actions/settings", requireAuth, async (req, res) => {
+    const actor = requireRole(req, res, ["super_admin"]);
+    if (!actor) return;
+    try {
+      const result = await updateSystemSettingsDb(
+        actor,
+        req.body?.next,
+        String(req.body?.reason ?? "")
+      );
+      return await sendMutationWithState(actor, res, result);
+    } catch (error) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+  app2.post("/api/actions/backups/academic-year", requireAuth, async (req, res) => {
+    const actor = requireRole(req, res, ["super_admin"]);
+    if (!actor) return;
+    try {
+      const result = await recordAcademicYearBackupDb(actor, {
+        academicYear: String(req.body?.academicYear ?? ""),
+        format: req.body?.format === "CSV" ? "CSV" : "JSON",
+        summaryText: String(req.body?.summaryText ?? "")
+      });
+      return await sendMutationWithState(actor, res, result);
+    } catch (error) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+  app2.post("/api/actions/notifications/send-email", requireAuth, async (req, res) => {
+    const actor = requireRole(req, res, ["siswa", "admin_industri", "guru", "super_admin"]);
+    if (!actor) return;
+    try {
+      const result = await sendEmailNotificationDigestDb(actor, {
+        targetEmail: req.body?.targetEmail ? String(req.body.targetEmail) : void 0,
+        subject: String(req.body?.subject ?? ""),
+        summaryLines: Array.isArray(req.body?.summaryLines) ? req.body.summaryLines : []
+      });
+      return await sendMutationWithState(actor, res, result);
+    } catch (error) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+  app2.patch("/api/actions/profile/avatar", requireAuth, async (req, res) => {
+    const actor = requireRole(req, res, ["siswa", "admin_industri", "guru", "super_admin"]);
+    if (!actor) return;
+    try {
+      const rawAvatar = typeof req.body?.avatarUrl === "string" ? req.body.avatarUrl : null;
+      const result = await updateUserAvatarDb(actor, rawAvatar);
+      if (!result.ok) {
+        return res.status(400).json(result);
+      }
+      const updatedActor = { ...actor, avatarUrl: result.avatarUrl ?? null };
+      return await sendMutationWithState(updatedActor, res, result);
+    } catch (error) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+  app2.post("/api/actions/reset-demo", requireAuth, async (req, res) => {
+    const actor = requireRole(req, res, ["super_admin"]);
+    if (!actor) return;
+    try {
+      await resetAllToSeedData();
+      const state = await loadScopedDatabaseState(actor);
+      return res.json({
+        ok: true,
+        message: "Database Cloud SQL direset ke data awal Program HITS.",
+        state,
+        user: actor
+      });
+    } catch (error) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+  app2.use("/api", (_req, res) => {
+    res.status(404).json({ ok: false, message: "Endpoint API tidak ditemukan." });
+  });
+  return app2;
+}
+async function startStandaloneServer() {
+  const __filename = fileURLToPath(import.meta.url);
+  const __dirname = path.dirname(__filename);
+  const app2 = createApiApp();
+  const distPath = path.resolve(__dirname, "dist");
+  const distIndexPath = path.join(distPath, "index.html");
+  const hasBuiltClient = fs.existsSync(distIndexPath);
+  const isProduction = process.env.NODE_ENV === "production" || process.env.NODE_ENV !== "development" && hasBuiltClient;
+  if (!isProduction) {
+    const vitePromise = import("vite").then(
+      ({ createServer: createViteServer }) => createViteServer({
+        server: { middlewareMode: true },
+        appType: "spa"
+      })
+    ).catch((err) => {
+      console.error("Vite dev middleware initialization failed:", err);
+      return null;
+    });
+    app2.use(async (req, res, next) => {
+      try {
+        const vite = await vitePromise;
+        if (!vite) {
+          return res.status(503).send("Server frontend sedang disiapkan.");
+        }
+        vite.middlewares(req, res, next);
+      } catch (err) {
+        next(err);
+      }
+    });
+  } else if (hasBuiltClient) {
+    app2.use(express.static(distPath));
+    app2.get("*", (_req, res) => {
+      res.sendFile(distIndexPath);
+    });
+  } else {
+    const publicPath = path.resolve(__dirname, "public");
+    if (fs.existsSync(publicPath)) {
+      app2.use(express.static(publicPath));
+    }
+    app2.get("*", (_req, res) => {
+      const rootHtml = path.resolve(__dirname, "index.html");
+      if (fs.existsSync(rootHtml)) {
+        return res.sendFile(rootHtml);
+      }
+      return res.status(200).json({ ok: true, service: "SimaPraktik" });
+    });
+  }
+  const portArgIndex = process.argv.indexOf("--port");
+  const cliPort = portArgIndex !== -1 && process.argv[portArgIndex + 1] ? Number(process.argv[portArgIndex + 1]) : NaN;
+  const envPort = Number(process.env.PORT);
+  const PORT = Number.isFinite(cliPort) && cliPort > 0 ? cliPort : Number.isFinite(envPort) && envPort > 0 ? envPort : 3e3;
+  const httpServer = app2.listen(PORT, "0.0.0.0", () => {
+    console.log(`SimaPraktik server listening on http://0.0.0.0:${PORT}`);
+  });
+  httpServer.on("error", (err) => {
+    console.error("HTTP server listen error:", err);
+    process.exit(1);
+  });
+  const shutdown = () => {
+    httpServer.close(() => {
+      process.exit(0);
+    });
+  };
+  process.on("SIGTERM", shutdown);
+  process.on("SIGINT", shutdown);
+}
+var isServerlessRuntime = Boolean(
+  process.env.VERCEL || process.env.VERCEL_ENV || process.env.AWS_LAMBDA_FUNCTION_NAME
+);
+var currentFilePath = fileURLToPath(import.meta.url);
+var isDirectEntrypoint = Boolean(process.argv[1]) && path.resolve(process.argv[1]) === currentFilePath;
+if (!isServerlessRuntime && isDirectEntrypoint) {
+  startStandaloneServer().catch((err) => {
+    console.error("Fatal server startup error:", err);
+    process.exit(1);
+  });
+}
+
+// src/vercelEntry.ts
+var app = createApiApp();
+var vercelEntry_default = app;
+export {
+  vercelEntry_default as default
+};

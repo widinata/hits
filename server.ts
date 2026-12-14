@@ -72,9 +72,6 @@ import type { RoleCode, User } from './src/domain/types.ts';
 import { hashPassword, signSessionToken, verifyPassword } from './src/lib/security.ts';
 import { requireAuth, type AuthRequest } from './src/middleware/auth.ts';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-
 function requireRole(
   req: AuthRequest,
   res: Response,
@@ -1311,6 +1308,8 @@ export function createApiApp(): express.Express {
 }
 
 async function startStandaloneServer() {
+  const __filename = fileURLToPath(import.meta.url);
+  const __dirname = path.dirname(__filename);
   const app = createApiApp();
 
   const distPath = path.resolve(__dirname, 'dist');
@@ -1396,8 +1395,9 @@ async function startStandaloneServer() {
 const isServerlessRuntime = Boolean(
   process.env.VERCEL || process.env.VERCEL_ENV || process.env.AWS_LAMBDA_FUNCTION_NAME
 );
+const currentFilePath = fileURLToPath(import.meta.url);
 const isDirectEntrypoint =
-  Boolean(process.argv[1]) && path.resolve(process.argv[1]) === __filename;
+  Boolean(process.argv[1]) && path.resolve(process.argv[1]) === currentFilePath;
 
 if (!isServerlessRuntime && isDirectEntrypoint) {
   startStandaloneServer().catch((err) => {
