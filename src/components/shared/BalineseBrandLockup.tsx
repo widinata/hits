@@ -1,4 +1,5 @@
 import React from 'react';
+import { APP_VERSION } from '../../domain/rules';
 
 export const SKENSABA_LOGO_SRC = '/assets/aistudio/logo_skensa1_f771e6f2.png';
 export const HITS_LOGO_SRC = '/assets/aistudio/eANRf_56812b56.jpg';
@@ -99,7 +100,7 @@ export const BalineseBrandLockup: React.FC<{
         </div>
         <div className="min-w-0 leading-tight">
           <span className="block text-sm font-bold tracking-tight text-[#112238] truncate">
-            SimaPraktik
+            SimaPraktik <span className="font-mono text-[11px] font-semibold text-[#9A6B16]">v{APP_VERSION}</span>
           </span>
           <span className="hidden sm:block text-[10px] font-medium text-[#9A6B16] truncate">
             SMKN 1 Kubutambahan · HITS
@@ -133,7 +134,7 @@ export const BalineseBrandLockup: React.FC<{
             SimaPraktik
           </span>
           <span className="block text-[11px] font-medium text-[#E6C77A] truncate">
-            SMKN 1 Kubutambahan · HITS
+            SMKN 1 Kubutambahan · HITS · v{APP_VERSION}
           </span>
         </div>
       </div>
@@ -161,7 +162,7 @@ export const BalineseBrandLockup: React.FC<{
       </div>
       <div className="min-w-0">
         <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#E6C77A]">
-          SMK Negeri 1 Kubutambahan · Bali
+          SMK Negeri 1 Kubutambahan · Bali · v{APP_VERSION}
         </p>
         <p className="text-sm font-medium text-slate-200 mt-0.5">
           Hospitality Integrated Triangle System (HITS)

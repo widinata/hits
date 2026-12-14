@@ -7,10 +7,25 @@
 }
 
 @layer base {
+  :root {
+    --theme-canvas: #faf8f4;
+    --theme-text: #142033;
+  }
+
+  html[data-theme='lembut'] {
+    --theme-canvas: #f3f6f4;
+    --theme-text: #1e2d27;
+  }
+
+  html[data-theme='ceria'] {
+    --theme-canvas: #fffbf2;
+    --theme-text: #17253a;
+  }
+
   body {
     font-family: var(--font-sans);
-    background-color: #faf8f4;
-    color: #142033;
+    background-color: var(--theme-canvas);
+    color: var(--theme-text);
   }
 
   h1, h2, h3, h4 {
@@ -20,6 +35,192 @@
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+/* ===========================
+   TEMA 2: LEMBUT (Soft Sage Pastel)
+   =========================== */
+html[data-theme='lembut'] .bg-\[\#FAF8F4\],
+html[data-theme='lembut'] .hover\:bg-\[\#FAF8F4\]:hover {
+  background-color: #f3f6f4;
+}
+html[data-theme='lembut'] .bg-\[\#F4EFE6\],
+html[data-theme='lembut'] .bg-\[\#FBF5E8\],
+html[data-theme='lembut'] .hover\:bg-\[\#F3ECE0\]:hover,
+html[data-theme='lembut'] .hover\:bg-\[\#F3E7CC\]:hover {
+  background-color: #e6efe9;
+}
+html[data-theme='lembut'] .bg-\[\#112238\] {
+  background-color: #2b463c;
+}
+html[data-theme='lembut'] .hover\:bg-\[\#1B3352\]:hover,
+html[data-theme='lembut'] .hover\:bg-\[\#1B3354\]:hover,
+html[data-theme='lembut'] .hover\:bg-\[\#1E3758\]:hover,
+html[data-theme='lembut'] .hover\:bg-\[\#1F3A5E\]:hover {
+  background-color: #3a5d50;
+}
+html[data-theme='lembut'] .bg-\[\#162A44\],
+html[data-theme='lembut'] .bg-\[\#162B46\],
+html[data-theme='lembut'] .bg-\[\#182E4B\],
+html[data-theme='lembut'] .bg-\[\#12243B\] {
+  background-color: #345448;
+}
+html[data-theme='lembut'] .hover\:bg-\[\#182E4B\]:hover {
+  background-color: #3f6356;
+}
+html[data-theme='lembut'] .bg-\[\#1C3557\],
+html[data-theme='lembut'] .bg-\[\#1E3758\],
+html[data-theme='lembut'] .bg-\[\#1D3554\] {
+  background-color: #41685a;
+}
+html[data-theme='lembut'] .border-\[\#1E3554\],
+html[data-theme='lembut'] .border-\[\#1F3554\],
+html[data-theme='lembut'] .border-\[\#243D5E\],
+html[data-theme='lembut'] .border-\[\#274368\],
+html[data-theme='lembut'] .border-\[\#2B486E\] {
+  border-color: #4e7868;
+}
+html[data-theme='lembut'] .border-\[\#E7E0D3\],
+html[data-theme='lembut'] .border-\[\#D8CEBC\] {
+  border-color: #d2e0d9;
+}
+html[data-theme='lembut'] .border-\[\#C99A3B\],
+html[data-theme='lembut'] .border-\[\#C99A3B\]\/45 {
+  border-color: #7fb39c;
+}
+html[data-theme='lembut'] .text-\[\#112238\] {
+  color: #213a31;
+}
+html[data-theme='lembut'] .text-\[\#E6C77A\],
+html[data-theme='lembut'] .text-\[\#F2D58B\],
+html[data-theme='lembut'] .text-\[\#F5DC93\] {
+  color: #cde8d8;
+}
+html[data-theme='lembut'] .bg-\[\#F2D58B\] {
+  background-color: #cde8d8;
+}
+html[data-theme='lembut'] .hover\:bg-\[\#E6C77A\]:hover {
+  background-color: #b7dcc6;
+}
+html[data-theme='lembut'] .text-\[\#9A6B16\],
+html[data-theme='lembut'] .text-\[\#B6862C\],
+html[data-theme='lembut'] .text-\[\#8A5D12\] {
+  color: #366957;
+}
+html[data-theme='lembut'] .bg-blue-700 {
+  background-color: #3b6b5b;
+}
+html[data-theme='lembut'] .hover\:bg-blue-800:hover {
+  background-color: #2d5447;
+}
+html[data-theme='lembut'] .text-blue-700 {
+  color: #2f6150;
+}
+html[data-theme='lembut'] .bg-blue-50,
+html[data-theme='lembut'] .bg-blue-50\/70 {
+  background-color: #eaf3ee;
+}
+html[data-theme='lembut'] .border-blue-200 {
+  border-color: #bfd7cb;
+}
+html[data-theme='lembut'] .border-blue-600 {
+  border-color: #49826f;
+}
+html[data-theme='lembut'] .bg-slate-900 {
+  background-color: #2b463c;
+}
+
+/* ===========================
+   TEMA 3: CERIA (Vibrant Cobalt & Marigold)
+   =========================== */
+html[data-theme='ceria'] .bg-\[\#FAF8F4\],
+html[data-theme='ceria'] .hover\:bg-\[\#FAF8F4\]:hover {
+  background-color: #fffbf2;
+}
+html[data-theme='ceria'] .bg-\[\#F4EFE6\],
+html[data-theme='ceria'] .bg-\[\#FBF5E8\],
+html[data-theme='ceria'] .hover\:bg-\[\#F3ECE0\]:hover,
+html[data-theme='ceria'] .hover\:bg-\[\#F3E7CC\]:hover {
+  background-color: #fff2d1;
+}
+html[data-theme='ceria'] .bg-\[\#112238\] {
+  background-color: #0f4c81;
+}
+html[data-theme='ceria'] .hover\:bg-\[\#1B3352\]:hover,
+html[data-theme='ceria'] .hover\:bg-\[\#1B3354\]:hover,
+html[data-theme='ceria'] .hover\:bg-\[\#1E3758\]:hover,
+html[data-theme='ceria'] .hover\:bg-\[\#1F3A5E\]:hover {
+  background-color: #1660a0;
+}
+html[data-theme='ceria'] .bg-\[\#162A44\],
+html[data-theme='ceria'] .bg-\[\#162B46\],
+html[data-theme='ceria'] .bg-\[\#182E4B\],
+html[data-theme='ceria'] .bg-\[\#12243B\] {
+  background-color: #145996;
+}
+html[data-theme='ceria'] .hover\:bg-\[\#182E4B\]:hover {
+  background-color: #1b69ad;
+}
+html[data-theme='ceria'] .bg-\[\#1C3557\],
+html[data-theme='ceria'] .bg-\[\#1E3758\],
+html[data-theme='ceria'] .bg-\[\#1D3554\] {
+  background-color: #1d6eb4;
+}
+html[data-theme='ceria'] .border-\[\#1E3554\],
+html[data-theme='ceria'] .border-\[\#1F3554\],
+html[data-theme='ceria'] .border-\[\#243D5E\],
+html[data-theme='ceria'] .border-\[\#274368\],
+html[data-theme='ceria'] .border-\[\#2B486E\] {
+  border-color: #2c7ec4;
+}
+html[data-theme='ceria'] .border-\[\#E7E0D3\],
+html[data-theme='ceria'] .border-\[\#D8CEBC\] {
+  border-color: #f0dcba;
+}
+html[data-theme='ceria'] .border-\[\#C99A3B\],
+html[data-theme='ceria'] .border-\[\#C99A3B\]\/45 {
+  border-color: #f59e0b;
+}
+html[data-theme='ceria'] .text-\[\#112238\] {
+  color: #0b3c68;
+}
+html[data-theme='ceria'] .text-\[\#E6C77A\],
+html[data-theme='ceria'] .text-\[\#F2D58B\],
+html[data-theme='ceria'] .text-\[\#F5DC93\] {
+  color: #ffe066;
+}
+html[data-theme='ceria'] .bg-\[\#F2D58B\] {
+  background-color: #ffe066;
+}
+html[data-theme='ceria'] .hover\:bg-\[\#E6C77A\]:hover {
+  background-color: #ffd13b;
+}
+html[data-theme='ceria'] .text-\[\#9A6B16\],
+html[data-theme='ceria'] .text-\[\#B6862C\],
+html[data-theme='ceria'] .text-\[\#8A5D12\] {
+  color: #c2590a;
+}
+html[data-theme='ceria'] .bg-blue-700 {
+  background-color: #0284c7;
+}
+html[data-theme='ceria'] .hover\:bg-blue-800:hover {
+  background-color: #0369a1;
+}
+html[data-theme='ceria'] .text-blue-700 {
+  color: #0369a1;
+}
+html[data-theme='ceria'] .bg-blue-50,
+html[data-theme='ceria'] .bg-blue-50\/70 {
+  background-color: #e0f2fe;
+}
+html[data-theme='ceria'] .border-blue-200 {
+  border-color: #7dd3fc;
+}
+html[data-theme='ceria'] .border-blue-600 {
+  border-color: #0284c7;
+}
+html[data-theme='ceria'] .bg-slate-900 {
+  background-color: #0f4c81;
 }
 
 @media (prefers-reduced-motion: reduce) {

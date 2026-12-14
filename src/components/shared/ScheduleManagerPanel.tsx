@@ -7,6 +7,8 @@ import {
   Download,
   Edit3,
   Flag,
+  Grid3X3,
+  List,
   Plus,
   Sparkles,
   Trash2,
@@ -15,10 +17,13 @@ import {
 import { useAppStore } from '../../context/AppStore';
 import { HOSPITALITY_TASK_ROLE_PRESETS } from '../../data/seedData';
 import {
+  classifyShiftCategory,
   generateMonthlyLocationScheduleRows,
   generateMonthlyScheduleTemplateCsv,
+  getMonthDateColumns,
   parseMonthlyScheduleCsv,
   type ParsedMonthlyScheduleRow,
+  type ShiftVisualCategory,
 } from '../../domain/rules';
 import type {
   ActivityLog,
@@ -47,6 +52,42 @@ const WEEKDAY_OPTIONS = [
   { iso: 6, label: 'Sab' },
   { iso: 7, label: 'Min' },
 ];
+
+const SHIFT_CELL_STYLES: Record<
+  ShiftVisualCategory,
+  { cell: string; dot: string; legendLabel: string }
+> = {
+  pagi: {
+    cell: 'bg-sky-100 text-sky-900 border-sky-300 hover:bg-sky-200',
+    dot: 'bg-sky-500',
+    legendLabel: 'Pagi',
+  },
+  middle: {
+    cell: 'bg-emerald-100 text-emerald-900 border-emerald-300 hover:bg-emerald-200',
+    dot: 'bg-emerald-500',
+    legendLabel: 'Middle',
+  },
+  sore: {
+    cell: 'bg-amber-100 text-amber-950 border-amber-300 hover:bg-amber-200',
+    dot: 'bg-amber-500',
+    legendLabel: 'Sore',
+  },
+  malam: {
+    cell: 'bg-violet-100 text-violet-900 border-violet-300 hover:bg-violet-200',
+    dot: 'bg-violet-500',
+    legendLabel: 'Malam',
+  },
+  libur: {
+    cell: 'bg-rose-100 text-rose-900 border-rose-300 hover:bg-rose-200',
+    dot: 'bg-rose-500',
+    legendLabel: 'Libur / Off',
+  },
+  lainnya: {
+    cell: 'bg-indigo-50 text-indigo-900 border-indigo-200 hover:bg-indigo-100',
+    dot: 'bg-indigo-500',
+    legendLabel: 'Lainnya',
+  },
+};
 
 export const ScheduleManagerPanel: React.FC<{
   students: Student[];
@@ -88,6 +129,7 @@ export const ScheduleManagerPanel: React.FC<{
   const [monthFilter, setMonthFilter] = useState<string>(today.slice(0, 7));
   const [locationFilter, setLocationFilter] = useState<string>(lockedLocationId ?? 'all');
   const [studentFilter, setStudentFilter] = useState<string>('all');
+  const [viewMode, setViewMode] = useState<'matrix' | 'table'>('matrix');
 
   // Location Shift Config State
   const [shiftPanelOpen, setShiftPanelOpen] = useState<boolean>(false);
@@ -260,6 +302,89 @@ export const ScheduleManagerPanel: React.FC<{
       )
       .slice(0, 10);
   }, [resolvedLogs]);
+
+  const effectiveMatrixMonth = monthFilter || today.slice(0, 7);
+
+  const matrixDateColumns = useMemo(
+    () => getMonthDateColumns(effectiveMatrixMonth),
+    [effectiveMatrixMonth]
+  );
+
+  const scheduleByStudentAndDate = useMemo(() => {
+    const map = new Map<string, PracticeSchedule>();
+    for (const sch of schedules) {
+      if (!sch.date.startsWith(effectiveMatrixMonth)) continue;
+      if (allowedStudentIds && !allowedStudentIds.has(sch.studentId)) continue;
+      map.set(`${sch.studentId}::${sch.date}`, sch);
+    }
+    return map;
+  }, [schedules, effectiveMatrixMonth, allowedStudentIds]);
+
+  const matrixLocationGroups = useMemo(() => {
+    const targetLocations =
+      effectiveLocationFilter === 'all'
+        ? resolvedLocations
+        : resolvedLocations.filter((l) => l.id === effectiveLocationFilter);
+
+    return targetLocations
+      .map((loc) => {
+        const locStudents = students
+          .filter((stu) => {
+            if (allowedStudentIds && !allowedStudentIds.has(stu.id)) return false;
+            if (studentFilter !== 'all' && stu.id !== studentFilter) return false;
+            const plc = activePlacementByStudent.get(stu.id);
+            const hasActivePlcHere = plc?.locationId === loc.id;
+            const hasScheduleHere = schedules.some((s) => {
+              if (s.studentId !== stu.id || !s.date.startsWith(effectiveMatrixMonth)) return false;
+              const sPlc = placementById.get(s.placementId) ?? plc;
+              return sPlc?.locationId === loc.id;
+            });
+            return hasActivePlcHere || hasScheduleHere;
+          })
+          .sort((a, b) => a.name.localeCompare(b.name));
+
+        const counts: Record<ShiftVisualCategory, number> = {
+          pagi: 0,
+          middle: 0,
+          sore: 0,
+          malam: 0,
+          libur: 0,
+          lainnya: 0,
+        };
+
+        for (const stu of locStudents) {
+          for (const col of matrixDateColumns) {
+            const sch = scheduleByStudentAndDate.get(`${stu.id}::${col.date}`);
+            if (!sch) continue;
+            const cls = classifyShiftCategory({
+              shiftName: sch.shiftName,
+              startTime: sch.startTime,
+              isHoliday: sch.isHoliday,
+            });
+            counts[cls.category] += 1;
+          }
+        }
+
+        return {
+          location: loc,
+          students: locStudents,
+          counts,
+        };
+      })
+      .filter((g) => g.students.length > 0 || effectiveLocationFilter !== 'all');
+  }, [
+    effectiveLocationFilter,
+    resolvedLocations,
+    students,
+    allowedStudentIds,
+    studentFilter,
+    activePlacementByStudent,
+    schedules,
+    effectiveMatrixMonth,
+    placementById,
+    matrixDateColumns,
+    scheduleByStudentAndDate,
+  ]);
 
   const handleDownloadTemplate = () => {
     const csv = generateMonthlyScheduleTemplateCsv(
@@ -779,102 +904,321 @@ export const ScheduleManagerPanel: React.FC<{
         </div>
       </section>
 
-      {/* Schedule Table */}
+      {/* Schedule View Header & Toggle */}
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
+        <div className="px-5 py-3.5 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
             <Calendar className="w-4 h-4 text-slate-600" aria-hidden="true" />
-            Daftar Shift Praktik Harian ({scopedSchedules.length} entri)
+            <span>
+              {viewMode === 'matrix'
+                ? `Matriks Shift Berwarna per Tempat Praktik (${effectiveMatrixMonth})`
+                : `Daftar Shift Praktik Harian (${scopedSchedules.length} entri)`}
+            </span>
+          </div>
+          <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg self-start sm:self-auto">
+            <button
+              type="button"
+              onClick={() => setViewMode('matrix')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors ${
+                viewMode === 'matrix'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Grid3X3 className="w-3.5 h-3.5" aria-hidden="true" />
+              Matriks per Tempat
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('table')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors ${
+                viewMode === 'table'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <List className="w-3.5 h-3.5" aria-hidden="true" />
+              Daftar Baris ({scopedSchedules.length})
+            </button>
           </div>
         </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                <th className="py-3 px-4">Tanggal</th>
-                <th className="py-3 px-4">Siswa</th>
-                <th className="py-3 px-4">Tempat Praktik</th>
-                <th className="py-3 px-4">Shift &amp; Jam (Masuk–Keluar)</th>
-                <th className="py-3 px-4">Peran Tugas</th>
-                <th className="py-3 px-4">Status</th>
-                <th className="py-3 px-4 text-right">Aksi</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 text-sm">
-              {scopedSchedules.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="py-6 px-4 text-center text-xs text-slate-500">
-                    Tidak ada jadwal pada bulan/tempat/filter ini. Gunakan Susun Jadwal 1 Bulan
-                    atau Upload CSV untuk menambahkan jadwal.
-                  </td>
-                </tr>
-              ) : (
-                scopedSchedules.map((sch) => {
-                  const stu = students.find((s) => s.id === sch.studentId);
-                  const plc =
-                    placementById.get(sch.placementId) ??
-                    activePlacementByStudent.get(sch.studentId);
-                  const loc = resolvedLocations.find((l) => l.id === plc?.locationId);
-                  return (
-                    <tr key={sch.id} className="hover:bg-slate-50">
-                      <td className="py-3 px-4 font-mono tabular-nums text-xs text-slate-900 whitespace-nowrap">
-                        {sch.date}
-                        {sch.date === today && (
-                          <span className="ml-2 text-blue-700 font-sans font-semibold">
-                            Hari Ini
+
+        {viewMode === 'matrix' ? (
+          <div className="p-4 sm:p-5 space-y-5">
+            {/* Color Legend Bar */}
+            <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="font-semibold text-slate-700 mr-1">Warna Shift:</span>
+                {(['pagi', 'middle', 'sore', 'malam', 'libur'] as ShiftVisualCategory[]).map(
+                  (cat) => {
+                    const st = SHIFT_CELL_STYLES[cat];
+                    return (
+                      <span
+                        key={cat}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] font-semibold ${st.cell}`}
+                      >
+                        <span className={`w-2 h-2 rounded-full ${st.dot}`} aria-hidden="true" />
+                        {st.legendLabel}
+                      </span>
+                    );
+                  }
+                )}
+              </div>
+              <span className="text-[11px] text-slate-500">
+                Klik sel shift untuk mengubah jadwal atau jam praktik siswa.
+              </span>
+            </div>
+
+            {matrixLocationGroups.length === 0 ? (
+              <div className="py-8 px-4 text-center text-xs text-slate-500 border border-dashed border-slate-200 rounded-xl">
+                Belum ada siswa atau jadwal praktik pada lokasi/filter yang dipilih. Gunakan tombol
+                Susun Jadwal 1 Bulan atau Upload CSV untuk mengisi matriks.
+              </div>
+            ) : (
+              <div className="space-y-5">
+                {matrixLocationGroups.map(({ location: loc, students: locStudents, counts }) => (
+                  <section
+                    key={loc.id}
+                    className="border border-slate-200 rounded-xl overflow-hidden bg-white"
+                  >
+                    <div className="px-4 py-3 bg-slate-50/90 border-b border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-2">
+                      <div>
+                        <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                          <Building2 className="w-4 h-4 text-blue-700 shrink-0" aria-hidden="true" />
+                          <span>{loc.name}</span>
+                          <span className="text-xs font-mono font-semibold text-slate-500">
+                            ({locStudents.length} siswa)
                           </span>
+                        </div>
+                        <p className="text-[11px] text-slate-600 mt-0.5">{loc.address}</p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono tabular-nums">
+                        {(['pagi', 'middle', 'sore', 'malam', 'libur'] as ShiftVisualCategory[]).map(
+                          (cat) => {
+                            const total = counts[cat];
+                            if (total === 0 && cat === 'malam') return null;
+                            const st = SHIFT_CELL_STYLES[cat];
+                            return (
+                              <span
+                                key={cat}
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border font-semibold ${st.cell}`}
+                              >
+                                <span
+                                  className={`w-1.5 h-1.5 rounded-full ${st.dot}`}
+                                  aria-hidden="true"
+                                />
+                                {st.legendLabel}: {total}
+                              </span>
+                            );
+                          }
                         )}
-                      </td>
-                      <td className="py-3 px-4 font-medium text-slate-900 whitespace-nowrap">
-                        {stu?.name ?? sch.studentId}
-                      </td>
-                      <td className="py-3 px-4 text-xs text-slate-700 whitespace-nowrap">
-                        {loc?.name ?? 'Belum ditempatkan'}
-                      </td>
-                      <td className="py-3 px-4 text-xs text-slate-700 whitespace-nowrap">
-                        {sch.isHoliday ? (
-                          'Jadwal Libur / Off Duty'
-                        ) : (
-                          <>
-                            <span className="font-medium text-slate-900">{sch.shiftName}</span>{' '}
-                            <span className="font-mono tabular-nums text-slate-600">
-                              ({sch.startTime}–{sch.endTime})
+                      </div>
+                    </div>
+
+                    {locStudents.length === 0 ? (
+                      <div className="p-5 text-xs text-slate-500 text-center">
+                        Belum ada siswa yang ditempatkan di {loc.name}.
+                      </div>
+                    ) : (
+                      <div className="overflow-x-auto">
+                        <table className="w-full border-collapse text-left">
+                          <thead>
+                            <tr className="border-b border-slate-200 bg-slate-50 text-[11px]">
+                              <th className="sticky left-0 z-20 bg-slate-50 border-r border-slate-200 py-2.5 px-3 font-bold text-slate-800 min-w-[175px] sm:min-w-[205px]">
+                                Nama Siswa
+                              </th>
+                              {matrixDateColumns.map((col) => {
+                                const isToday = col.date === today;
+                                return (
+                                  <th
+                                    key={col.date}
+                                    className={`py-2 px-1 text-center font-mono border-r border-slate-100 min-w-[56px] ${
+                                      isToday
+                                        ? 'bg-blue-100 text-blue-950 font-bold'
+                                        : col.isWeekend
+                                        ? 'bg-rose-50/70 text-rose-800'
+                                        : 'text-slate-600'
+                                    }`}
+                                    title={col.date}
+                                  >
+                                    <div className="text-[11px] leading-none">{col.dayNum}</div>
+                                    <div className="text-[9px] font-sans font-medium mt-0.5 opacity-80">
+                                      {col.weekdayShort}
+                                    </div>
+                                  </th>
+                                );
+                              })}
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100 text-xs">
+                            {locStudents.map((stu) => (
+                              <tr key={stu.id} className="hover:bg-slate-50/60">
+                                <td className="sticky left-0 z-10 bg-white border-r border-slate-200 py-2 px-3 align-middle">
+                                  <div className="font-semibold text-slate-900 truncate max-w-[160px] sm:max-w-[190px]">
+                                    {stu.name}
+                                  </div>
+                                  <div className="text-[10px] font-mono text-slate-500 truncate">
+                                    {stu.nis} · {stu.className}
+                                  </div>
+                                </td>
+                                {matrixDateColumns.map((col) => {
+                                  const sch = scheduleByStudentAndDate.get(
+                                    `${stu.id}::${col.date}`
+                                  );
+                                  const isToday = col.date === today;
+                                  if (!sch) {
+                                    return (
+                                      <td
+                                        key={col.date}
+                                        className={`p-1 border-r border-slate-100 text-center align-middle ${
+                                          isToday
+                                            ? 'bg-blue-50/40'
+                                            : col.isWeekend
+                                            ? 'bg-rose-50/30'
+                                            : ''
+                                        }`}
+                                      >
+                                        <span className="text-[10px] text-slate-300 select-none">
+                                          —
+                                        </span>
+                                      </td>
+                                    );
+                                  }
+
+                                  const cls = classifyShiftCategory({
+                                    shiftName: sch.shiftName,
+                                    startTime: sch.startTime,
+                                    isHoliday: sch.isHoliday,
+                                  });
+                                  const st = SHIFT_CELL_STYLES[cls.category];
+                                  return (
+                                    <td
+                                      key={col.date}
+                                      className={`p-1 border-r border-slate-100 text-center align-middle ${
+                                        isToday ? 'bg-blue-50/60' : ''
+                                      }`}
+                                    >
+                                      <button
+                                        type="button"
+                                        onClick={() => openEditModal(sch)}
+                                        title={`${stu.name} · ${col.date}\n${
+                                          sch.isHoliday
+                                            ? 'Libur / Off Duty'
+                                            : `${sch.shiftName} (${sch.startTime}–${sch.endTime}) · ${
+                                                sch.taskRole ?? '-'
+                                              }`
+                                        }\nKlik untuk ubah shift`}
+                                        className={`w-full px-1 py-1 rounded-md border text-[10px] leading-tight font-semibold transition-colors cursor-pointer ${st.cell}`}
+                                      >
+                                        <span className="block truncate">{cls.shortLabel}</span>
+                                        <span className="block text-[9px] font-mono opacity-80 tabular-nums">
+                                          {sch.isHoliday ? 'OFF' : sch.startTime}
+                                        </span>
+                                      </button>
+                                    </td>
+                                  );
+                                })}
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </section>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                  <th className="py-3 px-4">Tanggal</th>
+                  <th className="py-3 px-4">Siswa</th>
+                  <th className="py-3 px-4">Tempat Praktik</th>
+                  <th className="py-3 px-4">Shift &amp; Jam (Masuk–Keluar)</th>
+                  <th className="py-3 px-4">Peran Tugas</th>
+                  <th className="py-3 px-4">Status</th>
+                  <th className="py-3 px-4 text-right">Aksi</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-sm">
+                {scopedSchedules.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="py-6 px-4 text-center text-xs text-slate-500">
+                      Tidak ada jadwal pada bulan/tempat/filter ini. Gunakan Susun Jadwal 1 Bulan
+                      atau Upload CSV untuk menambahkan jadwal.
+                    </td>
+                  </tr>
+                ) : (
+                  scopedSchedules.map((sch) => {
+                    const stu = students.find((s) => s.id === sch.studentId);
+                    const plc =
+                      placementById.get(sch.placementId) ??
+                      activePlacementByStudent.get(sch.studentId);
+                    const loc = resolvedLocations.find((l) => l.id === plc?.locationId);
+                    return (
+                      <tr key={sch.id} className="hover:bg-slate-50">
+                        <td className="py-3 px-4 font-mono tabular-nums text-xs text-slate-900 whitespace-nowrap">
+                          {sch.date}
+                          {sch.date === today && (
+                            <span className="ml-2 text-blue-700 font-sans font-semibold">
+                              Hari Ini
                             </span>
-                          </>
-                        )}
-                      </td>
-                      <td className="py-3 px-4 text-xs text-slate-700">
-                        {sch.isHoliday ? '—' : sch.taskRole ?? 'Front Office / Receptionist'}
-                      </td>
-                      <td className="py-3 px-4 text-xs font-semibold">
-                        <span className={sch.isHoliday ? 'text-slate-500' : 'text-emerald-700'}>
-                          {sch.isHoliday ? 'Libur' : 'Praktik'}
-                        </span>
-                      </td>
-                      <td className="py-3 px-4 text-right whitespace-nowrap space-x-2">
-                        <button
-                          type="button"
-                          onClick={() => openEditModal(sch)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50 rounded-lg"
-                        >
-                          <Edit3 className="w-3.5 h-3.5" aria-hidden="true" />
-                          Edit Shift
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => openSwapModal(sch.id)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded-lg"
-                        >
-                          Tukar
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 font-medium text-slate-900 whitespace-nowrap">
+                          {stu?.name ?? sch.studentId}
+                        </td>
+                        <td className="py-3 px-4 text-xs text-slate-700 whitespace-nowrap">
+                          {loc?.name ?? 'Belum ditempatkan'}
+                        </td>
+                        <td className="py-3 px-4 text-xs text-slate-700 whitespace-nowrap">
+                          {sch.isHoliday ? (
+                            'Jadwal Libur / Off Duty'
+                          ) : (
+                            <>
+                              <span className="font-medium text-slate-900">{sch.shiftName}</span>{' '}
+                              <span className="font-mono tabular-nums text-slate-600">
+                                ({sch.startTime}–{sch.endTime})
+                              </span>
+                            </>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 text-xs text-slate-700">
+                          {sch.isHoliday ? '—' : sch.taskRole ?? 'Front Office / Receptionist'}
+                        </td>
+                        <td className="py-3 px-4 text-xs font-semibold">
+                          <span className={sch.isHoliday ? 'text-slate-500' : 'text-emerald-700'}>
+                            {sch.isHoliday ? 'Libur' : 'Praktik'}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 text-right whitespace-nowrap space-x-2">
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(sch)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50 rounded-lg"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" aria-hidden="true" />
+                            Edit Shift
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openSwapModal(sch.id)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded-lg"
+                          >
+                            Tukar
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
 
       {/* Histori Perubahan Jadwal & Data Praktik Ditandai */}

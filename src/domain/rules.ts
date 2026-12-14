@@ -619,6 +619,7 @@ export function detectAutomaticWarnings(params: {
   return newWarnings;
 }
 
+export const APP_VERSION = '1.0';
 export const DEFAULT_TEMP_PASSWORD = 'hits2026';
 
 export interface PasswordStrengthReport {
@@ -1987,3 +1988,85 @@ export function detectPlacementAndShiftConflict(input: {
     message: null,
   };
 }
+
+export type ShiftVisualCategory = 'pagi' | 'middle' | 'sore' | 'malam' | 'libur' | 'lainnya';
+
+export function classifyShiftCategory(params: {
+  shiftName: string;
+  startTime?: string;
+  isHoliday?: boolean;
+}): {
+  category: ShiftVisualCategory;
+  shortLabel: string;
+} {
+  const name = (params.shiftName ?? '').trim().toLowerCase();
+  if (params.isHoliday || /\b(libur|off|cuti)\b/.test(name)) {
+    return { category: 'libur', shortLabel: 'Libur' };
+  }
+  if (/middle|\bmid\b/.test(name)) {
+    return { category: 'middle', shortLabel: 'Middle' };
+  }
+  if (/pagi|morning|shift\s*1\b/.test(name)) {
+    return { category: 'pagi', shortLabel: 'Pagi' };
+  }
+  if (/sore|afternoon|evening|shift\s*2\b/.test(name)) {
+    return { category: 'sore', shortLabel: 'Sore' };
+  }
+  if (/malam|night|audit|shift\s*3\b/.test(name)) {
+    return { category: 'malam', shortLabel: 'Malam' };
+  }
+
+  // Fallback by scheduled start time if shift name is custom
+  if (params.startTime && /^\d{2}:\d{2}$/.test(params.startTime)) {
+    const mins = timeToMinutes(params.startTime);
+    if (mins >= 4 * 60 && mins < 9 * 60 + 30) {
+      return { category: 'pagi', shortLabel: 'Pagi' };
+    }
+    if (mins >= 9 * 60 + 30 && mins < 13 * 60) {
+      return { category: 'middle', shortLabel: 'Middle' };
+    }
+    if (mins >= 13 * 60 && mins < 19 * 60) {
+      return { category: 'sore', shortLabel: 'Sore' };
+    }
+    return { category: 'malam', shortLabel: 'Malam' };
+  }
+
+  const trimmed = (params.shiftName ?? '').trim();
+  return {
+    category: 'lainnya',
+    shortLabel: trimmed.length > 8 ? `${trimmed.slice(0, 7)}…` : trimmed || 'Shift',
+  };
+}
+
+export interface MonthDateColumn {
+  date: string; // YYYY-MM-DD
+  dayNum: string; // 01..31
+  weekdayShort: string; // Min..Sab
+  isWeekend: boolean;
+}
+
+const WEEKDAY_SHORT_ID = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
+
+export function getMonthDateColumns(yearMonth: string): MonthDateColumn[] {
+  const match = /^(\d{4})-(\d{2})$/.exec((yearMonth ?? '').trim());
+  if (!match) return [];
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  if (!year || month < 1 || month > 12) return [];
+
+  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const columns: MonthDateColumn[] = [];
+  for (let d = 1; d <= daysInMonth; d++) {
+    const dayNum = String(d).padStart(2, '0');
+    const date = `${match[1]}-${match[2]}-${dayNum}`;
+    const jsDay = new Date(`${date}T12:00:00Z`).getUTCDay();
+    columns.push({
+      date,
+      dayNum,
+      weekdayShort: WEEKDAY_SHORT_ID[jsDay] ?? '',
+      isWeekend: jsDay === 0 || jsDay === 6,
+    });
+  }
+  return columns;
+}
+

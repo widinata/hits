@@ -2098,6 +2098,18 @@ function validateRegistrationFields(input) {
   }
   return null;
 }
+function formatCsvExport(headers, rows) {
+  const escape = (cell) => {
+    const str = String(cell ?? "");
+    if (str.includes(",") || str.includes('"') || str.includes("\n")) {
+      return `"${str.replace(/"/g, '""')}"`;
+    }
+    return str;
+  };
+  return [headers.map(escape).join(","), ...rows.map((r) => r.map(escape).join(","))].join(
+    "\n"
+  );
+}
 function swapScheduleShifts(schedules2, scheduleIdA, scheduleIdB) {
   const a = schedules2.find((s) => s.id === scheduleIdA);
   const b = schedules2.find((s) => s.id === scheduleIdB);
@@ -2354,7 +2366,7 @@ function detectPlacementAndShiftConflict(input) {
     message: null
   };
 }
-var WARNING_TRANSITIONS, DEFAULT_TEMP_PASSWORD, INDONESIAN_MONTHS;
+var WARNING_TRANSITIONS, APP_VERSION, DEFAULT_TEMP_PASSWORD, INDONESIAN_MONTHS;
 var init_rules = __esm({
   "src/domain/rules.ts"() {
     WARNING_TRANSITIONS = {
@@ -2365,6 +2377,7 @@ var init_rules = __esm({
       Resolved: ["Closed", "In Progress"],
       Closed: ["In Progress"]
     };
+    APP_VERSION = "1.0";
     DEFAULT_TEMP_PASSWORD = "hits2026";
     INDONESIAN_MONTHS = [
       "Januari",
@@ -3094,7 +3107,146 @@ async function loadScopedDatabaseState(actor, options) {
     throw new Error("Failed to load system data from Cloud SQL.", { cause: error });
   }
 }
-var seedPromise;
+function safeCsvCell(value) {
+  if (typeof value === "number") return value;
+  const s = String(value ?? "");
+  if (!s) return "";
+  if (/^[=@\t\r]/.test(s)) return `'${s}`;
+  if (/^[+-]/.test(s) && s.length > 1 && !/^\+?\d[\d\s-]{5,}$/.test(s)) {
+    return `'${s}`;
+  }
+  return s;
+}
+function resolveKnownAccountPassword(passwordHash) {
+  if (verifyPassword(DEFAULT_TEMP_PASSWORD, passwordHash)) {
+    return {
+      passwordValue: DEFAULT_TEMP_PASSWORD,
+      note: "Masih menggunakan kata sandi default sistem"
+    };
+  }
+  if (verifyPassword("demo123", passwordHash)) {
+    return {
+      passwordValue: "demo123",
+      note: "Masih menggunakan kata sandi default lama (disarankan ganti)"
+    };
+  }
+  return {
+    passwordValue: "(Sudah diubah pengguna \u2014 reset sandi jika lupa)",
+    note: "Kata sandi telah diganti mandiri; gunakan Reset Sandi untuk kembali ke hits2026"
+  };
+}
+async function exportUsersCsvForSuperAdmin(params) {
+  await ensureSeededIfEmpty();
+  const [userRows, studentRows, teacherRows, adminRows, locationRows, placementRows] = await Promise.all([
+    db.select().from(users),
+    db.select().from(students),
+    db.select().from(teachers),
+    db.select().from(practiceAdmins),
+    db.select().from(practiceLocations),
+    db.select().from(placements)
+  ]);
+  const roleFilter = (params.roleFilter ?? "all").trim();
+  const filteredUsers = userRows.filter((u) => !roleFilter || roleFilter === "all" || u.role === roleFilter).sort((a, b) => a.role.localeCompare(b.role) || a.name.localeCompare(b.name));
+  const studentByUser = new Map(studentRows.map((s) => [s.userId, s]));
+  const teacherByUser = new Map(teacherRows.map((t) => [t.userId, t]));
+  const adminByUser = new Map(adminRows.map((a) => [a.userId, a]));
+  const locById = new Map(locationRows.map((l) => [l.id, l]));
+  const activePlcByStudent = /* @__PURE__ */ new Map();
+  for (const plc of placementRows) {
+    if (plc.status === "Aktif" || !activePlcByStudent.has(plc.studentId)) {
+      activePlcByStudent.set(plc.studentId, plc);
+    }
+  }
+  const dateTag = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+  const roleSuffix = roleFilter && roleFilter !== "all" ? `-${roleFilter}` : "";
+  if (params.format === "credentials") {
+    const headers2 = [
+      "No",
+      "Nama Lengkap",
+      "Role",
+      "Email / Username",
+      "Kata Sandi",
+      "Status Akun",
+      "Keterangan Kata Sandi"
+    ];
+    const rows2 = filteredUsers.map((u, idx) => {
+      const pw = resolveKnownAccountPassword(u.passwordHash);
+      return [
+        idx + 1,
+        safeCsvCell(u.name),
+        safeCsvCell(ROLE_EXPORT_LABEL[u.role] ?? u.role),
+        safeCsvCell(u.email),
+        safeCsvCell(pw.passwordValue),
+        safeCsvCell(STATUS_EXPORT_LABEL[u.status] ?? u.status),
+        safeCsvCell(pw.note)
+      ];
+    });
+    return {
+      csv: `\uFEFF${formatCsvExport(headers2, rows2)}`,
+      count: filteredUsers.length,
+      fileName: `simapraktik-username-password${roleSuffix}-${dateTag}.csv`
+    };
+  }
+  const headers = [
+    "No",
+    "ID Akun",
+    "Nama Lengkap",
+    "Email / Username",
+    "No. HP",
+    "NIS / NIP / ID",
+    "Role",
+    "Status Akun",
+    "Verifikasi OTP",
+    "Kelas / Bidang / Jabatan",
+    "Tempat Praktik Aktif",
+    "Tanggal Dibuat"
+  ];
+  const rows = filteredUsers.map((u, idx) => {
+    let detailLabel = "-";
+    let locationName = "-";
+    if (u.role === "siswa") {
+      const stu = studentByUser.get(u.id);
+      if (stu) {
+        detailLabel = stu.className;
+        const plc = activePlcByStudent.get(stu.id);
+        if (plc) {
+          locationName = locById.get(plc.locationId)?.name ?? plc.locationId;
+        }
+      }
+    } else if (u.role === "guru") {
+      const tch = teacherByUser.get(u.id);
+      if (tch) detailLabel = tch.department;
+    } else if (u.role === "admin_industri") {
+      const adm = adminByUser.get(u.id);
+      if (adm) {
+        detailLabel = adm.position;
+        locationName = locById.get(adm.locationId)?.name ?? adm.locationId;
+      }
+    } else if (u.role === "super_admin") {
+      detailLabel = "Administrator Sekolah";
+    }
+    return [
+      idx + 1,
+      safeCsvCell(u.id),
+      safeCsvCell(u.name),
+      safeCsvCell(u.email),
+      safeCsvCell(u.phone),
+      safeCsvCell(u.identityNumber),
+      safeCsvCell(ROLE_EXPORT_LABEL[u.role] ?? u.role),
+      safeCsvCell(STATUS_EXPORT_LABEL[u.status] ?? u.status),
+      u.otpVerified ? "Terverifikasi" : "Belum",
+      safeCsvCell(detailLabel),
+      safeCsvCell(locationName),
+      safeCsvCell(u.createdAt)
+    ];
+  });
+  return {
+    csv: `\uFEFF${formatCsvExport(headers, rows)}`,
+    count: filteredUsers.length,
+    fileName: `simapraktik-pengguna-lengkap${roleSuffix}-${dateTag}.csv`
+  };
+}
+var seedPromise, ROLE_EXPORT_LABEL, STATUS_EXPORT_LABEL;
 var init_repository = __esm({
   "src/db/repository.ts"() {
     init_seedData();
@@ -3103,6 +3255,18 @@ var init_repository = __esm({
     init_db();
     init_schema();
     seedPromise = null;
+    ROLE_EXPORT_LABEL = {
+      siswa: "Siswa Praktik",
+      guru: "Guru Pembimbing",
+      admin_industri: "Admin Tempat Praktik",
+      super_admin: "Super Admin"
+    };
+    STATUS_EXPORT_LABEL = {
+      active: "Aktif",
+      locked: "Dibekukan",
+      pending_otp: "Menunggu OTP",
+      pending_approval: "Menunggu Persetujuan"
+    };
   }
 });
 
@@ -6040,10 +6204,10 @@ function createApiApp() {
   });
   app.get("/api/health", async (_req, res) => {
     const dbHealth = await checkDatabaseHealth();
-    res.json({ ok: true, db: dbHealth });
+    res.json({ ok: true, version: APP_VERSION, db: dbHealth });
   });
   app.use("/api/actions", async (req, res, next) => {
-    if (req.path === "/archives/activate-view" || req.path === "/switch-demo-role") {
+    if (req.path === "/archives/activate-view" || req.path === "/switch-demo-role" || req.method === "GET" && req.path === "/users/export") {
       return next();
     }
     const readOnly = await isArchiveReadOnlyActive();
@@ -6707,6 +6871,45 @@ function createApiApp() {
       return await sendMutationWithState(actor, res, result);
     } catch (error) {
       return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+  app.get("/api/actions/users/export", requireAuth, async (req, res) => {
+    const actor = requireRole(req, res, ["super_admin"]);
+    if (!actor) return;
+    try {
+      const format = req.query.format === "credentials" ? "credentials" : "full";
+      const rawRole = typeof req.query.role === "string" ? req.query.role.trim() : "all";
+      const allowedRoles = /* @__PURE__ */ new Set(["all", "siswa", "guru", "admin_industri", "super_admin"]);
+      const roleFilter = allowedRoles.has(rawRole) ? rawRole : "all";
+      const exported = await exportUsersCsvForSuperAdmin({ format, roleFilter });
+      try {
+        await insertActivityLog({
+          id: `log-${Date.now()}`,
+          timestamp: (/* @__PURE__ */ new Date()).toISOString().slice(0, 19),
+          userId: actor.id,
+          userName: actor.name,
+          userRole: actor.role,
+          action: format === "credentials" ? "Download Data Pengguna (Username & Password)" : "Download Data Pengguna (Versi Lengkap)",
+          module: "Akun",
+          recordId: `export-${format}`,
+          beforeData: null,
+          afterData: `${exported.count} akun \xB7 filter role: ${roleFilter}`,
+          reason: "Ekspor direktori akun pengguna oleh Super Admin",
+          ipAddress: req.ip || "web-client",
+          device: "Web Browser",
+          result: "Berhasil"
+        });
+      } catch {
+      }
+      res.setHeader("Content-Type", "text/csv; charset=utf-8");
+      res.setHeader("Content-Disposition", `attachment; filename="${exported.fileName}"`);
+      res.setHeader("X-Export-Count", String(exported.count));
+      return res.send(exported.csv);
+    } catch (error) {
+      return res.status(500).json({
+        ok: false,
+        message: error?.message || "Gagal mengekspor data pengguna."
+      });
     }
   });
   app.post("/api/actions/users/bulk", requireAuth, async (req, res) => {

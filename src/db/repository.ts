@@ -28,9 +28,11 @@ import type {
 } from '../domain/types.ts';
 import {
   computePublicMonthlyHighlights,
+  DEFAULT_TEMP_PASSWORD,
+  formatCsvExport,
   type PublicHighlightsData,
 } from '../domain/rules.ts';
-import { hashPassword } from '../lib/security.ts';
+import { hashPassword, verifyPassword } from '../lib/security.ts';
 import { db, diagnoseDatabaseError } from './index.ts';
 import {
   activityLogs,
@@ -878,3 +880,178 @@ export async function loadScopedDatabaseState(
     throw new Error('Failed to load system data from Cloud SQL.', { cause: error });
   }
 }
+
+const ROLE_EXPORT_LABEL: Record<string, string> = {
+  siswa: 'Siswa Praktik',
+  guru: 'Guru Pembimbing',
+  admin_industri: 'Admin Tempat Praktik',
+  super_admin: 'Super Admin',
+};
+
+const STATUS_EXPORT_LABEL: Record<string, string> = {
+  active: 'Aktif',
+  locked: 'Dibekukan',
+  pending_otp: 'Menunggu OTP',
+  pending_approval: 'Menunggu Persetujuan',
+};
+
+function safeCsvCell(value: string | number | null | undefined): string | number {
+  if (typeof value === 'number') return value;
+  const s = String(value ?? '');
+  if (!s) return '';
+  if (/^[=@\t\r]/.test(s)) return `'${s}`;
+  if (/^[+-]/.test(s) && s.length > 1 && !/^\+?\d[\d\s-]{5,}$/.test(s)) {
+    return `'${s}`;
+  }
+  return s;
+}
+
+function resolveKnownAccountPassword(passwordHash: string): {
+  passwordValue: string;
+  note: string;
+} {
+  if (verifyPassword(DEFAULT_TEMP_PASSWORD, passwordHash)) {
+    return {
+      passwordValue: DEFAULT_TEMP_PASSWORD,
+      note: 'Masih menggunakan kata sandi default sistem',
+    };
+  }
+  if (verifyPassword('demo123', passwordHash)) {
+    return {
+      passwordValue: 'demo123',
+      note: 'Masih menggunakan kata sandi default lama (disarankan ganti)',
+    };
+  }
+  return {
+    passwordValue: '(Sudah diubah pengguna — reset sandi jika lupa)',
+    note: 'Kata sandi telah diganti mandiri; gunakan Reset Sandi untuk kembali ke hits2026',
+  };
+}
+
+export async function exportUsersCsvForSuperAdmin(params: {
+  format: 'full' | 'credentials';
+  roleFilter?: string;
+}): Promise<{ csv: string; count: number; fileName: string }> {
+  await ensureSeededIfEmpty();
+  const [userRows, studentRows, teacherRows, adminRows, locationRows, placementRows] =
+    await Promise.all([
+      db.select().from(users),
+      db.select().from(students),
+      db.select().from(teachers),
+      db.select().from(practiceAdmins),
+      db.select().from(practiceLocations),
+      db.select().from(placements),
+    ]);
+
+  const roleFilter = (params.roleFilter ?? 'all').trim();
+  const filteredUsers = userRows
+    .filter((u) => !roleFilter || roleFilter === 'all' || u.role === roleFilter)
+    .sort((a, b) => a.role.localeCompare(b.role) || a.name.localeCompare(b.name));
+
+  const studentByUser = new Map(studentRows.map((s) => [s.userId, s]));
+  const teacherByUser = new Map(teacherRows.map((t) => [t.userId, t]));
+  const adminByUser = new Map(adminRows.map((a) => [a.userId, a]));
+  const locById = new Map(locationRows.map((l) => [l.id, l]));
+  const activePlcByStudent = new Map<string, (typeof placementRows)[number]>();
+  for (const plc of placementRows) {
+    if (plc.status === 'Aktif' || !activePlcByStudent.has(plc.studentId)) {
+      activePlcByStudent.set(plc.studentId, plc);
+    }
+  }
+
+  const dateTag = new Date().toISOString().slice(0, 10);
+  const roleSuffix = roleFilter && roleFilter !== 'all' ? `-${roleFilter}` : '';
+
+  if (params.format === 'credentials') {
+    const headers = [
+      'No',
+      'Nama Lengkap',
+      'Role',
+      'Email / Username',
+      'Kata Sandi',
+      'Status Akun',
+      'Keterangan Kata Sandi',
+    ];
+    const rows = filteredUsers.map((u, idx) => {
+      const pw = resolveKnownAccountPassword(u.passwordHash);
+      return [
+        idx + 1,
+        safeCsvCell(u.name),
+        safeCsvCell(ROLE_EXPORT_LABEL[u.role] ?? u.role),
+        safeCsvCell(u.email),
+        safeCsvCell(pw.passwordValue),
+        safeCsvCell(STATUS_EXPORT_LABEL[u.status] ?? u.status),
+        safeCsvCell(pw.note),
+      ];
+    });
+    return {
+      csv: `\uFEFF${formatCsvExport(headers, rows)}`,
+      count: filteredUsers.length,
+      fileName: `simapraktik-username-password${roleSuffix}-${dateTag}.csv`,
+    };
+  }
+
+  const headers = [
+    'No',
+    'ID Akun',
+    'Nama Lengkap',
+    'Email / Username',
+    'No. HP',
+    'NIS / NIP / ID',
+    'Role',
+    'Status Akun',
+    'Verifikasi OTP',
+    'Kelas / Bidang / Jabatan',
+    'Tempat Praktik Aktif',
+    'Tanggal Dibuat',
+  ];
+
+  const rows = filteredUsers.map((u, idx) => {
+    let detailLabel = '-';
+    let locationName = '-';
+
+    if (u.role === 'siswa') {
+      const stu = studentByUser.get(u.id);
+      if (stu) {
+        detailLabel = stu.className;
+        const plc = activePlcByStudent.get(stu.id);
+        if (plc) {
+          locationName = locById.get(plc.locationId)?.name ?? plc.locationId;
+        }
+      }
+    } else if (u.role === 'guru') {
+      const tch = teacherByUser.get(u.id);
+      if (tch) detailLabel = tch.department;
+    } else if (u.role === 'admin_industri') {
+      const adm = adminByUser.get(u.id);
+      if (adm) {
+        detailLabel = adm.position;
+        locationName = locById.get(adm.locationId)?.name ?? adm.locationId;
+      }
+    } else if (u.role === 'super_admin') {
+      detailLabel = 'Administrator Sekolah';
+    }
+
+    return [
+      idx + 1,
+      safeCsvCell(u.id),
+      safeCsvCell(u.name),
+      safeCsvCell(u.email),
+      safeCsvCell(u.phone),
+      safeCsvCell(u.identityNumber),
+      safeCsvCell(ROLE_EXPORT_LABEL[u.role] ?? u.role),
+      safeCsvCell(STATUS_EXPORT_LABEL[u.status] ?? u.status),
+      u.otpVerified ? 'Terverifikasi' : 'Belum',
+      safeCsvCell(detailLabel),
+      safeCsvCell(locationName),
+      safeCsvCell(u.createdAt),
+    ];
+  });
+
+  return {
+    csv: `\uFEFF${formatCsvExport(headers, rows)}`,
+    count: filteredUsers.length,
+    fileName: `simapraktik-pengguna-lengkap${roleSuffix}-${dateTag}.csv`,
+  };
+}
+

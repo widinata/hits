@@ -53,6 +53,7 @@ import {
 } from './db/mutations.ts';
 import {
   ensureSeededIfEmpty,
+  exportUsersCsvForSuperAdmin,
   findUserRecordByEmail,
   findUserRecordById,
   getPublicDemoDirectory,
@@ -64,7 +65,7 @@ import {
   resetAllToSeedData,
 } from './db/repository.ts';
 import { users } from './db/schema.ts';
-import { validateRegistrationFields } from './domain/rules.ts';
+import { APP_VERSION, validateRegistrationFields } from './domain/rules.ts';
 import type { RoleCode, User } from './domain/types.ts';
 import { hashPassword, signSessionToken, verifyPassword } from './lib/security.ts';
 import { requireAuth, type AuthRequest } from './middleware/auth.ts';
@@ -145,13 +146,14 @@ export function createApiApp(): express.Express {
   });
   app.get('/api/health', async (_req, res) => {
     const dbHealth = await checkDatabaseHealth();
-    res.json({ ok: true, db: dbHealth });
+    res.json({ ok: true, version: APP_VERSION, db: dbHealth });
   });
 
   app.use('/api/actions', async (req, res, next) => {
     if (
       req.path === '/archives/activate-view' ||
-      req.path === '/switch-demo-role'
+      req.path === '/switch-demo-role' ||
+      (req.method === 'GET' && req.path === '/users/export')
     ) {
       return next();
     }
@@ -885,6 +887,52 @@ export function createApiApp(): express.Express {
       return await sendMutationWithState(actor, res, result);
     } catch (error: any) {
       return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+
+  app.get('/api/actions/users/export', requireAuth, async (req: AuthRequest, res) => {
+    const actor = requireRole(req, res, ['super_admin']);
+    if (!actor) return;
+    try {
+      const format = req.query.format === 'credentials' ? 'credentials' : 'full';
+      const rawRole = typeof req.query.role === 'string' ? req.query.role.trim() : 'all';
+      const allowedRoles = new Set(['all', 'siswa', 'guru', 'admin_industri', 'super_admin']);
+      const roleFilter = allowedRoles.has(rawRole) ? rawRole : 'all';
+
+      const exported = await exportUsersCsvForSuperAdmin({ format, roleFilter });
+      try {
+        await insertActivityLog({
+          id: `log-${Date.now()}`,
+          timestamp: new Date().toISOString().slice(0, 19),
+          userId: actor.id,
+          userName: actor.name,
+          userRole: actor.role,
+          action:
+            format === 'credentials'
+              ? 'Download Data Pengguna (Username & Password)'
+              : 'Download Data Pengguna (Versi Lengkap)',
+          module: 'Akun',
+          recordId: `export-${format}`,
+          beforeData: null,
+          afterData: `${exported.count} akun · filter role: ${roleFilter}`,
+          reason: 'Ekspor direktori akun pengguna oleh Super Admin',
+          ipAddress: req.ip || 'web-client',
+          device: 'Web Browser',
+          result: 'Berhasil',
+        });
+      } catch {
+        // Non-blocking audit write for read-only export
+      }
+
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="${exported.fileName}"`);
+      res.setHeader('X-Export-Count', String(exported.count));
+      return res.send(exported.csv);
+    } catch (error: any) {
+      return res.status(500).json({
+        ok: false,
+        message: error?.message || 'Gagal mengekspor data pengguna.',
+      });
     }
   });
 

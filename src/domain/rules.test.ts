@@ -7,6 +7,7 @@ import {
   calculateHaversineDistanceMeters,
   canStudentEditJournal,
   canTransitionWarningStatus,
+  classifyShiftCategory,
   computeCompetencyAverages,
   computeJournalStarSummary,
   computePublicMonthlyHighlights,
@@ -23,6 +24,7 @@ import {
   getAcademicYearBounds,
   getAcademicYearForDate,
   getAvailableAcademicYears,
+  getMonthDateColumns,
   parseBulkUsersCsv,
   parseMonthlyScheduleCsv,
   sanitizeExternalHttpUrl,
@@ -837,4 +839,37 @@ test('detectPlacementAndShiftConflict blocks double location and overlapping dou
   assert.equal(doShiftTimesOverlap('07:00', '15:00', '14:00', '22:00'), true);
   assert.equal(doShiftTimesOverlap('07:00', '15:00', '15:00', '23:00'), false);
 });
+
+test('classifyShiftCategory and getMonthDateColumns categorize shifts and build month grids', () => {
+  assert.deepEqual(
+    classifyShiftCategory({ shiftName: 'Shift 1 (Morning)', startTime: '07:00', isHoliday: false }),
+    { category: 'pagi', shortLabel: 'Pagi' }
+  );
+  assert.deepEqual(
+    classifyShiftCategory({ shiftName: 'Middle Shift', startTime: '10:00', isHoliday: false }),
+    { category: 'middle', shortLabel: 'Middle' }
+  );
+  assert.deepEqual(
+    classifyShiftCategory({ shiftName: 'Shift 2 (Afternoon)', startTime: '14:00', isHoliday: false }),
+    { category: 'sore', shortLabel: 'Sore' }
+  );
+  assert.deepEqual(
+    classifyShiftCategory({ shiftName: 'Libur', startTime: '00:00', isHoliday: true }),
+    { category: 'libur', shortLabel: 'Libur' }
+  );
+  assert.deepEqual(
+    classifyShiftCategory({ shiftName: 'Shift Banquet', startTime: '11:00', isHoliday: false }),
+    { category: 'middle', shortLabel: 'Middle' }
+  );
+
+  const febLeap = getMonthDateColumns('2024-02');
+  assert.equal(febLeap.length, 29);
+  assert.equal(febLeap[0].date, '2024-02-01');
+  assert.equal(febLeap[0].dayNum, '01');
+
+  const decCols = getMonthDateColumns('2026-12');
+  assert.equal(decCols.length, 31);
+  assert.equal(decCols[30].date, '2026-12-31');
+});
+
 

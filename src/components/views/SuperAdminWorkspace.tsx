@@ -7,6 +7,7 @@ import {
   Flag,
   History,
   Home,
+  KeyRound,
   MapPin,
   Plus,
   QrCode,
@@ -74,10 +75,12 @@ export const SuperAdminWorkspace: React.FC = () => {
     deleteDailyJournalRecord,
     deleteValidationScore,
     deleteJournalReview,
+    downloadUsersExport,
   } = useAppStore();
 
   const [activeTab, setActiveTab] = useState<string>('dashboard');
   const [feedback, setFeedback] = useState<FeedbackBanner | null>(null);
+  const [downloadingUsers, setDownloadingUsers] = useState<'full' | 'credentials' | null>(null);
 
   const pendingApprovals = useMemo(
     () => db.users.filter((u) => u.status === 'pending_approval'),
@@ -452,6 +455,36 @@ export const SuperAdminWorkspace: React.FC = () => {
               </p>
             </div>
             <div className="flex flex-wrap gap-2 self-start">
+              <button
+                type="button"
+                disabled={downloadingUsers !== null}
+                onClick={async () => {
+                  setDownloadingUsers('full');
+                  const res = await downloadUsersExport('full', userRoleFilter);
+                  setDownloadingUsers(null);
+                  setFeedback({ ok: res.ok, message: res.message });
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-800 border border-slate-300 bg-white hover:bg-slate-50 rounded-lg min-h-[40px] disabled:opacity-50"
+              >
+                <Download className="w-3.5 h-3.5 text-emerald-700" aria-hidden="true" />
+                {downloadingUsers === 'full' ? 'Mengunduh...' : 'Download Lengkap'}
+              </button>
+              <button
+                type="button"
+                disabled={downloadingUsers !== null}
+                onClick={async () => {
+                  setDownloadingUsers('credentials');
+                  const res = await downloadUsersExport('credentials', userRoleFilter);
+                  setDownloadingUsers(null);
+                  setFeedback({ ok: res.ok, message: res.message });
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-amber-950 border border-amber-300 bg-amber-50 hover:bg-amber-100 rounded-lg min-h-[40px] disabled:opacity-50"
+              >
+                <KeyRound className="w-3.5 h-3.5 text-amber-700" aria-hidden="true" />
+                {downloadingUsers === 'credentials'
+                  ? 'Mengunduh...'
+                  : 'Download Username & Password'}
+              </button>
               <button
                 type="button"
                 disabled={isReadOnlyArchive}

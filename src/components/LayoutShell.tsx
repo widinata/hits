@@ -1,12 +1,14 @@
 import React, { useState } from 'react';
 import { Archive, Camera, Lock, LogOut, RotateCcw } from 'lucide-react';
 import { useAppStore } from '../context/AppStore';
+import { APP_VERSION } from '../domain/rules';
 import type { RoleCode } from '../domain/types';
 import {
   BalineseBrandLockup,
   BalineseOrnamentDivider,
 } from './shared/BalineseBrandLockup';
 import { ProfilePhotoModal } from './shared/ProfilePhotoModal';
+import { ThemeSwitcher } from './shared/ThemeSwitcher';
 import { UserAvatar } from './shared/UserAvatar';
 
 export interface NavDestination {
@@ -163,6 +165,8 @@ export const LayoutShell: React.FC<{
             </button>
           )}
 
+          <ThemeSwitcher variant="dark" />
+
           <button
             type="button"
             onClick={() => void logout()}
@@ -171,6 +175,9 @@ export const LayoutShell: React.FC<{
             <LogOut className="w-3.5 h-3.5 text-[#E6C77A]" aria-hidden="true" />
             Keluar Akun
           </button>
+          <div className="text-center text-[10px] font-mono text-slate-400">
+            SimaPraktik HITS · Versi {APP_VERSION}
+          </div>
         </div>
       </aside>
 
@@ -237,6 +244,7 @@ export const LayoutShell: React.FC<{
             </span>
           </div>
           <div className="flex items-center gap-3 shrink-0">
+            <ThemeSwitcher variant="light" />
             {isSimulatingRole && (
               <button
                 type="button"
@@ -270,6 +278,9 @@ export const LayoutShell: React.FC<{
 
         {/* Scrollable Content Viewport */}
         <main className="flex-1 p-4 sm:p-6 lg:p-8 pb-24 lg:pb-10 max-w-7xl w-full mx-auto print:p-0 print:max-w-none">
+          <div className="lg:hidden mb-3 flex items-center justify-end print:hidden">
+            <ThemeSwitcher variant="compact" />
+          </div>
           <BalineseOrnamentDivider
             tone="sand"
             className="mb-5 hidden sm:flex print:hidden"

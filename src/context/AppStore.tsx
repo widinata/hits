@@ -398,6 +398,10 @@ interface AppContextValue {
     snapshotData?: Record<string, unknown>;
   }) => Promise<ActionResult>;
   setActiveArchiveView: (archiveId: string | null) => Promise<ActionResult>;
+  downloadUsersExport: (
+    format: 'full' | 'credentials',
+    roleFilter?: string
+  ) => Promise<ActionResult>;
 }
 
 const AppStoreContext = createContext<AppContextValue | null>(null);
@@ -992,6 +996,66 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
   const setActiveArchiveView: AppContextValue['setActiveArchiveView'] = (archiveId) =>
     apiAction('/api/actions/archives/activate-view', 'POST', { archiveId });
 
+  const downloadUsersExport: AppContextValue['downloadUsersExport'] = async (
+    format,
+    roleFilter = 'all'
+  ) => {
+    let token = tokenRef.current;
+    if (isFirebaseSessionRef.current && auth.currentUser) {
+      token = await auth.currentUser.getIdToken();
+      tokenRef.current = token;
+    }
+    if (!token) {
+      return { ok: false, message: 'Sesi login berakhir. Silakan masuk kembali.' };
+    }
+    try {
+      const qs = new URLSearchParams({ format, role: roleFilter });
+      const res = await fetch(apiUrl(`/api/actions/users/export?${qs.toString()}`), {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => null);
+        return {
+          ok: false,
+          message: errData?.message || 'Gagal mengunduh data pengguna.',
+        };
+      }
+      const csvText = await res.text();
+      const disposition = res.headers.get('Content-Disposition') ?? '';
+      const match = /filename="?([^"]+)"?/i.exec(disposition);
+      const fallbackName =
+        format === 'credentials'
+          ? `simapraktik-username-password-${today}.csv`
+          : `simapraktik-pengguna-lengkap-${today}.csv`;
+      const fileName = match?.[1] || fallbackName;
+      const exportCount = Number(res.headers.get('X-Export-Count') || '0');
+
+      const blob = new Blob([csvText], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileName;
+      a.click();
+      URL.revokeObjectURL(url);
+
+      void refreshState();
+
+      return {
+        ok: true,
+        count: exportCount,
+        message:
+          format === 'credentials'
+            ? `Daftar Username & Password (${exportCount || 'semua'} akun) berhasil diunduh ke ${fileName}.`
+            : `Data Pengguna Versi Lengkap (${exportCount || 'semua'} akun) berhasil diunduh ke ${fileName}.`,
+      };
+    } catch {
+      return {
+        ok: false,
+        message: 'Gagal terhubung ke server untuk mengunduh data pengguna.',
+      };
+    }
+  };
+
   return (
     <AppStoreContext.Provider
       value={{
@@ -1060,6 +1124,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
         archiveSessionAndClean,
         restoreSessionBackup,
         setActiveArchiveView,
+        downloadUsersExport,
       }}
     >
       {children}

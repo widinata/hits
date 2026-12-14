@@ -9,13 +9,14 @@ import {
   Users,
 } from 'lucide-react';
 import { useAppStore } from '../context/AppStore';
-import type { PublicHighlightsData } from '../domain/rules';
+import { APP_VERSION, type PublicHighlightsData } from '../domain/rules';
 import {
   BalineseBrandLockup,
   BalineseOrnamentDivider,
 } from './shared/BalineseBrandLockup';
 import { apiUrl } from '../lib/api';
 import { PasswordStrengthMeter } from './shared/PasswordStrengthMeter';
+import { ThemeSwitcher } from './shared/ThemeSwitcher';
 import { ToastBanner, type FeedbackBanner } from './shared/ToastBanner';
 
 export const AuthGate: React.FC = () => {
@@ -284,17 +285,20 @@ export const AuthGate: React.FC = () => {
 
         {/* Right: Login / Registration / OTP Form */}
         <section className="lg:col-span-6 bg-white border border-[#E7E0D3] rounded-2xl p-6 sm:p-8 shadow-sm flex flex-col justify-center">
-          <div className="mb-5">
-            <h2 className="text-lg font-bold text-[#112238]">
-              {mode === 'login'
-                ? 'Masuk ke Portal Praktik'
-                : mode === 'register'
-                ? 'Pendaftaran Akun Baru'
-                : 'Verifikasi Kode OTP'}
-            </h2>
-            <p className="text-xs text-slate-600 mt-0.5">
-              Gunakan akun sekolah resmi atau Google Sign-In yang sudah disetujui.
-            </p>
+          <div className="mb-5 flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-bold text-[#112238]">
+                {mode === 'login'
+                  ? 'Masuk ke Portal Praktik'
+                  : mode === 'register'
+                  ? 'Pendaftaran Akun Baru'
+                  : 'Verifikasi Kode OTP'}
+              </h2>
+              <p className="text-xs text-slate-600 mt-0.5">
+                Gunakan akun sekolah resmi atau Google Sign-In yang sudah disetujui.
+              </p>
+            </div>
+            <ThemeSwitcher variant="compact" className="self-start shrink-0" />
           </div>
 
           <div className="flex items-center gap-1 p-1 bg-[#F4EFE6] rounded-xl mb-6">
@@ -577,6 +581,9 @@ export const AuthGate: React.FC = () => {
               </button>
             </form>
           )}
+          <div className="mt-6 pt-3 border-t border-[#E7E0D3] text-center text-[11px] font-mono text-slate-500">
+            SimaPraktik HITS · Versi {APP_VERSION}
+          </div>
         </section>
       </div>
     </div>

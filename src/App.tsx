@@ -1,5 +1,6 @@
 import React from 'react';
 import { AppStoreProvider, useAppStore } from './context/AppStore';
+import { ThemeProvider } from './context/ThemeContext';
 import { AuthGate } from './components/AuthGate';
 import { StudentWorkspace } from './components/views/StudentWorkspace';
 import { IndustryAdminWorkspace } from './components/views/IndustryAdminWorkspace';
@@ -29,8 +30,10 @@ const RoleRouter: React.FC = () => {
 
 export default function App() {
   return (
-    <AppStoreProvider>
-      <RoleRouter />
-    </AppStoreProvider>
+    <ThemeProvider>
+      <AppStoreProvider>
+        <RoleRouter />
+      </AppStoreProvider>
+    </ThemeProvider>
   );
 }
