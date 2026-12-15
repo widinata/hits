@@ -107,17 +107,27 @@ export function diagnoseDatabaseError(error: unknown): string {
     : 'Database initialization failed. Please try again later.';
 }
 
+export async function resetDatabasePool() {
+  if (global._postgresPool) {
+    try {
+      await global._postgresPool.end();
+    } catch {}
+    global._postgresPool = undefined;
+  }
+}
+
 export const createPool = () => {
   if (!global._postgresPool) {
     const databaseUrl = getConfiguredDatabaseUrl();
-    const maxConnections = process.env.VERCEL ? 3 : 10;
+    const maxConnections = process.env.VERCEL ? 3 : 5;
 
     global._postgresPool = databaseUrl
       ? new Pool({
           connectionString: databaseUrl,
           ssl: { rejectUnauthorized: false },
           max: maxConnections,
-          connectionTimeoutMillis: 15000,
+          idleTimeoutMillis: 30000,
+          connectionTimeoutMillis: 10000,
         })
       : new Pool({
           host: process.env.SQL_HOST,
@@ -125,11 +135,13 @@ export const createPool = () => {
           password: process.env.SQL_PASSWORD,
           database: process.env.SQL_DB_NAME,
           max: maxConnections,
-          connectionTimeoutMillis: 15000,
+          idleTimeoutMillis: 30000,
+          connectionTimeoutMillis: 10000,
         });
 
     global._postgresPool.on('error', (err) => {
       console.error('Unexpected error on idle SQL pool client:', err);
+      global._postgresPool = undefined;
     });
   }
   return global._postgresPool;

@@ -33,7 +33,7 @@ import {
   type PublicHighlightsData,
 } from '../domain/rules.ts';
 import { hashPassword, verifyPassword } from '../lib/security.ts';
-import { db, diagnoseDatabaseError } from './index.ts';
+import { db, diagnoseDatabaseError, resetDatabasePool } from './index.ts';
 import {
   activityLogs,
   attendanceCorrections,
@@ -800,89 +800,102 @@ export async function loadScopedDatabaseState(
   options?: { forceLive?: boolean }
 ): Promise<AppDatabaseState> {
   try {
-    await ensureSeededIfEmpty();
-
-    const [settingRows, archiveMetaRows] = await Promise.all([
-      db.select().from(systemSettings).where(eq(systemSettings.id, 'default')).limit(1),
-      db
-        .select({
-          id: sessionArchives.id,
-          title: sessionArchives.title,
-          academicYear: sessionArchives.academicYear,
-          createdAt: sessionArchives.createdAt,
-          createdByUserId: sessionArchives.createdByUserId,
-          createdByName: sessionArchives.createdByName,
-          summaryJson: sessionArchives.summaryJson,
-        })
-        .from(sessionArchives)
-        .orderBy(desc(sessionArchives.createdAt)),
-    ]);
-
-    const archiveList: SessionArchiveMeta[] = archiveMetaRows.map((a) => ({
-      id: a.id,
-      title: a.title,
-      academicYear: a.academicYear,
-      createdAt: a.createdAt,
-      createdByUserId: a.createdByUserId,
-      createdByName: a.createdByName,
-      summary: a.summaryJson,
-    }));
-
-    const activeArchiveId = options?.forceLive
-      ? null
-      : settingRows[0]?.activeArchiveId ?? null;
-
-    if (activeArchiveId) {
-      const [activeRow] = await db
-        .select()
-        .from(sessionArchives)
-        .where(eq(sessionArchives.id, activeArchiveId))
-        .limit(1);
-      if (activeRow?.snapshotJson) {
-        const snap = activeRow.snapshotJson as unknown as ArchiveSnapshotPayload;
-        const activeMeta: SessionArchiveMeta = {
-          id: activeRow.id,
-          title: activeRow.title,
-          academicYear: activeRow.academicYear,
-          createdAt: activeRow.createdAt,
-          createdByUserId: activeRow.createdByUserId,
-          createdByName: activeRow.createdByName,
-          summary: activeRow.summaryJson,
-        };
-        const archivedFullState: AppDatabaseState = {
-          users: (snap.users ?? []).map(sanitizeUser),
-          students: snap.students ?? [],
-          teachers: snap.teachers ?? [],
-          practiceLocations: snap.practiceLocations ?? [],
-          locationShifts: snap.locationShifts ?? [],
-          practiceAdmins: snap.practiceAdmins ?? [],
-          placements: snap.placements ?? [],
-          schedules: snap.schedules ?? [],
-          attendanceRecords: snap.attendanceRecords ?? [],
-          attendanceValidations: snap.attendanceValidations ?? [],
-          attendanceCorrections: snap.attendanceCorrections ?? [],
-          leaveRequests: snap.leaveRequests ?? [],
-          dailyJournals: snap.dailyJournals ?? [],
-          journalReviews: snap.journalReviews ?? [],
-          warnings: snap.warnings ?? [],
-          activityLogs: snap.activityLogs ?? [],
-          loginLogs: snap.loginLogs ?? [],
-          settings: snap.settings ?? createSeedDatabase().settings,
-        };
-        return scopeStateForActor(actor, archivedFullState, archiveList, activeMeta);
-      }
+    return await executeLoadScopedDatabaseState(actor, options);
+  } catch (firstError) {
+    console.warn('Retrying loadScopedDatabaseState after connection/query error:', firstError);
+    await resetDatabasePool();
+    try {
+      return await executeLoadScopedDatabaseState(actor, options);
+    } catch (secondError) {
+      console.error('Database query failed (loadScopedDatabaseState) after retry:', secondError);
+      throw new Error('Failed to load system data from Cloud SQL.', { cause: secondError });
     }
-
-    const { snapshot } = await captureFullDatabaseSnapshot();
-    const liveFullState: AppDatabaseState = {
-      ...snapshot,
-      users: snapshot.users.map(sanitizeUser),
-    };
-    return scopeStateForActor(actor, liveFullState, archiveList, null);
-  } catch (error) {
-    console.error('Database query failed (loadScopedDatabaseState):', error);
-    throw new Error('Failed to load system data from Cloud SQL.', { cause: error });
   }
+}
+
+async function executeLoadScopedDatabaseState(
+  actor: User,
+  options?: { forceLive?: boolean }
+): Promise<AppDatabaseState> {
+  await ensureSeededIfEmpty();
+
+  const [settingRows, archiveMetaRows] = await Promise.all([
+    db.select().from(systemSettings).where(eq(systemSettings.id, 'default')).limit(1),
+    db
+      .select({
+        id: sessionArchives.id,
+        title: sessionArchives.title,
+        academicYear: sessionArchives.academicYear,
+        createdAt: sessionArchives.createdAt,
+        createdByUserId: sessionArchives.createdByUserId,
+        createdByName: sessionArchives.createdByName,
+        summaryJson: sessionArchives.summaryJson,
+      })
+      .from(sessionArchives)
+      .orderBy(desc(sessionArchives.createdAt)),
+  ]);
+
+  const archiveList: SessionArchiveMeta[] = archiveMetaRows.map((a) => ({
+    id: a.id,
+    title: a.title,
+    academicYear: a.academicYear,
+    createdAt: a.createdAt,
+    createdByUserId: a.createdByUserId,
+    createdByName: a.createdByName,
+    summary: a.summaryJson,
+  }));
+
+  const activeArchiveId = options?.forceLive
+    ? null
+    : settingRows[0]?.activeArchiveId ?? null;
+
+  if (activeArchiveId) {
+    const [activeRow] = await db
+      .select()
+      .from(sessionArchives)
+      .where(eq(sessionArchives.id, activeArchiveId))
+      .limit(1);
+    if (activeRow?.snapshotJson) {
+      const snap = activeRow.snapshotJson as unknown as ArchiveSnapshotPayload;
+      const activeMeta: SessionArchiveMeta = {
+        id: activeRow.id,
+        title: activeRow.title,
+        academicYear: activeRow.academicYear,
+        createdAt: activeRow.createdAt,
+        createdByUserId: activeRow.createdByUserId,
+        createdByName: activeRow.createdByName,
+        summary: activeRow.summaryJson,
+      };
+      const archivedFullState: AppDatabaseState = {
+        users: (snap.users ?? []).map(sanitizeUser),
+        students: snap.students ?? [],
+        teachers: snap.teachers ?? [],
+        practiceLocations: snap.practiceLocations ?? [],
+        locationShifts: snap.locationShifts ?? [],
+        practiceAdmins: snap.practiceAdmins ?? [],
+        placements: snap.placements ?? [],
+        schedules: snap.schedules ?? [],
+        attendanceRecords: snap.attendanceRecords ?? [],
+        attendanceValidations: snap.attendanceValidations ?? [],
+        attendanceCorrections: snap.attendanceCorrections ?? [],
+        leaveRequests: snap.leaveRequests ?? [],
+        dailyJournals: snap.dailyJournals ?? [],
+        journalReviews: snap.journalReviews ?? [],
+        warnings: snap.warnings ?? [],
+        activityLogs: snap.activityLogs ?? [],
+        loginLogs: snap.loginLogs ?? [],
+        settings: snap.settings ?? createSeedDatabase().settings,
+      };
+      return scopeStateForActor(actor, archivedFullState, archiveList, activeMeta);
+    }
+  }
+
+  const { snapshot } = await captureFullDatabaseSnapshot();
+  const liveFullState: AppDatabaseState = {
+    ...snapshot,
+    users: snapshot.users.map(sanitizeUser),
+  };
+  return scopeStateForActor(actor, liveFullState, archiveList, null);
 }
 
 const ROLE_EXPORT_LABEL: Record<string, string> = {
