@@ -15,7 +15,7 @@ export const ThemeSwitcher: React.FC<{
         aria-label="Pilih tema warna"
         className={`inline-flex items-center gap-1 p-1 rounded-lg bg-slate-100 border border-slate-200 ${className}`}
       >
-        <Palette className="w-3.5 h-3.5 text-slate-500 ml-1 mr-0.5 shrink-0" aria-hidden="true" />
+        <Palette className="w-3.5 h-3.5 text-[#9A6B16] ml-1 mr-0.5 shrink-0" aria-hidden="true" />
         {THEME_OPTIONS.map((opt) => {
           const active = theme === opt.id;
           return (
@@ -23,20 +23,19 @@ export const ThemeSwitcher: React.FC<{
               key={opt.id}
               type="button"
               onClick={() => setTheme(opt.id)}
-              title={`${opt.label} — ${opt.description}`}
+              title={opt.description}
               aria-pressed={active}
-              className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold rounded-md transition-colors ${
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold rounded-md transition-colors ${
                 active
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-white text-[#112238] shadow-xs border border-[#C99A3B]'
+                  : 'text-slate-600 hover:text-[#112238]'
               }`}
             >
-              <span
-                className="w-2.5 h-2.5 rounded-full border border-black/15 shrink-0"
-                style={{
-                  background: `linear-gradient(135deg, ${opt.swatches[0]} 55%, ${opt.swatches[1]} 55%)`,
-                }}
+              <img
+                src={opt.logoSrc}
+                alt=""
                 aria-hidden="true"
+                className="w-3.5 h-3.5 rounded-full object-cover border border-black/15 bg-white shrink-0"
               />
               <span>{opt.label}</span>
             </button>
@@ -51,12 +50,12 @@ export const ThemeSwitcher: React.FC<{
       <div className={`space-y-1.5 ${className}`}>
         <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#E6C77A]">
           <Palette className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-          <span>Tema Warna</span>
+          <span>Tema Logo</span>
         </div>
         <div
           role="group"
           aria-label="Pilih tema warna"
-          className="grid grid-cols-3 gap-1.5"
+          className="grid grid-cols-2 gap-1.5"
         >
           {THEME_OPTIONS.map((opt) => {
             const active = theme === opt.id;
@@ -67,20 +66,19 @@ export const ThemeSwitcher: React.FC<{
                 onClick={() => setTheme(opt.id)}
                 title={opt.description}
                 aria-pressed={active}
-                className={`flex items-center justify-center gap-1.5 px-2 py-1.5 text-[11px] font-semibold rounded-lg border transition-colors ${
+                className={`flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold rounded-lg border transition-colors ${
                   active
                     ? 'bg-[#1C3557] text-[#F5DC93] border-[#C99A3B]'
-                    : 'bg-[#182E4B] text-slate-300 border-[#2B486E] hover:text-white'
+                    : 'bg-[#182E4B] text-slate-200 border-[#2B486E] hover:text-white'
                 }`}
               >
-                <span
-                  className="w-2.5 h-2.5 rounded-full border border-white/30 shrink-0"
-                  style={{
-                    background: `linear-gradient(135deg, ${opt.swatches[0]} 50%, ${opt.swatches[1]} 50%)`,
-                  }}
+                <img
+                  src={opt.logoSrc}
+                  alt=""
                   aria-hidden="true"
+                  className="w-3.5 h-3.5 rounded-full object-cover border border-white/40 bg-white shrink-0"
                 />
-                <span>{opt.label}</span>
+                <span className="truncate">{opt.shortLabel}</span>
               </button>
             );
           })}
@@ -93,10 +91,10 @@ export const ThemeSwitcher: React.FC<{
     <div
       role="group"
       aria-label="Pilih tema warna"
-      className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-xl border border-[#E7E0D3] bg-[#FAF8F4] ${className}`}
+      className={`inline-flex items-center gap-1 px-2 py-1 rounded-xl border border-[#E7E0D3] bg-[#FAF8F4] ${className}`}
     >
       <Palette className="w-3.5 h-3.5 text-[#9A6B16] ml-0.5 shrink-0" aria-hidden="true" />
-      <span className="text-[11px] font-semibold text-slate-600 hidden sm:inline mr-0.5">
+      <span className="text-[11px] font-semibold text-slate-600 hidden xl:inline mr-0.5">
         Tema:
       </span>
       {THEME_OPTIONS.map((opt) => {
@@ -106,20 +104,19 @@ export const ThemeSwitcher: React.FC<{
             key={opt.id}
             type="button"
             onClick={() => setTheme(opt.id)}
-            title={`${opt.label} — ${opt.description}`}
+            title={opt.description}
             aria-pressed={active}
             className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-lg transition-colors ${
               active
-                ? 'bg-white text-[#112238] shadow-xs border border-[#E7E0D3]'
+                ? 'bg-white text-[#112238] shadow-xs border border-[#C99A3B]'
                 : 'text-slate-600 hover:text-[#112238]'
             }`}
           >
-            <span
-              className="w-3 h-3 rounded-full border border-black/15 shrink-0"
-              style={{
-                background: `linear-gradient(135deg, ${opt.swatches[0]} 50%, ${opt.swatches[1]} 50%)`,
-              }}
+            <img
+              src={opt.logoSrc}
+              alt=""
               aria-hidden="true"
+              className="w-4 h-4 rounded-full object-cover border border-black/15 bg-white shrink-0"
             />
             <span>{opt.label}</span>
           </button>

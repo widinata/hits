@@ -30,6 +30,7 @@ import {
   sanitizeExternalHttpUrl,
   swapScheduleShifts,
   validateAvatarImageUrl,
+  APP_VERSION,
   DEFAULT_TEMP_PASSWORD,
   evaluatePasswordStrength,
   validateRegistrationFields,
@@ -870,6 +871,7 @@ test('classifyShiftCategory and getMonthDateColumns categorize shifts and build 
   const decCols = getMonthDateColumns('2026-12');
   assert.equal(decCols.length, 31);
   assert.equal(decCols[30].date, '2026-12-31');
+  assert.equal(APP_VERSION, '1.1');
 });
 
 

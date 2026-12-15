@@ -955,9 +955,9 @@ export const ScheduleManagerPanel: React.FC<{
                     return (
                       <span
                         key={cat}
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] font-semibold ${st.cell}`}
+                        className={`shift-matrix-preserve inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] font-semibold ${st.cell}`}
                       >
-                        <span className={`w-2 h-2 rounded-full ${st.dot}`} aria-hidden="true" />
+                        <span className={`shift-matrix-preserve w-2 h-2 rounded-full ${st.dot}`} aria-hidden="true" />
                         {st.legendLabel}
                       </span>
                     );
@@ -1001,10 +1001,10 @@ export const ScheduleManagerPanel: React.FC<{
                             return (
                               <span
                                 key={cat}
-                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border font-semibold ${st.cell}`}
+                                className={`shift-matrix-preserve inline-flex items-center gap-1 px-2 py-0.5 rounded border font-semibold ${st.cell}`}
                               >
                                 <span
-                                  className={`w-1.5 h-1.5 rounded-full ${st.dot}`}
+                                  className={`shift-matrix-preserve w-1.5 h-1.5 rounded-full ${st.dot}`}
                                   aria-hidden="true"
                                 />
                                 {st.legendLabel}: {total}
@@ -1108,7 +1108,7 @@ export const ScheduleManagerPanel: React.FC<{
                                                 sch.taskRole ?? '-'
                                               }`
                                         }\nKlik untuk ubah shift`}
-                                        className={`w-full px-1 py-1 rounded-md border text-[10px] leading-tight font-semibold transition-colors cursor-pointer ${st.cell}`}
+                                        className={`shift-matrix-preserve w-full px-1 py-1 rounded-md border text-[10px] leading-tight font-semibold transition-colors cursor-pointer ${st.cell}`}
                                       >
                                         <span className="block truncate">{cls.shortLabel}</span>
                                         <span className="block text-[9px] font-mono opacity-80 tabular-nums">

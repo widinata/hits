@@ -7,25 +7,97 @@
 }
 
 @layer base {
-  :root {
-    --theme-canvas: #faf8f4;
-    --theme-text: #142033;
+  /* ==============================================================
+     TEMA 1: HITS (Dari Logo Program HITS)
+     Midnight Navy (#112238) · Emas Filigree (#C99A3B / #F59E0B) · Ivory (#FAF8F4)
+     ============================================================== */
+  :root,
+  html[data-theme='hits'] {
+    --th-canvas: #FAF8F4;
+    --th-ink: #112238;
+    --th-primary: #112238;
+    --th-primary-hover: #1B3354;
+    --th-primary-surface: #162B46;
+    --th-primary-active: #1E3A5F;
+    --th-primary-border: #2B486E;
+    --th-accent: #C99A3B;
+    --th-accent-hover: #B6862C;
+    --th-accent-on-dark: #F2D58B;
+    --th-accent-on-light: #9A6B16;
+    --th-accent-soft: #FBF5E8;
+    --th-accent-soft-hover: #F3E7CC;
+    --th-card: #FFFFFF;
+    --th-header-bg: rgba(255, 255, 255, 0.94);
+    --th-surface-muted: #F4EFE6;
+    --th-surface-subtle: #FAF7F0;
+    --th-border: #E7E0D3;
+    --th-border-strong: #D8CEBC;
+    --th-balloon-info-bg: #EFF4FB;
+    --th-balloon-info-border: #C3D4EC;
+    --th-balloon-info-text: #16335B;
+    --th-balloon-warn-bg: #FBF5E8;
+    --th-balloon-warn-bg-strong: #F5E6C4;
+    --th-balloon-warn-border: #D4AF37;
+    --th-balloon-warn-text: #7A520E;
+    --th-balloon-success-bg: #ECFDF5;
+    --th-balloon-success-border: #A7F3D0;
+    --th-balloon-success-text: #065F46;
+    --th-success-solid: #047857;
+    --th-success-solid-hover: #065F46;
+    --th-balloon-danger-bg: #FEF2F2;
+    --th-balloon-danger-border: #FECACA;
+    --th-balloon-danger-text: #991B1B;
+    --th-danger: #DC2626;
+    --th-card-shadow: 0 2px 6px 0 rgba(17, 34, 56, 0.06);
   }
 
-  html[data-theme='lembut'] {
-    --theme-canvas: #f3f6f4;
-    --theme-text: #1e2d27;
-  }
-
-  html[data-theme='ceria'] {
-    --theme-canvas: #fffbf2;
-    --theme-text: #17253a;
+  /* ==============================================================
+     TEMA 2: SMKN 1 KUBUTAMBAHAN (Dari Logo SMKN 1 Kubutambahan)
+     Hijau Daun (#2D6A23 / #6FB83F) · Oranye Pita (#E86A17) · Kuning Padi (#EAB308) · Putih Bersih (#F7FAF4)
+     ============================================================== */
+  html[data-theme='skensaba'] {
+    --th-canvas: #F7FAF4;
+    --th-ink: #163014;
+    --th-primary: #2D6A23;
+    --th-primary-hover: #23541B;
+    --th-primary-surface: #265C1D;
+    --th-primary-active: #39832D;
+    --th-primary-border: #6FB83F;
+    --th-accent: #E86A17;
+    --th-accent-hover: #C2530E;
+    --th-accent-on-dark: #FDE047;
+    --th-accent-on-light: #C2410C;
+    --th-accent-soft: #FFF4E8;
+    --th-accent-soft-hover: #FFE4C7;
+    --th-card: #FFFFFF;
+    --th-header-bg: rgba(247, 250, 244, 0.95);
+    --th-surface-muted: #EAF4E3;
+    --th-surface-subtle: #F2F8ED;
+    --th-border: #CBE2BC;
+    --th-border-strong: #9CCB84;
+    --th-balloon-info-bg: #E0F2FE;
+    --th-balloon-info-border: #7DD3FC;
+    --th-balloon-info-text: #0369A1;
+    --th-balloon-warn-bg: #FFF7ED;
+    --th-balloon-warn-bg-strong: #FFEDD5;
+    --th-balloon-warn-border: #FB923C;
+    --th-balloon-warn-text: #9A3412;
+    --th-balloon-success-bg: #ECFDF3;
+    --th-balloon-success-border: #86EFAC;
+    --th-balloon-success-text: #166534;
+    --th-success-solid: #2D6A23;
+    --th-success-solid-hover: #23541B;
+    --th-balloon-danger-bg: #FEF2F2;
+    --th-balloon-danger-border: #FCA5A5;
+    --th-balloon-danger-text: #B91C1C;
+    --th-danger: #DC2626;
+    --th-card-shadow: 0 2px 6px 0 rgba(45, 106, 35, 0.07);
   }
 
   body {
     font-family: var(--font-sans);
-    background-color: var(--theme-canvas);
-    color: var(--theme-text);
+    background-color: var(--th-canvas);
+    color: var(--th-ink);
   }
 
   h1, h2, h3, h4 {
@@ -37,190 +109,262 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* ===========================
-   TEMA 2: LEMBUT (Soft Sage Pastel)
-   =========================== */
-html[data-theme='lembut'] .bg-\[\#FAF8F4\],
-html[data-theme='lembut'] .hover\:bg-\[\#FAF8F4\]:hover {
-  background-color: #f3f6f4;
-}
-html[data-theme='lembut'] .bg-\[\#F4EFE6\],
-html[data-theme='lembut'] .bg-\[\#FBF5E8\],
-html[data-theme='lembut'] .hover\:bg-\[\#F3ECE0\]:hover,
-html[data-theme='lembut'] .hover\:bg-\[\#F3E7CC\]:hover {
-  background-color: #e6efe9;
-}
-html[data-theme='lembut'] .bg-\[\#112238\] {
-  background-color: #2b463c;
-}
-html[data-theme='lembut'] .hover\:bg-\[\#1B3352\]:hover,
-html[data-theme='lembut'] .hover\:bg-\[\#1B3354\]:hover,
-html[data-theme='lembut'] .hover\:bg-\[\#1E3758\]:hover,
-html[data-theme='lembut'] .hover\:bg-\[\#1F3A5E\]:hover {
-  background-color: #3a5d50;
-}
-html[data-theme='lembut'] .bg-\[\#162A44\],
-html[data-theme='lembut'] .bg-\[\#162B46\],
-html[data-theme='lembut'] .bg-\[\#182E4B\],
-html[data-theme='lembut'] .bg-\[\#12243B\] {
-  background-color: #345448;
-}
-html[data-theme='lembut'] .hover\:bg-\[\#182E4B\]:hover {
-  background-color: #3f6356;
-}
-html[data-theme='lembut'] .bg-\[\#1C3557\],
-html[data-theme='lembut'] .bg-\[\#1E3758\],
-html[data-theme='lembut'] .bg-\[\#1D3554\] {
-  background-color: #41685a;
-}
-html[data-theme='lembut'] .border-\[\#1E3554\],
-html[data-theme='lembut'] .border-\[\#1F3554\],
-html[data-theme='lembut'] .border-\[\#243D5E\],
-html[data-theme='lembut'] .border-\[\#274368\],
-html[data-theme='lembut'] .border-\[\#2B486E\] {
-  border-color: #4e7868;
-}
-html[data-theme='lembut'] .border-\[\#E7E0D3\],
-html[data-theme='lembut'] .border-\[\#D8CEBC\] {
-  border-color: #d2e0d9;
-}
-html[data-theme='lembut'] .border-\[\#C99A3B\],
-html[data-theme='lembut'] .border-\[\#C99A3B\]\/45 {
-  border-color: #7fb39c;
-}
-html[data-theme='lembut'] .text-\[\#112238\] {
-  color: #213a31;
-}
-html[data-theme='lembut'] .text-\[\#E6C77A\],
-html[data-theme='lembut'] .text-\[\#F2D58B\],
-html[data-theme='lembut'] .text-\[\#F5DC93\] {
-  color: #cde8d8;
-}
-html[data-theme='lembut'] .bg-\[\#F2D58B\] {
-  background-color: #cde8d8;
-}
-html[data-theme='lembut'] .hover\:bg-\[\#E6C77A\]:hover {
-  background-color: #b7dcc6;
-}
-html[data-theme='lembut'] .text-\[\#9A6B16\],
-html[data-theme='lembut'] .text-\[\#B6862C\],
-html[data-theme='lembut'] .text-\[\#8A5D12\] {
-  color: #366957;
-}
-html[data-theme='lembut'] .bg-blue-700 {
-  background-color: #3b6b5b;
-}
-html[data-theme='lembut'] .hover\:bg-blue-800:hover {
-  background-color: #2d5447;
-}
-html[data-theme='lembut'] .text-blue-700 {
-  color: #2f6150;
-}
-html[data-theme='lembut'] .bg-blue-50,
-html[data-theme='lembut'] .bg-blue-50\/70 {
-  background-color: #eaf3ee;
-}
-html[data-theme='lembut'] .border-blue-200 {
-  border-color: #bfd7cb;
-}
-html[data-theme='lembut'] .border-blue-600 {
-  border-color: #49826f;
-}
-html[data-theme='lembut'] .bg-slate-900 {
-  background-color: #2b463c;
+/* ================================================================
+   UNIFIED THEME TOKEN MAPPING (Backgrounds, Cards, Balloons, Text, Borders)
+   ================================================================ */
+
+/* 1. Canvas & Primary Text */
+html[data-theme] .bg-\[\#FAF8F4\],
+html[data-theme] .hover\:bg-\[\#FAF8F4\]:hover {
+  background-color: var(--th-canvas);
 }
 
-/* ===========================
-   TEMA 3: CERIA (Vibrant Cobalt & Marigold)
-   =========================== */
-html[data-theme='ceria'] .bg-\[\#FAF8F4\],
-html[data-theme='ceria'] .hover\:bg-\[\#FAF8F4\]:hover {
-  background-color: #fffbf2;
+html[data-theme] .text-\[\#112238\],
+html[data-theme] .text-\[\#142033\],
+html[data-theme] .hover\:text-\[\#112238\]:hover {
+  color: var(--th-ink);
 }
-html[data-theme='ceria'] .bg-\[\#F4EFE6\],
-html[data-theme='ceria'] .bg-\[\#FBF5E8\],
-html[data-theme='ceria'] .hover\:bg-\[\#F3ECE0\]:hover,
-html[data-theme='ceria'] .hover\:bg-\[\#F3E7CC\]:hover {
-  background-color: #fff2d1;
+
+html[data-theme] .text-slate-900 {
+  color: var(--th-ink);
 }
-html[data-theme='ceria'] .bg-\[\#112238\] {
-  background-color: #0f4c81;
+
+/* 2. Cards, Headers & Content Containers */
+html[data-theme] .bg-white:not(.shift-matrix-preserve) {
+  background-color: var(--th-card);
 }
-html[data-theme='ceria'] .hover\:bg-\[\#1B3352\]:hover,
-html[data-theme='ceria'] .hover\:bg-\[\#1B3354\]:hover,
-html[data-theme='ceria'] .hover\:bg-\[\#1E3758\]:hover,
-html[data-theme='ceria'] .hover\:bg-\[\#1F3A5E\]:hover {
-  background-color: #1660a0;
+
+html[data-theme] .bg-white\/90,
+html[data-theme] .bg-white\/95 {
+  background-color: var(--th-header-bg);
 }
-html[data-theme='ceria'] .bg-\[\#162A44\],
-html[data-theme='ceria'] .bg-\[\#162B46\],
-html[data-theme='ceria'] .bg-\[\#182E4B\],
-html[data-theme='ceria'] .bg-\[\#12243B\] {
-  background-color: #145996;
+
+html[data-theme] .rounded-xl.border:not(.shift-matrix-preserve),
+html[data-theme] .rounded-2xl.border:not(.shift-matrix-preserve) {
+  box-shadow: var(--th-card-shadow);
 }
-html[data-theme='ceria'] .hover\:bg-\[\#182E4B\]:hover {
-  background-color: #1b69ad;
+
+html[data-theme] .bg-\[\#F4EFE6\],
+html[data-theme] .hover\:bg-\[\#F3ECE0\]:hover,
+html[data-theme] .bg-slate-100:not(.shift-matrix-preserve),
+html[data-theme] .hover\:bg-slate-100:hover:not(.shift-matrix-preserve) {
+  background-color: var(--th-surface-muted);
 }
-html[data-theme='ceria'] .bg-\[\#1C3557\],
-html[data-theme='ceria'] .bg-\[\#1E3758\],
-html[data-theme='ceria'] .bg-\[\#1D3554\] {
-  background-color: #1d6eb4;
+
+html[data-theme] .bg-slate-50:not(.shift-matrix-preserve),
+html[data-theme] .bg-slate-50\/60:not(.shift-matrix-preserve),
+html[data-theme] .bg-slate-50\/90:not(.shift-matrix-preserve),
+html[data-theme] .hover\:bg-slate-50:hover:not(.shift-matrix-preserve) {
+  background-color: var(--th-surface-subtle);
 }
-html[data-theme='ceria'] .border-\[\#1E3554\],
-html[data-theme='ceria'] .border-\[\#1F3554\],
-html[data-theme='ceria'] .border-\[\#243D5E\],
-html[data-theme='ceria'] .border-\[\#274368\],
-html[data-theme='ceria'] .border-\[\#2B486E\] {
-  border-color: #2c7ec4;
+
+html[data-theme] .border-\[\#E7E0D3\],
+html[data-theme] .border-slate-200:not(.shift-matrix-preserve) {
+  border-color: var(--th-border);
 }
-html[data-theme='ceria'] .border-\[\#E7E0D3\],
-html[data-theme='ceria'] .border-\[\#D8CEBC\] {
-  border-color: #f0dcba;
+
+html[data-theme] .border-\[\#D8CEBC\],
+html[data-theme] .border-slate-300:not(.shift-matrix-preserve) {
+  border-color: var(--th-border-strong);
 }
-html[data-theme='ceria'] .border-\[\#C99A3B\],
-html[data-theme='ceria'] .border-\[\#C99A3B\]\/45 {
-  border-color: #f59e0b;
+
+/* 3. Institutional Primary Surfaces (Sidebar, Showcase Panel, Dark Buttons) */
+html[data-theme] .bg-\[\#112238\],
+html[data-theme] .bg-\[\#0B1726\],
+html[data-theme] .bg-slate-900 {
+  background-color: var(--th-primary);
 }
-html[data-theme='ceria'] .text-\[\#112238\] {
-  color: #0b3c68;
+
+html[data-theme] .hover\:bg-\[\#1B3352\]:hover,
+html[data-theme] .hover\:bg-\[\#1B3354\]:hover,
+html[data-theme] .hover\:bg-\[\#1E3758\]:hover,
+html[data-theme] .hover\:bg-\[\#1F3A5E\]:hover,
+html[data-theme] .hover\:bg-slate-800:hover {
+  background-color: var(--th-primary-hover);
 }
-html[data-theme='ceria'] .text-\[\#E6C77A\],
-html[data-theme='ceria'] .text-\[\#F2D58B\],
-html[data-theme='ceria'] .text-\[\#F5DC93\] {
-  color: #ffe066;
+
+html[data-theme] .bg-\[\#162A44\],
+html[data-theme] .bg-\[\#162B46\],
+html[data-theme] .bg-\[\#182E4B\],
+html[data-theme] .bg-\[\#12243B\] {
+  background-color: var(--th-primary-surface);
 }
-html[data-theme='ceria'] .bg-\[\#F2D58B\] {
-  background-color: #ffe066;
+
+html[data-theme] .hover\:bg-\[\#182E4B\]:hover {
+  background-color: var(--th-primary-active);
 }
-html[data-theme='ceria'] .hover\:bg-\[\#E6C77A\]:hover {
-  background-color: #ffd13b;
+
+html[data-theme] .bg-\[\#1C3557\],
+html[data-theme] .bg-\[\#1E3758\],
+html[data-theme] .bg-\[\#1D3554\] {
+  background-color: var(--th-primary-active);
 }
-html[data-theme='ceria'] .text-\[\#9A6B16\],
-html[data-theme='ceria'] .text-\[\#B6862C\],
-html[data-theme='ceria'] .text-\[\#8A5D12\] {
-  color: #c2590a;
+
+html[data-theme] .border-\[\#1E3554\],
+html[data-theme] .border-\[\#1F3554\],
+html[data-theme] .border-\[\#243D5E\],
+html[data-theme] .border-\[\#274368\],
+html[data-theme] .border-\[\#2B486E\] {
+  border-color: var(--th-primary-border);
 }
-html[data-theme='ceria'] .bg-blue-700 {
-  background-color: #0284c7;
+
+/* 4. Accents, Rings & Ornaments */
+html[data-theme] .text-\[\#E6C77A\],
+html[data-theme] .text-\[\#F2D58B\],
+html[data-theme] .text-\[\#F5DC93\] {
+  color: var(--th-accent-on-dark);
 }
-html[data-theme='ceria'] .hover\:bg-blue-800:hover {
-  background-color: #0369a1;
+
+html[data-theme] .fill-\[\#F2D58B\] {
+  fill: var(--th-accent-on-dark);
 }
-html[data-theme='ceria'] .text-blue-700 {
-  color: #0369a1;
+
+html[data-theme] .bg-\[\#F2D58B\] {
+  background-color: var(--th-accent-on-dark);
+  color: #0F172A;
 }
-html[data-theme='ceria'] .bg-blue-50,
-html[data-theme='ceria'] .bg-blue-50\/70 {
-  background-color: #e0f2fe;
+
+html[data-theme] .hover\:bg-\[\#E6C77A\]:hover {
+  background-color: var(--th-accent);
+  color: #FFFFFF;
 }
-html[data-theme='ceria'] .border-blue-200 {
-  border-color: #7dd3fc;
+
+html[data-theme] .text-\[\#9A6B16\],
+html[data-theme] .text-\[\#B6862C\],
+html[data-theme] .text-\[\#8A5D12\] {
+  color: var(--th-accent-on-light);
 }
-html[data-theme='ceria'] .border-blue-600 {
-  border-color: #0284c7;
+
+html[data-theme] .border-\[\#C99A3B\],
+html[data-theme] .border-\[\#C99A3B\]\/45,
+html[data-theme] .ring-\[\#C99A3B\],
+html[data-theme] .ring-\[\#C99A3B\]\/80,
+html[data-theme] .ring-\[\#D4AF37\]\/80 {
+  border-color: var(--th-accent);
+  --tw-ring-color: var(--th-accent);
 }
-html[data-theme='ceria'] .bg-slate-900 {
-  background-color: #0f4c81;
+
+html[data-theme] .focus\:ring-\[\#B6862C\]:focus,
+html[data-theme] .focus\:ring-\[\#C99A3B\]:focus,
+html[data-theme] .hover\:ring-\[\#C99A3B\]:hover {
+  --tw-ring-color: var(--th-accent);
+}
+
+/* 5. Primary Action Buttons & Info Balloons (Blue -> Theme Primary/Info) */
+html[data-theme] .bg-blue-700,
+html[data-theme] .bg-blue-600 {
+  background-color: var(--th-primary);
+}
+
+html[data-theme] .hover\:bg-blue-800:hover,
+html[data-theme] .hover\:bg-blue-700:hover {
+  background-color: var(--th-primary-hover);
+}
+
+html[data-theme] .text-blue-700,
+html[data-theme] .text-blue-800 {
+  color: var(--th-balloon-info-text);
+}
+
+html[data-theme] .bg-blue-50:not(.shift-matrix-preserve),
+html[data-theme] .bg-blue-50\/70:not(.shift-matrix-preserve),
+html[data-theme] .bg-blue-50\/60:not(.shift-matrix-preserve),
+html[data-theme] .bg-blue-50\/40:not(.shift-matrix-preserve),
+html[data-theme] .bg-blue-100:not(.shift-matrix-preserve),
+html[data-theme] .hover\:bg-blue-50:hover:not(.shift-matrix-preserve) {
+  background-color: var(--th-balloon-info-bg);
+}
+
+html[data-theme] .border-blue-200:not(.shift-matrix-preserve),
+html[data-theme] .border-blue-300:not(.shift-matrix-preserve) {
+  border-color: var(--th-balloon-info-border);
+}
+
+html[data-theme] .border-blue-600:not(.shift-matrix-preserve),
+html[data-theme] .border-blue-700:not(.shift-matrix-preserve) {
+  border-color: var(--th-primary);
+}
+
+/* 6. Accent & Warning Text Balloons / Callouts (Amber & Sand -> Theme Accent Balloons) */
+html[data-theme] .bg-\[\#FBF5E8\],
+html[data-theme] .bg-amber-50:not(.shift-matrix-preserve),
+html[data-theme] .bg-amber-50\/50:not(.shift-matrix-preserve),
+html[data-theme] .bg-amber-50\/60:not(.shift-matrix-preserve),
+html[data-theme] .hover\:bg-amber-50:hover:not(.shift-matrix-preserve) {
+  background-color: var(--th-balloon-warn-bg);
+}
+
+html[data-theme] .hover\:bg-\[\#F3E7CC\]:hover,
+html[data-theme] .bg-amber-100:not(.shift-matrix-preserve),
+html[data-theme] .hover\:bg-amber-100:hover:not(.shift-matrix-preserve) {
+  background-color: var(--th-balloon-warn-bg-strong);
+}
+
+html[data-theme] .border-amber-200:not(.shift-matrix-preserve),
+html[data-theme] .border-amber-300:not(.shift-matrix-preserve) {
+  border-color: var(--th-balloon-warn-border);
+}
+
+html[data-theme] .text-amber-600:not(.shift-matrix-preserve),
+html[data-theme] .text-amber-700:not(.shift-matrix-preserve) {
+  color: var(--th-accent-on-light);
+}
+
+html[data-theme] .text-amber-800:not(.shift-matrix-preserve),
+html[data-theme] .text-amber-900:not(.shift-matrix-preserve),
+html[data-theme] .text-amber-950:not(.shift-matrix-preserve) {
+  color: var(--th-balloon-warn-text);
+}
+
+html[data-theme] .bg-amber-600:not(.shift-matrix-preserve) {
+  background-color: var(--th-accent);
+}
+
+/* 7. Success Balloons & Approval Buttons */
+html[data-theme] .bg-emerald-50:not(.shift-matrix-preserve),
+html[data-theme] .bg-emerald-100:not(.shift-matrix-preserve) {
+  background-color: var(--th-balloon-success-bg);
+}
+
+html[data-theme] .border-emerald-200:not(.shift-matrix-preserve),
+html[data-theme] .border-emerald-300:not(.shift-matrix-preserve) {
+  border-color: var(--th-balloon-success-border);
+}
+
+html[data-theme] .text-emerald-700:not(.shift-matrix-preserve),
+html[data-theme] .text-emerald-800:not(.shift-matrix-preserve),
+html[data-theme] .text-emerald-900:not(.shift-matrix-preserve) {
+  color: var(--th-balloon-success-text);
+}
+
+html[data-theme] .bg-emerald-700:not(.shift-matrix-preserve) {
+  background-color: var(--th-success-solid);
+}
+
+html[data-theme] .hover\:bg-emerald-800:hover:not(.shift-matrix-preserve) {
+  background-color: var(--th-success-solid-hover);
+}
+
+/* 8. Danger / Error Balloons */
+html[data-theme] .bg-red-50:not(.shift-matrix-preserve),
+html[data-theme] .bg-red-100:not(.shift-matrix-preserve),
+html[data-theme] .hover\:bg-red-50:hover:not(.shift-matrix-preserve) {
+  background-color: var(--th-balloon-danger-bg);
+}
+
+html[data-theme] .border-red-200:not(.shift-matrix-preserve),
+html[data-theme] .border-red-300:not(.shift-matrix-preserve) {
+  border-color: var(--th-balloon-danger-border);
+}
+
+html[data-theme] .text-red-700:not(.shift-matrix-preserve),
+html[data-theme] .text-red-800:not(.shift-matrix-preserve),
+html[data-theme] .text-red-900:not(.shift-matrix-preserve) {
+  color: var(--th-balloon-danger-text);
+}
+
+html[data-theme] .bg-red-600:not(.shift-matrix-preserve) {
+  background-color: var(--th-danger);
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -285,20 +285,20 @@ export const AuthGate: React.FC = () => {
 
         {/* Right: Login / Registration / OTP Form */}
         <section className="lg:col-span-6 bg-white border border-[#E7E0D3] rounded-2xl p-6 sm:p-8 shadow-sm flex flex-col justify-center">
-          <div className="mb-5 flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-            <div>
-              <h2 className="text-lg font-bold text-[#112238]">
-                {mode === 'login'
-                  ? 'Masuk ke Portal Praktik'
-                  : mode === 'register'
-                  ? 'Pendaftaran Akun Baru'
-                  : 'Verifikasi Kode OTP'}
-              </h2>
-              <p className="text-xs text-slate-600 mt-0.5">
-                Gunakan akun sekolah resmi atau Google Sign-In yang sudah disetujui.
-              </p>
-            </div>
-            <ThemeSwitcher variant="compact" className="self-start shrink-0" />
+          <div className="mb-3 flex justify-end">
+            <ThemeSwitcher variant="compact" />
+          </div>
+          <div className="mb-5">
+            <h2 className="text-lg font-bold text-[#112238]">
+              {mode === 'login'
+                ? 'Masuk ke Portal Praktik'
+                : mode === 'register'
+                ? 'Pendaftaran Akun Baru'
+                : 'Verifikasi Kode OTP'}
+            </h2>
+            <p className="text-xs text-slate-600 mt-0.5">
+              Gunakan akun sekolah resmi atau Google Sign-In yang sudah disetujui.
+            </p>
           </div>
 
           <div className="flex items-center gap-1 p-1 bg-[#F4EFE6] rounded-xl mb-6">

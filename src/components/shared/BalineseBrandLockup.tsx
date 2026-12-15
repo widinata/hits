@@ -8,7 +8,10 @@ export const BalineseOrnamentDivider: React.FC<{
   className?: string;
   tone?: 'gold' | 'sand';
 }> = ({ className = '', tone = 'gold' }) => {
-  const strokeColor = tone === 'gold' ? '#C99A3B' : '#D6CCB9';
+  const strokeColor =
+    tone === 'gold'
+      ? 'var(--th-accent, #F59E0B)'
+      : 'var(--th-border-strong, #CBD5E1)';
   return (
     <div className={`flex items-center gap-3 ${className}`} aria-hidden="true">
       <div

@@ -619,7 +619,7 @@ export function detectAutomaticWarnings(params: {
   return newWarnings;
 }
 
-export const APP_VERSION = '1.0';
+export const APP_VERSION = '1.1';
 export const DEFAULT_TEMP_PASSWORD = 'hits2026';
 
 export interface PasswordStrengthReport {

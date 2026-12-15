@@ -338,7 +338,7 @@ export const AttendanceJournalChartsPanel: React.FC<AttendanceJournalChartsPanel
                     width={Math.max(slotW - 4, 4)}
                     height={plotH}
                     rx={4}
-                    fill={isSelected ? '#f1f5f9' : 'transparent'}
+                    fill={isSelected ? 'var(--th-surface-muted, #f1f5f9)' : 'transparent'}
                   />
 
                   {b.total === 0 ? (
@@ -369,7 +369,7 @@ export const AttendanceJournalChartsPanel: React.FC<AttendanceJournalChartsPanel
                           width={barW}
                           height={hTelat}
                           rx={b.izinSakit + b.alpa === 0 ? 3 : 0}
-                          fill="#d97706"
+                          fill="var(--th-accent, #d97706)"
                         />
                       )}
                       {b.izinSakit > 0 && (
@@ -379,7 +379,7 @@ export const AttendanceJournalChartsPanel: React.FC<AttendanceJournalChartsPanel
                           width={barW}
                           height={hIzin}
                           rx={b.alpa === 0 ? 3 : 0}
-                          fill="#2563eb"
+                          fill="var(--th-primary, #2563eb)"
                         />
                       )}
                       {b.alpa > 0 && (
@@ -389,7 +389,7 @@ export const AttendanceJournalChartsPanel: React.FC<AttendanceJournalChartsPanel
                           width={barW}
                           height={hAlpa}
                           rx={3}
-                          fill="#dc2626"
+                          fill="var(--th-danger, #dc2626)"
                         />
                       )}
                     </>
@@ -416,7 +416,7 @@ export const AttendanceJournalChartsPanel: React.FC<AttendanceJournalChartsPanel
               <path
                 d={trendPath}
                 fill="none"
-                stroke="#0f172a"
+                stroke="var(--th-primary, #1E3A8A)"
                 strokeWidth={1.75}
                 strokeLinejoin="round"
                 strokeLinecap="round"
@@ -433,8 +433,8 @@ export const AttendanceJournalChartsPanel: React.FC<AttendanceJournalChartsPanel
                   key={`pt-${b.date}`}
                   cx={cx}
                   cy={cy}
-                  r={isSelected ? 4 : 2.5}
-                  fill={isSelected ? '#1d4ed8' : '#0f172a'}
+                  r={isSelected ? 4.2 : 2.6}
+                  fill={isSelected ? 'var(--th-accent, #F59E0B)' : 'var(--th-primary, #1E3A8A)'}
                   stroke="#ffffff"
                   strokeWidth={1.2}
                   pointerEvents="none"
@@ -539,9 +539,9 @@ export const AttendanceJournalChartsPanel: React.FC<AttendanceJournalChartsPanel
                 {(() => {
                   const total = Math.max(journalStats.totalAll, 1);
                   const segments = [
-                    { count: journalStats.submitted, fill: '#d97706' },
-                    { count: journalStats.reviewedByAdmin, fill: '#2563eb' },
-                    { count: journalStats.revisionRequired, fill: '#dc2626' },
+                    { count: journalStats.submitted, fill: 'var(--th-accent, #d97706)' },
+                    { count: journalStats.reviewedByAdmin, fill: 'var(--th-primary, #2563eb)' },
+                    { count: journalStats.revisionRequired, fill: 'var(--th-danger, #dc2626)' },
                     { count: journalStats.completed, fill: '#16a34a' },
                     { count: journalStats.draft, fill: '#94a3b8' },
                   ];

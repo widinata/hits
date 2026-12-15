@@ -2377,7 +2377,7 @@ var init_rules = __esm({
       Resolved: ["Closed", "In Progress"],
       Closed: ["In Progress"]
     };
-    APP_VERSION = "1.0";
+    APP_VERSION = "1.1";
     DEFAULT_TEMP_PASSWORD = "hits2026";
     INDONESIAN_MONTHS = [
       "Januari",

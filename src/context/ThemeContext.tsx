@@ -1,39 +1,39 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 
-export type ThemeId = 'asli' | 'lembut' | 'ceria';
+export type ThemeId = 'hits' | 'skensaba';
 
 export interface ThemeOption {
   id: ThemeId;
   label: string;
+  shortLabel: string;
   description: string;
+  logoSrc: string;
   swatches: [string, string, string];
 }
 
 export const THEME_OPTIONS: ReadonlyArray<ThemeOption> = [
   {
-    id: 'asli',
-    label: 'Asli',
-    description: 'Biru Navy & Emas Klasik',
+    id: 'hits',
+    label: 'Tema HITS',
+    shortLabel: 'HITS',
+    description: 'Navy Elegan (#112238), Emas Filigree (#C99A3B), Ivory (#FAF8F4) — dari Logo HITS',
+    logoSrc: '/assets/aistudio/eANRf_56812b56.jpg',
     swatches: ['#112238', '#C99A3B', '#FAF8F4'],
   },
   {
-    id: 'lembut',
-    label: 'Lembut',
-    description: 'Hijau Sage Pastel & Linen',
-    swatches: ['#2B463C', '#74A892', '#F3F6F4'],
-  },
-  {
-    id: 'ceria',
-    label: 'Ceria',
-    description: 'Biru Laut Cerah & Kuning Hangat',
-    swatches: ['#0F4C81', '#FFB703', '#FFFBF2'],
+    id: 'skensaba',
+    label: 'Tema SMKN 1',
+    shortLabel: 'SMKN 1',
+    description: 'Hijau Daun (#2D6A23 / #6FB83F), Oranye Pita (#E86A17), Kuning Padi (#EAB308) — dari Logo SMKN 1',
+    logoSrc: '/assets/aistudio/logo_skensa1_f771e6f2.png',
+    swatches: ['#2D6A23', '#6FB83F', '#E86A17'],
   },
 ];
 
 const STORAGE_KEY = 'simapraktik_theme';
 
 function isValidTheme(val: string | null): val is ThemeId {
-  return val === 'asli' || val === 'lembut' || val === 'ceria';
+  return val === 'hits' || val === 'skensaba';
 }
 
 function readStoredTheme(): ThemeId {
@@ -43,7 +43,7 @@ function readStoredTheme(): ThemeId {
   } catch {
     // Ignore storage access errors in restricted environments
   }
-  return 'asli';
+  return 'hits';
 }
 
 interface ThemeContextValue {
