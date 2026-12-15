@@ -33,6 +33,8 @@ import {
   APP_VERSION,
   DEFAULT_TEMP_PASSWORD,
   evaluatePasswordStrength,
+  normalizeBulkDivisionAssignments,
+  normalizeUniqueIdSelection,
   validateRegistrationFields,
   validateStrongPassword,
 } from './rules';
@@ -871,7 +873,28 @@ test('classifyShiftCategory and getMonthDateColumns categorize shifts and build 
   const decCols = getMonthDateColumns('2026-12');
   assert.equal(decCols.length, 31);
   assert.equal(decCols[30].date, '2026-12-31');
-  assert.equal(APP_VERSION, '1.1');
+  assert.equal(APP_VERSION, '1.2');
 });
 
+test('normalizeBulkDivisionAssignments and normalizeUniqueIdSelection clean and deduplicate bulk submissions', () => {
+  const empty = normalizeBulkDivisionAssignments([]);
+  assert.equal(empty.valid.length, 0);
+  assert.ok(empty.error !== null);
 
+  const normalized = normalizeBulkDivisionAssignments([
+    { placementId: 'plc-1', assignedDivision: '  Front Office / Receptionist  ' },
+    { placementId: 'plc-1', assignedDivision: 'Housekeeping / Room Attendant' },
+    { placementId: 'plc-2', assignedDivision: '   ' },
+    { placementId: ' ', assignedDivision: 'Kitchen' },
+  ]);
+  assert.equal(normalized.error, null);
+  assert.deepEqual(normalized.valid, [
+    { placementId: 'plc-1', assignedDivision: 'Housekeeping / Room Attendant' },
+    { placementId: 'plc-2', assignedDivision: null },
+  ]);
+
+  assert.deepEqual(
+    normalizeUniqueIdSelection(['stu-1', ' stu-2 ', 'stu-1', '', 'stu-3']),
+    ['stu-1', 'stu-2', 'stu-3']
+  );
+});

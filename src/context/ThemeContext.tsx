@@ -1,49 +1,51 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 
-export type ThemeId = 'hits' | 'skensaba';
+export type ThemeId = 'biru-elegan' | 'ceria' | 'hijau-modern';
 
 export interface ThemeOption {
   id: ThemeId;
   label: string;
-  shortLabel: string;
   description: string;
-  logoSrc: string;
   swatches: [string, string, string];
 }
 
 export const THEME_OPTIONS: ReadonlyArray<ThemeOption> = [
   {
-    id: 'hits',
-    label: 'Tema HITS',
-    shortLabel: 'HITS',
-    description: 'Navy Elegan (#112238), Emas Filigree (#C99A3B), Ivory (#FAF8F4) — dari Logo HITS',
-    logoSrc: '/assets/aistudio/eANRf_56812b56.jpg',
+    id: 'biru-elegan',
+    label: 'Biru Elegan',
+    description: 'Biru Navy (#112238), Emas (#C99A3B), Ivory (#FAF8F4)',
     swatches: ['#112238', '#C99A3B', '#FAF8F4'],
   },
   {
-    id: 'skensaba',
-    label: 'Tema SMKN 1',
-    shortLabel: 'SMKN 1',
-    description: 'Hijau Daun (#2D6A23 / #6FB83F), Oranye Pita (#E86A17), Kuning Padi (#EAB308) — dari Logo SMKN 1',
-    logoSrc: '/assets/aistudio/logo_skensa1_f771e6f2.png',
-    swatches: ['#2D6A23', '#6FB83F', '#E86A17'],
+    id: 'ceria',
+    label: 'Ceria',
+    description: 'Deep Sea Green (#065247), Manhattan (#F4C194), Sea Nymph (#7AA4A0), Turbo (#EFE303), Christine (#E67B0F), Disco (#931C7A), Milano Red (#BE0E0C)',
+    swatches: ['#065247', '#F4C194', '#E67B0F'],
+  },
+  {
+    id: 'hijau-modern',
+    label: 'Hijau Modern',
+    description: 'Hijau Tua (#143D2B), Krem/Putih (#FAF7F0), Emas (#D4AF37)',
+    swatches: ['#143D2B', '#D4AF37', '#FAF7F0'],
   },
 ];
 
 const STORAGE_KEY = 'simapraktik_theme';
 
 function isValidTheme(val: string | null): val is ThemeId {
-  return val === 'hits' || val === 'skensaba';
+  return val === 'biru-elegan' || val === 'ceria' || val === 'hijau-modern';
 }
 
 function readStoredTheme(): ThemeId {
   try {
     const saved = window.localStorage.getItem(STORAGE_KEY);
     if (isValidTheme(saved)) return saved;
+    if (saved === 'hits') return 'biru-elegan';
+    if (saved === 'skensaba') return 'ceria';
   } catch {
     // Ignore storage access errors in restricted environments
   }
-  return 'hits';
+  return 'biru-elegan';
 }
 
 interface ThemeContextValue {

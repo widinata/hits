@@ -619,7 +619,7 @@ export function detectAutomaticWarnings(params: {
   return newWarnings;
 }
 
-export const APP_VERSION = '1.1';
+export const APP_VERSION = '1.2';
 export const DEFAULT_TEMP_PASSWORD = 'hits2026';
 
 export interface PasswordStrengthReport {
@@ -2070,3 +2070,48 @@ export function getMonthDateColumns(yearMonth: string): MonthDateColumn[] {
   return columns;
 }
 
+export interface BulkDivisionAssignmentInput {
+  placementId: string;
+  assignedDivision: string;
+}
+
+export function normalizeBulkDivisionAssignments(
+  assignments: BulkDivisionAssignmentInput[],
+  maxLen = 80
+): {
+  valid: Array<{ placementId: string; assignedDivision: string | null }>;
+  error: string | null;
+} {
+  if (!Array.isArray(assignments) || assignments.length === 0) {
+    return { valid: [], error: 'Pilih minimal 1 siswa untuk menyimpan bagian / divisi.' };
+  }
+  const deduped = new Map<string, string | null>();
+  for (const row of assignments) {
+    const id = String(row.placementId ?? '').trim();
+    if (!id) continue;
+    const clean = String(row.assignedDivision ?? '').trim().slice(0, maxLen);
+    deduped.set(id, clean.length > 0 ? clean : null);
+  }
+  if (deduped.size === 0) {
+    return { valid: [], error: 'Tidak ada data penempatan siswa yang valid.' };
+  }
+  return {
+    valid: Array.from(deduped.entries()).map(([placementId, assignedDivision]) => ({
+      placementId,
+      assignedDivision,
+    })),
+    error: null,
+  };
+}
+
+export function normalizeUniqueIdSelection(ids: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of ids) {
+    const id = String(raw ?? '').trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+  }
+  return out;
+}

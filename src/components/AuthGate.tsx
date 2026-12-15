@@ -3,13 +3,15 @@ import {
   Award,
   Building2,
   KeyRound,
-  ShieldCheck,
   Star,
   UserPlus,
   Users,
 } from 'lucide-react';
 import { useAppStore } from '../context/AppStore';
-import { APP_VERSION, type PublicHighlightsData } from '../domain/rules';
+import {
+  APP_VERSION,
+  type PublicHighlightsData,
+} from '../domain/rules';
 import {
   BalineseBrandLockup,
   BalineseOrnamentDivider,
@@ -24,13 +26,12 @@ export const AuthGate: React.FC = () => {
     loginWithGoogle,
     loginWithCredentials,
     registerAccount,
-    verifyOtpForUser,
   } = useAppStore();
 
   const [highlights, setHighlights] = useState<PublicHighlightsData | null>(null);
   const [highlightsLoading, setHighlightsLoading] = useState(true);
   const [selectedMonthKey, setSelectedMonthKey] = useState<string>('');
-  const [mode, setMode] = useState<'login' | 'register' | 'otp'>('login');
+  const [mode, setMode] = useState<'login' | 'register'>('login');
   const [feedback, setFeedback] = useState<FeedbackBanner | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -45,10 +46,6 @@ export const AuthGate: React.FC = () => {
   const [regIdentity, setRegIdentity] = useState('');
   const [regRole, setRegRole] = useState<'siswa' | 'guru' | 'admin_industri'>('siswa');
   const [regPassword, setRegPassword] = useState('');
-
-  // OTP state
-  const [pendingUserId, setPendingUserId] = useState<string | null>(null);
-  const [otpInput, setOtpInput] = useState('');
 
   useEffect(() => {
     let active = true;
@@ -87,7 +84,9 @@ export const AuthGate: React.FC = () => {
     setSubmitting(true);
     const res = await loginWithCredentials(email, password);
     setSubmitting(false);
-    if (!res.ok) setFeedback({ ok: false, message: res.message });
+    if (!res.ok) {
+      setFeedback({ ok: false, message: res.message });
+    }
   };
 
   const handleRegister = async (e: React.FormEvent) => {
@@ -102,24 +101,13 @@ export const AuthGate: React.FC = () => {
       role: regRole,
     });
     setSubmitting(false);
-    if (!res.ok) {
-      setFeedback({ ok: false, message: res.message });
-      return;
-    }
-    setPendingUserId(res.pendingUserId ?? null);
-    setFeedback({ ok: true, message: res.message });
-    setMode('otp');
-  };
-
-  const handleVerifyOtp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!pendingUserId) return;
-    setSubmitting(true);
-    const res = await verifyOtpForUser(pendingUserId, otpInput);
-    setSubmitting(false);
     setFeedback({ ok: res.ok, message: res.message });
     if (res.ok) {
-      setOtpInput('');
+      setRegName('');
+      setRegEmail('');
+      setRegPhone('');
+      setRegIdentity('');
+      setRegPassword('');
       setMode('login');
     }
   };
@@ -274,8 +262,8 @@ export const AuthGate: React.FC = () => {
 
           <div className="mt-6 pt-4 border-t border-[#243D5E] text-[11px] text-slate-300 leading-relaxed">
             <span className="font-semibold text-white">Keamanan Akun:</span>{' '}
-            Pendaftaran baru memerlukan verifikasi OTP dan persetujuan Super Admin
-            sekolah. Panduan lengkap{' '}
+            Pendaftaran baru langsung masuk antrean persetujuan Super Admin
+            sekolah tanpa perlu verifikasi OTP. Panduan lengkap{' '}
             <span className="text-[#F2D58B] font-medium">
               Tutorial &amp; Mind Map
             </span>{' '}
@@ -283,18 +271,14 @@ export const AuthGate: React.FC = () => {
           </div>
         </section>
 
-        {/* Right: Login / Registration / OTP Form */}
+        {/* Right: Login / Registration Form */}
         <section className="lg:col-span-6 bg-white border border-[#E7E0D3] rounded-2xl p-6 sm:p-8 shadow-sm flex flex-col justify-center">
           <div className="mb-3 flex justify-end">
             <ThemeSwitcher variant="compact" />
           </div>
           <div className="mb-5">
             <h2 className="text-lg font-bold text-[#112238]">
-              {mode === 'login'
-                ? 'Masuk ke Portal Praktik'
-                : mode === 'register'
-                ? 'Pendaftaran Akun Baru'
-                : 'Verifikasi Kode OTP'}
+              {mode === 'login' ? 'Masuk ke Portal Praktik' : 'Pendaftaran Akun Baru'}
             </h2>
             <p className="text-xs text-slate-600 mt-0.5">
               Gunakan akun sekolah resmi atau Google Sign-In yang sudah disetujui.
@@ -323,7 +307,7 @@ export const AuthGate: React.FC = () => {
                 setFeedback(null);
               }}
               className={`flex-1 py-2 px-3 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
-                mode === 'register' || mode === 'otp'
+                mode === 'register'
                   ? 'bg-white text-[#112238] shadow-xs'
                   : 'text-slate-600 hover:text-[#112238]'
               }`}
@@ -332,7 +316,11 @@ export const AuthGate: React.FC = () => {
             </button>
           </div>
 
-          <ToastBanner feedback={feedback} onDismiss={() => setFeedback(null)} />
+          <ToastBanner
+            feedback={feedback}
+            onDismiss={() => setFeedback(null)}
+            variant="inline"
+          />
 
           {mode === 'login' && (
             <div className="space-y-4">
@@ -419,7 +407,43 @@ export const AuthGate: React.FC = () => {
           )}
 
           {mode === 'register' && (
-            <form onSubmit={handleRegister} className="space-y-4">
+            <div className="space-y-4">
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => void handleGoogleSignIn()}
+                className="w-full min-h-[44px] inline-flex items-center justify-center gap-2.5 px-4 py-2.5 text-sm font-semibold text-[#142033] bg-white border border-[#D8CEBC] hover:bg-[#FAF8F4] rounded-lg transition-colors disabled:opacity-60"
+              >
+                <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    fill="#4285F4"
+                    d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+                  />
+                  <path
+                    fill="#34A853"
+                    d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
+                  />
+                  <path
+                    fill="#FBBC05"
+                    d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+                  />
+                  <path
+                    fill="#EA4335"
+                    d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
+                  />
+                </svg>
+                Daftar Cepat dengan Google (Email Otomatis Aktif)
+              </button>
+
+              <div className="relative flex py-0.5 items-center">
+                <div className="flex-grow border-t border-[#E7E0D3]" />
+                <span className="shrink mx-3 text-[11px] font-medium text-slate-500">
+                  atau isi formulir pendaftaran langsung di bawah
+                </span>
+                <div className="flex-grow border-t border-[#E7E0D3]" />
+              </div>
+
+              <form onSubmit={handleRegister} className="space-y-4">
               <div>
                 <label
                   htmlFor="reg-role"
@@ -488,7 +512,7 @@ export const AuthGate: React.FC = () => {
                     htmlFor="reg-email"
                     className="block text-xs font-semibold text-slate-700 mb-1.5"
                   >
-                    Email
+                    Email Aktif
                   </label>
                   <input
                     id="reg-email"
@@ -496,7 +520,7 @@ export const AuthGate: React.FC = () => {
                     required
                     value={regEmail}
                     onChange={(e) => setRegEmail(e.target.value)}
-                    placeholder="email@sekolah.sch.id"
+                    placeholder="email.aktif@gmail.com"
                     className="w-full px-3.5 py-2.5 text-sm border border-[#D8CEBC] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#B6862C]"
                   />
                 </div>
@@ -540,46 +564,13 @@ export const AuthGate: React.FC = () => {
               <button
                 type="submit"
                 disabled={submitting}
-                className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-[#112238] hover:bg-[#1B3352] rounded-lg transition-colors disabled:opacity-60"
+                className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg transition-colors disabled:opacity-60"
               >
-                <UserPlus className="w-4 h-4 text-[#E6C77A]" aria-hidden="true" />
-                Daftar &amp; Kirim OTP
+                <UserPlus className="w-4 h-4" aria-hidden="true" />
+                {submitting ? 'Mengirim Pendaftaran...' : 'Daftar Akun Baru'}
               </button>
-            </form>
-          )}
-
-          {mode === 'otp' && (
-            <form onSubmit={handleVerifyOtp} className="space-y-4">
-              <div className="p-4 bg-[#FAF8F4] border border-[#E7E0D3] rounded-lg text-xs text-slate-700">
-                Masukkan 6 digit kode OTP yang dikirim ke kontak Anda. Untuk simulasi, gunakan
-                kode <span className="font-mono font-semibold text-[#112238]">123456</span>.
-              </div>
-              <div>
-                <label
-                  htmlFor="otp-code"
-                  className="block text-xs font-semibold text-slate-700 mb-1.5"
-                >
-                  Kode Verifikasi OTP
-                </label>
-                <input
-                  id="otp-code"
-                  type="text"
-                  required
-                  value={otpInput}
-                  onChange={(e) => setOtpInput(e.target.value)}
-                  placeholder="123456"
-                  className="w-full px-3.5 py-2.5 text-sm font-mono tracking-widest border border-[#D8CEBC] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#B6862C]"
-                />
-              </div>
-              <button
-                type="submit"
-                disabled={submitting}
-                className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-[#112238] hover:bg-[#1B3352] rounded-lg transition-colors disabled:opacity-60"
-              >
-                <ShieldCheck className="w-4 h-4 text-[#E6C77A]" aria-hidden="true" />
-                Verifikasi OTP
-              </button>
-            </form>
+              </form>
+            </div>
           )}
           <div className="mt-6 pt-3 border-t border-[#E7E0D3] text-center text-[11px] font-mono text-slate-500">
             SimaPraktik HITS · Versi {APP_VERSION}

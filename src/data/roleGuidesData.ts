@@ -49,7 +49,7 @@ export const ROLE_GUIDES: Record<RoleCode, RoleGuideSpec> = {
         accentHex: '#15803D',
         targetTab: 'absensi',
         nodes: [
-          'Daftar akun mandiri & verifikasi OTP',
+          'Daftar akun mandiri (menunggu persetujuan Super Admin)',
           'Dipetakan Guru Pembimbing / Super Admin',
           'Ditempatkan ke tempat praktik oleh Guru',
           'Cek shift, pilih Peran Tugas & QR Dinamis',

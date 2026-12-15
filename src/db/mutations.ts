@@ -1,4 +1,4 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { addDaysIso, getTodayIsoDate } from '../data/seedData.ts';
 import {
   canStudentEditJournal,
@@ -9,6 +9,8 @@ import {
   evaluateGpsCheckIn,
   evaluateGpsCheckOut,
   evaluateLeaveOrSickRequest,
+  normalizeBulkDivisionAssignments,
+  normalizeUniqueIdSelection,
   parseBulkUsersCsv,
   sanitizeExternalHttpUrl,
   swapScheduleShifts,
@@ -1862,6 +1864,7 @@ export async function savePlacementDb(
     checkInStart: string;
     checkOutEnd: string;
     radiusMeters?: number;
+    assignedDivision?: string | null;
     status?: PlacementStatus;
     reason?: string;
     pullFromPrevious?: boolean;
@@ -1934,7 +1937,8 @@ export async function savePlacementDb(
       }
     }
 
-    const plcId = input.id || `plc-${Date.now()}`;
+    const uniqueSuffix = Math.random().toString(36).slice(2, 6);
+    const plcId = input.id || `plc-${Date.now()}-${uniqueSuffix}`;
     const today = getTodayIsoDate();
     const requestedStatus: PlacementStatus =
       input.status ??
@@ -2036,6 +2040,11 @@ export async function savePlacementDb(
           : requestedStatus
         : requestedStatus;
 
+    const resolvedDivision =
+      input.assignedDivision !== undefined
+        ? input.assignedDivision?.trim() || null
+        : existing?.assignedDivision ?? null;
+
     const payload = {
       id: plcId,
       studentId: input.studentId,
@@ -2049,6 +2058,7 @@ export async function savePlacementDb(
       checkInStart: input.checkInStart,
       checkOutEnd: input.checkOutEnd,
       radiusMeters: nextLoc?.radiusMeters ?? input.radiusMeters ?? 150,
+      assignedDivision: resolvedDivision,
       status: effectiveStatus,
     };
 
@@ -2073,18 +2083,19 @@ export async function savePlacementDb(
             shiftName: input.shiftName,
             startTime: input.checkInStart,
             endTime: input.checkOutEnd,
+            ...(resolvedDivision ? { taskRole: resolvedDivision } : {}),
           })
           .where(eq(schedules.id, todaySch.id));
       } else {
         await db.insert(schedules).values({
-          id: `sch-${input.studentId}-${Date.now()}`,
+          id: `sch-${input.studentId}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           placementId: plcId,
           studentId: input.studentId,
           date: today,
           shiftName: input.shiftName,
           startTime: input.checkInStart,
           endTime: input.checkOutEnd,
-          taskRole: null,
+          taskRole: resolvedDivision,
           isHoliday: false,
         });
       }
@@ -2782,6 +2793,338 @@ export async function assignStudentTeacherDb(
   } catch (error) {
     console.error('assignStudentTeacherDb failed:', error);
     throw new Error('Gagal memetakan guru pembimbing.', { cause: error });
+  }
+}
+
+export async function bulkAssignStudentTeacherDb(
+  actor: User,
+  input: { studentIds: string[]; teacherId?: string }
+): Promise<MutationResult> {
+  try {
+    if (actor.role !== 'guru' && actor.role !== 'super_admin') {
+      return {
+        ok: false,
+        message: 'Hanya Guru Pembimbing atau Super Admin yang dapat memilih siswa bimbingan.',
+      };
+    }
+
+    const cleanIds = normalizeUniqueIdSelection(input.studentIds ?? []);
+    if (cleanIds.length === 0) {
+      return {
+        ok: false,
+        message: 'Centang minimal 1 siswa pada daftar tabel terlebih dahulu.',
+      };
+    }
+
+    let resolvedTeacherId = (input.teacherId ?? '').trim();
+    if (actor.role === 'guru') {
+      const [myTeacher] = await db
+        .select()
+        .from(teachers)
+        .where(eq(teachers.userId, actor.id))
+        .limit(1);
+      if (!myTeacher) {
+        return { ok: false, message: 'Profil guru tidak ditemukan untuk akun Anda.' };
+      }
+      resolvedTeacherId = myTeacher.id;
+    }
+
+    const [tch] = await db
+      .select()
+      .from(teachers)
+      .where(eq(teachers.id, resolvedTeacherId))
+      .limit(1);
+    if (!tch) {
+      return { ok: false, message: 'Guru pembimbing tujuan tidak ditemukan.' };
+    }
+
+    const targetStudents = await db
+      .select()
+      .from(students)
+      .where(inArray(students.id, cleanIds));
+
+    if (targetStudents.length === 0) {
+      return { ok: false, message: 'Siswa yang dicentang tidak ditemukan.' };
+    }
+
+    const targetIds = targetStudents.map((s) => s.id);
+    await db
+      .update(students)
+      .set({ teacherId: tch.id })
+      .where(inArray(students.id, targetIds));
+
+    await db
+      .update(placements)
+      .set({ teacherId: tch.id })
+      .where(inArray(placements.studentId, targetIds));
+
+    const namesSummary = targetStudents.map((s) => s.name).slice(0, 6).join(', ');
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: `Pemetaan Siswa Bimbingan Masal (${targetStudents.length} siswa)`,
+        module: 'Guru',
+        recordId: `bulk-tch-${tch.id}`,
+        beforeData: null,
+        afterData: `Guru Pembimbing: ${tch.name} · Siswa: ${namesSummary}${targetStudents.length > 6 ? ', ...' : ''}`,
+        reason:
+          actor.role === 'guru'
+            ? 'Guru memilih beberapa siswa ke daftar bimbingan melalui centang tabel'
+            : 'Pemetaan pembimbing masal oleh Super Admin',
+        result: 'Berhasil',
+      })
+    );
+
+    return {
+      ok: true,
+      count: targetStudents.length,
+      message: `${targetStudents.length} siswa berhasil ditetapkan ke guru pembimbing ${tch.name}.`,
+    };
+  } catch (error) {
+    console.error('bulkAssignStudentTeacherDb failed:', error);
+    throw new Error('Gagal menetapkan siswa bimbingan secara masal.', { cause: error });
+  }
+}
+
+export async function bulkSavePlacementsDb(
+  actor: User,
+  input: {
+    studentIds: string[];
+    locationId: string;
+    practiceAdminId?: string;
+    teacherId?: string;
+    startDate?: string;
+    endDate?: string;
+    shiftName: string;
+    checkInStart: string;
+    checkOutEnd: string;
+    assignedDivision?: string | null;
+    reason?: string;
+    pullFromPrevious?: boolean;
+  }
+): Promise<MutationResult> {
+  try {
+    if (!['super_admin', 'admin_industri', 'guru'].includes(actor.role)) {
+      return { ok: false, message: 'Tidak memiliki izin menempatkan siswa.' };
+    }
+
+    const cleanIds = normalizeUniqueIdSelection(input.studentIds ?? []);
+    if (cleanIds.length === 0) {
+      return {
+        ok: false,
+        message: 'Centang minimal 1 siswa pada daftar tabel terlebih dahulu.',
+      };
+    }
+
+    if (!input.locationId) {
+      return { ok: false, message: 'Pilih Tempat Praktik tujuan terlebih dahulu.' };
+    }
+
+    const today = getTodayIsoDate();
+    const allStudents = await db.select().from(students).where(inArray(students.id, cleanIds));
+    const studentMap = new Map(allStudents.map((s) => [s.id, s]));
+
+    let resolvedActorTeacherId = input.teacherId?.trim() || '';
+    if (actor.role === 'guru') {
+      const [myTeacher] = await db
+        .select()
+        .from(teachers)
+        .where(eq(teachers.userId, actor.id))
+        .limit(1);
+      if (myTeacher) resolvedActorTeacherId = myTeacher.id;
+    }
+
+    let successCount = 0;
+    const failures: string[] = [];
+
+    for (const stuId of cleanIds) {
+      const stu = studentMap.get(stuId);
+      if (!stu) {
+        failures.push(`${stuId}: data siswa tidak ditemukan`);
+        continue;
+      }
+      const result = await savePlacementDb(actor, {
+        studentId: stu.id,
+        locationId: input.locationId,
+        practiceAdminId: input.practiceAdminId ?? '',
+        teacherId: resolvedActorTeacherId || stu.teacherId,
+        startDate: input.startDate || today,
+        endDate: input.endDate || addDaysIso(today, 60),
+        shiftName: input.shiftName,
+        checkInStart: input.checkInStart,
+        checkOutEnd: input.checkOutEnd,
+        assignedDivision: input.assignedDivision,
+        reason: input.reason || 'Penempatan masal dari daftar tabel siswa',
+        pullFromPrevious: Boolean(input.pullFromPrevious),
+      });
+      if (result.ok) {
+        successCount += 1;
+      } else {
+        failures.push(`${stu.name}: ${result.message}`);
+      }
+    }
+
+    if (successCount === 0) {
+      return {
+        ok: false,
+        count: 0,
+        message: failures[0] || 'Tidak ada penempatan siswa yang berhasil disimpan.',
+      };
+    }
+
+    const failNote =
+      failures.length > 0 ? ` (${failures.length} dilewati: ${failures[0]})` : '';
+    return {
+      ok: true,
+      count: successCount,
+      message:
+        actor.role === 'guru'
+          ? `${successCount} siswa berhasil diajukan penempatannya (Menunggu Validasi Admin Tempat Praktik).${failNote}`
+          : `${successCount} siswa berhasil ditempatkan ke lokasi praktik.${failNote}`,
+    };
+  } catch (error) {
+    console.error('bulkSavePlacementsDb failed:', error);
+    throw new Error('Gagal menyimpan penempatan siswa secara masal.', { cause: error });
+  }
+}
+
+export async function bulkUpdatePlacementDivisionsDb(
+  actor: User,
+  input: { assignments: Array<{ placementId: string; assignedDivision: string }> }
+): Promise<MutationResult> {
+  try {
+    if (!['admin_industri', 'super_admin', 'guru'].includes(actor.role)) {
+      return {
+        ok: false,
+        message: 'Tidak memiliki hak akses untuk menetapkan bagian / divisi siswa.',
+      };
+    }
+
+    const normalized = normalizeBulkDivisionAssignments(input.assignments ?? []);
+    if (normalized.error || normalized.valid.length === 0) {
+      return {
+        ok: false,
+        message: normalized.error || 'Data bagian / divisi siswa tidak valid.',
+      };
+    }
+
+    const targetPlacementIds = normalized.valid.map((v) => v.placementId);
+    const placementRows = await db
+      .select()
+      .from(placements)
+      .where(inArray(placements.id, targetPlacementIds));
+    const plcMap = new Map(placementRows.map((p) => [p.id, p]));
+
+    let allowedLocationId: string | null = null;
+    if (actor.role === 'admin_industri') {
+      const [padm] = await db
+        .select()
+        .from(practiceAdmins)
+        .where(eq(practiceAdmins.userId, actor.id))
+        .limit(1);
+      if (!padm) {
+        return { ok: false, message: 'Profil Admin Tempat Praktik tidak ditemukan.' };
+      }
+      allowedLocationId = padm.locationId;
+    }
+
+    let allowedTeacherId: string | null = null;
+    if (actor.role === 'guru') {
+      const [tch] = await db
+        .select()
+        .from(teachers)
+        .where(eq(teachers.userId, actor.id))
+        .limit(1);
+      if (!tch) {
+        return { ok: false, message: 'Profil Guru Pembimbing tidak ditemukan.' };
+      }
+      allowedTeacherId = tch.id;
+    }
+
+    const studentRows = await db.select().from(students);
+    const stuMap = new Map(studentRows.map((s) => [s.id, s]));
+    const today = getTodayIsoDate();
+
+    let updatedCount = 0;
+    const summaryParts: string[] = [];
+
+    for (const item of normalized.valid) {
+      const plc = plcMap.get(item.placementId);
+      if (!plc) continue;
+      if (allowedLocationId && plc.locationId !== allowedLocationId) {
+        return {
+          ok: false,
+          message: 'Anda hanya dapat mengatur bagian/divisi untuk siswa di tempat praktik Anda.',
+        };
+      }
+      const stu = stuMap.get(plc.studentId);
+      if (allowedTeacherId && stu?.teacherId !== allowedTeacherId) {
+        return {
+          ok: false,
+          message: 'Guru hanya dapat mengatur bagian/divisi untuk siswa bimbingannya.',
+        };
+      }
+
+      await db
+        .update(placements)
+        .set({ assignedDivision: item.assignedDivision })
+        .where(eq(placements.id, plc.id));
+
+      // Sinkronkan juga ke jadwal harian mulai hari ini (yang bukan hari libur)
+      const futureSchedules = await db
+        .select()
+        .from(schedules)
+        .where(eq(schedules.placementId, plc.id));
+
+      for (const sch of futureSchedules) {
+        if (sch.date >= today && !sch.isHoliday) {
+          await db
+            .update(schedules)
+            .set({ taskRole: item.assignedDivision })
+            .where(eq(schedules.id, sch.id));
+        }
+      }
+
+      updatedCount += 1;
+      if (summaryParts.length < 5) {
+        summaryParts.push(
+          `${stu?.name ?? plc.studentId}: ${item.assignedDivision || '(Dikosongkan)'}`
+        );
+      }
+    }
+
+    if (updatedCount === 0) {
+      return {
+        ok: false,
+        message: 'Tidak ada data penempatan aktif yang diperbarui.',
+      };
+    }
+
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: `Simpan Penempatan Bagian / Divisi (${updatedCount} siswa)`,
+        module: 'Penempatan',
+        recordId:
+          updatedCount === 1
+            ? normalized.valid[0].placementId
+            : `bulk-div-${Date.now()}`,
+        beforeData: null,
+        afterData: `${summaryParts.join('; ')}${updatedCount > 5 ? ', ...' : ''}`,
+        reason: 'Penetapan tempat bertugas / divisi / bagian siswa di tempat praktik',
+        result: 'Berhasil',
+      })
+    );
+
+    return {
+      ok: true,
+      count: updatedCount,
+      message:
+        updatedCount === 1
+          ? `Bagian / divisi bertugas (${summaryParts[0]}) berhasil disimpan.`
+          : `Bagian / divisi bertugas untuk ${updatedCount} siswa berhasil disimpan dan disinkronkan ke jadwal.`,
+    };
+  } catch (error) {
+    console.error('bulkUpdatePlacementDivisionsDb failed:', error);
+    throw new Error('Gagal menyimpan bagian / divisi siswa.', { cause: error });
   }
 }
 
@@ -3986,7 +4329,15 @@ export async function restoreSessionBackupDb(
       await db.insert(practiceAdmins).values(snap.practiceAdmins).onConflictDoNothing();
     }
     if (snap.placements.length > 0) {
-      await db.insert(placements).values(snap.placements).onConflictDoNothing();
+      await db
+        .insert(placements)
+        .values(
+          snap.placements.map((p) => ({
+            ...p,
+            assignedDivision: p.assignedDivision ?? null,
+          }))
+        )
+        .onConflictDoNothing();
     }
     if (snap.schedules.length > 0) {
       await db

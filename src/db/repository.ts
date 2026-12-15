@@ -44,6 +44,7 @@ import {
   leaveRequests,
   locationShifts,
   loginLogs,
+  otpVerifications,
   placements,
   practiceAdmins,
   practiceLocations,
@@ -91,6 +92,8 @@ function sanitizeUser(u: {
   avatarUrl?: string | null;
   createdAt: string;
 }): User {
+  const safeStatus: User['status'] =
+    u.status === 'pending_otp' ? 'pending_approval' : (u.status as User['status']);
   return {
     id: u.id,
     name: u.name,
@@ -98,7 +101,7 @@ function sanitizeUser(u: {
     phone: u.phone,
     passwordHash: '',
     role: u.role as RoleCode,
-    status: u.status as User['status'],
+    status: safeStatus,
     identityNumber: u.identityNumber,
     otpVerified: u.otpVerified,
     avatarUrl: u.avatarUrl ?? null,
@@ -227,6 +230,7 @@ export async function resetAllToSeedData(): Promise<void> {
     await db.delete(activityLogs);
     await db.delete(loginLogs);
     await db.delete(systemSettings);
+    await db.delete(otpVerifications);
     await db.delete(users);
     seedPromise = null;
     await seedDatabaseRows();
@@ -891,7 +895,6 @@ const ROLE_EXPORT_LABEL: Record<string, string> = {
 const STATUS_EXPORT_LABEL: Record<string, string> = {
   active: 'Aktif',
   locked: 'Dibekukan',
-  pending_otp: 'Menunggu OTP',
   pending_approval: 'Menunggu Persetujuan',
 };
 
@@ -1000,7 +1003,6 @@ export async function exportUsersCsvForSuperAdmin(params: {
     'NIS / NIP / ID',
     'Role',
     'Status Akun',
-    'Verifikasi OTP',
     'Kelas / Bidang / Jabatan',
     'Tempat Praktik Aktif',
     'Tanggal Dibuat',
@@ -1041,7 +1043,6 @@ export async function exportUsersCsvForSuperAdmin(params: {
       safeCsvCell(u.identityNumber),
       safeCsvCell(ROLE_EXPORT_LABEL[u.role] ?? u.role),
       safeCsvCell(STATUS_EXPORT_LABEL[u.status] ?? u.status),
-      u.otpVerified ? 'Terverifikasi' : 'Belum',
       safeCsvCell(detailLabel),
       safeCsvCell(locationName),
       safeCsvCell(u.createdAt),

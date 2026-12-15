@@ -1,127 +1,87 @@
 import React from 'react';
 import { Palette } from 'lucide-react';
-import { THEME_OPTIONS, useTheme } from '../../context/ThemeContext';
+import { THEME_OPTIONS, useTheme, type ThemeId } from '../../context/ThemeContext';
 
 export const ThemeSwitcher: React.FC<{
   variant?: 'light' | 'dark' | 'compact';
   className?: string;
 }> = ({ variant = 'light', className = '' }) => {
   const { theme, setTheme } = useTheme();
-
-  if (variant === 'compact') {
-    return (
-      <div
-        role="group"
-        aria-label="Pilih tema warna"
-        className={`inline-flex items-center gap-1 p-1 rounded-lg bg-slate-100 border border-slate-200 ${className}`}
-      >
-        <Palette className="w-3.5 h-3.5 text-[#9A6B16] ml-1 mr-0.5 shrink-0" aria-hidden="true" />
-        {THEME_OPTIONS.map((opt) => {
-          const active = theme === opt.id;
-          return (
-            <button
-              key={opt.id}
-              type="button"
-              onClick={() => setTheme(opt.id)}
-              title={opt.description}
-              aria-pressed={active}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold rounded-md transition-colors ${
-                active
-                  ? 'bg-white text-[#112238] shadow-xs border border-[#C99A3B]'
-                  : 'text-slate-600 hover:text-[#112238]'
-              }`}
-            >
-              <img
-                src={opt.logoSrc}
-                alt=""
-                aria-hidden="true"
-                className="w-3.5 h-3.5 rounded-full object-cover border border-black/15 bg-white shrink-0"
-              />
-              <span>{opt.label}</span>
-            </button>
-          );
-        })}
-      </div>
-    );
-  }
+  const activeOption = THEME_OPTIONS.find((opt) => opt.id === theme) ?? THEME_OPTIONS[0];
 
   if (variant === 'dark') {
     return (
-      <div className={`space-y-1.5 ${className}`}>
-        <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#E6C77A]">
-          <Palette className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-          <span>Tema Logo</span>
-        </div>
-        <div
-          role="group"
-          aria-label="Pilih tema warna"
-          className="grid grid-cols-2 gap-1.5"
+      <div className={`space-y-1 ${className}`}>
+        <label
+          htmlFor="sidebar-theme-select"
+          className="flex items-center gap-1.5 text-[11px] font-medium text-[#E6C77A]"
         >
-          {THEME_OPTIONS.map((opt) => {
-            const active = theme === opt.id;
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => setTheme(opt.id)}
-                title={opt.description}
-                aria-pressed={active}
-                className={`flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold rounded-lg border transition-colors ${
-                  active
-                    ? 'bg-[#1C3557] text-[#F5DC93] border-[#C99A3B]'
-                    : 'bg-[#182E4B] text-slate-200 border-[#2B486E] hover:text-white'
-                }`}
-              >
-                <img
-                  src={opt.logoSrc}
-                  alt=""
-                  aria-hidden="true"
-                  className="w-3.5 h-3.5 rounded-full object-cover border border-white/40 bg-white shrink-0"
-                />
-                <span className="truncate">{opt.shortLabel}</span>
-              </button>
-            );
-          })}
+          <Palette className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          <span>Tema Warna</span>
+        </label>
+        <div className="relative flex items-center">
+          <span
+            className="pointer-events-none absolute left-2.5 w-2.5 h-2.5 rounded-full border border-white/40 shrink-0"
+            style={{
+              background: `linear-gradient(135deg, ${activeOption.swatches[0]} 50%, ${activeOption.swatches[1]} 50%)`,
+            }}
+            aria-hidden="true"
+          />
+          <select
+            id="sidebar-theme-select"
+            aria-label="Pilih tema warna"
+            value={theme}
+            onChange={(e) => setTheme(e.target.value as ThemeId)}
+            className="w-full pl-7 pr-2.5 py-2 text-xs font-semibold border border-[#2B486E] rounded-lg bg-[#182E4B] text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#C99A3B] cursor-pointer"
+          >
+            {THEME_OPTIONS.map((opt) => (
+              <option key={opt.id} value={opt.id} className="bg-white text-slate-900">
+                {opt.label}
+              </option>
+            ))}
+          </select>
         </div>
       </div>
     );
   }
 
+  const isCompact = variant === 'compact';
+
   return (
     <div
-      role="group"
-      aria-label="Pilih tema warna"
-      className={`inline-flex items-center gap-1 px-2 py-1 rounded-xl border border-[#E7E0D3] bg-[#FAF8F4] ${className}`}
+      className={`inline-flex items-center gap-1.5 rounded-lg border border-[#E7E0D3] bg-[#FAF8F4] ${
+        isCompact ? 'px-2 py-1' : 'px-2.5 py-1.5'
+      } ${className}`}
     >
-      <Palette className="w-3.5 h-3.5 text-[#9A6B16] ml-0.5 shrink-0" aria-hidden="true" />
-      <span className="text-[11px] font-semibold text-slate-600 hidden xl:inline mr-0.5">
+      <Palette className="w-3.5 h-3.5 text-[#9A6B16] shrink-0" aria-hidden="true" />
+      <label
+        htmlFor={`theme-select-${variant}`}
+        className="text-[11px] font-semibold text-slate-600 whitespace-nowrap"
+      >
         Tema:
-      </span>
-      {THEME_OPTIONS.map((opt) => {
-        const active = theme === opt.id;
-        return (
-          <button
-            key={opt.id}
-            type="button"
-            onClick={() => setTheme(opt.id)}
-            title={opt.description}
-            aria-pressed={active}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-lg transition-colors ${
-              active
-                ? 'bg-white text-[#112238] shadow-xs border border-[#C99A3B]'
-                : 'text-slate-600 hover:text-[#112238]'
-            }`}
-          >
-            <img
-              src={opt.logoSrc}
-              alt=""
-              aria-hidden="true"
-              className="w-4 h-4 rounded-full object-cover border border-black/15 bg-white shrink-0"
-            />
-            <span>{opt.label}</span>
-          </button>
-        );
-      })}
+      </label>
+      <span
+        className="w-2.5 h-2.5 rounded-full border border-black/20 shrink-0"
+        style={{
+          background: `linear-gradient(135deg, ${activeOption.swatches[0]} 50%, ${activeOption.swatches[1]} 50%)`,
+        }}
+        aria-hidden="true"
+      />
+      <select
+        id={`theme-select-${variant}`}
+        aria-label="Pilih tema warna"
+        value={theme}
+        onChange={(e) => setTheme(e.target.value as ThemeId)}
+        className={`bg-white text-[#112238] border border-[#D8CEBC] rounded-md font-semibold focus:outline-none focus:ring-2 focus:ring-[#B6862C] cursor-pointer ${
+          isCompact ? 'px-2 py-1 text-[11px]' : 'px-2.5 py-1 text-xs'
+        }`}
+      >
+        {THEME_OPTIONS.map((opt) => (
+          <option key={opt.id} value={opt.id}>
+            {opt.label}
+          </option>
+        ))}
+      </select>
     </div>
   );
 };

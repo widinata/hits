@@ -4,7 +4,10 @@ import { checkDatabaseHealth, db } from './db/index.ts';
 import {
   archiveSessionAndCleanDb,
   assignStudentTeacherDb,
+  bulkAssignStudentTeacherDb,
   bulkCreateUsersDb,
+  bulkSavePlacementsDb,
+  bulkUpdatePlacementDivisionsDb,
   changeOwnPasswordDb,
   changeUserRoleDb,
   createManualWarningDb,
@@ -65,7 +68,10 @@ import {
   resetAllToSeedData,
 } from './db/repository.ts';
 import { users } from './db/schema.ts';
-import { APP_VERSION, validateRegistrationFields } from './domain/rules.ts';
+import {
+  APP_VERSION,
+  validateRegistrationFields,
+} from './domain/rules.ts';
 import type { RoleCode, User } from './domain/types.ts';
 import { hashPassword, signSessionToken, verifyPassword } from './lib/security.ts';
 import { requireAuth, type AuthRequest } from './middleware/auth.ts';
@@ -233,27 +239,6 @@ export function createApiApp(): express.Express {
           .json({ ok: false, message: 'Email tidak terdaftar dalam sistem.' });
       }
 
-      if (userRow.status === 'locked') {
-        return res.status(403).json({
-          ok: false,
-          message:
-            'Akun sedang dibekukan oleh Super Admin. Hubungi administrator sekolah.',
-        });
-      }
-      if (userRow.status === 'pending_otp') {
-        return res.status(403).json({
-          ok: false,
-          message: 'Akun belum menyelesaikan verifikasi OTP kontak.',
-        });
-      }
-      if (userRow.status === 'pending_approval') {
-        return res.status(403).json({
-          ok: false,
-          message:
-            'Akun menunggu persetujuan Super Admin sebelum dapat digunakan.',
-        });
-      }
-
       if (!verifyPassword(password, userRow.passwordHash)) {
         await insertLoginLog({
           id: `lin-${Date.now()}`,
@@ -267,6 +252,21 @@ export function createApiApp(): express.Express {
           note: 'Kata sandi tidak sesuai',
         });
         return res.status(401).json({ ok: false, message: 'Kata sandi salah.' });
+      }
+
+      if (userRow.status === 'locked') {
+        return res.status(403).json({
+          ok: false,
+          message:
+            'Akun sedang dibekukan oleh Super Admin. Hubungi administrator sekolah.',
+        });
+      }
+      if (userRow.status === 'pending_approval' || userRow.status === 'pending_otp') {
+        return res.status(403).json({
+          ok: false,
+          message:
+            'Akun menunggu persetujuan Super Admin sebelum dapat digunakan.',
+        });
       }
 
       const cleanUser: User = {
@@ -360,92 +360,43 @@ export function createApiApp(): express.Express {
         return res.status(400).json({ ok: false, message: validationErr });
       }
 
-      const existing = await findUserRecordByEmail(input.email);
+      const cleanEmail = input.email.trim().toLowerCase();
+      const existing = await findUserRecordByEmail(cleanEmail);
       if (existing) {
         return res
           .status(400)
           .json({ ok: false, message: 'Email sudah terdaftar di sistem.' });
       }
 
-      const newUserId = `usr-${Date.now()}`;
       const ts = new Date().toISOString().slice(0, 19);
+      const targetUserId = `usr-${Date.now()}`;
+
       await db.insert(users).values({
-        id: newUserId,
+        id: targetUserId,
         uid: null,
         name: input.name.trim(),
-        email: input.email.trim().toLowerCase(),
+        email: cleanEmail,
         phone: input.phone.trim(),
         passwordHash: hashPassword(input.password),
         role: input.role,
-        status: 'pending_otp',
+        status: 'pending_approval',
         identityNumber: input.identityNumber.trim(),
-        otpVerified: false,
+        otpVerified: true,
         createdAt: ts,
       });
 
       await insertActivityLog({
         id: `log-${Date.now()}`,
         timestamp: ts,
-        userId: newUserId,
+        userId: targetUserId,
         userName: input.name.trim(),
         userRole: input.role,
         action: 'Registrasi Akun Baru',
         module: 'Akun',
-        recordId: newUserId,
+        recordId: targetUserId,
         beforeData: null,
-        afterData: `Role diminta: ${input.role} · Status: pending_otp`,
-        reason: 'Pendaftaran mandiri pengguna',
-        ipAddress: req.ip || 'web-client',
-        device: 'Web Browser',
-        result: 'Berhasil',
-      });
-
-      return res.json({
-        ok: true,
-        message: 'Pendaftaran tercatat. Lanjutkan verifikasi OTP kode 123456.',
-        pendingUserId: newUserId,
-      });
-    } catch (error: any) {
-      console.error('Register error:', error);
-      return res.status(500).json({
-        ok: false,
-        message: error?.message || 'Gagal mendaftarkan akun baru.',
-      });
-    }
-  });
-
-  app.post('/api/auth/verify-otp', async (req, res) => {
-    try {
-      const userId = String(req.body?.userId ?? '');
-      const otpCode = String(req.body?.otpCode ?? '');
-      if (otpCode.trim() !== '123456') {
-        return res.status(400).json({
-          ok: false,
-          message: 'Kode OTP tidak valid. Gunakan kode uji 123456.',
-        });
-      }
-      const target = await findUserRecordById(userId);
-      if (!target) {
-        return res.status(404).json({ ok: false, message: 'Akun tidak ditemukan.' });
-      }
-
-      await db
-        .update(users)
-        .set({ otpVerified: true, status: 'pending_approval' })
-        .where(eq(users.id, userId));
-
-      await insertActivityLog({
-        id: `log-${Date.now()}`,
-        timestamp: new Date().toISOString().slice(0, 19),
-        userId: target.id,
-        userName: target.name,
-        userRole: target.role as RoleCode,
-        action: 'Verifikasi OTP Kontak',
-        module: 'Akun',
-        recordId: userId,
-        beforeData: 'pending_otp',
-        afterData: 'pending_approval (menunggu persetujuan Super Admin)',
-        reason: 'Konfirmasi kepemilikan email/HP',
+        afterData: `Role diminta: ${input.role} · Status: pending_approval`,
+        reason: 'Pendaftaran mandiri pengguna menunggu persetujuan Super Admin',
         ipAddress: req.ip || 'web-client',
         device: 'Web Browser',
         result: 'Berhasil',
@@ -454,13 +405,13 @@ export function createApiApp(): express.Express {
       return res.json({
         ok: true,
         message:
-          'Verifikasi OTP berhasil. Akun kini menunggu persetujuan Super Admin.',
+          'Pendaftaran akun berhasil dikirim! Akun Anda kini berstatus Menunggu Persetujuan Super Admin.',
       });
     } catch (error: any) {
-      console.error('Verify OTP error:', error);
+      console.error('Register error:', error);
       return res.status(500).json({
         ok: false,
-        message: error?.message || 'Gagal memverifikasi OTP.',
+        message: error?.message || 'Gagal mendaftarkan akun baru.',
       });
     }
   });
@@ -1036,6 +987,24 @@ export function createApiApp(): express.Express {
   });
 
   app.post(
+    '/api/actions/students/bulk-assign-teacher',
+    requireAuth,
+    async (req: AuthRequest, res) => {
+      const actor = requireRole(req, res, ['guru', 'super_admin']);
+      if (!actor) return;
+      try {
+        const result = await bulkAssignStudentTeacherDb(actor, {
+          studentIds: Array.isArray(req.body?.studentIds) ? req.body.studentIds : [],
+          teacherId: req.body?.teacherId ? String(req.body.teacherId) : undefined,
+        });
+        return await sendMutationWithState(actor, res, result);
+      } catch (error: any) {
+        return res.status(500).json({ ok: false, message: error.message });
+      }
+    }
+  );
+
+  app.post(
     '/api/actions/students/:id/assign-teacher',
     requireAuth,
     async (req: AuthRequest, res) => {
@@ -1071,6 +1040,48 @@ export function createApiApp(): express.Express {
       const result = await deletePracticeLocationDb(actor, String(req.params.id), {
         force: Boolean(req.body?.force),
         reason: req.body?.reason ? String(req.body.reason) : undefined,
+      });
+      return await sendMutationWithState(actor, res, result);
+    } catch (error: any) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+
+  app.post('/api/actions/placements/bulk', requireAuth, async (req: AuthRequest, res) => {
+    const actor = requireRole(req, res, ['admin_industri', 'guru', 'super_admin']);
+    if (!actor) return;
+    try {
+      const result = await bulkSavePlacementsDb(actor, {
+        studentIds: Array.isArray(req.body?.studentIds) ? req.body.studentIds : [],
+        locationId: String(req.body?.locationId ?? ''),
+        practiceAdminId: req.body?.practiceAdminId ? String(req.body.practiceAdminId) : undefined,
+        teacherId: req.body?.teacherId ? String(req.body.teacherId) : undefined,
+        startDate: req.body?.startDate ? String(req.body.startDate) : undefined,
+        endDate: req.body?.endDate ? String(req.body.endDate) : undefined,
+        shiftName: String(req.body?.shiftName ?? 'Shift 1 (Morning)'),
+        checkInStart: String(req.body?.checkInStart ?? '07:00'),
+        checkOutEnd: String(req.body?.checkOutEnd ?? '15:00'),
+        assignedDivision:
+          req.body?.assignedDivision !== undefined
+            ? req.body.assignedDivision
+              ? String(req.body.assignedDivision)
+              : null
+            : undefined,
+        reason: req.body?.reason ? String(req.body.reason) : undefined,
+        pullFromPrevious: Boolean(req.body?.pullFromPrevious),
+      });
+      return await sendMutationWithState(actor, res, result);
+    } catch (error: any) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+
+  app.post('/api/actions/placements/bulk-division', requireAuth, async (req: AuthRequest, res) => {
+    const actor = requireRole(req, res, ['admin_industri', 'guru', 'super_admin']);
+    if (!actor) return;
+    try {
+      const result = await bulkUpdatePlacementDivisionsDb(actor, {
+        assignments: Array.isArray(req.body?.assignments) ? req.body.assignments : [],
       });
       return await sendMutationWithState(actor, res, result);
     } catch (error: any) {
@@ -1266,6 +1277,7 @@ export function createApiApp(): express.Express {
       return res.status(500).json({ ok: false, message: error.message });
     }
   });
+
 
   app.put('/api/actions/settings', requireAuth, async (req: AuthRequest, res) => {
     const actor = requireRole(req, res, ['super_admin']);

@@ -22,6 +22,8 @@ __export(schema_exports, {
   leaveRequests: () => leaveRequests,
   locationShifts: () => locationShifts,
   loginLogs: () => loginLogs,
+  otpMailConfigs: () => otpMailConfigs,
+  otpVerifications: () => otpVerifications,
   placements: () => placements,
   practiceAdmins: () => practiceAdmins,
   practiceLocations: () => practiceLocations,
@@ -44,7 +46,7 @@ import {
   pgTable,
   text
 } from "drizzle-orm/pg-core";
-var users, teachers, students, practiceLocations, locationShifts, practiceAdmins, placements, schedules, attendanceRecords, attendanceValidations, attendanceCorrections, leaveRequests, dailyJournals, journalReviews, warnings, activityLogs, loginLogs, systemSettings, sessionArchives, usersRelations, studentsRelations, dailyJournalsRelations, journalReviewsRelations;
+var users, otpVerifications, teachers, students, practiceLocations, locationShifts, practiceAdmins, placements, schedules, attendanceRecords, attendanceValidations, attendanceCorrections, leaveRequests, dailyJournals, journalReviews, warnings, activityLogs, loginLogs, systemSettings, otpMailConfigs, sessionArchives, usersRelations, studentsRelations, dailyJournalsRelations, journalReviewsRelations;
 var init_schema = __esm({
   "src/db/schema.ts"() {
     users = pgTable("users", {
@@ -61,6 +63,19 @@ var init_schema = __esm({
       identityNumber: text("identity_number").notNull(),
       otpVerified: boolean("otp_verified").notNull().default(false),
       avatarUrl: text("avatar_url"),
+      createdAt: text("created_at").notNull()
+    });
+    otpVerifications = pgTable("otp_verifications", {
+      id: text("id").primaryKey(),
+      userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+      email: text("email").notNull(),
+      codeSalt: text("code_salt").notNull(),
+      codeHash: text("code_hash").notNull(),
+      attempts: integer("attempts").notNull().default(0),
+      maxAttempts: integer("max_attempts").notNull().default(5),
+      expiresAt: text("expires_at").notNull(),
+      lastSentAt: text("last_sent_at").notNull(),
+      consumedAt: text("consumed_at"),
       createdAt: text("created_at").notNull()
     });
     teachers = pgTable("teachers", {
@@ -293,6 +308,22 @@ var init_schema = __esm({
       allowParentSickNote: boolean("allow_parent_sick_note").notNull(),
       activeArchiveId: text("active_archive_id")
     });
+    otpMailConfigs = pgTable("otp_mail_configs", {
+      id: text("id").primaryKey(),
+      provider: text("provider").notNull().default("disabled"),
+      // smtp | resend | disabled
+      fromName: text("from_name").notNull().default("SimaPraktik HITS"),
+      fromEmail: text("from_email").notNull().default(""),
+      resendApiKeyEnc: text("resend_api_key_enc"),
+      smtpHost: text("smtp_host"),
+      smtpPort: integer("smtp_port"),
+      smtpSecure: boolean("smtp_secure").notNull().default(true),
+      smtpUser: text("smtp_user"),
+      smtpPassEnc: text("smtp_pass_enc"),
+      updatedByUserId: text("updated_by_user_id"),
+      updatedByName: text("updated_by_name"),
+      updatedAt: text("updated_at").notNull()
+    });
     sessionArchives = pgTable("session_archives", {
       id: text("id").primaryKey(),
       title: text("title").notNull(),
@@ -304,6 +335,7 @@ var init_schema = __esm({
       snapshotJson: jsonb("snapshot_json").$type().notNull()
     });
     usersRelations = relations(users, ({ many }) => ({
+      otpVerifications: many(otpVerifications),
       students: many(students),
       teachers: many(teachers),
       practiceAdmins: many(practiceAdmins)
@@ -2366,7 +2398,149 @@ function detectPlacementAndShiftConflict(input) {
     message: null
   };
 }
-var WARNING_TRANSITIONS, APP_VERSION, DEFAULT_TEMP_PASSWORD, INDONESIAN_MONTHS;
+function normalizeOtpInput(raw) {
+  return String(raw ?? "").replace(/\s+/g, "").trim();
+}
+function maskEmailForDisplay(email) {
+  const clean = String(email ?? "").trim().toLowerCase();
+  const atIndex = clean.indexOf("@");
+  if (atIndex <= 0) return "***";
+  const local = clean.slice(0, atIndex);
+  const domain = clean.slice(atIndex + 1);
+  if (local.length <= 2) {
+    return `${local[0]}***@${domain}`;
+  }
+  return `${local.slice(0, 2)}***@${domain}`;
+}
+function evaluateOtpResendEligibility(params) {
+  const nowMs = params.nowMs ?? Date.now();
+  const cooldownMs = params.cooldownMs ?? OTP_RESEND_COOLDOWN_MS;
+  if (!params.lastSentAtIso) {
+    return { allowed: true, waitSeconds: 0, message: null };
+  }
+  const lastSentMs = Date.parse(params.lastSentAtIso);
+  if (!Number.isFinite(lastSentMs)) {
+    return { allowed: true, waitSeconds: 0, message: null };
+  }
+  const elapsed = nowMs - lastSentMs;
+  if (elapsed >= cooldownMs) {
+    return { allowed: true, waitSeconds: 0, message: null };
+  }
+  const waitSeconds = Math.max(1, Math.ceil((cooldownMs - elapsed) / 1e3));
+  return {
+    allowed: false,
+    waitSeconds,
+    message: `Tunggu ${waitSeconds} detik sebelum mengirim ulang kode OTP.`
+  };
+}
+function evaluateOtpVerificationState(params) {
+  const maxAttempts = params.maxAttempts ?? OTP_MAX_ATTEMPTS;
+  const normalized = normalizeOtpInput(params.inputCode);
+  if (!/^\d{6}$/.test(normalized)) {
+    return {
+      ok: false,
+      reasonCode: "INVALID_FORMAT",
+      shouldIncrementAttempts: false,
+      remainingAttempts: Math.max(0, maxAttempts - params.attempts),
+      message: "Kode OTP harus berupa 6 digit angka."
+    };
+  }
+  if (!params.hasRecord) {
+    return {
+      ok: false,
+      reasonCode: "NOT_FOUND",
+      shouldIncrementAttempts: false,
+      remainingAttempts: 0,
+      message: "Kode OTP aktif tidak ditemukan. Silakan kirim ulang kode OTP baru."
+    };
+  }
+  if (params.isConsumed) {
+    return {
+      ok: false,
+      reasonCode: "CONSUMED",
+      shouldIncrementAttempts: false,
+      remainingAttempts: 0,
+      message: "Kode OTP sudah digunakan atau diganti. Silakan kirim ulang kode OTP baru."
+    };
+  }
+  if (params.attempts >= maxAttempts) {
+    return {
+      ok: false,
+      reasonCode: "MAX_ATTEMPTS",
+      shouldIncrementAttempts: false,
+      remainingAttempts: 0,
+      message: "Batas percobaan verifikasi OTP tercapai (5x salah). Silakan kirim ulang kode OTP baru."
+    };
+  }
+  const nowMs = params.nowMs ?? Date.now();
+  const expiresAtMs = params.expiresAtIso ? Date.parse(params.expiresAtIso) : NaN;
+  if (!Number.isFinite(expiresAtMs) || nowMs > expiresAtMs) {
+    return {
+      ok: false,
+      reasonCode: "EXPIRED",
+      shouldIncrementAttempts: false,
+      remainingAttempts: 0,
+      message: "Kode OTP telah kedaluwarsa (lebih dari 10 menit). Silakan kirim ulang kode OTP."
+    };
+  }
+  if (!params.hashMatched) {
+    const nextAttempts = params.attempts + 1;
+    const remaining = Math.max(0, maxAttempts - nextAttempts);
+    return {
+      ok: false,
+      reasonCode: "MISMATCH",
+      shouldIncrementAttempts: true,
+      remainingAttempts: remaining,
+      message: remaining > 0 ? `Kode OTP tidak sesuai. Sisa percobaan: ${remaining}x.` : "Kode OTP tidak sesuai dan batas percobaan telah habis. Silakan kirim ulang kode OTP baru."
+    };
+  }
+  return {
+    ok: true,
+    reasonCode: "VALID",
+    shouldIncrementAttempts: false,
+    remainingAttempts: Math.max(0, maxAttempts - params.attempts),
+    message: "Kode OTP valid."
+  };
+}
+function maskSecretPreview(raw) {
+  const value = String(raw ?? "").trim();
+  if (!value) return null;
+  if (value.length <= 6) return "\u2022\u2022\u2022\u2022\u2022\u2022";
+  return `${value.slice(0, 3)}\u2022\u2022\u2022\u2022${value.slice(-4)}`;
+}
+function validateOtpMailConfigInput(input) {
+  if (input.provider === "disabled") {
+    return null;
+  }
+  if (input.provider === "resend") {
+    if (!input.resendApiKey.trim() && !input.hasExistingResendKey) {
+      return "API Key Resend wajib diisi.";
+    }
+    const emailTrim = input.fromEmail.trim();
+    if (emailTrim && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailTrim)) {
+      return "Format Email Pengirim tidak valid.";
+    }
+    return null;
+  }
+  if (!input.smtpHost.trim()) {
+    return "Host SMTP wajib diisi (contoh: smtp.gmail.com).";
+  }
+  if (!Number.isFinite(input.smtpPort) || input.smtpPort < 1 || input.smtpPort > 65535) {
+    return "Port SMTP harus antara 1 sampai 65535 (contoh: 465 atau 587).";
+  }
+  if (!input.smtpUser.trim()) {
+    return "Username / Email akun SMTP wajib diisi.";
+  }
+  if (!input.smtpPass.trim() && !input.hasExistingSmtpPass) {
+    return "Sandi Aplikasi / Password SMTP wajib diisi.";
+  }
+  const fromEmailTrim = input.fromEmail.trim() || input.smtpUser.trim();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(fromEmailTrim)) {
+    return "Format Email Pengirim SMTP tidak valid.";
+  }
+  return null;
+}
+var WARNING_TRANSITIONS, APP_VERSION, DEFAULT_TEMP_PASSWORD, INDONESIAN_MONTHS, OTP_TTL_MINUTES, OTP_TTL_MS, OTP_MAX_ATTEMPTS, OTP_RESEND_COOLDOWN_SECONDS, OTP_RESEND_COOLDOWN_MS;
 var init_rules = __esm({
   "src/domain/rules.ts"() {
     WARNING_TRANSITIONS = {
@@ -2377,7 +2551,7 @@ var init_rules = __esm({
       Resolved: ["Closed", "In Progress"],
       Closed: ["In Progress"]
     };
-    APP_VERSION = "1.1";
+    APP_VERSION = "1.1a";
     DEFAULT_TEMP_PASSWORD = "hits2026";
     INDONESIAN_MONTHS = [
       "Januari",
@@ -2393,6 +2567,30 @@ var init_rules = __esm({
       "November",
       "Desember"
     ];
+    OTP_TTL_MINUTES = 10;
+    OTP_TTL_MS = OTP_TTL_MINUTES * 60 * 1e3;
+    OTP_MAX_ATTEMPTS = 5;
+    OTP_RESEND_COOLDOWN_SECONDS = 60;
+    OTP_RESEND_COOLDOWN_MS = OTP_RESEND_COOLDOWN_SECONDS * 1e3;
+  }
+});
+
+// firebase-applet-config.json
+var firebase_applet_config_default;
+var init_firebase_applet_config = __esm({
+  "firebase-applet-config.json"() {
+    firebase_applet_config_default = {
+      projectId: "firm-formula-26gf7",
+      appId: "1:618582080806:web:8b7e50b6b1d55baccb55e7",
+      apiKey: "AIzaSyBvGJ7h9TPdQL15n_xBH4ynKzsADS7yQ6U",
+      authDomain: "firm-formula-26gf7.firebaseapp.com",
+      firestoreDatabaseId: "ai-studio-simapraktiksiste-7570b372-4857-4056-b84e-9b5c0509debf",
+      storageBucket: "firm-formula-26gf7.firebasestorage.app",
+      messagingSenderId: "618582080806",
+      measurementId: "",
+      oAuthClientId: "618582080806-56po9k6lh87j38ddnlerg81jque8qcis.apps.googleusercontent.com",
+      recaptchaSiteKey: ""
+    };
   }
 });
 
@@ -2450,9 +2648,66 @@ function verifySessionToken(token) {
     return null;
   }
 }
+function generateSixDigitOtp() {
+  return crypto.randomInt(1e5, 1e6).toString();
+}
+function hashOtpCode(userId, email, otpCode, providedSalt) {
+  const codeSalt = providedSalt || crypto.randomBytes(16).toString("hex");
+  const payload = `${userId}:${email.trim().toLowerCase()}:${otpCode.trim()}`;
+  const codeHash = crypto.scryptSync(payload, codeSalt, 32).toString("hex");
+  return { codeSalt, codeHash };
+}
+function verifyOtpHash(userId, email, otpCode, codeSalt, storedHash) {
+  if (!codeSalt || !storedHash) return false;
+  try {
+    const payload = `${userId}:${email.trim().toLowerCase()}:${otpCode.trim()}`;
+    const derivedBuf = crypto.scryptSync(payload, codeSalt, 32);
+    const storedBuf = Buffer.from(storedHash, "hex");
+    if (derivedBuf.length !== storedBuf.length) return false;
+    return crypto.timingSafeEqual(derivedBuf, storedBuf);
+  } catch {
+    return false;
+  }
+}
+function getMailEncryptionKey() {
+  const material = process.env.OTP_CONFIG_SECRET?.trim() || process.env.SESSION_SECRET?.trim() || process.env.DATABASE_URL?.trim() || process.env.SQL_PASSWORD?.trim() || `${firebase_applet_config_default.projectId}:${firebase_applet_config_default.appId}`;
+  return crypto.createHash("sha256").update(`simapraktik-otp-mail:${material}`).digest();
+}
+function encryptSecret(plaintext) {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", getMailEncryptionKey(), iv);
+  const encrypted = Buffer.concat([
+    cipher.update(plaintext, "utf8"),
+    cipher.final()
+  ]);
+  const tag = cipher.getAuthTag();
+  return `aes256gcm$${iv.toString("base64url")}$${tag.toString("base64url")}$${encrypted.toString("base64url")}`;
+}
+function decryptSecret(ciphertext) {
+  if (!ciphertext || !ciphertext.startsWith("aes256gcm$")) {
+    return "";
+  }
+  const parts = ciphertext.split("$");
+  if (parts.length !== 4) return "";
+  try {
+    const iv = Buffer.from(parts[1], "base64url");
+    const tag = Buffer.from(parts[2], "base64url");
+    const data = Buffer.from(parts[3], "base64url");
+    const decipher = crypto.createDecipheriv(
+      "aes-256-gcm",
+      getMailEncryptionKey(),
+      iv
+    );
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(data), decipher.final()]).toString("utf8");
+  } catch {
+    return "";
+  }
+}
 var RUNTIME_SESSION_SECRET;
 var init_security = __esm({
   "src/lib/security.ts"() {
+    init_firebase_applet_config();
     RUNTIME_SESSION_SECRET = crypto.randomBytes(32).toString("hex");
   }
 });
@@ -2570,6 +2825,7 @@ async function resetAllToSeedData() {
     await db.delete(activityLogs);
     await db.delete(loginLogs);
     await db.delete(systemSettings);
+    await db.delete(otpVerifications);
     await db.delete(users);
     seedPromise = null;
     await seedDatabaseRows();
@@ -6008,22 +6264,672 @@ var init_mutations = __esm({
   }
 });
 
-// firebase-applet-config.json
-var firebase_applet_config_default;
-var init_firebase_applet_config = __esm({
-  "firebase-applet-config.json"() {
-    firebase_applet_config_default = {
-      projectId: "firm-formula-26gf7",
-      appId: "1:618582080806:web:8b7e50b6b1d55baccb55e7",
-      apiKey: "AIzaSyBvGJ7h9TPdQL15n_xBH4ynKzsADS7yQ6U",
-      authDomain: "firm-formula-26gf7.firebaseapp.com",
-      firestoreDatabaseId: "ai-studio-simapraktiksiste-7570b372-4857-4056-b84e-9b5c0509debf",
-      storageBucket: "firm-formula-26gf7.firebasestorage.app",
-      messagingSenderId: "618582080806",
-      measurementId: "",
-      oAuthClientId: "618582080806-56po9k6lh87j38ddnlerg81jque8qcis.apps.googleusercontent.com",
-      recaptchaSiteKey: ""
+// src/lib/otpMailer.ts
+import { eq as eq3 } from "drizzle-orm";
+import nodemailer from "nodemailer";
+async function ensureOtpMailConfigTableReady() {
+  if (otpMailTableChecked) return true;
+  try {
+    const pool2 = createPool();
+    const check = await pool2.query(
+      "SELECT to_regclass('public.otp_mail_configs') AS tbl"
+    );
+    if (check.rows[0]?.tbl) {
+      otpMailTableChecked = true;
+      return true;
+    }
+    await pool2.query(`
+      CREATE TABLE IF NOT EXISTS "otp_mail_configs" (
+        "id" text PRIMARY KEY NOT NULL,
+        "provider" text DEFAULT 'disabled' NOT NULL,
+        "from_name" text DEFAULT 'SimaPraktik HITS' NOT NULL,
+        "from_email" text DEFAULT '' NOT NULL,
+        "resend_api_key_enc" text,
+        "smtp_host" text,
+        "smtp_port" integer,
+        "smtp_secure" boolean DEFAULT true NOT NULL,
+        "smtp_user" text,
+        "smtp_pass_enc" text,
+        "updated_by_user_id" text,
+        "updated_by_name" text,
+        "updated_at" text NOT NULL
+      );
+    `);
+    otpMailTableChecked = true;
+    return true;
+  } catch {
+    return false;
+  }
+}
+function escapeHtml(raw) {
+  return String(raw ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+async function readStoredDbRow() {
+  const ready = await ensureOtpMailConfigTableReady();
+  if (!ready) return null;
+  try {
+    const rows = await db.select().from(otpMailConfigs).where(eq3(otpMailConfigs.id, "default")).limit(1);
+    return rows[0] ?? null;
+  } catch {
+    return null;
+  }
+}
+async function resolveActiveTransport() {
+  const dbRow = await readStoredDbRow();
+  if (dbRow && dbRow.provider !== "disabled") {
+    if (dbRow.provider === "resend") {
+      const apiKey = decryptSecret(dbRow.resendApiKeyEnc);
+      if (apiKey) {
+        return {
+          configured: true,
+          source: "database",
+          provider: "resend",
+          fromName: dbRow.fromName || "SimaPraktik HITS",
+          fromEmail: dbRow.fromEmail || "onboarding@resend.dev",
+          resendApiKey: apiKey,
+          smtpHost: "",
+          smtpPort: 465,
+          smtpSecure: true,
+          smtpUser: "",
+          smtpPass: ""
+        };
+      }
+    }
+    if (dbRow.provider === "smtp") {
+      const smtpHost = (dbRow.smtpHost ?? "").trim();
+      const smtpUser = (dbRow.smtpUser ?? "").trim();
+      const smtpPass = decryptSecret(dbRow.smtpPassEnc);
+      if (smtpHost && smtpUser && smtpPass) {
+        const smtpPort = Number(dbRow.smtpPort || 465);
+        return {
+          configured: true,
+          source: "database",
+          provider: "smtp",
+          fromName: dbRow.fromName || "SimaPraktik HITS",
+          fromEmail: (dbRow.fromEmail || smtpUser).trim(),
+          resendApiKey: "",
+          smtpHost,
+          smtpPort: Number.isFinite(smtpPort) && smtpPort > 0 ? smtpPort : 465,
+          smtpSecure: Boolean(dbRow.smtpSecure),
+          smtpUser,
+          smtpPass
+        };
+      }
+    }
+  }
+  const envResend = process.env.RESEND_API_KEY?.trim();
+  if (envResend) {
+    return {
+      configured: true,
+      source: "env",
+      provider: "resend",
+      fromName: "SimaPraktik HITS",
+      fromEmail: process.env.EMAIL_FROM?.trim() || "onboarding@resend.dev",
+      resendApiKey: envResend,
+      smtpHost: "",
+      smtpPort: 465,
+      smtpSecure: true,
+      smtpUser: "",
+      smtpPass: ""
     };
+  }
+  const envSmtpHost = process.env.SMTP_HOST?.trim();
+  if (envSmtpHost) {
+    const smtpPort = Number(process.env.SMTP_PORT || "587");
+    const smtpSecure = process.env.SMTP_SECURE?.trim().toLowerCase() === "true" || smtpPort === 465;
+    const smtpUser = process.env.SMTP_USER?.trim() || "";
+    const smtpPass = process.env.SMTP_PASS?.trim() || "";
+    return {
+      configured: true,
+      source: "env",
+      provider: "smtp",
+      fromName: "SimaPraktik HITS",
+      fromEmail: process.env.SMTP_FROM?.trim() || process.env.EMAIL_FROM?.trim() || smtpUser || "noreply@smkhits.sch.id",
+      resendApiKey: "",
+      smtpHost: envSmtpHost,
+      smtpPort: Number.isFinite(smtpPort) && smtpPort > 0 ? smtpPort : 587,
+      smtpSecure,
+      smtpUser,
+      smtpPass
+    };
+  }
+  return {
+    configured: false,
+    source: "none",
+    provider: null,
+    fromName: "SimaPraktik HITS",
+    fromEmail: "",
+    resendApiKey: "",
+    smtpHost: "",
+    smtpPort: 465,
+    smtpSecure: true,
+    smtpUser: "",
+    smtpPass: ""
+  };
+}
+async function getOtpEmailConfigStatus() {
+  const active = await resolveActiveTransport();
+  return {
+    configured: active.configured,
+    source: active.source,
+    provider: active.provider
+  };
+}
+async function getOtpMailConfigSafeSummary() {
+  const dbRow = await readStoredDbRow();
+  const active = await resolveActiveTransport();
+  if (dbRow) {
+    const decryptedKey = decryptSecret(dbRow.resendApiKeyEnc);
+    const decryptedPass = decryptSecret(dbRow.smtpPassEnc);
+    return {
+      configured: active.configured,
+      source: active.source,
+      provider: dbRow.provider || "disabled",
+      fromName: dbRow.fromName || "SimaPraktik HITS",
+      fromEmail: dbRow.fromEmail || "",
+      smtpHost: dbRow.smtpHost || "smtp.gmail.com",
+      smtpPort: dbRow.smtpPort || 465,
+      smtpSecure: Boolean(dbRow.smtpSecure),
+      smtpUser: dbRow.smtpUser || "",
+      hasSmtpPass: Boolean(decryptedPass),
+      hasResendKey: Boolean(decryptedKey),
+      maskedResendKey: maskSecretPreview(decryptedKey),
+      updatedAt: dbRow.updatedAt || null,
+      updatedByName: dbRow.updatedByName || null
+    };
+  }
+  if (active.source === "env") {
+    return {
+      configured: true,
+      source: "env",
+      provider: active.provider,
+      fromName: active.fromName,
+      fromEmail: active.fromEmail,
+      smtpHost: active.smtpHost || "smtp.gmail.com",
+      smtpPort: active.smtpPort || 465,
+      smtpSecure: active.smtpSecure,
+      smtpUser: active.smtpUser,
+      hasSmtpPass: Boolean(active.smtpPass),
+      hasResendKey: Boolean(active.resendApiKey),
+      maskedResendKey: maskSecretPreview(active.resendApiKey),
+      updatedAt: null,
+      updatedByName: "Environment Variable Server"
+    };
+  }
+  return {
+    configured: false,
+    source: "none",
+    provider: "disabled",
+    fromName: "SimaPraktik HITS",
+    fromEmail: "",
+    smtpHost: "smtp.gmail.com",
+    smtpPort: 465,
+    smtpSecure: true,
+    smtpUser: "",
+    hasSmtpPass: false,
+    hasResendKey: false,
+    maskedResendKey: null,
+    updatedAt: null,
+    updatedByName: null
+  };
+}
+async function saveOtpMailConfigDb(actor, input) {
+  const ready = await ensureOtpMailConfigTableReady();
+  if (!ready) {
+    return {
+      ok: false,
+      message: "Tabel konfigurasi email OTP belum tersedia di database."
+    };
+  }
+  const existing = await readStoredDbRow();
+  const hasExistingSmtpPass = Boolean(decryptSecret(existing?.smtpPassEnc));
+  const hasExistingResendKey = Boolean(decryptSecret(existing?.resendApiKeyEnc));
+  const validationErr = validateOtpMailConfigInput({
+    ...input,
+    hasExistingSmtpPass,
+    hasExistingResendKey
+  });
+  if (validationErr) {
+    return { ok: false, message: validationErr };
+  }
+  const nowIso2 = (/* @__PURE__ */ new Date()).toISOString().slice(0, 19);
+  const nextResendEnc = input.resendApiKey.trim() ? encryptSecret(input.resendApiKey.trim()) : existing?.resendApiKeyEnc ?? null;
+  const nextSmtpPassEnc = input.smtpPass.trim() ? encryptSecret(input.smtpPass.trim()) : existing?.smtpPassEnc ?? null;
+  const cleanFromName = input.fromName.trim() || "SimaPraktik HITS";
+  const cleanFromEmail = input.fromEmail.trim() || (input.provider === "smtp" ? input.smtpUser.trim() : "onboarding@resend.dev");
+  const values = {
+    id: "default",
+    provider: input.provider,
+    fromName: cleanFromName,
+    fromEmail: cleanFromEmail,
+    resendApiKeyEnc: nextResendEnc,
+    smtpHost: input.smtpHost.trim() || "smtp.gmail.com",
+    smtpPort: Number(input.smtpPort) || 465,
+    smtpSecure: Boolean(input.smtpSecure),
+    smtpUser: input.smtpUser.trim(),
+    smtpPassEnc: nextSmtpPassEnc,
+    updatedByUserId: actor.id,
+    updatedByName: actor.name,
+    updatedAt: nowIso2
+  };
+  if (existing) {
+    await db.update(otpMailConfigs).set(values).where(eq3(otpMailConfigs.id, "default"));
+  } else {
+    await db.insert(otpMailConfigs).values(values);
+  }
+  await insertActivityLog({
+    id: `log-${Date.now()}`,
+    timestamp: nowIso2,
+    userId: actor.id,
+    userName: actor.name,
+    userRole: actor.role,
+    action: "Perbarui Konfigurasi Email OTP",
+    module: "Sistem",
+    recordId: "otp_mail_configs:default",
+    beforeData: existing ? `${existing.provider} (${existing.fromEmail})` : "Belum diatur",
+    afterData: `${values.provider} (${values.fromEmail || values.smtpUser || "-"})`,
+    reason: "Pengaturan pengiriman kode OTP pendaftaran dari panel Super Admin",
+    ipAddress: "web-client",
+    device: "Web Browser",
+    result: "Berhasil"
+  });
+  const summary = await getOtpMailConfigSafeSummary();
+  return {
+    ok: true,
+    message: input.provider === "disabled" ? "Layanan email OTP dinonaktifkan." : `Konfigurasi email OTP (${input.provider.toUpperCase()}) berhasil disimpan.`,
+    config: summary
+  };
+}
+function formatFromHeader(name, email) {
+  const cleanEmail = email.trim();
+  const cleanName = name.replace(/[<>"]/g, "").trim() || "SimaPraktik HITS";
+  if (!cleanEmail) return cleanName;
+  if (cleanEmail.includes("<") && cleanEmail.includes(">")) return cleanEmail;
+  return `${cleanName} <${cleanEmail}>`;
+}
+async function dispatchEmailViaTransport(transport, params) {
+  if (!transport.configured || !transport.provider) {
+    return {
+      sent: false,
+      provider: null,
+      errorCode: "NOT_CONFIGURED",
+      errorMessage: "Pengiriman email OTP belum diaktifkan. Super Admin dapat mengaturnya langsung dari menu Pengaturan \u2192 Layanan Email OTP."
+    };
+  }
+  const cleanEmail = params.recipientEmail.trim().toLowerCase();
+  const cleanName = params.recipientName.trim() || "Pengguna";
+  const subject = params.isTest ? "Uji Coba Pengiriman Email OTP \u2014 SimaPraktik HITS" : "Kode Verifikasi OTP Pendaftaran \u2014 SimaPraktik HITS";
+  const textBody = [
+    `Halo ${cleanName},`,
+    "",
+    params.isTest ? "Ini adalah email uji coba pengiriman OTP dari pengaturan SimaPraktik HITS." : `Berikut adalah kode verifikasi OTP untuk pendaftaran akun ${params.roleLabel} di SimaPraktik HITS:`,
+    "",
+    `Kode OTP: ${params.otpCode}`,
+    "",
+    `Kode ini berlaku selama ${OTP_TTL_MINUTES} menit dan hanya dapat digunakan satu kali.`,
+    "Demi keamanan akun Anda, jangan bagikan kode OTP ini kepada siapa pun.",
+    "",
+    "Salam,",
+    "Tim SimaPraktik \u2014 Program HITS SMK Negeri 1 Kubutambahan"
+  ].join("\n");
+  const htmlBody = `
+    <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 520px; margin: 0 auto; background: #FAF8F4; padding: 24px; border-radius: 12px; border: 1px solid #E7E0D3; color: #1E293B;">
+      <div style="background: #112238; color: #FFFFFF; padding: 18px 20px; border-radius: 10px;">
+        <div style="font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: #F2D58B; font-weight: 700;">SimaPraktik HITS</div>
+        <div style="font-size: 18px; font-weight: 700; margin-top: 4px;">${params.isTest ? "Uji Coba Pengiriman OTP" : "Verifikasi OTP Pendaftaran Akun"}</div>
+      </div>
+      <div style="background: #FFFFFF; padding: 20px; border-radius: 10px; border: 1px solid #E7E0D3; margin-top: 16px;">
+        <p style="margin: 0 0 12px; font-size: 14px;">Halo <strong>${escapeHtml(cleanName)}</strong>,</p>
+        <p style="margin: 0 0 16px; font-size: 14px; line-height: 1.5;">
+          ${params.isTest ? "Pengaturan pengiriman email OTP di SimaPraktik HITS telah terhubung dengan benar. Contoh kode OTP uji coba:" : `Gunakan kode OTP berikut untuk memverifikasi alamat email pendaftaran akun <strong>${escapeHtml(params.roleLabel)}</strong> Anda:`}
+        </p>
+        <div style="text-align: center; margin: 20px 0; padding: 16px; background: #FAF8F4; border: 1px dashed #B6862C; border-radius: 10px;">
+          <span style="font-family: monospace; font-size: 30px; font-weight: 700; letter-spacing: 0.35em; color: #112238;">${escapeHtml(params.otpCode)}</span>
+        </div>
+        <p style="margin: 0 0 10px; font-size: 13px; color: #475569;">
+          Kode berlaku selama <strong>${OTP_TTL_MINUTES} menit</strong> dan hanya dapat digunakan satu kali. Jangan bagikan kode ini kepada siapa pun.
+        </p>
+      </div>
+    </div>
+  `.trim();
+  if (transport.provider === "resend") {
+    try {
+      const fromAddress = formatFromHeader(
+        transport.fromName,
+        transport.fromEmail || "onboarding@resend.dev"
+      );
+      const resp = await fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${transport.resendApiKey}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          from: fromAddress,
+          to: [cleanEmail],
+          subject,
+          text: textBody,
+          html: htmlBody
+        })
+      });
+      if (!resp.ok) {
+        const errBody = await resp.text().catch(() => "");
+        console.error("Resend OTP delivery error:", resp.status, errBody);
+        return {
+          sent: false,
+          provider: "resend",
+          errorCode: "DELIVERY_FAILED",
+          errorMessage: resp.status === 401 || resp.status === 403 ? "API Key Resend tidak valid atau ditolak. Periksa kembali API Key Anda." : "Gagal mengirim email OTP melalui Resend. Pastikan domain/email pengirim sudah terverifikasi."
+        };
+      }
+      return { sent: true, provider: "resend" };
+    } catch (error) {
+      console.error("Resend OTP fetch error:", error);
+      return {
+        sent: false,
+        provider: "resend",
+        errorCode: "DELIVERY_FAILED",
+        errorMessage: "Terjadi kesalahan jaringan saat menghubungi layanan Resend."
+      };
+    }
+  }
+  try {
+    const transporter = nodemailer.createTransport({
+      host: transport.smtpHost,
+      port: transport.smtpPort,
+      secure: transport.smtpSecure,
+      auth: transport.smtpUser && transport.smtpPass ? {
+        user: transport.smtpUser,
+        pass: transport.smtpPass
+      } : void 0
+    });
+    await transporter.sendMail({
+      from: formatFromHeader(
+        transport.fromName,
+        transport.fromEmail || transport.smtpUser
+      ),
+      to: cleanEmail,
+      subject,
+      text: textBody,
+      html: htmlBody
+    });
+    return { sent: true, provider: "smtp" };
+  } catch (error) {
+    console.error("SMTP OTP delivery error:", error);
+    const errText = String(error?.message || "");
+    let friendly = "Gagal mengirim email melalui server SMTP.";
+    if (/535|auth|Invalid login|Username and Password not accepted/i.test(errText)) {
+      friendly = "Autentikasi SMTP ditolak. Jika memakai Gmail, aktifkan Verifikasi 2 Langkah lalu gunakan Sandi Aplikasi (App Password) 16 digit.";
+    } else if (/ETIMEDOUT|ECONNREFUSED|ENOTFOUND/i.test(errText)) {
+      friendly = "Server SMTP tidak dapat dijangkau. Periksa kembali Host dan Port SMTP (contoh Gmail: smtp.gmail.com, Port 465, SSL aktif).";
+    }
+    return {
+      sent: false,
+      provider: "smtp",
+      errorCode: "DELIVERY_FAILED",
+      errorMessage: friendly
+    };
+  }
+}
+async function sendOtpVerificationEmail(params) {
+  const transport = await resolveActiveTransport();
+  return dispatchEmailViaTransport(transport, params);
+}
+async function testOtpMailDelivery(actor, targetEmail) {
+  const cleanTarget = targetEmail.trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanTarget)) {
+    return { ok: false, message: "Alamat email tujuan uji coba tidak valid." };
+  }
+  const transport = await resolveActiveTransport();
+  if (!transport.configured) {
+    return {
+      ok: false,
+      message: "Konfigurasi email OTP belum aktif. Simpan pengaturan Gmail/SMTP atau Resend terlebih dahulu sebelum menguji pengiriman."
+    };
+  }
+  const res = await dispatchEmailViaTransport(transport, {
+    recipientEmail: cleanTarget,
+    recipientName: actor.name,
+    otpCode: "000000",
+    roleLabel: "Uji Coba Admin",
+    isTest: true
+  });
+  if (!res.sent) {
+    return {
+      ok: false,
+      message: res.errorMessage || "Pengiriman email uji coba gagal."
+    };
+  }
+  return {
+    ok: true,
+    message: `Email uji coba berhasil dikirim ke ${cleanTarget} melalui ${res.provider?.toUpperCase()}. Silakan cek kotak masuk/spam Anda.`
+  };
+}
+var otpMailTableChecked;
+var init_otpMailer = __esm({
+  "src/lib/otpMailer.ts"() {
+    init_db();
+    init_repository();
+    init_schema();
+    init_rules();
+    init_security();
+    otpMailTableChecked = false;
+  }
+});
+
+// src/lib/otpService.ts
+import { and as and2, desc as desc2, eq as eq4, isNull } from "drizzle-orm";
+async function ensureOtpTableReady() {
+  if (!otpTableReadyPromise) {
+    otpTableReadyPromise = (async () => {
+      const pool2 = createPool();
+      const check = await pool2.query(
+        "SELECT to_regclass('public.otp_verifications') AS tbl"
+      );
+      if (check.rows[0]?.tbl) {
+        return;
+      }
+      await pool2.query(`
+        CREATE TABLE IF NOT EXISTS "otp_verifications" (
+          "id" text PRIMARY KEY NOT NULL,
+          "user_id" text NOT NULL REFERENCES "public"."users"("id") ON DELETE cascade,
+          "email" text NOT NULL,
+          "code_salt" text NOT NULL,
+          "code_hash" text NOT NULL,
+          "attempts" integer DEFAULT 0 NOT NULL,
+          "max_attempts" integer DEFAULT 5 NOT NULL,
+          "expires_at" text NOT NULL,
+          "last_sent_at" text NOT NULL,
+          "consumed_at" text,
+          "created_at" text NOT NULL
+        );
+      `);
+    })().catch((err) => {
+      otpTableReadyPromise = null;
+      throw err;
+    });
+  }
+  return otpTableReadyPromise;
+}
+function getRoleDisplayLabel(role) {
+  if (role === "siswa") return "Siswa Praktik";
+  if (role === "guru") return "Guru Pembimbing";
+  if (role === "admin_industri") return "Admin Tempat Praktik / Mentor Industri";
+  return role;
+}
+async function issueAndSendRegistrationOtp(params) {
+  const emailConfig = await getOtpEmailConfigStatus();
+  if (!emailConfig.configured) {
+    return {
+      ok: false,
+      statusCode: 503,
+      emailConfigured: false,
+      message: "Pengiriman email OTP belum diaktifkan oleh Super Admin. Super Admin dapat mengaturnya langsung dari menu Pengaturan \u2192 Layanan Email OTP, atau gunakan tombol Masuk dengan Google."
+    };
+  }
+  await ensureOtpTableReady();
+  const cleanEmail = params.email.trim().toLowerCase();
+  const maskedEmail = maskEmailForDisplay(cleanEmail);
+  const nowMs = Date.now();
+  const nowIso2 = new Date(nowMs).toISOString();
+  if (!params.skipCooldownCheck) {
+    const recentRows = await db.select().from(otpVerifications).where(eq4(otpVerifications.userId, params.userId)).orderBy(desc2(otpVerifications.createdAt)).limit(1);
+    const latest = recentRows[0];
+    if (latest) {
+      const eligibility = evaluateOtpResendEligibility({
+        lastSentAtIso: latest.lastSentAt,
+        nowMs
+      });
+      if (!eligibility.allowed) {
+        return {
+          ok: false,
+          statusCode: 429,
+          emailConfigured: true,
+          retryAfterSeconds: eligibility.waitSeconds,
+          maskedEmail,
+          message: eligibility.message || `Tunggu ${eligibility.waitSeconds} detik sebelum mengirim ulang kode OTP.`
+        };
+      }
+    }
+  }
+  const otpCode = generateSixDigitOtp();
+  const { codeSalt, codeHash } = hashOtpCode(params.userId, cleanEmail, otpCode);
+  const otpId = `otp-${nowMs}-${Math.random().toString(36).slice(2, 8)}`;
+  const expiresAtIso = new Date(nowMs + OTP_TTL_MS).toISOString();
+  await db.update(otpVerifications).set({ consumedAt: nowIso2 }).where(
+    and2(
+      eq4(otpVerifications.userId, params.userId),
+      isNull(otpVerifications.consumedAt)
+    )
+  );
+  await db.insert(otpVerifications).values({
+    id: otpId,
+    userId: params.userId,
+    email: cleanEmail,
+    codeSalt,
+    codeHash,
+    attempts: 0,
+    maxAttempts: OTP_MAX_ATTEMPTS,
+    expiresAt: expiresAtIso,
+    lastSentAt: nowIso2,
+    consumedAt: null,
+    createdAt: nowIso2
+  });
+  const mailRes = await sendOtpVerificationEmail({
+    recipientEmail: cleanEmail,
+    recipientName: params.name,
+    otpCode,
+    roleLabel: getRoleDisplayLabel(params.role)
+  });
+  if (!mailRes.sent || !mailRes.provider) {
+    await db.delete(otpVerifications).where(eq4(otpVerifications.id, otpId));
+    return {
+      ok: false,
+      statusCode: mailRes.errorCode === "NOT_CONFIGURED" ? 503 : 502,
+      emailConfigured: mailRes.errorCode !== "NOT_CONFIGURED",
+      maskedEmail,
+      message: mailRes.errorMessage || "Gagal mengirim email kode OTP. Periksa alamat email Anda atau coba lagi."
+    };
+  }
+  return {
+    ok: true,
+    provider: mailRes.provider,
+    maskedEmail,
+    expiresInMinutes: OTP_TTL_MINUTES,
+    resendCooldownSeconds: OTP_RESEND_COOLDOWN_SECONDS,
+    expiresAtIso,
+    message: `Kode OTP 6 digit telah dikirim ke ${maskedEmail}. Kode berlaku ${OTP_TTL_MINUTES} menit.`
+  };
+}
+async function verifyRegistrationOtp(params) {
+  await ensureOtpTableReady();
+  const target = await findUserRecordById(params.userId);
+  if (!target) {
+    return {
+      ok: false,
+      statusCode: 404,
+      message: "Akun pendaftaran tidak ditemukan."
+    };
+  }
+  if (target.status !== "pending_otp") {
+    return {
+      ok: false,
+      statusCode: 400,
+      message: target.status === "pending_approval" ? "OTP akun ini sudah terverifikasi. Akun kini menunggu persetujuan Super Admin." : "Akun ini sudah tidak berada pada tahap verifikasi OTP."
+    };
+  }
+  const normalizedCode = normalizeOtpInput(params.otpCode);
+  const rows = await db.select().from(otpVerifications).where(eq4(otpVerifications.userId, target.id)).orderBy(desc2(otpVerifications.createdAt)).limit(1);
+  const latest = rows[0] ?? null;
+  const hashMatched = latest && !latest.consumedAt && /^\d{6}$/.test(normalizedCode) ? verifyOtpHash(
+    target.id,
+    target.email,
+    normalizedCode,
+    latest.codeSalt,
+    latest.codeHash
+  ) : false;
+  const verdict = evaluateOtpVerificationState({
+    inputCode: normalizedCode,
+    hasRecord: Boolean(latest),
+    isConsumed: Boolean(latest?.consumedAt),
+    expiresAtIso: latest?.expiresAt ?? null,
+    nowMs: Date.now(),
+    attempts: latest?.attempts ?? 0,
+    maxAttempts: latest?.maxAttempts ?? OTP_MAX_ATTEMPTS,
+    hashMatched
+  });
+  if (!verdict.ok) {
+    if (verdict.shouldIncrementAttempts && latest) {
+      const nextAttempts = latest.attempts + 1;
+      await db.update(otpVerifications).set({
+        attempts: nextAttempts,
+        consumedAt: nextAttempts >= latest.maxAttempts ? (/* @__PURE__ */ new Date()).toISOString() : null
+      }).where(eq4(otpVerifications.id, latest.id));
+    }
+    return {
+      ok: false,
+      statusCode: 400,
+      remainingAttempts: verdict.remainingAttempts,
+      reasonCode: verdict.reasonCode,
+      message: verdict.message
+    };
+  }
+  const nowIso2 = (/* @__PURE__ */ new Date()).toISOString();
+  if (latest) {
+    await db.update(otpVerifications).set({ consumedAt: nowIso2 }).where(eq4(otpVerifications.id, latest.id));
+  }
+  await db.update(users).set({ otpVerified: true, status: "pending_approval" }).where(and2(eq4(users.id, target.id), eq4(users.status, "pending_otp")));
+  await insertActivityLog({
+    id: `log-${Date.now()}`,
+    timestamp: nowIso2.slice(0, 19),
+    userId: target.id,
+    userName: target.name,
+    userRole: target.role,
+    action: "Verifikasi OTP Kontak",
+    module: "Akun",
+    recordId: target.id,
+    beforeData: "pending_otp",
+    afterData: "pending_approval (menunggu persetujuan Super Admin)",
+    reason: "Konfirmasi kepemilikan email melalui kode OTP 6 digit",
+    ipAddress: params.ipAddress || "web-client",
+    device: "Web Browser",
+    result: "Berhasil"
+  });
+  return {
+    ok: true,
+    message: "Verifikasi OTP berhasil. Akun kini menunggu persetujuan Super Admin."
+  };
+}
+var otpTableReadyPromise;
+var init_otpService = __esm({
+  "src/lib/otpService.ts"() {
+    init_db();
+    init_repository();
+    init_schema();
+    init_rules();
+    init_otpMailer();
+    init_security();
+    otpTableReadyPromise = null;
   }
 });
 
@@ -6150,7 +7056,7 @@ __export(apiApp_exports, {
   createApiApp: () => createApiApp
 });
 import express from "express";
-import { eq as eq3 } from "drizzle-orm";
+import { eq as eq5 } from "drizzle-orm";
 function requireRole(req, res, allowed) {
   const actor = req.authUser;
   if (!actor) {
@@ -6276,24 +7182,6 @@ function createApiApp() {
         });
         return res.status(401).json({ ok: false, message: "Email tidak terdaftar dalam sistem." });
       }
-      if (userRow.status === "locked") {
-        return res.status(403).json({
-          ok: false,
-          message: "Akun sedang dibekukan oleh Super Admin. Hubungi administrator sekolah."
-        });
-      }
-      if (userRow.status === "pending_otp") {
-        return res.status(403).json({
-          ok: false,
-          message: "Akun belum menyelesaikan verifikasi OTP kontak."
-        });
-      }
-      if (userRow.status === "pending_approval") {
-        return res.status(403).json({
-          ok: false,
-          message: "Akun menunggu persetujuan Super Admin sebelum dapat digunakan."
-        });
-      }
       if (!verifyPassword(password, userRow.passwordHash)) {
         await insertLoginLog({
           id: `lin-${Date.now()}`,
@@ -6307,6 +7195,28 @@ function createApiApp() {
           note: "Kata sandi tidak sesuai"
         });
         return res.status(401).json({ ok: false, message: "Kata sandi salah." });
+      }
+      if (userRow.status === "locked") {
+        return res.status(403).json({
+          ok: false,
+          message: "Akun sedang dibekukan oleh Super Admin. Hubungi administrator sekolah."
+        });
+      }
+      if (userRow.status === "pending_otp") {
+        return res.status(403).json({
+          ok: false,
+          code: "PENDING_OTP",
+          pendingUserId: userRow.id,
+          pendingEmail: userRow.email,
+          maskedEmail: maskEmailForDisplay(userRow.email),
+          message: "Akun belum menyelesaikan verifikasi OTP email. Masukkan kode OTP atau kirim ulang kode baru."
+        });
+      }
+      if (userRow.status === "pending_approval") {
+        return res.status(403).json({
+          ok: false,
+          message: "Akun menunggu persetujuan Super Admin sebelum dapat digunakan."
+        });
       }
       const cleanUser = {
         id: userRow.id,
@@ -6391,45 +7301,92 @@ function createApiApp() {
       if (validationErr) {
         return res.status(400).json({ ok: false, message: validationErr });
       }
-      const existing = await findUserRecordByEmail(input.email);
-      if (existing) {
+      const cleanEmail = input.email.trim().toLowerCase();
+      const existing = await findUserRecordByEmail(cleanEmail);
+      if (existing && existing.status !== "pending_otp") {
         return res.status(400).json({ ok: false, message: "Email sudah terdaftar di sistem." });
       }
-      const newUserId = `usr-${Date.now()}`;
+      const emailConfig = await getOtpEmailConfigStatus();
+      if (!emailConfig.configured) {
+        return res.status(503).json({
+          ok: false,
+          emailConfigured: false,
+          message: "Pengiriman email OTP belum diaktifkan oleh Super Admin. Super Admin dapat mengaturnya langsung dari menu Pengaturan \u2192 Layanan Email OTP, atau gunakan tombol Masuk dengan Google."
+        });
+      }
       const ts = (/* @__PURE__ */ new Date()).toISOString().slice(0, 19);
-      await db.insert(users).values({
-        id: newUserId,
-        uid: null,
+      let targetUserId;
+      let createdNewRow = false;
+      if (existing && existing.status === "pending_otp") {
+        targetUserId = existing.id;
+        await db.update(users).set({
+          name: input.name.trim(),
+          phone: input.phone.trim(),
+          passwordHash: hashPassword(input.password),
+          role: input.role,
+          identityNumber: input.identityNumber.trim()
+        }).where(eq5(users.id, existing.id));
+      } else {
+        targetUserId = `usr-${Date.now()}`;
+        createdNewRow = true;
+        await db.insert(users).values({
+          id: targetUserId,
+          uid: null,
+          name: input.name.trim(),
+          email: cleanEmail,
+          phone: input.phone.trim(),
+          passwordHash: hashPassword(input.password),
+          role: input.role,
+          status: "pending_otp",
+          identityNumber: input.identityNumber.trim(),
+          otpVerified: false,
+          createdAt: ts
+        });
+      }
+      const otpResult = await issueAndSendRegistrationOtp({
+        userId: targetUserId,
+        email: cleanEmail,
         name: input.name.trim(),
-        email: input.email.trim().toLowerCase(),
-        phone: input.phone.trim(),
-        passwordHash: hashPassword(input.password),
-        role: input.role,
-        status: "pending_otp",
-        identityNumber: input.identityNumber.trim(),
-        otpVerified: false,
-        createdAt: ts
+        role: input.role
       });
+      if (!otpResult.ok) {
+        if (createdNewRow) {
+          await db.delete(users).where(eq5(users.id, targetUserId));
+        }
+        return res.status(otpResult.statusCode).json({
+          ok: false,
+          emailConfigured: otpResult.emailConfigured,
+          retryAfterSeconds: otpResult.retryAfterSeconds,
+          pendingUserId: createdNewRow ? void 0 : targetUserId,
+          pendingEmail: createdNewRow ? void 0 : cleanEmail,
+          maskedEmail: otpResult.maskedEmail,
+          message: otpResult.message
+        });
+      }
       await insertActivityLog({
         id: `log-${Date.now()}`,
         timestamp: ts,
-        userId: newUserId,
+        userId: targetUserId,
         userName: input.name.trim(),
         userRole: input.role,
-        action: "Registrasi Akun Baru",
+        action: createdNewRow ? "Registrasi Akun Baru" : "Registrasi Ulang & Kirim OTP",
         module: "Akun",
-        recordId: newUserId,
+        recordId: targetUserId,
         beforeData: null,
-        afterData: `Role diminta: ${input.role} \xB7 Status: pending_otp`,
-        reason: "Pendaftaran mandiri pengguna",
+        afterData: `Role diminta: ${input.role} \xB7 Status: pending_otp \xB7 OTP dikirim via ${otpResult.provider}`,
+        reason: "Pendaftaran mandiri pengguna dengan verifikasi OTP email",
         ipAddress: req.ip || "web-client",
         device: "Web Browser",
         result: "Berhasil"
       });
       return res.json({
         ok: true,
-        message: "Pendaftaran tercatat. Lanjutkan verifikasi OTP kode 123456.",
-        pendingUserId: newUserId
+        message: otpResult.message,
+        pendingUserId: targetUserId,
+        pendingEmail: cleanEmail,
+        maskedEmail: otpResult.maskedEmail,
+        expiresInMinutes: otpResult.expiresInMinutes,
+        resendCooldownSeconds: otpResult.resendCooldownSeconds
       });
     } catch (error) {
       console.error("Register error:", error);
@@ -6439,40 +7396,93 @@ function createApiApp() {
       });
     }
   });
-  app.post("/api/auth/verify-otp", async (req, res) => {
+  app.post("/api/auth/resend-otp", async (req, res) => {
     try {
-      const userId = String(req.body?.userId ?? "");
-      const otpCode = String(req.body?.otpCode ?? "");
-      if (otpCode.trim() !== "123456") {
+      await ensureSeededIfEmpty();
+      const userId = String(req.body?.userId ?? "").trim();
+      const rawEmail = String(req.body?.email ?? "").trim().toLowerCase();
+      const target = userId ? await findUserRecordById(userId) : rawEmail ? await findUserRecordByEmail(rawEmail) : null;
+      if (!target) {
+        return res.status(404).json({ ok: false, message: "Akun pendaftaran tidak ditemukan." });
+      }
+      if (target.status !== "pending_otp") {
         return res.status(400).json({
           ok: false,
-          message: "Kode OTP tidak valid. Gunakan kode uji 123456."
+          message: "Akun ini sudah melewati tahap verifikasi OTP."
         });
       }
-      const target = await findUserRecordById(userId);
-      if (!target) {
-        return res.status(404).json({ ok: false, message: "Akun tidak ditemukan." });
+      const otpResult = await issueAndSendRegistrationOtp({
+        userId: target.id,
+        email: target.email,
+        name: target.name,
+        role: target.role
+      });
+      if (!otpResult.ok) {
+        return res.status(otpResult.statusCode).json({
+          ok: false,
+          emailConfigured: otpResult.emailConfigured,
+          retryAfterSeconds: otpResult.retryAfterSeconds ?? OTP_RESEND_COOLDOWN_SECONDS,
+          maskedEmail: otpResult.maskedEmail,
+          message: otpResult.message
+        });
       }
-      await db.update(users).set({ otpVerified: true, status: "pending_approval" }).where(eq3(users.id, userId));
       await insertActivityLog({
         id: `log-${Date.now()}`,
         timestamp: (/* @__PURE__ */ new Date()).toISOString().slice(0, 19),
         userId: target.id,
         userName: target.name,
         userRole: target.role,
-        action: "Verifikasi OTP Kontak",
+        action: "Kirim Ulang OTP Pendaftaran",
         module: "Akun",
-        recordId: userId,
+        recordId: target.id,
         beforeData: "pending_otp",
-        afterData: "pending_approval (menunggu persetujuan Super Admin)",
-        reason: "Konfirmasi kepemilikan email/HP",
+        afterData: `OTP baru dikirim ke ${otpResult.maskedEmail} via ${otpResult.provider}`,
+        reason: "Permintaan kirim ulang kode OTP oleh pendaftar",
         ipAddress: req.ip || "web-client",
         device: "Web Browser",
         result: "Berhasil"
       });
       return res.json({
         ok: true,
-        message: "Verifikasi OTP berhasil. Akun kini menunggu persetujuan Super Admin."
+        message: otpResult.message,
+        maskedEmail: otpResult.maskedEmail,
+        expiresInMinutes: otpResult.expiresInMinutes,
+        resendCooldownSeconds: otpResult.resendCooldownSeconds
+      });
+    } catch (error) {
+      console.error("Resend OTP error:", error);
+      return res.status(500).json({
+        ok: false,
+        message: error?.message || "Gagal mengirim ulang kode OTP."
+      });
+    }
+  });
+  app.post("/api/auth/verify-otp", async (req, res) => {
+    try {
+      const userId = String(req.body?.userId ?? "").trim();
+      const otpCode = String(req.body?.otpCode ?? "");
+      if (!userId) {
+        return res.status(400).json({
+          ok: false,
+          message: "ID pendaftaran pengguna tidak ditemukan."
+        });
+      }
+      const result = await verifyRegistrationOtp({
+        userId,
+        otpCode,
+        ipAddress: req.ip || "web-client"
+      });
+      if (!result.ok) {
+        return res.status(result.statusCode).json({
+          ok: false,
+          remainingAttempts: result.remainingAttempts,
+          reasonCode: result.reasonCode,
+          message: result.message
+        });
+      }
+      return res.json({
+        ok: true,
+        message: result.message
       });
     } catch (error) {
       console.error("Verify OTP error:", error);
@@ -7217,6 +8227,53 @@ function createApiApp() {
       return res.status(500).json({ ok: false, message: error.message });
     }
   });
+  app.get("/api/actions/settings/otp-mail", requireAuth, async (req, res) => {
+    const actor = requireRole(req, res, ["super_admin"]);
+    if (!actor) return;
+    try {
+      const config = await getOtpMailConfigSafeSummary();
+      return res.json({ ok: true, config });
+    } catch (error) {
+      return res.status(500).json({ ok: false, message: error?.message || "Gagal memuat konfigurasi email OTP." });
+    }
+  });
+  app.post("/api/actions/settings/otp-mail", requireAuth, async (req, res) => {
+    const actor = requireRole(req, res, ["super_admin"]);
+    if (!actor) return;
+    try {
+      const rawProvider = String(req.body?.provider ?? "disabled");
+      const provider = rawProvider === "smtp" || rawProvider === "resend" ? rawProvider : "disabled";
+      const result = await saveOtpMailConfigDb(actor, {
+        provider,
+        fromName: String(req.body?.fromName ?? "SimaPraktik HITS"),
+        fromEmail: String(req.body?.fromEmail ?? ""),
+        smtpHost: String(req.body?.smtpHost ?? ""),
+        smtpPort: Number(req.body?.smtpPort ?? 465),
+        smtpSecure: Boolean(req.body?.smtpSecure ?? true),
+        smtpUser: String(req.body?.smtpUser ?? ""),
+        smtpPass: String(req.body?.smtpPass ?? ""),
+        resendApiKey: String(req.body?.resendApiKey ?? "")
+      });
+      if (!result.ok) {
+        return res.status(400).json(result);
+      }
+      const state = await loadScopedDatabaseState(actor);
+      return res.json({ ...result, state });
+    } catch (error) {
+      return res.status(500).json({ ok: false, message: error?.message || "Gagal menyimpan konfigurasi email OTP." });
+    }
+  });
+  app.post("/api/actions/settings/otp-mail/test", requireAuth, async (req, res) => {
+    const actor = requireRole(req, res, ["super_admin"]);
+    if (!actor) return;
+    try {
+      const targetEmail = String(req.body?.targetEmail ?? actor.email).trim();
+      const result = await testOtpMailDelivery(actor, targetEmail);
+      return res.status(result.ok ? 200 : 400).json(result);
+    } catch (error) {
+      return res.status(500).json({ ok: false, message: error?.message || "Gagal mengirim email uji coba OTP." });
+    }
+  });
   app.put("/api/actions/settings", requireAuth, async (req, res) => {
     const actor = requireRole(req, res, ["super_admin"]);
     if (!actor) return;
@@ -7322,6 +8379,8 @@ var init_apiApp = __esm({
     init_repository();
     init_schema();
     init_rules();
+    init_otpMailer();
+    init_otpService();
     init_security();
     init_auth();
   }

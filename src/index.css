@@ -8,11 +8,10 @@
 
 @layer base {
   /* ==============================================================
-     TEMA 1: HITS (Dari Logo Program HITS)
-     Midnight Navy (#112238) · Emas Filigree (#C99A3B / #F59E0B) · Ivory (#FAF8F4)
+     TEMA 1: BIRU ELEGAN (Navy #112238 · Emas #C99A3B · Ivory #FAF8F4)
      ============================================================== */
   :root,
-  html[data-theme='hits'] {
+  html[data-theme='biru-elegan'] {
     --th-canvas: #FAF8F4;
     --th-ink: #112238;
     --th-primary: #112238;
@@ -52,46 +51,90 @@
   }
 
   /* ==============================================================
-     TEMA 2: SMKN 1 KUBUTAMBAHAN (Dari Logo SMKN 1 Kubutambahan)
-     Hijau Daun (#2D6A23 / #6FB83F) · Oranye Pita (#E86A17) · Kuning Padi (#EAB308) · Putih Bersih (#F7FAF4)
+     TEMA 2: CERIA (Palet Referensi Gambar)
+     Deep Sea Green (#065247) · White (#FFFFFF) · Black (#010101)
+     Manhattan (#F4C194) · Sea Nymph (#7AA4A0) · Dallas (#6B5129)
+     Turbo (#EFE303) · Disco (#931C7A) · Christine (#E67B0F) · Milano Red (#BE0E0C)
      ============================================================== */
-  html[data-theme='skensaba'] {
-    --th-canvas: #F7FAF4;
-    --th-ink: #163014;
-    --th-primary: #2D6A23;
-    --th-primary-hover: #23541B;
-    --th-primary-surface: #265C1D;
-    --th-primary-active: #39832D;
-    --th-primary-border: #6FB83F;
-    --th-accent: #E86A17;
-    --th-accent-hover: #C2530E;
-    --th-accent-on-dark: #FDE047;
-    --th-accent-on-light: #C2410C;
-    --th-accent-soft: #FFF4E8;
-    --th-accent-soft-hover: #FFE4C7;
+  html[data-theme='ceria'] {
+    --th-canvas: #F5F9F8;
+    --th-ink: #010101;
+    --th-primary: #065247;
+    --th-primary-hover: #043E35;
+    --th-primary-surface: #0A6356;
+    --th-primary-active: #0D7868;
+    --th-primary-border: #7AA4A0;
+    --th-accent: #E67B0F;
+    --th-accent-hover: #C86708;
+    --th-accent-on-dark: #EFE303;
+    --th-accent-on-light: #B45A05;
+    --th-accent-soft: #FDF0E2;
+    --th-accent-soft-hover: #F4C194;
     --th-card: #FFFFFF;
-    --th-header-bg: rgba(247, 250, 244, 0.95);
-    --th-surface-muted: #EAF4E3;
-    --th-surface-subtle: #F2F8ED;
-    --th-border: #CBE2BC;
-    --th-border-strong: #9CCB84;
-    --th-balloon-info-bg: #E0F2FE;
-    --th-balloon-info-border: #7DD3FC;
-    --th-balloon-info-text: #0369A1;
-    --th-balloon-warn-bg: #FFF7ED;
-    --th-balloon-warn-bg-strong: #FFEDD5;
-    --th-balloon-warn-border: #FB923C;
-    --th-balloon-warn-text: #9A3412;
-    --th-balloon-success-bg: #ECFDF3;
+    --th-header-bg: rgba(255, 255, 255, 0.95);
+    --th-surface-muted: #E6F0EE;
+    --th-surface-subtle: #F2F7F6;
+    --th-border: #BBD3D0;
+    --th-border-strong: #7AA4A0;
+    --th-balloon-info-bg: #F6ECF4;
+    --th-balloon-info-border: #D9A7CE;
+    --th-balloon-info-text: #931C7A;
+    --th-balloon-warn-bg: #FDF0E2;
+    --th-balloon-warn-bg-strong: #F4C194;
+    --th-balloon-warn-border: #E67B0F;
+    --th-balloon-warn-text: #6B5129;
+    --th-balloon-success-bg: #E8F4F2;
+    --th-balloon-success-border: #7AA4A0;
+    --th-balloon-success-text: #065247;
+    --th-success-solid: #065247;
+    --th-success-solid-hover: #043E35;
+    --th-balloon-danger-bg: #FCEAEA;
+    --th-balloon-danger-border: #E59898;
+    --th-balloon-danger-text: #BE0E0C;
+    --th-danger: #BE0E0C;
+    --th-card-shadow: 0 2px 6px 0 rgba(6, 82, 71, 0.08);
+  }
+
+  /* ==============================================================
+     TEMA 3: HIJAU MODERN (Hijau Tua #143D2B · Krem/Putih #FAF7F0 · Emas #D4AF37)
+     ============================================================== */
+  html[data-theme='hijau-modern'] {
+    --th-canvas: #FAF7F0;
+    --th-ink: #102B1F;
+    --th-primary: #143D2B;
+    --th-primary-hover: #0E2C1F;
+    --th-primary-surface: #1A4D37;
+    --th-primary-active: #236146;
+    --th-primary-border: #3B7D60;
+    --th-accent: #D4AF37;
+    --th-accent-hover: #B89322;
+    --th-accent-on-dark: #F3D578;
+    --th-accent-on-light: #947112;
+    --th-accent-soft: #FCF6E3;
+    --th-accent-soft-hover: #F5E6B8;
+    --th-card: #FFFFFF;
+    --th-header-bg: rgba(250, 247, 240, 0.94);
+    --th-surface-muted: #EFECE1;
+    --th-surface-subtle: #F7F4EA;
+    --th-border: #E2DAC4;
+    --th-border-strong: #CBBF9F;
+    --th-balloon-info-bg: #ECF4EF;
+    --th-balloon-info-border: #B4D1C1;
+    --th-balloon-info-text: #143D2B;
+    --th-balloon-warn-bg: #FCF6E3;
+    --th-balloon-warn-bg-strong: #F5E6B8;
+    --th-balloon-warn-border: #D4AF37;
+    --th-balloon-warn-text: #73560A;
+    --th-balloon-success-bg: #ECFDF5;
     --th-balloon-success-border: #86EFAC;
-    --th-balloon-success-text: #166534;
-    --th-success-solid: #2D6A23;
-    --th-success-solid-hover: #23541B;
+    --th-balloon-success-text: #14532D;
+    --th-success-solid: #166534;
+    --th-success-solid-hover: #14532D;
     --th-balloon-danger-bg: #FEF2F2;
-    --th-balloon-danger-border: #FCA5A5;
-    --th-balloon-danger-text: #B91C1C;
+    --th-balloon-danger-border: #FECACA;
+    --th-balloon-danger-text: #991B1B;
     --th-danger: #DC2626;
-    --th-card-shadow: 0 2px 6px 0 rgba(45, 106, 35, 0.07);
+    --th-card-shadow: 0 2px 6px 0 rgba(20, 61, 43, 0.07);
   }
 
   body {
@@ -221,7 +264,7 @@ html[data-theme] .fill-\[\#F2D58B\] {
 
 html[data-theme] .bg-\[\#F2D58B\] {
   background-color: var(--th-accent-on-dark);
-  color: #0F172A;
+  color: #010101;
 }
 
 html[data-theme] .hover\:bg-\[\#E6C77A\]:hover {

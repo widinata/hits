@@ -34,7 +34,6 @@ const TONE_MAP: Record<string, Tone> = {
   'Perlu Klarifikasi': 'warning',
   'Menunggu tindak lanjut guru': 'warning',
   pending_approval: 'warning',
-  pending_otp: 'warning',
   Medium: 'warning',
   High: 'warning',
   'Waiting Response': 'warning',

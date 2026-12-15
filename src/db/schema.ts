@@ -16,10 +16,26 @@ export const users = pgTable('users', {
   phone: text('phone').notNull(),
   passwordHash: text('password_hash').notNull(),
   role: text('role').notNull(), // super_admin | guru | admin_industri | siswa
-  status: text('status').notNull(), // pending_otp | pending_approval | active | locked
+  status: text('status').notNull(), // pending_approval | active | locked
   identityNumber: text('identity_number').notNull(),
   otpVerified: boolean('otp_verified').notNull().default(false),
   avatarUrl: text('avatar_url'),
+  createdAt: text('created_at').notNull(),
+});
+
+export const otpVerifications = pgTable('otp_verifications', {
+  id: text('id').primaryKey(),
+  userId: text('user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  email: text('email').notNull(),
+  codeSalt: text('code_salt').notNull(),
+  codeHash: text('code_hash').notNull(),
+  attempts: integer('attempts').notNull().default(0),
+  maxAttempts: integer('max_attempts').notNull().default(5),
+  expiresAt: text('expires_at').notNull(),
+  lastSentAt: text('last_sent_at').notNull(),
+  consumedAt: text('consumed_at'),
   createdAt: text('created_at').notNull(),
 });
 
@@ -97,6 +113,7 @@ export const placements = pgTable('placements', {
   checkInStart: text('check_in_start').notNull(),
   checkOutEnd: text('check_out_end').notNull(),
   radiusMeters: integer('radius_meters').notNull(),
+  assignedDivision: text('assigned_division'),
   status: text('status').notNull(),
 });
 
@@ -321,6 +338,22 @@ export const systemSettings = pgTable('system_settings', {
   activeArchiveId: text('active_archive_id'),
 });
 
+export const otpMailConfigs = pgTable('otp_mail_configs', {
+  id: text('id').primaryKey(),
+  provider: text('provider').notNull().default('disabled'), // smtp | resend | disabled
+  fromName: text('from_name').notNull().default('SimaPraktik HITS'),
+  fromEmail: text('from_email').notNull().default(''),
+  resendApiKeyEnc: text('resend_api_key_enc'),
+  smtpHost: text('smtp_host'),
+  smtpPort: integer('smtp_port'),
+  smtpSecure: boolean('smtp_secure').notNull().default(true),
+  smtpUser: text('smtp_user'),
+  smtpPassEnc: text('smtp_pass_enc'),
+  updatedByUserId: text('updated_by_user_id'),
+  updatedByName: text('updated_by_name'),
+  updatedAt: text('updated_at').notNull(),
+});
+
 export const sessionArchives = pgTable('session_archives', {
   id: text('id').primaryKey(),
   title: text('title').notNull(),
@@ -343,6 +376,7 @@ export const sessionArchives = pgTable('session_archives', {
 });
 
 export const usersRelations = relations(users, ({ many }) => ({
+  otpVerifications: many(otpVerifications),
   students: many(students),
   teachers: many(teachers),
   practiceAdmins: many(practiceAdmins),

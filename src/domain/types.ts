@@ -1,6 +1,6 @@
 export type RoleCode = 'super_admin' | 'guru' | 'admin_industri' | 'siswa';
 
-export type AccountStatus = 'pending_otp' | 'pending_approval' | 'active' | 'locked';
+export type AccountStatus = 'pending_approval' | 'active' | 'locked';
 
 export interface User {
   id: string;
@@ -83,6 +83,7 @@ export interface StudentPlacement {
   checkInStart: string; // HH:mm
   checkOutEnd: string;  // HH:mm
   radiusMeters: number;
+  assignedDivision?: string | null;
   status: PlacementStatus;
 }
 

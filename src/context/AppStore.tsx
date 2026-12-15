@@ -109,8 +109,7 @@ interface AppContextValue {
     locationId?: string;
     className?: string;
     major?: string;
-  }) => Promise<{ ok: boolean; message: string; pendingUserId?: string }>;
-  verifyOtpForUser: (userId: string, otpCode: string) => Promise<ActionResult>;
+  }) => Promise<ActionResult>;
 
   // Student Attendance & Corrections
   performGpsCheckIn: (input: {
@@ -269,10 +268,28 @@ interface AppContextValue {
     checkInStart: string;
     checkOutEnd: string;
     radiusMeters: number;
+    assignedDivision?: string | null;
     status: PlacementStatus;
     reason: string;
     pullFromPrevious?: boolean;
   }) => Promise<ActionResult>;
+  bulkSavePlacements: (input: {
+    studentIds: string[];
+    locationId: string;
+    practiceAdminId?: string;
+    teacherId?: string;
+    startDate?: string;
+    endDate?: string;
+    shiftName: string;
+    checkInStart: string;
+    checkOutEnd: string;
+    assignedDivision?: string | null;
+    reason?: string;
+    pullFromPrevious?: boolean;
+  }) => Promise<ActionResult>;
+  bulkUpdatePlacementDivisions: (
+    assignments: Array<{ placementId: string; assignedDivision: string }>
+  ) => Promise<ActionResult>;
 
   // Schedule & Shift Management
   importMonthlySchedules: (
@@ -315,6 +332,7 @@ interface AppContextValue {
 
   // Role Workflow & CRUD Extensions
   assignStudentTeacher: (studentId: string, teacherId?: string) => Promise<ActionResult>;
+  bulkAssignStudentTeacher: (studentIds: string[], teacherId?: string) => Promise<ActionResult>;
   validatePlacementByAdmin: (
     placementId: string,
     decision: 'Aktif' | 'Ditolak',
@@ -743,30 +761,9 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
       return {
         ok: Boolean(data?.ok),
         message: String(data?.message || 'Gagal mendaftar.'),
-        pendingUserId: data?.pendingUserId,
       };
     } catch {
       return { ok: false, message: 'Gagal terhubung ke server pendaftaran.' };
-    }
-  };
-
-  const verifyOtpForUser = async (
-    userId: string,
-    otpCode: string
-  ): Promise<ActionResult> => {
-    try {
-      const res = await fetch(apiUrl('/api/auth/verify-otp'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId, otpCode }),
-      });
-      const data = await res.json();
-      return {
-        ok: Boolean(data?.ok),
-        message: String(data?.message || 'Verifikasi OTP gagal.'),
-      };
-    } catch {
-      return { ok: false, message: 'Gagal memverifikasi OTP.' };
     }
   };
 
@@ -882,6 +879,13 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
   const savePlacement: AppContextValue['savePlacement'] = (input) =>
     apiAction('/api/actions/placements', 'POST', input);
 
+  const bulkSavePlacements: AppContextValue['bulkSavePlacements'] = (input) =>
+    apiAction('/api/actions/placements/bulk', 'POST', input);
+
+  const bulkUpdatePlacementDivisions: AppContextValue['bulkUpdatePlacementDivisions'] = (
+    assignments
+  ) => apiAction('/api/actions/placements/bulk-division', 'POST', { assignments });
+
   const importMonthlySchedules: AppContextValue['importMonthlySchedules'] = (
     rows,
     sourceFileName
@@ -931,6 +935,11 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
     studentId,
     teacherId
   ) => apiAction(`/api/actions/students/${studentId}/assign-teacher`, 'POST', { teacherId });
+
+  const bulkAssignStudentTeacher: AppContextValue['bulkAssignStudentTeacher'] = (
+    studentIds,
+    teacherId
+  ) => apiAction('/api/actions/students/bulk-assign-teacher', 'POST', { studentIds, teacherId });
 
   const validatePlacementByAdmin: AppContextValue['validatePlacementByAdmin'] = (
     placementId,
@@ -1056,6 +1065,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
     }
   };
 
+
   return (
     <AppStoreContext.Provider
       value={{
@@ -1075,7 +1085,6 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
         loginWithCredentials,
         logout,
         registerAccount,
-        verifyOtpForUser,
         performGpsCheckIn,
         performCheckOut,
         submitAttendanceCorrection,
@@ -1099,6 +1108,8 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
         saveLocationShift,
         deleteLocationShift,
         savePlacement,
+        bulkSavePlacements,
+        bulkUpdatePlacementDivisions,
         importMonthlySchedules,
         updateDailySchedule,
         swapDailyShifts,
@@ -1109,6 +1120,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
         changeOwnPassword,
         resetDemoDatabase,
         assignStudentTeacher,
+        bulkAssignStudentTeacher,
         validatePlacementByAdmin,
         updateAttendanceRecord,
         deleteAttendanceRecord,

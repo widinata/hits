@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import firebaseConfig from '../../firebase-applet-config.json' with { type: 'json' };
 import type { RoleCode } from '../domain/types.ts';
 
 const RUNTIME_SESSION_SECRET = crypto.randomBytes(32).toString('hex');
@@ -81,3 +82,86 @@ export function verifySessionToken(token: string): SessionPayload | null {
     return null;
   }
 }
+
+export function generateSixDigitOtp(): string {
+  return crypto.randomInt(100000, 1000000).toString();
+}
+
+export function hashOtpCode(
+  userId: string,
+  email: string,
+  otpCode: string,
+  providedSalt?: string
+): { codeSalt: string; codeHash: string } {
+  const codeSalt = providedSalt || crypto.randomBytes(16).toString('hex');
+  const payload = `${userId}:${email.trim().toLowerCase()}:${otpCode.trim()}`;
+  const codeHash = crypto.scryptSync(payload, codeSalt, 32).toString('hex');
+  return { codeSalt, codeHash };
+}
+
+export function verifyOtpHash(
+  userId: string,
+  email: string,
+  otpCode: string,
+  codeSalt: string,
+  storedHash: string
+): boolean {
+  if (!codeSalt || !storedHash) return false;
+  try {
+    const payload = `${userId}:${email.trim().toLowerCase()}:${otpCode.trim()}`;
+    const derivedBuf = crypto.scryptSync(payload, codeSalt, 32);
+    const storedBuf = Buffer.from(storedHash, 'hex');
+    if (derivedBuf.length !== storedBuf.length) return false;
+    return crypto.timingSafeEqual(derivedBuf, storedBuf);
+  } catch {
+    return false;
+  }
+}
+
+function getMailEncryptionKey(): Buffer {
+  const material =
+    process.env.OTP_CONFIG_SECRET?.trim() ||
+    process.env.SESSION_SECRET?.trim() ||
+    process.env.DATABASE_URL?.trim() ||
+    process.env.SQL_PASSWORD?.trim() ||
+    `${firebaseConfig.projectId}:${firebaseConfig.appId}`;
+  return crypto
+    .createHash('sha256')
+    .update(`simapraktik-otp-mail:${material}`)
+    .digest();
+}
+
+export function encryptSecret(plaintext: string): string {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', getMailEncryptionKey(), iv);
+  const encrypted = Buffer.concat([
+    cipher.update(plaintext, 'utf8'),
+    cipher.final(),
+  ]);
+  const tag = cipher.getAuthTag();
+  return `aes256gcm$${iv.toString('base64url')}$${tag.toString('base64url')}$${encrypted.toString('base64url')}`;
+}
+
+export function decryptSecret(ciphertext: string | null | undefined): string {
+  if (!ciphertext || !ciphertext.startsWith('aes256gcm$')) {
+    return '';
+  }
+  const parts = ciphertext.split('$');
+  if (parts.length !== 4) return '';
+  try {
+    const iv = Buffer.from(parts[1], 'base64url');
+    const tag = Buffer.from(parts[2], 'base64url');
+    const data = Buffer.from(parts[3], 'base64url');
+    const decipher = crypto.createDecipheriv(
+      'aes-256-gcm',
+      getMailEncryptionKey(),
+      iv
+    );
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8');
+  } catch {
+    return '';
+  }
+}
+
+
