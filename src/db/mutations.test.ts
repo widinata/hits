@@ -197,3 +197,41 @@ test('user account, avatar, password, and bulk user mutations reject invalid inp
   assert.equal(samePass.ok, false);
   assert.match(samePass.message, /tidak boleh sama/i);
 });
+
+test('isTransientConnectionError and withDbRetry recover cleanly from idle SQL disconnects', async () => {
+  const { isTransientConnectionError, withDbRetry } = await import('./index.ts');
+
+  assert.equal(
+    isTransientConnectionError(new Error('Connection terminated unexpectedly')),
+    true
+  );
+  assert.equal(
+    isTransientConnectionError(Object.assign(new Error('reset'), { code: '57P01' })),
+    true
+  );
+  assert.equal(
+    isTransientConnectionError(Object.assign(new Error('auth failed'), { code: '28P01' })),
+    false
+  );
+
+  let attempts = 0;
+  const recovered = await withDbRetry(async () => {
+    attempts += 1;
+    if (attempts === 1) {
+      throw new Error('Connection terminated unexpectedly');
+    }
+    return 'ok-recovered';
+  });
+  assert.equal(recovered, 'ok-recovered');
+  assert.equal(attempts, 2);
+
+  let permAttempts = 0;
+  await assert.rejects(
+    withDbRetry(async () => {
+      permAttempts += 1;
+      throw Object.assign(new Error('duplicate key'), { code: '23505' });
+    }),
+    /duplicate key/
+  );
+  assert.equal(permAttempts, 1);
+});

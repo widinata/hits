@@ -33,7 +33,12 @@ import {
   type PublicHighlightsData,
 } from '../domain/rules.ts';
 import { hashPassword, verifyPassword } from '../lib/security.ts';
-import { db, diagnoseDatabaseError, resetDatabasePool } from './index.ts';
+import {
+  db,
+  diagnoseDatabaseError,
+  resetDatabasePool,
+  withDbRetry,
+} from './index.ts';
 import {
   activityLogs,
   attendanceCorrections,
@@ -242,13 +247,15 @@ export async function resetAllToSeedData(): Promise<void> {
 
 export async function findUserRecordByEmail(email: string) {
   try {
-    await ensureSeededIfEmpty();
-    const rows = await db
-      .select()
-      .from(users)
-      .where(eq(users.email, email.trim().toLowerCase()))
-      .limit(1);
-    return rows[0] ?? null;
+    return await withDbRetry(async () => {
+      await ensureSeededIfEmpty();
+      const rows = await db
+        .select()
+        .from(users)
+        .where(eq(users.email, email.trim().toLowerCase()))
+        .limit(1);
+      return rows[0] ?? null;
+    });
   } catch (error) {
     console.error('Database query failed (findUserRecordByEmail):', error);
     throw new Error(diagnoseDatabaseError(error), { cause: error });
@@ -257,9 +264,11 @@ export async function findUserRecordByEmail(email: string) {
 
 export async function findUserRecordById(id: string) {
   try {
-    await ensureSeededIfEmpty();
-    const rows = await db.select().from(users).where(eq(users.id, id)).limit(1);
-    return rows[0] ?? null;
+    return await withDbRetry(async () => {
+      await ensureSeededIfEmpty();
+      const rows = await db.select().from(users).where(eq(users.id, id)).limit(1);
+      return rows[0] ?? null;
+    });
   } catch (error) {
     console.error('Database query failed (findUserRecordById):', error);
     throw new Error(diagnoseDatabaseError(error), { cause: error });
@@ -582,59 +591,61 @@ export async function captureFullDatabaseSnapshot(): Promise<{
 
 export async function getPublicHighlights(): Promise<PublicHighlightsData> {
   try {
-    await ensureSeededIfEmpty();
-    const [settingRow] = await db
-      .select({ activeArchiveId: systemSettings.activeArchiveId })
-      .from(systemSettings)
-      .where(eq(systemSettings.id, 'default'))
-      .limit(1);
-
-    if (settingRow?.activeArchiveId) {
-      const [archiveRow] = await db
-        .select()
-        .from(sessionArchives)
-        .where(eq(sessionArchives.id, settingRow.activeArchiveId))
+    return await withDbRetry(async () => {
+      await ensureSeededIfEmpty();
+      const [settingRow] = await db
+        .select({ activeArchiveId: systemSettings.activeArchiveId })
+        .from(systemSettings)
+        .where(eq(systemSettings.id, 'default'))
         .limit(1);
-      if (archiveRow?.snapshotJson) {
-        const snap = archiveRow.snapshotJson as unknown as ArchiveSnapshotPayload;
-        return computePublicMonthlyHighlights({
-          students: snap.students ?? [],
-          locations: snap.practiceLocations ?? [],
-          placements: snap.placements ?? [],
-          journals: snap.dailyJournals ?? [],
-          journalReviews: snap.journalReviews ?? [],
-          attendance: snap.attendanceRecords ?? [],
-          validations: snap.attendanceValidations ?? [],
-        });
+
+      if (settingRow?.activeArchiveId) {
+        const [archiveRow] = await db
+          .select()
+          .from(sessionArchives)
+          .where(eq(sessionArchives.id, settingRow.activeArchiveId))
+          .limit(1);
+        if (archiveRow?.snapshotJson) {
+          const snap = archiveRow.snapshotJson as unknown as ArchiveSnapshotPayload;
+          return computePublicMonthlyHighlights({
+            students: snap.students ?? [],
+            locations: snap.practiceLocations ?? [],
+            placements: snap.placements ?? [],
+            journals: snap.dailyJournals ?? [],
+            journalReviews: snap.journalReviews ?? [],
+            attendance: snap.attendanceRecords ?? [],
+            validations: snap.attendanceValidations ?? [],
+          });
+        }
       }
-    }
 
-    const [
-      allStudents,
-      allLocations,
-      allPlacements,
-      allJournals,
-      allReviews,
-      allAttendance,
-      allValidations,
-    ] = await Promise.all([
-      db.select().from(students),
-      db.select().from(practiceLocations),
-      db.select().from(placements),
-      db.select().from(dailyJournals),
-      db.select().from(journalReviews),
-      db.select().from(attendanceRecords),
-      db.select().from(attendanceValidations),
-    ]);
+      const [
+        allStudents,
+        allLocations,
+        allPlacements,
+        allJournals,
+        allReviews,
+        allAttendance,
+        allValidations,
+      ] = await Promise.all([
+        db.select().from(students),
+        db.select().from(practiceLocations),
+        db.select().from(placements),
+        db.select().from(dailyJournals),
+        db.select().from(journalReviews),
+        db.select().from(attendanceRecords),
+        db.select().from(attendanceValidations),
+      ]);
 
-    return computePublicMonthlyHighlights({
-      students: allStudents as Student[],
-      locations: allLocations as PracticeLocation[],
-      placements: allPlacements as StudentPlacement[],
-      journals: allJournals as DailyJournal[],
-      journalReviews: allReviews as JournalReview[],
-      attendance: allAttendance as AttendanceRecord[],
-      validations: allValidations as AttendanceValidation[],
+      return computePublicMonthlyHighlights({
+        students: allStudents as Student[],
+        locations: allLocations as PracticeLocation[],
+        placements: allPlacements as StudentPlacement[],
+        journals: allJournals as DailyJournal[],
+        journalReviews: allReviews as JournalReview[],
+        attendance: allAttendance as AttendanceRecord[],
+        validations: allValidations as AttendanceValidation[],
+      });
     });
   } catch (error) {
     console.error('Database query failed (getPublicHighlights):', error);

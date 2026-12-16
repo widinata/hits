@@ -425,6 +425,17 @@ function extractPgErrorInfo(error) {
   }
   return { code, message };
 }
+function isTransientConnectionError(error) {
+  const { code, message } = extractPgErrorInfo(error);
+  if (code && ["ECONNRESET", "ETIMEDOUT", "EPIPE", "57P01", "57P02", "57P03", "08006", "08003"].includes(
+    code
+  )) {
+    return true;
+  }
+  return /connection terminated unexpectedly|terminating connection|cannot use a pool after calling end|connection ended unexpectedly|socket hang up/i.test(
+    message
+  );
+}
 function diagnoseDatabaseError(error) {
   const cfg = getDatabaseConfigSummary();
   if (!cfg.configured) {
@@ -455,12 +466,33 @@ function diagnoseDatabaseError(error) {
   return code ? `Koneksi database gagal (${code}). Periksa konfigurasi DATABASE_URL dan skema tabel.` : "Database initialization failed. Please try again later.";
 }
 async function resetDatabasePool() {
-  if (global._postgresPool) {
+  const oldPool = global._postgresPool;
+  global._postgresPool = void 0;
+  global._drizzleDb = void 0;
+  if (oldPool) {
     try {
-      await global._postgresPool.end();
+      await oldPool.end();
     } catch {
     }
-    global._postgresPool = void 0;
+  }
+}
+function getDrizzleDb() {
+  const activePool = createPool();
+  if (!global._drizzleDb) {
+    global._drizzleDb = drizzle(activePool, { schema: schema_exports });
+  }
+  return global._drizzleDb;
+}
+async function withDbRetry(operation) {
+  try {
+    return await operation();
+  } catch (firstError) {
+    if (!isTransientConnectionError(firstError)) {
+      throw firstError;
+    }
+    console.warn("[db-pool] Mengulang query setelah koneksi SQL terputus.");
+    await resetDatabasePool();
+    return await operation();
   }
 }
 async function checkDatabaseHealth() {
@@ -475,18 +507,21 @@ async function checkDatabaseHealth() {
     };
   }
   try {
-    await pool.query("SELECT 1");
-    const tableCheck = await pool.query(
-      "SELECT to_regclass('public.users') AS users_table"
-    );
-    const tablesReady = Boolean(tableCheck.rows[0]?.users_table);
-    return {
-      ...cfg,
-      connected: true,
-      tablesReady,
-      errorCode: tablesReady ? null : "TABLES_NOT_PUSHED",
-      errorMessage: tablesReady ? null : "Tabel database belum dibuat (jalankan npm run db:push)."
-    };
+    return await withDbRetry(async () => {
+      const activePool = createPool();
+      await activePool.query("SELECT 1");
+      const tableCheck = await activePool.query(
+        "SELECT to_regclass('public.users') AS users_table"
+      );
+      const tablesReady = Boolean(tableCheck.rows[0]?.users_table);
+      return {
+        ...cfg,
+        connected: true,
+        tablesReady,
+        errorCode: tablesReady ? null : "TABLES_NOT_PUSHED",
+        errorMessage: tablesReady ? null : "Tabel database belum dibuat (jalankan npm run db:push)."
+      };
+    });
   } catch (error) {
     const { code } = extractPgErrorInfo(error);
     return {
@@ -498,7 +533,7 @@ async function checkDatabaseHealth() {
     };
   }
 }
-var Pool, createPool, pool, db;
+var Pool, createPool, db;
 var init_db = __esm({
   "src/db/index.ts"() {
     init_schema();
@@ -507,30 +542,46 @@ var init_db = __esm({
       if (!global._postgresPool) {
         const databaseUrl = getConfiguredDatabaseUrl();
         const maxConnections = process.env.VERCEL ? 3 : 5;
-        global._postgresPool = databaseUrl ? new Pool({
+        const commonConfig = {
+          max: maxConnections,
+          idleTimeoutMillis: 1e4,
+          connectionTimeoutMillis: 1e4,
+          keepAlive: true,
+          keepAliveInitialDelayMillis: 5e3,
+          allowExitOnIdle: true
+        };
+        const nextPool = databaseUrl ? new Pool({
           connectionString: databaseUrl,
           ssl: { rejectUnauthorized: false },
-          max: maxConnections,
-          idleTimeoutMillis: 3e4,
-          connectionTimeoutMillis: 1e4
+          ...commonConfig
         }) : new Pool({
           host: process.env.SQL_HOST,
           user: process.env.SQL_USER,
           password: process.env.SQL_PASSWORD,
           database: process.env.SQL_DB_NAME,
-          max: maxConnections,
-          idleTimeoutMillis: 3e4,
-          connectionTimeoutMillis: 1e4
+          ...commonConfig
         });
-        global._postgresPool.on("error", (err) => {
-          console.error("Unexpected error on idle SQL pool client:", err);
-          global._postgresPool = void 0;
+        nextPool.on("error", (err) => {
+          const { code, message } = extractPgErrorInfo(err);
+          if (isTransientConnectionError(err)) {
+            console.warn(
+              `[db-pool] Koneksi idle SQL terputus (${code || message}); pool akan membuat koneksi baru otomatis.`
+            );
+          } else {
+            console.warn("[db-pool] Peringatan klien SQL:", code || message);
+          }
         });
+        global._postgresPool = nextPool;
       }
       return global._postgresPool;
     };
-    pool = createPool();
-    db = drizzle(pool, { schema: schema_exports });
+    db = new Proxy({}, {
+      get(_target, prop, receiver) {
+        const active = getDrizzleDb();
+        const value = Reflect.get(active, prop, receiver);
+        return typeof value === "function" ? value.bind(active) : value;
+      }
+    });
   }
 });
 
@@ -2679,9 +2730,11 @@ async function resetAllToSeedData() {
 }
 async function findUserRecordByEmail(email) {
   try {
-    await ensureSeededIfEmpty();
-    const rows = await db.select().from(users).where(eq(users.email, email.trim().toLowerCase())).limit(1);
-    return rows[0] ?? null;
+    return await withDbRetry(async () => {
+      await ensureSeededIfEmpty();
+      const rows = await db.select().from(users).where(eq(users.email, email.trim().toLowerCase())).limit(1);
+      return rows[0] ?? null;
+    });
   } catch (error) {
     console.error("Database query failed (findUserRecordByEmail):", error);
     throw new Error(diagnoseDatabaseError(error), { cause: error });
@@ -2689,9 +2742,11 @@ async function findUserRecordByEmail(email) {
 }
 async function findUserRecordById(id) {
   try {
-    await ensureSeededIfEmpty();
-    const rows = await db.select().from(users).where(eq(users.id, id)).limit(1);
-    return rows[0] ?? null;
+    return await withDbRetry(async () => {
+      await ensureSeededIfEmpty();
+      const rows = await db.select().from(users).where(eq(users.id, id)).limit(1);
+      return rows[0] ?? null;
+    });
   } catch (error) {
     console.error("Database query failed (findUserRecordById):", error);
     throw new Error(diagnoseDatabaseError(error), { cause: error });
@@ -2952,48 +3007,50 @@ async function captureFullDatabaseSnapshot() {
 }
 async function getPublicHighlights() {
   try {
-    await ensureSeededIfEmpty();
-    const [settingRow] = await db.select({ activeArchiveId: systemSettings.activeArchiveId }).from(systemSettings).where(eq(systemSettings.id, "default")).limit(1);
-    if (settingRow?.activeArchiveId) {
-      const [archiveRow] = await db.select().from(sessionArchives).where(eq(sessionArchives.id, settingRow.activeArchiveId)).limit(1);
-      if (archiveRow?.snapshotJson) {
-        const snap = archiveRow.snapshotJson;
-        return computePublicMonthlyHighlights({
-          students: snap.students ?? [],
-          locations: snap.practiceLocations ?? [],
-          placements: snap.placements ?? [],
-          journals: snap.dailyJournals ?? [],
-          journalReviews: snap.journalReviews ?? [],
-          attendance: snap.attendanceRecords ?? [],
-          validations: snap.attendanceValidations ?? []
-        });
+    return await withDbRetry(async () => {
+      await ensureSeededIfEmpty();
+      const [settingRow] = await db.select({ activeArchiveId: systemSettings.activeArchiveId }).from(systemSettings).where(eq(systemSettings.id, "default")).limit(1);
+      if (settingRow?.activeArchiveId) {
+        const [archiveRow] = await db.select().from(sessionArchives).where(eq(sessionArchives.id, settingRow.activeArchiveId)).limit(1);
+        if (archiveRow?.snapshotJson) {
+          const snap = archiveRow.snapshotJson;
+          return computePublicMonthlyHighlights({
+            students: snap.students ?? [],
+            locations: snap.practiceLocations ?? [],
+            placements: snap.placements ?? [],
+            journals: snap.dailyJournals ?? [],
+            journalReviews: snap.journalReviews ?? [],
+            attendance: snap.attendanceRecords ?? [],
+            validations: snap.attendanceValidations ?? []
+          });
+        }
       }
-    }
-    const [
-      allStudents,
-      allLocations,
-      allPlacements,
-      allJournals,
-      allReviews,
-      allAttendance,
-      allValidations
-    ] = await Promise.all([
-      db.select().from(students),
-      db.select().from(practiceLocations),
-      db.select().from(placements),
-      db.select().from(dailyJournals),
-      db.select().from(journalReviews),
-      db.select().from(attendanceRecords),
-      db.select().from(attendanceValidations)
-    ]);
-    return computePublicMonthlyHighlights({
-      students: allStudents,
-      locations: allLocations,
-      placements: allPlacements,
-      journals: allJournals,
-      journalReviews: allReviews,
-      attendance: allAttendance,
-      validations: allValidations
+      const [
+        allStudents,
+        allLocations,
+        allPlacements,
+        allJournals,
+        allReviews,
+        allAttendance,
+        allValidations
+      ] = await Promise.all([
+        db.select().from(students),
+        db.select().from(practiceLocations),
+        db.select().from(placements),
+        db.select().from(dailyJournals),
+        db.select().from(journalReviews),
+        db.select().from(attendanceRecords),
+        db.select().from(attendanceValidations)
+      ]);
+      return computePublicMonthlyHighlights({
+        students: allStudents,
+        locations: allLocations,
+        placements: allPlacements,
+        journals: allJournals,
+        journalReviews: allReviews,
+        attendance: allAttendance,
+        validations: allValidations
+      });
     });
   } catch (error) {
     console.error("Database query failed (getPublicHighlights):", error);
