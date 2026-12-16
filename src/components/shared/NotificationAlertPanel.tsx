@@ -174,7 +174,7 @@ export const NotificationAlertPanel: React.FC<NotificationAlertPanelProps> = ({
               className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-white hover:bg-slate-50"
             >
               <div className="min-w-0">
-                <div className="flex items-center gap-2 text-xs">
+                <div className="flex flex-wrap items-center gap-2 text-xs">
                   <span
                     className={`font-semibold ${
                       item.severity === 'high'
@@ -194,6 +194,19 @@ export const NotificationAlertPanel: React.FC<NotificationAlertPanelProps> = ({
                     ·
                   </span>
                   <span className="font-semibold text-slate-900">{item.title}</span>
+                  {item.dueBadge && (
+                    <span
+                      className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold border ${
+                        item.severity === 'high'
+                          ? 'bg-red-50 text-red-700 border-red-200'
+                          : item.severity === 'medium'
+                          ? 'bg-amber-50 text-amber-800 border-amber-200'
+                          : 'bg-blue-50 text-blue-700 border-blue-200'
+                      }`}
+                    >
+                      {item.dueBadge}
+                    </span>
+                  )}
                 </div>
                 <p className="text-xs text-slate-600 mt-0.5">{item.detail}</p>
               </div>

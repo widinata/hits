@@ -1,10 +1,10 @@
 import React, { useMemo, useState } from 'react';
 import {
   BookOpen,
+  CheckSquare,
   Compass,
   Download,
   Edit3,
-  Flag,
   History,
   Home,
   KeyRound,
@@ -14,7 +14,6 @@ import {
   RefreshCw,
   RotateCcw,
   Settings,
-  Shield,
   Trash2,
   Upload,
   Users,
@@ -35,6 +34,8 @@ import type {
 import { LayoutShell, type NavDestination } from '../LayoutShell';
 import { AcademicYearBackupPanel } from '../shared/AcademicYearBackupPanel';
 import { AttendanceJournalChartsPanel } from '../shared/AttendanceJournalChartsPanel';
+import { BulkPlacementModal } from '../shared/BulkPlacementModal';
+import { ConfirmDialog, type ConfirmTone } from '../shared/ConfirmDialog';
 import { JournalRecapPanel } from '../shared/JournalRecapPanel';
 import { Modal } from '../shared/Modal';
 import { NotificationAlertPanel } from '../shared/NotificationAlertPanel';
@@ -52,6 +53,7 @@ import { StatusLabel } from '../shared/StatusLabel';
 import { StudentPortfolioRecapPanel } from '../shared/StudentPortfolioRecapPanel';
 import { ToastBanner, type FeedbackBanner } from '../shared/ToastBanner';
 import { UserAvatar } from '../shared/UserAvatar';
+import { SuperAdminAuditTab } from './superadmin/SuperAdminAuditTab';
 
 export const SuperAdminWorkspace: React.FC = () => {
   const {
@@ -141,37 +143,27 @@ export const SuperAdminWorkspace: React.FC = () => {
   const [editingVal, setEditingVal] = useState<AttendanceValidation | null>(null);
   const [editingReview, setEditingReview] = useState<JournalReview | null>(null);
 
-  // Placement create/edit modal state
+  // Placement create/edit/bulk modal & confirmation state
   const [plcModalOpen, setPlcModalOpen] = useState(false);
   const [editingPlacement, setEditingPlacement] = useState<StudentPlacement | null>(null);
+  const [selectedBulkPlaceStudentIds, setSelectedBulkPlaceStudentIds] = useState<string[]>([]);
+  const [bulkPlaceSearch, setBulkPlaceSearch] = useState('');
+  const [bulkPlaceOpen, setBulkPlaceOpen] = useState(false);
 
-  // Audit filters
-  const [auditModule, setAuditModule] = useState<string>('all');
-  const [auditQuery, setAuditQuery] = useState<string>('');
-  const [onlyFlagged, setOnlyFlagged] = useState<boolean>(false);
+  const [confirmDialog, setConfirmDialog] = useState<{
+    title: string;
+    message: string;
+    confirmLabel: string;
+    tone: ConfirmTone;
+    withReason?: boolean;
+    reasonRequired?: boolean;
+    defaultReason?: string;
+    onConfirm: (reason?: string) => Promise<void>;
+  } | null>(null);
 
   const filteredUsers = useMemo(() => {
     return db.users.filter((u) => userRoleFilter === 'all' || u.role === userRoleFilter);
   }, [db.users, userRoleFilter]);
-
-  const filteredLogs = useMemo(() => {
-    return db.activityLogs.filter((l) => {
-      if (onlyFlagged && !l.isFlagged) return false;
-      if (auditModule !== 'all' && l.module !== auditModule) return false;
-      if (auditQuery.trim()) {
-        const q = auditQuery.toLowerCase();
-        if (
-          !l.userName.toLowerCase().includes(q) &&
-          !l.action.toLowerCase().includes(q) &&
-          !l.recordId.toLowerCase().includes(q) &&
-          !(l.flagLabel ?? '').toLowerCase().includes(q)
-        ) {
-          return false;
-        }
-      }
-      return true;
-    });
-  }, [db.activityLogs, auditModule, auditQuery, onlyFlagged]);
 
   // System Settings local draft
   const [draftSettings, setDraftSettings] = useState<SystemSettings>(db.settings);
@@ -464,9 +456,9 @@ export const SuperAdminWorkspace: React.FC = () => {
                   setDownloadingUsers(null);
                   setFeedback({ ok: res.ok, message: res.message });
                 }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-800 border border-slate-300 bg-white hover:bg-slate-50 rounded-lg min-h-[40px] disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-blue-800 border border-blue-200 bg-blue-50 hover:bg-blue-100 rounded-lg min-h-[40px] disabled:opacity-50"
               >
-                <Download className="w-3.5 h-3.5 text-emerald-700" aria-hidden="true" />
+                <Download className="w-3.5 h-3.5 text-blue-700" aria-hidden="true" />
                 {downloadingUsers === 'full' ? 'Mengunduh...' : 'Download Lengkap'}
               </button>
               <button
@@ -478,9 +470,9 @@ export const SuperAdminWorkspace: React.FC = () => {
                   setDownloadingUsers(null);
                   setFeedback({ ok: res.ok, message: res.message });
                 }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-amber-950 border border-amber-300 bg-amber-50 hover:bg-amber-100 rounded-lg min-h-[40px] disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-blue-800 border border-blue-200 bg-blue-50 hover:bg-blue-100 rounded-lg min-h-[40px] disabled:opacity-50"
               >
-                <KeyRound className="w-3.5 h-3.5 text-amber-700" aria-hidden="true" />
+                <KeyRound className="w-3.5 h-3.5 text-blue-700" aria-hidden="true" />
                 {downloadingUsers === 'credentials'
                   ? 'Mengunduh...'
                   : 'Download Username & Password'}
@@ -489,7 +481,7 @@ export const SuperAdminWorkspace: React.FC = () => {
                 type="button"
                 disabled={isReadOnlyArchive}
                 onClick={() => setBulkModalOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-800 border border-slate-300 bg-white hover:bg-slate-50 rounded-lg min-h-[40px] disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-blue-800 border border-blue-200 bg-blue-50 hover:bg-blue-100 rounded-lg min-h-[40px] disabled:opacity-50"
               >
                 <Upload className="w-3.5 h-3.5" aria-hidden="true" />
                 Registrasi Masal (CSV)
@@ -498,7 +490,7 @@ export const SuperAdminWorkspace: React.FC = () => {
                 type="button"
                 disabled={isReadOnlyArchive}
                 onClick={() => setUserModalOpen(true)}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg min-h-[40px] disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg min-h-[40px] disabled:opacity-50"
               >
                 <Plus className="w-3.5 h-3.5" aria-hidden="true" />
                 Input Pengguna Baru
@@ -534,8 +526,8 @@ export const SuperAdminWorkspace: React.FC = () => {
                           </span>
                         </div>
                         <div className="text-xs text-slate-600 truncate">
-                          Role diajukan: <span className="font-semibold">{u.role}</span> · {u.email} · OTP:{' '}
-                          {u.otpVerified ? 'Terverifikasi' : 'Belum'}
+                          Role diajukan: <span className="font-semibold">{u.role}</span> · {u.email} · No. HP:{' '}
+                          {u.phone || '-'}
                         </div>
                       </div>
                     </div>
@@ -579,15 +571,25 @@ export const SuperAdminWorkspace: React.FC = () => {
                       </button>
                       <button
                         type="button"
-                        onClick={async () => {
-                          const res = await updateUserAccountStatus(
-                            u.id,
-                            'locked',
-                            'Ditolak pada tahap verifikasi akun'
-                          );
-                          setFeedback({ ok: res.ok, message: res.message });
-                        }}
-                        className="px-3.5 py-2 text-xs font-semibold text-red-700 border border-red-200 hover:bg-red-50 rounded-lg"
+                        onClick={() =>
+                          setConfirmDialog({
+                            title: 'Tolak Pendaftaran Akun',
+                            message: `Tolak dan kunci pendaftaran akun ${u.name} (${u.email})?`,
+                            confirmLabel: 'Ya, Tolak Akun',
+                            tone: 'danger',
+                            withReason: true,
+                            defaultReason: 'Ditolak pada tahap verifikasi akun',
+                            onConfirm: async (reason) => {
+                              const res = await updateUserAccountStatus(
+                                u.id,
+                                'locked',
+                                reason || 'Ditolak pada tahap verifikasi akun'
+                              );
+                              setFeedback({ ok: res.ok, message: res.message });
+                            },
+                          })
+                        }
+                        className="px-3.5 py-2 text-xs font-semibold text-red-700 border border-red-200 bg-red-50 hover:bg-red-100 rounded-lg"
                       >
                         Tolak
                       </button>
@@ -693,18 +695,26 @@ export const SuperAdminWorkspace: React.FC = () => {
                             type="button"
                             disabled={isReadOnlyArchive}
                             onClick={() => openEditUserModal(u)}
-                            className="px-2.5 py-1.5 text-xs font-semibold text-blue-700 border border-blue-200 rounded-lg hover:bg-blue-50 disabled:opacity-50"
+                            className="px-2.5 py-1.5 text-xs font-semibold text-amber-800 border border-amber-300 bg-amber-50 rounded-lg hover:bg-amber-100 disabled:opacity-50"
                           >
                             Edit
                           </button>
                           <button
                             type="button"
                             disabled={isReadOnlyArchive}
-                            onClick={async () => {
-                              const res = await resetUserPassword(u.id);
-                              setFeedback({ ok: res.ok, message: res.message });
-                            }}
-                            className="px-2.5 py-1.5 text-xs font-semibold text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-100 disabled:opacity-50"
+                            onClick={() =>
+                              setConfirmDialog({
+                                title: 'Reset Kata Sandi Akun',
+                                message: `Reset kata sandi ${u.name} (${u.email}) ke kata sandi default (${DEFAULT_TEMP_PASSWORD})?`,
+                                confirmLabel: 'Ya, Reset Sandi',
+                                tone: 'warning',
+                                onConfirm: async () => {
+                                  const res = await resetUserPassword(u.id);
+                                  setFeedback({ ok: res.ok, message: res.message });
+                                },
+                              })
+                            }
+                            className="px-2.5 py-1.5 text-xs font-semibold text-amber-800 border border-amber-300 bg-amber-50 rounded-lg hover:bg-amber-100 disabled:opacity-50"
                           >
                             Reset Sandi
                           </button>
@@ -712,15 +722,25 @@ export const SuperAdminWorkspace: React.FC = () => {
                             <button
                               type="button"
                               disabled={isReadOnlyArchive || u.id === currentUser?.id}
-                              onClick={async () => {
-                                const res = await updateUserAccountStatus(
-                                  u.id,
-                                  'locked',
-                                  'Dibekukan oleh Super Admin'
-                                );
-                                setFeedback({ ok: res.ok, message: res.message });
-                              }}
-                              className="px-2.5 py-1.5 text-xs font-semibold text-amber-800 border border-amber-200 rounded-lg hover:bg-amber-50 disabled:opacity-50"
+                              onClick={() =>
+                                setConfirmDialog({
+                                  title: 'Bekukan Akun Pengguna',
+                                  message: `Bekukan akses masuk akun ${u.name} (${u.email})?`,
+                                  confirmLabel: 'Ya, Bekukan Akun',
+                                  tone: 'warning',
+                                  withReason: true,
+                                  defaultReason: 'Dibekukan oleh Super Admin',
+                                  onConfirm: async (reason) => {
+                                    const res = await updateUserAccountStatus(
+                                      u.id,
+                                      'locked',
+                                      reason || 'Dibekukan oleh Super Admin'
+                                    );
+                                    setFeedback({ ok: res.ok, message: res.message });
+                                  },
+                                })
+                              }
+                              className="px-2.5 py-1.5 text-xs font-semibold text-amber-800 border border-amber-300 bg-amber-50 rounded-lg hover:bg-amber-100 disabled:opacity-50"
                             >
                               Bekukan
                             </button>
@@ -736,7 +756,7 @@ export const SuperAdminWorkspace: React.FC = () => {
                                 );
                                 setFeedback({ ok: res.ok, message: res.message });
                               }}
-                              className="px-2.5 py-1.5 text-xs font-semibold text-emerald-700 border border-emerald-200 rounded-lg hover:bg-emerald-50 disabled:opacity-50"
+                              className="px-2.5 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-50"
                             >
                               Aktifkan
                             </button>
@@ -745,7 +765,7 @@ export const SuperAdminWorkspace: React.FC = () => {
                             type="button"
                             disabled={isReadOnlyArchive || u.id === currentUser?.id}
                             onClick={() => setDeletingUser(u)}
-                            className="px-2.5 py-1.5 text-xs font-semibold text-red-700 border border-red-200 rounded-lg hover:bg-red-50 disabled:opacity-50"
+                            className="px-2.5 py-1.5 text-xs font-semibold text-red-700 border border-red-200 bg-red-50 rounded-lg hover:bg-red-100 disabled:opacity-50"
                           >
                             Hapus
                           </button>
@@ -772,12 +792,12 @@ export const SuperAdminWorkspace: React.FC = () => {
                 Atur koordinat geofence tempat praktik dan terbitkan jadwal penempatan siswa.
               </p>
             </div>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <button
                 type="button"
                 disabled={isReadOnlyArchive}
                 onClick={openCreateLocationModal}
-                className="px-3.5 py-2 text-xs font-semibold text-slate-800 border border-slate-300 bg-white hover:bg-slate-50 rounded-lg disabled:opacity-50"
+                className="px-3.5 py-2 text-xs font-semibold text-emerald-800 border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 rounded-lg disabled:opacity-50"
               >
                 + Tambah Lokasi
               </button>
@@ -785,7 +805,7 @@ export const SuperAdminWorkspace: React.FC = () => {
                 type="button"
                 disabled={isReadOnlyArchive}
                 onClick={() => setPlcModalOpen(true)}
-                className="px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg disabled:opacity-50"
+                className="px-3.5 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-50"
               >
                 + Terbitkan Penempatan
               </button>
@@ -847,7 +867,7 @@ export const SuperAdminWorkspace: React.FC = () => {
                         type="button"
                         disabled={isReadOnlyArchive}
                         onClick={() => openEditLocationModal(loc)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-blue-700 border border-blue-200 hover:bg-blue-50 rounded-lg disabled:opacity-50"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-amber-800 border border-amber-300 bg-amber-50 hover:bg-amber-100 rounded-lg disabled:opacity-50"
                       >
                         <Edit3 className="w-3.5 h-3.5" aria-hidden="true" />
                         Edit Lokasi
@@ -859,7 +879,7 @@ export const SuperAdminWorkspace: React.FC = () => {
                           setForceDeleteLocation(false);
                           setDeletingLocation(loc);
                         }}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-red-700 border border-red-200 hover:bg-red-50 rounded-lg disabled:opacity-50"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-red-700 border border-red-200 bg-red-50 hover:bg-red-100 rounded-lg disabled:opacity-50"
                       >
                         <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                         Hapus
@@ -871,6 +891,151 @@ export const SuperAdminWorkspace: React.FC = () => {
             })}
           </div>
 
+          {/* Penempatan Masal Siswa (Sistem Centang) */}
+          <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <div className="px-4 py-3.5 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div>
+                <h2 className="text-sm font-bold text-slate-900 inline-flex items-center gap-1.5">
+                  <CheckSquare className="w-4 h-4 text-emerald-700" aria-hidden="true" />
+                  Penempatan Masal Siswa dari Daftar Tabel (Sistem Centang)
+                </h2>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  Centang beberapa siswa sekaligus untuk menempatkan mereka ke tempat praktik &amp; shift tujuan dalam satu kali simpan.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  aria-label="Cari siswa untuk penempatan masal"
+                  value={bulkPlaceSearch}
+                  onChange={(e) => setBulkPlaceSearch(e.target.value)}
+                  placeholder="Cari nama / kelas siswa..."
+                  className="px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white min-w-[180px]"
+                />
+                <button
+                  type="button"
+                  disabled={selectedBulkPlaceStudentIds.length === 0 || isReadOnlyArchive}
+                  onClick={() => setBulkPlaceOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg whitespace-nowrap disabled:opacity-50"
+                >
+                  <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                  Tempatkan {selectedBulkPlaceStudentIds.length} Siswa Tercentang
+                </button>
+              </div>
+            </div>
+            <div className="overflow-x-auto max-h-64 overflow-y-auto">
+              <table className="w-full text-left border-collapse">
+                <thead className="sticky top-0 bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600 z-10">
+                  <tr>
+                    <th className="py-2.5 px-4 w-10">
+                      <input
+                        type="checkbox"
+                        aria-label="Pilih semua siswa untuk penempatan masal"
+                        disabled={isReadOnlyArchive || db.students.length === 0}
+                        checked={(() => {
+                          const q = bulkPlaceSearch.trim().toLowerCase();
+                          const list = q
+                            ? db.students.filter(
+                                (s) =>
+                                  s.name.toLowerCase().includes(q) ||
+                                  s.className.toLowerCase().includes(q)
+                              )
+                            : db.students;
+                          return (
+                            list.length > 0 &&
+                            list.every((s) => selectedBulkPlaceStudentIds.includes(s.id))
+                          );
+                        })()}
+                        onChange={(e) => {
+                          const q = bulkPlaceSearch.trim().toLowerCase();
+                          const list = q
+                            ? db.students.filter(
+                                (s) =>
+                                  s.name.toLowerCase().includes(q) ||
+                                  s.className.toLowerCase().includes(q)
+                              )
+                            : db.students;
+                          if (e.target.checked) {
+                            setSelectedBulkPlaceStudentIds(list.map((s) => s.id));
+                          } else {
+                            setSelectedBulkPlaceStudentIds([]);
+                          }
+                        }}
+                        className="rounded border-slate-300"
+                      />
+                    </th>
+                    <th className="py-2.5 px-3">Siswa &amp; Kelas</th>
+                    <th className="py-2.5 px-3">Pembimbing</th>
+                    <th className="py-2.5 px-3">Lokasi &amp; Bagian Saat Ini</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-xs">
+                  {db.students
+                    .filter((s) => {
+                      const q = bulkPlaceSearch.trim().toLowerCase();
+                      if (!q) return true;
+                      return (
+                        s.name.toLowerCase().includes(q) ||
+                        s.className.toLowerCase().includes(q) ||
+                        s.nis.toLowerCase().includes(q)
+                      );
+                    })
+                    .map((stu) => {
+                      const tch = db.teachers.find((t) => t.id === stu.teacherId);
+                      const plc =
+                        db.placements.find((p) => p.studentId === stu.id && p.status === 'Aktif') ??
+                        db.placements.find((p) => p.studentId === stu.id);
+                      const loc = db.practiceLocations.find((l) => l.id === plc?.locationId);
+                      const checked = selectedBulkPlaceStudentIds.includes(stu.id);
+                      return (
+                        <tr
+                          key={stu.id}
+                          onClick={() => {
+                            if (isReadOnlyArchive) return;
+                            setSelectedBulkPlaceStudentIds((prev) =>
+                              prev.includes(stu.id)
+                                ? prev.filter((id) => id !== stu.id)
+                                : [...prev, stu.id]
+                            );
+                          }}
+                          className={`cursor-pointer ${checked ? 'bg-emerald-50/70' : 'hover:bg-slate-50'}`}
+                        >
+                          <td className="py-2 px-4" onClick={(e) => e.stopPropagation()}>
+                            <input
+                              type="checkbox"
+                              aria-label={`Centang penempatan ${stu.name}`}
+                              disabled={isReadOnlyArchive}
+                              checked={checked}
+                              onChange={(e) => {
+                                if (e.target.checked) {
+                                  setSelectedBulkPlaceStudentIds((prev) => [...prev, stu.id]);
+                                } else {
+                                  setSelectedBulkPlaceStudentIds((prev) =>
+                                    prev.filter((id) => id !== stu.id)
+                                  );
+                                }
+                              }}
+                              className="rounded border-slate-300"
+                            />
+                          </td>
+                          <td className="py-2 px-3 font-semibold text-slate-900">
+                            {stu.name}{' '}
+                            <span className="font-normal text-slate-500">({stu.className})</span>
+                          </td>
+                          <td className="py-2 px-3 text-slate-700">{tch?.name ?? '—'}</td>
+                          <td className="py-2 px-3 text-slate-700">
+                            {loc
+                              ? `${loc.name}${plc?.assignedDivision ? ` · ${plc.assignedDivision}` : ''}`
+                              : 'Belum ditempatkan'}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
           {/* Placements Table */}
           <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
             <div className="overflow-x-auto">
@@ -879,6 +1044,7 @@ export const SuperAdminWorkspace: React.FC = () => {
                   <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
                     <th className="py-3 px-4">Siswa</th>
                     <th className="py-3 px-4">Tempat Praktik</th>
+                    <th className="py-3 px-4">Bagian / Divisi</th>
                     <th className="py-3 px-4">Mentor Industri</th>
                     <th className="py-3 px-4">Guru Pembimbing</th>
                     <th className="py-3 px-4">Shift &amp; Jam</th>
@@ -898,6 +1064,9 @@ export const SuperAdminWorkspace: React.FC = () => {
                           {stu?.name}
                         </td>
                         <td className="py-3 px-4 text-xs text-slate-700">{loc?.name}</td>
+                        <td className="py-3 px-4 text-xs text-slate-700">
+                          {plc.assignedDivision || '—'}
+                        </td>
                         <td className="py-3 px-4 text-xs text-slate-700">{adm?.name}</td>
                         <td className="py-3 px-4 text-xs text-slate-700">{tch?.name}</td>
                         <td className="py-3 px-4 font-mono tabular-nums text-xs text-slate-700">
@@ -910,7 +1079,7 @@ export const SuperAdminWorkspace: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => setEditingPlacement(plc)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50 rounded-lg"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-amber-800 border border-amber-300 bg-amber-50 hover:bg-amber-100 rounded-lg"
                           >
                             <Edit3 className="w-3.5 h-3.5" aria-hidden="true" />
                             Ubah
@@ -1051,7 +1220,7 @@ export const SuperAdminWorkspace: React.FC = () => {
                             type="button"
                             disabled={isReadOnlyArchive}
                             onClick={() => setEditingJournal(j)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-slate-700 border border-slate-300 hover:bg-slate-50 rounded-lg disabled:opacity-50"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-amber-800 border border-amber-300 bg-amber-50 hover:bg-amber-100 rounded-lg disabled:opacity-50"
                           >
                             <Edit3 className="w-3 h-3" aria-hidden="true" />
                             Edit Jurnal
@@ -1059,11 +1228,24 @@ export const SuperAdminWorkspace: React.FC = () => {
                           <button
                             type="button"
                             disabled={isReadOnlyArchive}
-                            onClick={async () => {
-                              const res = await deleteDailyJournalRecord(j.id, 'Dihapus oleh Super Admin');
-                              setFeedback({ ok: res.ok, message: res.message });
-                            }}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-red-700 border border-red-200 hover:bg-red-50 rounded-lg disabled:opacity-50"
+                            onClick={() =>
+                              setConfirmDialog({
+                                title: 'Hapus Jurnal Harian',
+                                message: `Hapus jurnal harian tanggal ${j.date} milik ${stu?.name ?? j.studentId}?`,
+                                confirmLabel: 'Ya, Hapus Jurnal',
+                                tone: 'danger',
+                                withReason: true,
+                                defaultReason: 'Dihapus oleh Super Admin',
+                                onConfirm: async (reason) => {
+                                  const res = await deleteDailyJournalRecord(
+                                    j.id,
+                                    reason || 'Dihapus oleh Super Admin'
+                                  );
+                                  setFeedback({ ok: res.ok, message: res.message });
+                                },
+                              })
+                            }
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-red-700 border border-red-200 bg-red-50 hover:bg-red-100 rounded-lg disabled:opacity-50"
                           >
                             <Trash2 className="w-3 h-3" aria-hidden="true" />
                             Hapus Jurnal
@@ -1090,17 +1272,30 @@ export const SuperAdminWorkspace: React.FC = () => {
                                   type="button"
                                   disabled={isReadOnlyArchive}
                                   onClick={() => setEditingReview(r)}
-                                  className="text-[11px] font-semibold text-blue-700 hover:underline disabled:opacity-50"
+                                  className="text-[11px] font-semibold text-amber-700 hover:underline disabled:opacity-50"
                                 >
                                   Edit Nilai ★
                                 </button>
                                 <button
                                   type="button"
                                   disabled={isReadOnlyArchive}
-                                  onClick={async () => {
-                                    const res = await deleteJournalReview(r.id, 'Dihapus oleh Super Admin');
-                                    setFeedback({ ok: res.ok, message: res.message });
-                                  }}
+                                  onClick={() =>
+                                    setConfirmDialog({
+                                      title: 'Hapus Nilai Bintang Jurnal',
+                                      message: `Hapus ulasan dan tanda bintang dari ${r.reviewerName}?`,
+                                      confirmLabel: 'Ya, Hapus Nilai',
+                                      tone: 'danger',
+                                      withReason: true,
+                                      defaultReason: 'Dihapus oleh Super Admin',
+                                      onConfirm: async (reason) => {
+                                        const res = await deleteJournalReview(
+                                          r.id,
+                                          reason || 'Dihapus oleh Super Admin'
+                                        );
+                                        setFeedback({ ok: res.ok, message: res.message });
+                                      },
+                                    })
+                                  }
                                   className="text-[11px] font-semibold text-red-700 hover:underline disabled:opacity-50"
                                 >
                                   Hapus Nilai
@@ -1172,18 +1367,31 @@ export const SuperAdminWorkspace: React.FC = () => {
                                   type="button"
                                   disabled={isReadOnlyArchive}
                                   onClick={() => setEditingAtt(att)}
-                                  className="px-2 py-1 text-xs font-semibold text-slate-700 border border-slate-300 hover:bg-slate-100 rounded-lg disabled:opacity-50"
+                                  className="px-2 py-1 text-xs font-semibold text-amber-800 border border-amber-300 bg-amber-50 hover:bg-amber-100 rounded-lg disabled:opacity-50"
                                 >
                                   Edit Absen
                                 </button>
                                 <button
                                   type="button"
                                   disabled={isReadOnlyArchive}
-                                  onClick={async () => {
-                                    const res = await deleteAttendanceRecord(att.id, 'Dihapus oleh Super Admin');
-                                    setFeedback({ ok: res.ok, message: res.message });
-                                  }}
-                                  className="px-2 py-1 text-xs font-semibold text-red-700 border border-red-200 hover:bg-red-50 rounded-lg disabled:opacity-50"
+                                  onClick={() =>
+                                    setConfirmDialog({
+                                      title: 'Hapus Data Absensi',
+                                      message: `Hapus catatan absensi tanggal ${att.date} untuk ${stu?.name ?? att.studentId}?`,
+                                      confirmLabel: 'Ya, Hapus Absensi',
+                                      tone: 'danger',
+                                      withReason: true,
+                                      defaultReason: 'Dihapus oleh Super Admin',
+                                      onConfirm: async (reason) => {
+                                        const res = await deleteAttendanceRecord(
+                                          att.id,
+                                          reason || 'Dihapus oleh Super Admin'
+                                        );
+                                        setFeedback({ ok: res.ok, message: res.message });
+                                      },
+                                    })
+                                  }
+                                  className="px-2 py-1 text-xs font-semibold text-red-700 border border-red-200 bg-red-50 hover:bg-red-100 rounded-lg disabled:opacity-50"
                                 >
                                   Hapus
                                 </button>
@@ -1193,18 +1401,31 @@ export const SuperAdminWorkspace: React.FC = () => {
                                       type="button"
                                       disabled={isReadOnlyArchive}
                                       onClick={() => setEditingVal(existingVal)}
-                                      className="px-2 py-1 text-xs font-semibold text-blue-700 border border-blue-200 hover:bg-blue-50 rounded-lg disabled:opacity-50"
+                                      className="px-2 py-1 text-xs font-semibold text-amber-800 border border-amber-300 bg-amber-50 hover:bg-amber-100 rounded-lg disabled:opacity-50"
                                     >
                                       Edit Nilai
                                     </button>
                                     <button
                                       type="button"
                                       disabled={isReadOnlyArchive}
-                                      onClick={async () => {
-                                        const res = await deleteValidationScore(existingVal.id, 'Dihapus oleh Super Admin');
-                                        setFeedback({ ok: res.ok, message: res.message });
-                                      }}
-                                      className="px-2 py-1 text-xs font-semibold text-red-700 hover:bg-red-50 rounded-lg disabled:opacity-50"
+                                      onClick={() =>
+                                        setConfirmDialog({
+                                          title: 'Hapus Nilai Kompetensi',
+                                          message: `Hapus nilai kompetensi tanggal ${att.date} untuk ${stu?.name ?? att.studentId}?`,
+                                          confirmLabel: 'Ya, Hapus Nilai',
+                                          tone: 'danger',
+                                          withReason: true,
+                                          defaultReason: 'Dihapus oleh Super Admin',
+                                          onConfirm: async (reason) => {
+                                            const res = await deleteValidationScore(
+                                              existingVal.id,
+                                              reason || 'Dihapus oleh Super Admin'
+                                            );
+                                            setFeedback({ ok: res.ok, message: res.message });
+                                          },
+                                        })
+                                      }
+                                      className="px-2 py-1 text-xs font-semibold text-red-700 border border-red-200 bg-red-50 hover:bg-red-100 rounded-lg disabled:opacity-50"
                                     >
                                       Hapus Nilai
                                     </button>
@@ -1226,167 +1447,12 @@ export const SuperAdminWorkspace: React.FC = () => {
 
       {/* 4. AUDIT TRAIL & LOGIN HISTORY */}
       {activeTab === 'audit' && (
-        <div className="space-y-6">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <h1 className="text-xl font-bold text-slate-900">
-                Audit Trail &amp; Riwayat Login
-              </h1>
-              <p className="text-sm text-slate-600 mt-0.5">
-                Log aktivitas bersifat permanen (append-only) dan tidak dapat diubah atau dihapus.
-              </p>
-            </div>
-            <div className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700">
-              <Shield className="w-4 h-4 text-blue-700" aria-hidden="true" />
-              Audit Immutability Aktif
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-white border border-slate-200 rounded-xl p-4 items-end">
-            <div>
-              <label htmlFor="aud-q" className="block text-xs font-semibold text-slate-700 mb-1">
-                Cari Pengguna / Aksi / ID Record
-              </label>
-              <input
-                id="aud-q"
-                type="text"
-                value={auditQuery}
-                onChange={(e) => setAuditQuery(e.target.value)}
-                placeholder="Contoh: Validasi, Shift, Raka..."
-                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
-              />
-            </div>
-            <div>
-              <label htmlFor="aud-mod" className="block text-xs font-semibold text-slate-700 mb-1">
-                Filter Modul
-              </label>
-              <select
-                id="aud-mod"
-                value={auditModule}
-                onChange={(e) => setAuditModule(e.target.value)}
-                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
-              >
-                <option value="all">Semua Modul</option>
-                {[
-                  'Akun',
-                  'Pengguna',
-                  'Role',
-                  'Penempatan',
-                  'Jadwal',
-                  'Absensi',
-                  'Validasi',
-                  'Izin',
-                  'Sakit',
-                  'Jurnal',
-                  'Guru',
-                  'Warning',
-                  'Sistem',
-                ].map((m) => (
-                  <option key={m} value={m}>
-                    {m}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <label className="flex items-center gap-2 px-3 py-2 border border-amber-200 bg-amber-50/70 rounded-lg cursor-pointer text-xs font-semibold text-amber-900">
-              <input
-                type="checkbox"
-                checked={onlyFlagged}
-                onChange={(e) => setOnlyFlagged(e.target.checked)}
-                className="w-4 h-4 accent-amber-700"
-              />
-              <Flag className="w-3.5 h-3.5 text-amber-700 shrink-0" aria-hidden="true" />
-              Hanya Histori Ditandai ({db.activityLogs.filter((l) => l.isFlagged).length})
-            </label>
-          </div>
-
-          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                    <th className="py-3 px-4">Waktu Server</th>
-                    <th className="py-3 px-4">Aktor &amp; Role</th>
-                    <th className="py-3 px-4">Modul · Aksi</th>
-                    <th className="py-3 px-4">Perubahan (Sebelum → Sesudah)</th>
-                    <th className="py-3 px-4">Alasan</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 text-xs">
-                  {filteredLogs.map((log) => (
-                    <tr
-                      key={log.id}
-                      className={`align-top ${
-                        log.isFlagged ? 'bg-amber-50/60 hover:bg-amber-50' : 'hover:bg-slate-50'
-                      }`}
-                    >
-                      <td className="py-3 px-4 font-mono tabular-nums text-slate-700 whitespace-nowrap">
-                        {log.timestamp.replace('T', ' ')}
-                      </td>
-                      <td className="py-3 px-4">
-                        <div className="font-semibold text-slate-900">{log.userName}</div>
-                        <div className="text-slate-500">
-                          {log.userRole} · {log.ipAddress}
-                        </div>
-                      </td>
-                      <td className="py-3 px-4">
-                        <div className="font-semibold text-slate-900">
-                          {log.module} · {log.action}
-                        </div>
-                        <div className="font-mono text-slate-500">ID: {log.recordId}</div>
-                        {log.isFlagged && (
-                          <span className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-100 text-amber-900 font-semibold text-[11px]">
-                            <Flag className="w-3 h-3" aria-hidden="true" />
-                            {log.flagLabel || 'Ditandai'}
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-3 px-4 text-slate-700 max-w-xs">
-                        {log.beforeData && (
-                          <span className="block text-slate-500">
-                            Sebelum: {log.beforeData}
-                          </span>
-                        )}
-                        {log.afterData && (
-                          <span className="block text-slate-900 font-medium">
-                            Sesudah: {log.afterData}
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-3 px-4 text-slate-600 max-w-xs">{log.reason}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          <section className="bg-white border border-slate-200 rounded-xl p-5">
-            <h2 className="text-base font-semibold text-slate-900 mb-3">
-              Riwayat Login &amp; Percobaan Gagal
-            </h2>
-            <div className="divide-y divide-slate-100 text-xs">
-              {db.loginLogs.map((lin) => (
-                <div
-                  key={lin.id}
-                  className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
-                >
-                  <div>
-                    <span className="font-mono tabular-nums text-slate-600 mr-2">
-                      {lin.timestamp.replace('T', ' ')}
-                    </span>
-                    <span className="font-semibold text-slate-900">{lin.email}</span>
-                    <span className="text-slate-600">
-                      {' '}
-                      · {lin.device} ({lin.ipAddress}) · {lin.note}
-                    </span>
-                  </div>
-                  <StatusLabel value={lin.status} />
-                </div>
-              ))}
-            </div>
-          </section>
-        </div>
+        <SuperAdminAuditTab
+          activityLogs={db.activityLogs}
+          loginLogs={db.loginLogs}
+          today={today}
+          onFeedback={setFeedback}
+        />
       )}
 
       {/* 5. PENGATURAN SISTEM & BACKUP */}
@@ -1404,11 +1470,20 @@ export const SuperAdminWorkspace: React.FC = () => {
             <div className="flex gap-2">
               <button
                 type="button"
-                onClick={async () => {
-                  const res = await resetDemoDatabase();
-                  setFeedback({ ok: res.ok, message: res.message });
-                }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-red-700 border border-red-200 bg-white hover:bg-red-50 rounded-lg"
+                onClick={() =>
+                  setConfirmDialog({
+                    title: 'Reset Seluruh Data ke Kondisi Demo Awal',
+                    message:
+                      'Seluruh data akun tambahan, absensi baru, dan jurnal uji coba akan dikembalikan ke data awal sistem. Lanjutkan?',
+                    confirmLabel: 'Ya, Reset Data Demo',
+                    tone: 'danger',
+                    onConfirm: async () => {
+                      const res = await resetDemoDatabase();
+                      setFeedback({ ok: res.ok, message: res.message });
+                    },
+                  })
+                }
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 rounded-lg"
               >
                 <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
                 Reset Data Demo
@@ -1524,7 +1599,7 @@ export const SuperAdminWorkspace: React.FC = () => {
                 );
                 setFeedback({ ok: res.ok, message: res.message });
               }}
-              className="px-5 py-2.5 text-sm font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg"
+              className="px-5 py-2.5 text-sm font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg"
             >
               Simpan Konfigurasi Sistem
             </button>
@@ -1660,7 +1735,7 @@ export const SuperAdminWorkspace: React.FC = () => {
             <button
               type="submit"
               disabled={isReadOnlyArchive}
-              className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg disabled:opacity-50"
+              className="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-50"
             >
               {editingLocation ? 'Simpan Perubahan Lokasi' : 'Simpan Lokasi Baru'}
             </button>
@@ -1956,7 +2031,7 @@ export const SuperAdminWorkspace: React.FC = () => {
             </button>
             <button
               type="submit"
-              className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg"
+              className="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg"
             >
               Simpan &amp; Buat Akun Aktif
             </button>
@@ -2042,7 +2117,7 @@ export const SuperAdminWorkspace: React.FC = () => {
             <button
               type="submit"
               disabled={isReadOnlyArchive}
-              className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg disabled:opacity-50"
+              className="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-50"
             >
               Daftarkan Semua Akun
             </button>
@@ -2222,7 +2297,7 @@ export const SuperAdminWorkspace: React.FC = () => {
             <button
               type="submit"
               disabled={isReadOnlyArchive}
-              className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg disabled:opacity-50"
+              className="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-50"
             >
               Simpan Perubahan Akun
             </button>
@@ -2268,6 +2343,31 @@ export const SuperAdminWorkspace: React.FC = () => {
           </div>
         </div>
       </Modal>
+
+      <BulkPlacementModal
+        open={bulkPlaceOpen}
+        onClose={() => setBulkPlaceOpen(false)}
+        selectedStudents={db.students.filter((s) =>
+          selectedBulkPlaceStudentIds.includes(s.id)
+        )}
+        onSuccess={() => setSelectedBulkPlaceStudentIds([])}
+        onFeedback={setFeedback}
+      />
+
+      <ConfirmDialog
+        open={Boolean(confirmDialog)}
+        onClose={() => setConfirmDialog(null)}
+        title={confirmDialog?.title ?? ''}
+        message={confirmDialog?.message ?? ''}
+        confirmLabel={confirmDialog?.confirmLabel}
+        tone={confirmDialog?.tone ?? 'danger'}
+        withReason={confirmDialog?.withReason}
+        reasonRequired={confirmDialog?.reasonRequired}
+        defaultReason={confirmDialog?.defaultReason}
+        onConfirm={async (reason) => {
+          await confirmDialog?.onConfirm(reason);
+        }}
+      />
 
       <AttendanceEditModal
         record={editingAtt}

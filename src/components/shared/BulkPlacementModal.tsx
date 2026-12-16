@@ -10,12 +10,22 @@ export const BulkPlacementModal: React.FC<{
   open: boolean;
   onClose: () => void;
   selectedStudents: Student[];
+  defaultLocationId?: string;
+  lockLocation?: boolean;
   onSuccess?: () => void;
   onFeedback: (fb: FeedbackBanner) => void;
-}> = ({ open, onClose, selectedStudents, onSuccess, onFeedback }) => {
+}> = ({
+  open,
+  onClose,
+  selectedStudents,
+  defaultLocationId,
+  lockLocation = false,
+  onSuccess,
+  onFeedback,
+}) => {
   const { db, today, currentUser, isReadOnlyArchive, bulkSavePlacements } = useAppStore();
 
-  const [locationId, setLocationId] = useState(db.practiceLocations[0]?.id || '');
+  const [locationId, setLocationId] = useState(defaultLocationId || db.practiceLocations[0]?.id || '');
   const [adminId, setAdminId] = useState(db.practiceAdmins[0]?.id || '');
   const [teacherId, setTeacherId] = useState(db.teachers[0]?.id || '');
   const [shiftName, setShiftName] = useState('Shift 1 (Morning)');
@@ -33,7 +43,7 @@ export const BulkPlacementModal: React.FC<{
 
   useEffect(() => {
     if (!open) return;
-    const locId = db.practiceLocations[0]?.id || '';
+    const locId = defaultLocationId || db.practiceLocations[0]?.id || '';
     setLocationId(locId);
     const adm = db.practiceAdmins.find((a) => a.locationId === locId) ?? db.practiceAdmins[0];
     setAdminId(adm?.id || '');
@@ -46,7 +56,15 @@ export const BulkPlacementModal: React.FC<{
     setPullFromPrevious(true);
     setReason('Penempatan PKL masal melalui daftar centang siswa');
     setBusy(false);
-  }, [open, db.practiceLocations, db.practiceAdmins, db.teachers, db.locationShifts, myTeacher?.id]);
+  }, [
+    open,
+    defaultLocationId,
+    db.practiceLocations,
+    db.practiceAdmins,
+    db.teachers,
+    db.locationShifts,
+    myTeacher?.id,
+  ]);
 
   const availableLocationShifts = useMemo(
     () => db.locationShifts.filter((s) => s.locationId === locationId),
@@ -161,8 +179,9 @@ export const BulkPlacementModal: React.FC<{
             <select
               id="bpm-loc"
               value={locationId}
+              disabled={lockLocation}
               onChange={(e) => handleLocationChange(e.target.value)}
-              className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+              className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white disabled:bg-slate-100"
             >
               {db.practiceLocations.map((l) => (
                 <option key={l.id} value={l.id}>

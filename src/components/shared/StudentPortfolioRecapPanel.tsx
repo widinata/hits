@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Download,
   ExternalLink,
+  FileSpreadsheet,
   Printer,
   Star,
 } from 'lucide-react';
@@ -14,6 +15,7 @@ import {
   computeCompetencyAverages,
   computeJournalStarSummary,
   formatCsvExport,
+  formatExcelHtmlExport,
   sanitizeExternalHttpUrl,
 } from '../../domain/rules';
 import type {
@@ -261,6 +263,86 @@ export const StudentPortfolioRecapPanel: React.FC<StudentPortfolioRecapPanelProp
     });
   };
 
+  const handleExportPortfolioExcel = () => {
+    if (!activeStudent) return;
+    const headers = [
+      'NIS',
+      'Nama Siswa',
+      'Kelas',
+      'Tanggal',
+      'Tempat Praktik',
+      'Shift',
+      'Kompetensi',
+      'Kegiatan',
+      'Hasil',
+      'Bintang Admin',
+      'Bintang Guru',
+      'Link Bukti',
+      'Status Jurnal',
+    ];
+    const rows = scopedJournals.map((j) => {
+      const loc = locations.find((l) => l.id === j.locationId);
+      const stars = computeJournalStarSummary(
+        journalReviews.filter((r) => r.journalId === j.id)
+      );
+      return [
+        activeStudent.nis,
+        activeStudent.name,
+        activeStudent.className,
+        j.date,
+        loc?.name ?? j.locationId,
+        `${j.shiftName} (${j.startTime}-${j.endTime})`,
+        j.competency,
+        j.activities,
+        j.outcomes,
+        stars.adminStar !== null ? `${stars.adminStar}/5` : '-',
+        stars.teacherStar !== null ? `${stars.teacherStar}/5` : '-',
+        j.evidenceUrl ?? '-',
+        j.status,
+      ];
+    });
+    if (rows.length === 0) {
+      rows.push([
+        activeStudent.nis,
+        activeStudent.name,
+        activeStudent.className,
+        '-',
+        locations.find((l) => l.id === activePlacement?.locationId)?.name ?? '-',
+        '-',
+        'Ringkasan Kehadiran & Nilai',
+        `Hadir ${attendanceSummary.hadir}, Terlambat ${attendanceSummary.terlambat}, Izin ${attendanceSummary.izin}, Sakit ${attendanceSummary.sakit}, Alpa ${attendanceSummary.alpa}`,
+        `Kehadiran ${attendanceSummary.attendancePercentage}% · Rata-rata Kompetensi ${competencyAverages.overall}/5`,
+        '-',
+        '-',
+        '-',
+        '-',
+      ]);
+    }
+    const html = formatExcelHtmlExport({
+      title: `LAPORAN PORTOFOLIO PRAKTIK KERJA INDUSTRI — ${activeStudent.name}`,
+      subtitle: `SMK Negeri 1 Kubutambahan · ${activeStudent.major} (${activeStudent.className})`,
+      metaLines: [
+        `NIS: ${activeStudent.nis} · Guru Pembimbing: ${supervisorTeacher?.name ?? 'Belum dipetakan'}`,
+        `Kehadiran: ${attendanceSummary.attendancePercentage}% · Nilai Kompetensi: ${
+          competencyAverages.count > 0 ? `${competencyAverages.overall}/5` : '-'
+        } · Akumulasi Bintang: ${starMetrics.totalStars}★ · Cakupan: ${periodLabel}`,
+      ],
+      headers,
+      rows,
+    });
+    const blob = new Blob([html], { type: 'application/vnd.ms-excel;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `portofolio-${activeStudent.nis}-${activeStudent.name.toLowerCase().replace(/\s+/g, '-')}.xls`;
+    a.click();
+    URL.revokeObjectURL(url);
+    onFeedback?.({
+      ok: true,
+      message: `Portofolio Excel (.xls) ${activeStudent.name} berhasil diunduh.`,
+    });
+  };
+
   if (!activeStudent) {
     return (
       <div className="bg-white border border-slate-200 rounded-xl p-6 text-sm text-slate-600">
@@ -286,10 +368,18 @@ export const StudentPortfolioRecapPanel: React.FC<StudentPortfolioRecapPanelProp
             <button
               type="button"
               onClick={handleExportPortfolioCsv}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#112238] border border-[#D8CEBC] bg-white hover:bg-[#FAF8F4] rounded-lg min-h-[40px]"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-blue-800 border border-blue-200 bg-blue-50 hover:bg-blue-100 rounded-lg min-h-[40px]"
             >
               <Download className="w-3.5 h-3.5" aria-hidden="true" />
-              Unduh CSV Portofolio
+              Unduh CSV
+            </button>
+            <button
+              type="button"
+              onClick={handleExportPortfolioExcel}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg min-h-[40px]"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" aria-hidden="true" />
+              Unduh Excel (.xls)
             </button>
             <button
               type="button"

@@ -1,9 +1,10 @@
 import React, { useMemo, useState } from 'react';
-import { Download, ExternalLink, Printer, Star } from 'lucide-react';
+import { Download, ExternalLink, FileSpreadsheet, Printer, Star } from 'lucide-react';
 import {
   computeJournalStarSummary,
   filterJournalsByPeriod,
   formatCsvExport,
+  formatExcelHtmlExport,
   sanitizeExternalHttpUrl,
 } from '../../domain/rules';
 import type {
@@ -129,6 +130,62 @@ export const JournalRecapPanel: React.FC<{
     });
   };
 
+  const handleExportExcel = () => {
+    const headers = [
+      'Tanggal',
+      'Siswa',
+      'Tempat Praktik',
+      'Shift',
+      'Jam',
+      'Kompetensi',
+      'Kegiatan',
+      'Link Bukti Foto',
+      'Bintang Admin',
+      'Bintang Guru',
+      'Status',
+    ];
+    const rows = items.map((j) => {
+      const stu = students.find((s) => s.id === j.studentId);
+      const loc = locations.find((l) => l.id === j.locationId);
+      const jRevs = reviews.filter((r) => r.journalId === j.id);
+      const stars = computeJournalStarSummary(jRevs);
+      return [
+        j.date,
+        stu?.name ?? j.studentId,
+        loc?.name ?? j.locationId,
+        j.shiftName,
+        `${j.startTime}-${j.endTime}`,
+        j.competency,
+        j.activities,
+        j.evidenceUrl ?? '-',
+        stars.adminStar !== null ? `${stars.adminStar}/5` : '-',
+        stars.teacherStar !== null ? `${stars.teacherStar}/5` : '-',
+        j.status,
+      ];
+    });
+    const html = formatExcelHtmlExport({
+      title: 'REKAPITULASI JURNAL HARIAN PRAKTIK KERJA INDUSTRI (PKL)',
+      subtitle: 'SMK Negeri 1 Kubutambahan · Program HITS Jurusan Perhotelan',
+      metaLines: [
+        `Periode: ${periodLabel}`,
+        `Total Entri: ${items.length} · Tanggal Ekspor: ${today}`,
+      ],
+      headers,
+      rows,
+    });
+    const blob = new Blob([html], { type: 'application/vnd.ms-excel;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `rekap-jurnal-hits-${periodMode}-${rangeStart}.xls`;
+    a.click();
+    URL.revokeObjectURL(url);
+    onFeedback?.({
+      ok: true,
+      message: `Rekap Excel (${items.length} jurnal · ${periodLabel}) berhasil diunduh.`,
+    });
+  };
+
   return (
     <div className="space-y-4">
       {/* Filter & Action Toolbar (Hidden in print output) */}
@@ -137,17 +194,25 @@ export const JournalRecapPanel: React.FC<{
           <div>
             <h2 className="text-base font-bold text-[#112238]">{title}</h2>
             <p className="text-xs text-slate-600 mt-0.5">
-              Pilih periode rekap mingguan, bulanan, atau rentang tanggal berkala untuk dicetak (PDF/Printer) atau diekspor.
+              Pilih periode rekap mingguan, bulanan, atau rentang tanggal berkala untuk dicetak (PDF/Printer) atau diekspor ke CSV / Excel.
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
               onClick={handleExportCsv}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#112238] border border-[#D8CEBC] bg-white hover:bg-[#FAF8F4] rounded-lg min-h-[40px]"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-blue-800 border border-blue-200 bg-blue-50 hover:bg-blue-100 rounded-lg min-h-[40px]"
             >
               <Download className="w-3.5 h-3.5" aria-hidden="true" />
-              Unduh CSV Rekap
+              Unduh CSV
+            </button>
+            <button
+              type="button"
+              onClick={handleExportExcel}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg min-h-[40px]"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" aria-hidden="true" />
+              Unduh Excel (.xls)
             </button>
             <button
               type="button"

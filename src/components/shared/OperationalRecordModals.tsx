@@ -194,7 +194,7 @@ export const AttendanceEditModal: React.FC<{
           <button
             type="submit"
             disabled={isReadOnlyArchive}
-            className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg disabled:opacity-50"
+            className="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-50"
           >
             Simpan Perubahan
           </button>
@@ -363,7 +363,7 @@ export const JournalAdminEditModal: React.FC<{
           <button
             type="submit"
             disabled={isReadOnlyArchive}
-            className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg disabled:opacity-50"
+            className="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-50"
           >
             Simpan Perubahan Jurnal
           </button>
@@ -521,7 +521,7 @@ export const ValidationScoreEditModal: React.FC<{
           <button
             type="submit"
             disabled={isReadOnlyArchive}
-            className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg disabled:opacity-50"
+            className="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-50"
           >
             Simpan Nilai
           </button>
@@ -645,7 +645,7 @@ export const JournalReviewEditModal: React.FC<{
           <button
             type="submit"
             disabled={isReadOnlyArchive}
-            className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg disabled:opacity-50"
+            className="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-50"
           >
             Simpan Review Bintang
           </button>

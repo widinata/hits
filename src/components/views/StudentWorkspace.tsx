@@ -173,23 +173,24 @@ export const StudentWorkspace: React.FC = () => {
   const [photoProof, setPhotoProof] = useState<string>('selfie_lokasi.jpg');
   const [gpsLoading, setGpsLoading] = useState(false);
   const [taskRolePreset, setTaskRolePreset] = useState<string>(
-    todaySchedule?.taskRole ?? HOSPITALITY_TASK_ROLE_PRESETS[0]
+    todaySchedule?.taskRole ?? anyPlacement?.assignedDivision ?? HOSPITALITY_TASK_ROLE_PRESETS[0]
   );
   const [customTaskRole, setCustomTaskRole] = useState<string>('');
 
   useEffect(() => {
-    if (todaySchedule?.taskRole) {
+    const preferredRole = todaySchedule?.taskRole ?? anyPlacement?.assignedDivision;
+    if (preferredRole) {
       const isPreset = (HOSPITALITY_TASK_ROLE_PRESETS as readonly string[]).includes(
-        todaySchedule.taskRole
+        preferredRole
       );
       if (isPreset) {
-        setTaskRolePreset(todaySchedule.taskRole);
+        setTaskRolePreset(preferredRole);
       } else {
         setTaskRolePreset('Lainnya');
-        setCustomTaskRole(todaySchedule.taskRole);
+        setCustomTaskRole(preferredRole);
       }
     }
-  }, [todaySchedule?.taskRole, student?.id]);
+  }, [todaySchedule?.taskRole, anyPlacement?.assignedDivision, student?.id]);
 
   const activeCoords = useMemo(() => {
     if (!location) return { lat: deviceLat, lng: deviceLng, acc: deviceAcc };
@@ -533,9 +534,9 @@ export const StudentWorkspace: React.FC = () => {
                         </span>
                       </div>
                       <div>
-                        <span className="text-slate-500 block">Tugas Terjadwal</span>
+                        <span className="text-slate-500 block">Tugas / Divisi</span>
                         <span className="font-semibold text-slate-900 mt-0.5 block">
-                          {todaySchedule.taskRole ?? 'Front Office / Receptionist'}
+                          {todaySchedule.taskRole ?? placement.assignedDivision ?? 'Front Office / Receptionist'}
                         </span>
                       </div>
                       <div>
@@ -557,7 +558,7 @@ export const StudentWorkspace: React.FC = () => {
                     {todaySchedule?.isHoliday
                       ? 'Hari ini dijadwalkan Libur / Off Duty (Tidak ada kewajiban check-in/out).'
                       : placement
-                      ? `Pedoman shift aktif: ${placement.shiftName} (${placement.checkInStart} – ${placement.checkOutEnd}).`
+                      ? `Pedoman shift aktif: ${placement.shiftName} (${placement.checkInStart} – ${placement.checkOutEnd})${placement.assignedDivision ? ` · Bagian: ${placement.assignedDivision}` : ''}.`
                       : 'Tidak ada jadwal praktik aktif hari ini.'}
                   </p>
                 )}
@@ -723,7 +724,7 @@ export const StudentWorkspace: React.FC = () => {
                     type="button"
                     onClick={handleCheckIn}
                     disabled={!placement || isReadOnlyArchive}
-                    className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors disabled:opacity-50"
+                    className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg transition-colors disabled:opacity-50"
                   >
                     <MapPin className="w-4 h-4" aria-hidden="true" />
                     Check-in Sekarang
@@ -733,7 +734,7 @@ export const StudentWorkspace: React.FC = () => {
                     type="button"
                     onClick={handleCheckOut}
                     disabled={isReadOnlyArchive}
-                    className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors disabled:opacity-50"
+                    className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-amber-600 hover:bg-amber-700 rounded-lg transition-colors disabled:opacity-50"
                   >
                     <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
                     Check-out Selesai Praktik
@@ -766,6 +767,12 @@ export const StudentWorkspace: React.FC = () => {
                     {mentor && (
                       <span className="block text-xs text-slate-600">{mentor.position}</span>
                     )}
+                  </div>
+                  <div className="pt-3">
+                    <span className="text-xs text-slate-500 block">Bagian / Divisi Bertugas</span>
+                    <span className="font-semibold text-slate-900">
+                      {anyPlacement?.assignedDivision || 'Menunggu penempatan divisi oleh Admin Industri'}
+                    </span>
                   </div>
                   <div className="pt-3">
                     <span className="text-xs text-slate-500 block">Guru Pembimbing</span>
@@ -949,7 +956,7 @@ export const StudentWorkspace: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => openCorrectionModal(att)}
-                          className="px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50 rounded-lg transition-colors"
+                          className="px-3 py-1.5 text-xs font-semibold text-amber-800 border border-amber-300 bg-amber-50 hover:bg-amber-100 rounded-lg transition-colors"
                         >
                           Ajukan Koreksi
                         </button>
@@ -1261,7 +1268,7 @@ export const StudentWorkspace: React.FC = () => {
                       type="button"
                       disabled={isReadOnlyArchive}
                       onClick={() => handleSaveJournal(true)}
-                      className="flex-1 min-h-[44px] px-4 py-2 text-sm font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg disabled:opacity-50"
+                      className="flex-1 min-h-[44px] px-4 py-2 text-sm font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-50"
                     >
                       {editingJournal ? 'Simpan Perbaikan Jurnal' : 'Kirim Jurnal'}
                     </button>
@@ -1359,7 +1366,7 @@ export const StudentWorkspace: React.FC = () => {
                               type="button"
                               disabled={isReadOnlyArchive}
                               onClick={() => startEditJournal(j)}
-                              className="text-xs font-semibold text-blue-700 hover:underline disabled:opacity-50"
+                              className="text-xs font-semibold text-amber-700 hover:underline disabled:opacity-50"
                             >
                               Perbaiki / Edit Jurnal (Belum Divalidasi)
                             </button>
@@ -1492,7 +1499,7 @@ export const StudentWorkspace: React.FC = () => {
               <button
                 type="submit"
                 disabled={isReadOnlyArchive}
-                className="w-full min-h-[44px] px-4 py-2.5 text-sm font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg disabled:opacity-50"
+                className="w-full min-h-[44px] px-4 py-2.5 text-sm font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-50"
               >
                 Kirim Pengajuan {reqKind === 'izin' ? 'Izin' : 'Sakit'}
               </button>
@@ -1639,7 +1646,7 @@ export const StudentWorkspace: React.FC = () => {
                                 setWarningReplyMap((prev) => ({ ...prev, [w.id]: '' }));
                               }
                             }}
-                            className="px-3 py-1.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg whitespace-nowrap disabled:opacity-50"
+                            className="px-3 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg whitespace-nowrap disabled:opacity-50"
                           >
                             Kirim Respons
                           </button>
@@ -1869,7 +1876,7 @@ export const StudentWorkspace: React.FC = () => {
             <button
               type="submit"
               disabled={isReadOnlyArchive}
-              className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg disabled:opacity-50"
+              className="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-50"
             >
               Kirim Permintaan Koreksi
             </button>

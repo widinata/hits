@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, ArrowRightLeft } from 'lucide-react';
 import { useAppStore } from '../../context/AppStore';
+import { HOSPITALITY_TASK_ROLE_PRESETS } from '../../data/seedData';
 import { detectPlacementAndShiftConflict } from '../../domain/rules';
 import type { PlacementStatus, Student, StudentPlacement } from '../../domain/types';
 import { Modal } from './Modal';
@@ -56,6 +57,9 @@ export const PlacementEditModal: React.FC<{
   const [status, setStatus] = useState<PlacementStatus>(
     initialPlacement?.status || defaultStatus || 'Aktif'
   );
+  const [assignedDivision, setAssignedDivision] = useState<string>(
+    initialPlacement?.assignedDivision || ''
+  );
   const [pullFromPrevious, setPullFromPrevious] = useState(false);
   const [reason, setReason] = useState('');
 
@@ -82,6 +86,7 @@ export const PlacementEditModal: React.FC<{
     setShiftName(initialPlacement?.shiftName || locShifts[0]?.shiftName || 'Shift 1 (Morning)');
     setCheckInStart(initialPlacement?.checkInStart || locShifts[0]?.startTime || '07:00');
     setCheckOutEnd(initialPlacement?.checkOutEnd || locShifts[0]?.endTime || '15:00');
+    setAssignedDivision(initialPlacement?.assignedDivision || '');
     setStatus(
       initialPlacement?.status ||
         defaultStatus ||
@@ -204,6 +209,7 @@ export const PlacementEditModal: React.FC<{
       checkInStart,
       checkOutEnd,
       radiusMeters: loc?.radiusMeters ?? initialPlacement?.radiusMeters ?? 150,
+      assignedDivision: assignedDivision.trim() || null,
       status,
       reason: reason.trim(),
       pullFromPrevious,
@@ -424,7 +430,26 @@ export const PlacementEditModal: React.FC<{
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label htmlFor="pm-div" className="block text-xs font-semibold text-slate-700 mb-1">
+              Bagian / Divisi Bertugas (Opsional)
+            </label>
+            <input
+              id="pm-div"
+              type="text"
+              list="pm-div-list"
+              value={assignedDivision}
+              onChange={(e) => setAssignedDivision(e.target.value)}
+              placeholder="Mis. Front Office / Housekeeping / Kitchen"
+              className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+            />
+            <datalist id="pm-div-list">
+              {HOSPITALITY_TASK_ROLE_PRESETS.map((p) => (
+                <option key={p} value={p} />
+              ))}
+            </datalist>
+          </div>
           <div>
             <label htmlFor="pm-status" className="block text-xs font-semibold text-slate-700 mb-1">
               Status Penempatan
@@ -442,27 +467,28 @@ export const PlacementEditModal: React.FC<{
               <option value="Ditolak">Ditolak</option>
             </select>
           </div>
-          <div className="sm:col-span-2">
-            <label htmlFor="pm-reason" className="block text-xs font-semibold text-slate-700 mb-1">
-              Alasan / Keterangan Penempatan
-            </label>
-            <input
-              id="pm-reason"
-              type="text"
-              required
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
-              placeholder="Contoh: Penempatan PKL Gelombang 1 / Tarik ke Padma Legian"
-              className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
-            />
-          </div>
+        </div>
+
+        <div>
+          <label htmlFor="pm-reason" className="block text-xs font-semibold text-slate-700 mb-1">
+            Alasan / Keterangan Penempatan
+          </label>
+          <input
+            id="pm-reason"
+            type="text"
+            required
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            placeholder="Contoh: Penempatan PKL Gelombang 1 / Tarik ke Padma Legian"
+            className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+          />
         </div>
 
         <div className="flex justify-end gap-2 pt-2">
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2 text-xs font-semibold text-slate-700 border border-slate-300 rounded-lg"
+            className="px-4 py-2 text-xs font-semibold text-slate-700 border border-slate-300 hover:bg-slate-100 rounded-lg"
           >
             Batal
           </button>
@@ -474,7 +500,7 @@ export const PlacementEditModal: React.FC<{
               adminIndustriCrossLocationBlocked ||
               Boolean(conflict && !pullFromPrevious)
             }
-            className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg disabled:opacity-50"
+            className="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-50"
           >
             {conflict && pullFromPrevious ? 'Tarik Siswa & Simpan Penempatan' : 'Simpan & Catat Histori'}
           </button>

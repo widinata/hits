@@ -1,0 +1,994 @@
+import { and, eq } from 'drizzle-orm';
+import { getTodayIsoDate } from '../../data/seedData.ts';
+import {
+  canTransitionWarningStatus,
+  detectAutomaticWarnings,
+  evaluateGpsCheckIn,
+  evaluateGpsCheckOut,
+} from '../../domain/rules.ts';
+import type {
+  AttendanceCorrection,
+  AttendanceRecord,
+  AttendanceStatus,
+  AttendanceValidation,
+  User,
+  WarningItem,
+  WarningPriority,
+  WarningStatus,
+} from '../../domain/types.ts';
+import { db } from '../index.ts';
+import { insertActivityLog, loadScopedDatabaseState } from '../repository.ts';
+import {
+  attendanceCorrections,
+  attendanceRecords,
+  attendanceValidations,
+  placements,
+  practiceAdmins,
+  practiceLocations,
+  schedules,
+  students,
+  systemSettings,
+  teachers,
+  warnings,
+} from '../schema.ts';
+import {
+  assertCanManageStudentRecord,
+  buildAuditEntry,
+  nowHHmm,
+  nowIso,
+  resolveActorStudent,
+  type MutationResult,
+} from './shared.ts';
+
+export async function performGpsCheckInDb(
+  actor: User,
+  input: {
+    studentId: string;
+    lat: number;
+    lng: number;
+    accuracyMeters: number;
+    taskRole: string;
+    qrCode?: string;
+    photoProofName?: string | null;
+    customTime?: string;
+  }
+): Promise<MutationResult> {
+  try {
+    const cleanTaskRole = input.taskRole.trim();
+    if (!cleanTaskRole) {
+      return {
+        ok: false,
+        message: 'Peran tugas praktik wajib dipilih atau diisi saat absen.',
+      };
+    }
+
+    const stuCheck = await resolveActorStudent(actor, input.studentId);
+    if (stuCheck === 'FORBIDDEN') {
+      return { ok: false, message: 'Tidak diizinkan melakukan absensi untuk siswa lain.' };
+    }
+    if (!stuCheck) {
+      return { ok: false, message: 'Data siswa tidak ditemukan.' };
+    }
+
+    const today = getTodayIsoDate();
+    const [placement] = await db
+      .select()
+      .from(placements)
+      .where(and(eq(placements.studentId, input.studentId), eq(placements.status, 'Aktif')))
+      .limit(1);
+    if (!placement) {
+      return { ok: false, message: 'Siswa belum memiliki penempatan praktik aktif.' };
+    }
+
+    const [location] = await db
+      .select()
+      .from(practiceLocations)
+      .where(eq(practiceLocations.id, placement.locationId))
+      .limit(1);
+    if (!location) {
+      return { ok: false, message: 'Lokasi praktik tidak ditemukan.' };
+    }
+
+    const [schedule] = await db
+      .select()
+      .from(schedules)
+      .where(and(eq(schedules.studentId, input.studentId), eq(schedules.date, today)))
+      .limit(1);
+
+    const [existingToday] = await db
+      .select()
+      .from(attendanceRecords)
+      .where(
+        and(
+          eq(attendanceRecords.studentId, input.studentId),
+          eq(attendanceRecords.date, today)
+        )
+      )
+      .limit(1);
+
+    if (existingToday && existingToday.checkInTime) {
+      return { ok: false, message: 'Check-in hari ini sudah tercatat.' };
+    }
+
+    const [settingsRow] = await db
+      .select()
+      .from(systemSettings)
+      .where(eq(systemSettings.id, 'default'))
+      .limit(1);
+
+    const nowTime = input.customTime || nowHHmm();
+    const evalRes = evaluateGpsCheckIn({
+      studentLat: input.lat,
+      studentLng: input.lng,
+      locationLat: location.latitude,
+      locationLng: location.longitude,
+      radiusMeters: placement.radiusMeters,
+      gpsAccuracyMeters: input.accuracyMeters,
+      maxGpsAccuracyMeters: settingsRow?.maxGpsAccuracyMeters ?? 80,
+      scheduledStartTime: schedule?.startTime ?? placement.checkInStart,
+      checkInTime: nowTime,
+      lateGraceMinutes: settingsRow?.lateGraceMinutes ?? 10,
+      hasActiveSchedule: Boolean(schedule && !schedule.isHoliday),
+      requireDynamicQr: settingsRow?.requireDynamicQr ?? true,
+      providedQrCode: input.qrCode,
+      expectedQrCode: location.dynamicQrCode,
+    });
+
+    if (!evalRes.allowed) {
+      return {
+        ok: false,
+        message: evalRes.rejectionReason || 'Check-in ditolak oleh aturan sistem.',
+      };
+    }
+
+    const recordId = `att-${Date.now()}`;
+    await db.insert(attendanceRecords).values({
+      id: recordId,
+      studentId: input.studentId,
+      placementId: placement.id,
+      locationId: location.id,
+      date: today,
+      shiftName: schedule?.shiftName ?? placement.shiftName,
+      taskRole: cleanTaskRole,
+      checkInTime: nowTime,
+      checkOutTime: null,
+      checkInLat: input.lat,
+      checkInLng: input.lng,
+      checkInAccuracyMeters: input.accuracyMeters,
+      distanceMeters: evalRes.distanceMeters,
+      deviceInfo: 'Web / Mobile Browser',
+      qrVerified:
+        Boolean(input.qrCode) &&
+        input.qrCode?.trim().toUpperCase() === location.dynamicQrCode.toUpperCase(),
+      photoProofName: input.photoProofName ?? null,
+      attendanceStatus: evalRes.attendanceStatus,
+      validationStatus: 'Menunggu validasi',
+      incompleteWarning: false,
+    });
+
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: 'Check-in GPS',
+        module: 'Absensi',
+        recordId,
+        beforeData: null,
+        afterData: `Status: ${evalRes.attendanceStatus} · Peran Tugas: ${cleanTaskRole} · Jam: ${nowTime} · Jarak: ${evalRes.distanceMeters}m`,
+        reason: 'Absensi masuk sesuai jadwal praktik HITS',
+        result: 'Berhasil',
+      })
+    );
+
+    const warnNote =
+      evalRes.warnings.length > 0 ? ` Catatan: ${evalRes.warnings[0]}` : '';
+    return {
+      ok: true,
+      message: `Check-in berhasil (${evalRes.attendanceStatus} · Tugas: ${cleanTaskRole}, jarak ${evalRes.distanceMeters}m). Menunggu validasi admin tempat praktik.${warnNote}`,
+    };
+  } catch (error) {
+    console.error('performGpsCheckInDb failed:', error);
+    throw new Error('Gagal menyimpan check-in ke database.', { cause: error });
+  }
+}
+
+export async function performCheckOutDb(
+  actor: User,
+  attendanceId: string,
+  customTime?: string
+): Promise<MutationResult> {
+  try {
+    const [rec] = await db
+      .select()
+      .from(attendanceRecords)
+      .where(eq(attendanceRecords.id, attendanceId))
+      .limit(1);
+    if (!rec) return { ok: false, message: 'Data absensi tidak ditemukan.' };
+
+    const stuCheck = await resolveActorStudent(actor, rec.studentId);
+    if (stuCheck === 'FORBIDDEN') {
+      return { ok: false, message: 'Tidak diizinkan check-out untuk siswa lain.' };
+    }
+
+    if (rec.checkOutTime) {
+      return { ok: false, message: 'Check-out sudah tercatat sebelumnya.' };
+    }
+    const outTime = customTime || nowHHmm();
+    const [schedule] = await db
+      .select()
+      .from(schedules)
+      .where(and(eq(schedules.studentId, rec.studentId), eq(schedules.date, rec.date)))
+      .limit(1);
+    const [placement] = await db
+      .select()
+      .from(placements)
+      .where(eq(placements.id, rec.placementId))
+      .limit(1);
+
+    const schStart = schedule?.startTime ?? placement?.checkInStart ?? '07:00';
+    const schEnd = schedule?.endTime ?? placement?.checkOutEnd ?? '15:00';
+    const outEval = evaluateGpsCheckOut({
+      checkOutTime: outTime,
+      scheduledStartTime: schStart,
+      scheduledEndTime: schEnd,
+    });
+
+    await db
+      .update(attendanceRecords)
+      .set({ checkOutTime: outTime, incompleteWarning: false })
+      .where(eq(attendanceRecords.id, attendanceId));
+
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: `Check-out Praktik (${outEval.verdict})`,
+        module: 'Absensi',
+        recordId: attendanceId,
+        beforeData: `Check-in: ${rec.checkInTime} · Check-out: -`,
+        afterData: `Check-in: ${rec.checkInTime} · Check-out: ${outTime} (Shift ${schStart}-${schEnd})`,
+        reason: outEval.note,
+        result: 'Berhasil',
+      })
+    );
+
+    return { ok: true, message: outEval.note };
+  } catch (error) {
+    console.error('performCheckOutDb failed:', error);
+    throw new Error('Gagal menyimpan check-out ke database.', { cause: error });
+  }
+}
+
+export async function submitAttendanceCorrectionDb(
+  actor: User,
+  input: {
+    attendanceId: string;
+    studentId: string;
+    issueType: AttendanceCorrection['issueType'];
+    proposedCheckIn: string | null;
+    proposedCheckOut: string | null;
+    proposedStatus: AttendanceStatus;
+    reason: string;
+    evidenceFileName: string | null;
+  }
+): Promise<MutationResult> {
+  try {
+    if (!input.reason.trim() || input.reason.trim().length < 5) {
+      return { ok: false, message: 'Alasan koreksi wajib diisi minimal 5 karakter.' };
+    }
+    const stuCheck = await resolveActorStudent(actor, input.studentId);
+    if (stuCheck === 'FORBIDDEN') {
+      return { ok: false, message: 'Tidak diizinkan mengajukan koreksi untuk siswa lain.' };
+    }
+
+    const [rec] = await db
+      .select()
+      .from(attendanceRecords)
+      .where(eq(attendanceRecords.id, input.attendanceId))
+      .limit(1);
+    if (!rec) return { ok: false, message: 'Data absensi tidak ditemukan.' };
+
+    const corrId = `cor-${Date.now()}`;
+    await db.insert(attendanceCorrections).values({
+      id: corrId,
+      attendanceId: rec.id,
+      studentId: input.studentId,
+      requestedByUserId: actor.id,
+      issueType: input.issueType,
+      beforeSnapshot: {
+        checkInTime: rec.checkInTime,
+        checkOutTime: rec.checkOutTime,
+        attendanceStatus: rec.attendanceStatus,
+      },
+      proposedChange: {
+        checkInTime: input.proposedCheckIn,
+        checkOutTime: input.proposedCheckOut,
+        attendanceStatus: input.proposedStatus,
+      },
+      reason: input.reason.trim(),
+      evidenceFileName: input.evidenceFileName,
+      status: 'Waiting Verification',
+      reviewedByUserId: null,
+      reviewedAt: null,
+      reviewNote: null,
+      createdAt: nowIso(),
+    });
+
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: 'Ajukan Koreksi Absensi',
+        module: 'Absensi',
+        recordId: corrId,
+        beforeData: `In: ${rec.checkInTime ?? '-'}, Out: ${rec.checkOutTime ?? '-'}`,
+        afterData: `Usulan In: ${input.proposedCheckIn ?? '-'}, Out: ${input.proposedCheckOut ?? '-'}`,
+        reason: input.reason.trim(),
+        result: 'Berhasil',
+      })
+    );
+
+    return { ok: true, message: 'Permintaan koreksi dikirim ke validator.' };
+  } catch (error) {
+    console.error('submitAttendanceCorrectionDb failed:', error);
+    throw new Error('Gagal menyimpan permintaan koreksi.', { cause: error });
+  }
+}
+
+
+export async function validateAttendanceAndEvaluateDb(
+  actor: User,
+  input: {
+    attendanceId: string;
+    checkInVerdict: AttendanceValidation['checkInVerdict'];
+    checkOutVerdict: AttendanceValidation['checkOutVerdict'];
+    finalAttendanceStatus: AttendanceStatus;
+    activityAlignment: AttendanceValidation['activityAlignment'];
+    scores: AttendanceValidation['scores'];
+    notes: string;
+    followUpFlag: AttendanceValidation['followUpFlag'];
+  }
+): Promise<MutationResult> {
+  try {
+    const [att] = await db
+      .select()
+      .from(attendanceRecords)
+      .where(eq(attendanceRecords.id, input.attendanceId))
+      .limit(1);
+    if (!att) return { ok: false, message: 'Data absensi tidak ditemukan.' };
+
+    const [padm] = await db
+      .select()
+      .from(practiceAdmins)
+      .where(eq(practiceAdmins.userId, actor.id))
+      .limit(1);
+
+    const [existingVal] = await db
+      .select()
+      .from(attendanceValidations)
+      .where(eq(attendanceValidations.attendanceId, att.id))
+      .limit(1);
+
+    const valId = existingVal?.id ?? `val-${Date.now()}`;
+    const nextValidationStatus =
+      input.checkInVerdict === 'Tidak Valid'
+        ? 'Ditolak'
+        : input.checkInVerdict === 'Perlu Klarifikasi'
+        ? 'Menunggu tindak lanjut guru'
+        : 'Valid';
+
+    await db
+      .update(attendanceRecords)
+      .set({
+        attendanceStatus: input.finalAttendanceStatus,
+        validationStatus: nextValidationStatus,
+      })
+      .where(eq(attendanceRecords.id, att.id));
+
+    const valPayload = {
+      id: valId,
+      attendanceId: att.id,
+      validatorId: padm?.id ?? actor.id,
+      checkInVerdict: input.checkInVerdict,
+      checkOutVerdict: input.checkOutVerdict,
+      finalAttendanceStatus: input.finalAttendanceStatus,
+      activityAlignment: input.activityAlignment,
+      scores: input.scores,
+      notes: input.notes.trim(),
+      followUpFlag: input.followUpFlag,
+      validatedAt: nowIso(),
+    };
+
+    if (existingVal) {
+      await db
+        .update(attendanceValidations)
+        .set(valPayload)
+        .where(eq(attendanceValidations.id, valId));
+    } else {
+      await db.insert(attendanceValidations).values(valPayload);
+    }
+
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: 'Validasi & Penilaian Industri',
+        module: 'Validasi',
+        recordId: att.id,
+        beforeData: `Status: ${att.attendanceStatus} (${att.validationStatus})`,
+        afterData: `Status: ${input.finalAttendanceStatus} (${nextValidationStatus}) · Skor rata-rata ${
+          Math.round(
+            ((input.scores.sikap +
+              input.scores.disiplin +
+              input.scores.keterampilan +
+              input.scores.inisiatif) /
+              4) *
+              10
+          ) / 10
+        }/5`,
+        reason: input.notes.trim() || 'Validasi harian mentor tempat praktik',
+        result: 'Berhasil',
+        approvalId: valId,
+      })
+    );
+
+    return { ok: true, message: 'Validasi absensi dan evaluasi berhasil disimpan.' };
+  } catch (error) {
+    console.error('validateAttendanceAndEvaluateDb failed:', error);
+    throw new Error('Gagal menyimpan validasi absensi.', { cause: error });
+  }
+}
+
+export async function reviewCorrectionRequestDb(
+  actor: User,
+  correctionId: string,
+  decision: 'Approved' | 'Rejected',
+  note: string
+): Promise<MutationResult> {
+  try {
+    const [corr] = await db
+      .select()
+      .from(attendanceCorrections)
+      .where(eq(attendanceCorrections.id, correctionId))
+      .limit(1);
+    if (!corr) return { ok: false, message: 'Permintaan koreksi tidak ditemukan.' };
+
+    const [rec] = await db
+      .select()
+      .from(attendanceRecords)
+      .where(eq(attendanceRecords.id, corr.attendanceId))
+      .limit(1);
+    if (!rec) return { ok: false, message: 'Record absensi terkait tidak ditemukan.' };
+
+    await db
+      .update(attendanceCorrections)
+      .set({
+        status: decision,
+        reviewedByUserId: actor.id,
+        reviewedAt: nowIso(),
+        reviewNote: note.trim() || null,
+      })
+      .where(eq(attendanceCorrections.id, correctionId));
+
+    if (decision === 'Approved') {
+      await db
+        .update(attendanceRecords)
+        .set({
+          checkInTime: corr.proposedChange.checkInTime,
+          checkOutTime: corr.proposedChange.checkOutTime,
+          attendanceStatus: corr.proposedChange.attendanceStatus,
+          validationStatus:
+            actor.role === 'super_admin' || actor.role === 'guru'
+              ? 'Absen dikoreksi oleh admin'
+              : 'Absen diperbaiki',
+          incompleteWarning: false,
+        })
+        .where(eq(attendanceRecords.id, rec.id));
+    }
+
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: `${decision === 'Approved' ? 'Setujui' : 'Tolak'} Koreksi Absensi`,
+        module: 'Absensi',
+        recordId: rec.id,
+        beforeData: `In: ${rec.checkInTime ?? '-'}, Out: ${rec.checkOutTime ?? '-'}, Status: ${rec.attendanceStatus}`,
+        afterData:
+          decision === 'Approved'
+            ? `In: ${corr.proposedChange.checkInTime ?? '-'}, Out: ${corr.proposedChange.checkOutTime ?? '-'}, Status: ${corr.proposedChange.attendanceStatus}`
+            : 'Ditolak (data tetap seperti semula)',
+        reason: note.trim() || corr.reason,
+        result: 'Berhasil',
+        approvalId: correctionId,
+      })
+    );
+
+    return {
+      ok: true,
+      message:
+        decision === 'Approved'
+          ? 'Koreksi absensi disetujui dan riwayat audit tercatat.'
+          : 'Permintaan koreksi ditolak.',
+    };
+  } catch (error) {
+    console.error('reviewCorrectionRequestDb failed:', error);
+    throw new Error('Gagal memverifikasi koreksi absensi.', { cause: error });
+  }
+}
+
+
+export async function updateWarningStatusDb(
+  actor: User,
+  input: {
+    warningId: string;
+    nextStatus: WarningStatus;
+    followUpNotes: string;
+  }
+): Promise<MutationResult> {
+  try {
+    const [wrn] = await db
+      .select()
+      .from(warnings)
+      .where(eq(warnings.id, input.warningId))
+      .limit(1);
+    if (!wrn) return { ok: false, message: 'Warning tidak ditemukan.' };
+    if (!canTransitionWarningStatus(wrn.status as WarningStatus, input.nextStatus)) {
+      return {
+        ok: false,
+        message: `Transisi status dari ${wrn.status} ke ${input.nextStatus} tidak diizinkan oleh alur.`,
+      };
+    }
+
+    await db
+      .update(warnings)
+      .set({
+        status: input.nextStatus,
+        followUpNotes: input.followUpNotes.trim() || wrn.followUpNotes,
+        updatedAt: nowIso(),
+      })
+      .where(eq(warnings.id, input.warningId));
+
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: `Update Warning (${input.nextStatus})`,
+        module: 'Warning',
+        recordId: wrn.id,
+        beforeData: `Status: ${wrn.status}`,
+        afterData: `Status: ${input.nextStatus}`,
+        reason: input.followUpNotes.trim() || 'Tindak lanjut guru/admin',
+        result: 'Berhasil',
+      })
+    );
+
+    return { ok: true, message: `Status warning diperbarui menjadi ${input.nextStatus}.` };
+  } catch (error) {
+    console.error('updateWarningStatusDb failed:', error);
+    throw new Error('Gagal memperbarui status warning.', { cause: error });
+  }
+}
+
+export async function respondToWarningDb(
+  actor: User,
+  warningId: string,
+  responseText: string
+): Promise<MutationResult> {
+  try {
+    if (!responseText.trim()) {
+      return { ok: false, message: 'Tanggapan siswa wajib diisi.' };
+    }
+    const [wrn] = await db
+      .select()
+      .from(warnings)
+      .where(eq(warnings.id, warningId))
+      .limit(1);
+    if (!wrn) return { ok: false, message: 'Warning tidak ditemukan.' };
+
+    const stuCheck = await resolveActorStudent(actor, wrn.studentId);
+    if (stuCheck === 'FORBIDDEN') {
+      return { ok: false, message: 'Tidak diizinkan menanggapi warning siswa lain.' };
+    }
+
+    await db
+      .update(warnings)
+      .set({
+        studentResponse: responseText.trim(),
+        status: wrn.status === 'Waiting Response' ? 'In Progress' : wrn.status,
+        updatedAt: nowIso(),
+      })
+      .where(eq(warnings.id, warningId));
+
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: 'Respons Siswa terhadap Warning',
+        module: 'Warning',
+        recordId: warningId,
+        beforeData: wrn.studentResponse,
+        afterData: responseText.trim(),
+        reason: 'Klarifikasi & komitmen perbaikan siswa',
+        result: 'Berhasil',
+      })
+    );
+
+    return { ok: true, message: 'Tanggapan berhasil dikirim ke guru pembimbing.' };
+  } catch (error) {
+    console.error('respondToWarningDb failed:', error);
+    throw new Error('Gagal mengirim tanggapan warning.', { cause: error });
+  }
+}
+
+export async function createManualWarningDb(
+  actor: User,
+  input: {
+    studentId: string;
+    priority: WarningPriority;
+    category: string;
+    title: string;
+    description: string;
+  }
+): Promise<MutationResult> {
+  try {
+    if (!input.title.trim() || !input.description.trim()) {
+      return { ok: false, message: 'Judul dan deskripsi masalah wajib diisi.' };
+    }
+    const [student] = await db
+      .select()
+      .from(students)
+      .where(eq(students.id, input.studentId))
+      .limit(1);
+    const [placement] = await db
+      .select()
+      .from(placements)
+      .where(and(eq(placements.studentId, input.studentId), eq(placements.status, 'Aktif')))
+      .limit(1);
+
+    if (!student || !placement) {
+      return { ok: false, message: 'Data siswa atau penempatan aktif tidak ditemukan.' };
+    }
+
+    const wrnId = `wrn-${Date.now()}`;
+    const ts = nowIso();
+    await db.insert(warnings).values({
+      id: wrnId,
+      studentId: student.id,
+      locationId: placement.locationId,
+      teacherId: student.teacherId,
+      priority: input.priority,
+      category: input.category,
+      title: input.title.trim(),
+      description: input.description.trim(),
+      source: 'Manual',
+      status: 'New',
+      followUpNotes: '',
+      studentResponse: null,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: 'Buat Warning Manual',
+        module: 'Warning',
+        recordId: wrnId,
+        beforeData: null,
+        afterData: `[${input.priority}] ${input.title.trim()}`,
+        reason: input.description.trim(),
+        result: 'Berhasil',
+      })
+    );
+
+    return { ok: true, message: 'Warning baru berhasil dibuat.' };
+  } catch (error) {
+    console.error('createManualWarningDb failed:', error);
+    throw new Error('Gagal membuat warning manual.', { cause: error });
+  }
+}
+
+export async function runAutoWarningScanDb(actor: User): Promise<MutationResult> {
+  try {
+    const fullState = await loadScopedDatabaseState({
+      ...actor,
+      role: 'super_admin',
+    });
+    const today = getTodayIsoDate();
+    const detected = detectAutomaticWarnings({
+      students: fullState.students,
+      placements: fullState.placements,
+      schedules: fullState.schedules,
+      attendance: fullState.attendanceRecords,
+      journals: fullState.dailyJournals,
+      validations: fullState.attendanceValidations,
+      existingWarnings: fullState.warnings,
+      settings: fullState.settings,
+      referenceDate: today,
+    });
+    if (detected.length === 0) {
+      return { ok: true, count: 0, message: 'Tidak ada peringatan baru yang terdeteksi.' };
+    }
+
+    const nowTs = nowIso();
+    const created: WarningItem[] = detected.map((d, idx) => ({
+      ...d,
+      id: `wrn-auto-${Date.now()}-${idx}`,
+      createdAt: nowTs,
+      updatedAt: nowTs,
+    }));
+
+    await db.insert(warnings).values(created);
+    await insertActivityLog(
+      buildAuditEntry(null, {
+        action: 'Pemindaian Warning Otomatis',
+        module: 'Warning',
+        recordId: created.map((c) => c.id).join(','),
+        beforeData: null,
+        afterData: `${created.length} peringatan baru terdeteksi`,
+        reason: 'Evaluasi aturan kedisiplinan & kelengkapan absensi',
+        result: 'Berhasil',
+      })
+    );
+
+    return {
+      ok: true,
+      count: created.length,
+      message: `${created.length} peringatan otomatis baru ditambahkan.`,
+    };
+  } catch (error) {
+    console.error('runAutoWarningScanDb failed:', error);
+    throw new Error('Gagal menjalankan pemindaian warning otomatis.', { cause: error });
+  }
+}
+
+
+export async function updateAttendanceRecordDb(
+  actor: User,
+  input: {
+    attendanceId: string;
+    date: string;
+    shiftName: string;
+    taskRole: string;
+    checkInTime: string | null;
+    checkOutTime: string | null;
+    attendanceStatus: AttendanceStatus;
+    validationStatus: AttendanceRecord['validationStatus'];
+    reason?: string;
+  }
+): Promise<MutationResult> {
+  try {
+    const [rec] = await db
+      .select()
+      .from(attendanceRecords)
+      .where(eq(attendanceRecords.id, input.attendanceId))
+      .limit(1);
+    if (!rec) return { ok: false, message: 'Data absensi tidak ditemukan.' };
+
+    const authCheck = await assertCanManageStudentRecord(actor, rec.studentId, rec.locationId);
+    if (!authCheck.ok) return authCheck;
+
+    const cleanDate = input.date?.trim() || rec.date;
+    const cleanShift = input.shiftName?.trim() || rec.shiftName;
+    const cleanTask = input.taskRole?.trim() || rec.taskRole;
+    const cleanIn =
+      input.checkInTime !== undefined ? input.checkInTime?.trim() || null : rec.checkInTime;
+    const cleanOut =
+      input.checkOutTime !== undefined ? input.checkOutTime?.trim() || null : rec.checkOutTime;
+    const nextAttendanceStatus = input.attendanceStatus ?? rec.attendanceStatus;
+    const nextValidationStatus = input.validationStatus ?? rec.validationStatus;
+
+    await db
+      .update(attendanceRecords)
+      .set({
+        date: cleanDate,
+        shiftName: cleanShift,
+        taskRole: cleanTask,
+        checkInTime: cleanIn,
+        checkOutTime: cleanOut,
+        attendanceStatus: nextAttendanceStatus,
+        validationStatus: nextValidationStatus,
+      })
+      .where(eq(attendanceRecords.id, rec.id));
+
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: 'Edit Data Absensi',
+        module: 'Absensi',
+        recordId: rec.id,
+        beforeData: `${rec.date} · In: ${rec.checkInTime ?? '-'} · Out: ${rec.checkOutTime ?? '-'} · ${rec.attendanceStatus} (${rec.validationStatus})`,
+        afterData: `${cleanDate} · In: ${cleanIn || '-'} · Out: ${cleanOut || '-'} · ${nextAttendanceStatus} (${nextValidationStatus})`,
+        reason: input.reason?.trim() || 'Koreksi administratif data absensi',
+        result: 'Berhasil',
+        isFlagged: true,
+        flagLabel: 'Edit Absensi',
+      })
+    );
+
+    return { ok: true, message: 'Data absensi berhasil diperbarui.' };
+  } catch (error) {
+    console.error('updateAttendanceRecordDb failed:', error);
+    throw new Error('Gagal memperbarui data absensi.', { cause: error });
+  }
+}
+
+export async function deleteAttendanceRecordDb(
+  actor: User,
+  attendanceId: string,
+  reason?: string
+): Promise<MutationResult> {
+  try {
+    const [rec] = await db
+      .select()
+      .from(attendanceRecords)
+      .where(eq(attendanceRecords.id, attendanceId))
+      .limit(1);
+    if (!rec) return { ok: false, message: 'Data absensi tidak ditemukan.' };
+
+    const authCheck = await assertCanManageStudentRecord(actor, rec.studentId, rec.locationId);
+    if (!authCheck.ok) return authCheck;
+
+    await db.delete(attendanceRecords).where(eq(attendanceRecords.id, rec.id));
+
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: 'Hapus Data Absensi',
+        module: 'Absensi',
+        recordId: rec.id,
+        beforeData: `${rec.date} · In: ${rec.checkInTime ?? '-'} · Status: ${rec.attendanceStatus}`,
+        afterData: 'Dihapus permanen',
+        reason: reason?.trim() || 'Penghapusan entri absensi oleh pembimbing/admin',
+        result: 'Berhasil',
+        isFlagged: true,
+        flagLabel: 'Hapus Absensi',
+      })
+    );
+
+    return { ok: true, message: 'Data absensi berhasil dihapus.' };
+  } catch (error) {
+    console.error('deleteAttendanceRecordDb failed:', error);
+    throw new Error('Gagal menghapus data absensi.', { cause: error });
+  }
+}
+
+
+export async function updateValidationScoreDb(
+  actor: User,
+  input: {
+    validationId: string;
+    checkInVerdict: AttendanceValidation['checkInVerdict'];
+    checkOutVerdict: AttendanceValidation['checkOutVerdict'];
+    finalAttendanceStatus: AttendanceStatus;
+    activityAlignment: AttendanceValidation['activityAlignment'];
+    scores: AttendanceValidation['scores'];
+    notes: string;
+    followUpFlag: AttendanceValidation['followUpFlag'];
+    reason?: string;
+  }
+): Promise<MutationResult> {
+  try {
+    const [val] = await db
+      .select()
+      .from(attendanceValidations)
+      .where(eq(attendanceValidations.id, input.validationId))
+      .limit(1);
+    if (!val) return { ok: false, message: 'Data nilai/validasi absensi tidak ditemukan.' };
+
+    const [att] = await db
+      .select()
+      .from(attendanceRecords)
+      .where(eq(attendanceRecords.id, val.attendanceId))
+      .limit(1);
+    if (att) {
+      const authCheck = await assertCanManageStudentRecord(actor, att.studentId, att.locationId);
+      if (!authCheck.ok) return authCheck;
+    } else if (actor.role !== 'super_admin') {
+      return { ok: false, message: 'Data absensi induk tidak ditemukan.' };
+    }
+
+    const clampScore = (n: number | undefined, fallback: number) =>
+      Math.min(5, Math.max(1, Math.round(Number(n ?? fallback) || fallback)));
+    const nextScores = {
+      sikap: clampScore(input.scores?.sikap, val.scores.sikap),
+      disiplin: clampScore(input.scores?.disiplin, val.scores.disiplin),
+      keterampilan: clampScore(input.scores?.keterampilan, val.scores.keterampilan),
+      inisiatif: clampScore(input.scores?.inisiatif, val.scores.inisiatif),
+    };
+    const nextInVerdict = input.checkInVerdict ?? val.checkInVerdict;
+    const nextOutVerdict = input.checkOutVerdict ?? val.checkOutVerdict;
+    const nextFinalAtt = input.finalAttendanceStatus ?? val.finalAttendanceStatus;
+    const nextAlign = input.activityAlignment ?? val.activityAlignment;
+    const nextFollowUp = input.followUpFlag ?? val.followUpFlag;
+    const nextNotes = input.notes !== undefined ? input.notes.trim() : val.notes;
+
+    await db
+      .update(attendanceValidations)
+      .set({
+        checkInVerdict: nextInVerdict,
+        checkOutVerdict: nextOutVerdict,
+        finalAttendanceStatus: nextFinalAtt,
+        activityAlignment: nextAlign,
+        scores: nextScores,
+        notes: nextNotes,
+        followUpFlag: nextFollowUp,
+        validatedAt: nowIso(),
+      })
+      .where(eq(attendanceValidations.id, val.id));
+
+    if (att) {
+      const nextValidationStatus =
+        nextInVerdict === 'Tidak Valid'
+          ? 'Ditolak'
+          : nextInVerdict === 'Perlu Klarifikasi'
+          ? 'Menunggu tindak lanjut guru'
+          : 'Valid';
+      await db
+        .update(attendanceRecords)
+        .set({
+          attendanceStatus: nextFinalAtt,
+          validationStatus: nextValidationStatus,
+        })
+        .where(eq(attendanceRecords.id, att.id));
+    }
+
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: 'Edit Penilaian Kompetensi',
+        module: 'Validasi',
+        recordId: val.id,
+        beforeData: `Sikap:${val.scores.sikap} Disiplin:${val.scores.disiplin} Keterampilan:${val.scores.keterampilan} Inisiatif:${val.scores.inisiatif}`,
+        afterData: `Sikap:${nextScores.sikap} Disiplin:${nextScores.disiplin} Keterampilan:${nextScores.keterampilan} Inisiatif:${nextScores.inisiatif}`,
+        reason: input.reason?.trim() || 'Perubahan nilai kompetensi oleh pembimbing/admin',
+        result: 'Berhasil',
+        isFlagged: true,
+        flagLabel: 'Edit Nilai',
+      })
+    );
+
+    return { ok: true, message: 'Data penilaian kompetensi berhasil diperbarui.' };
+  } catch (error) {
+    console.error('updateValidationScoreDb failed:', error);
+    throw new Error('Gagal memperbarui data penilaian.', { cause: error });
+  }
+}
+
+export async function deleteValidationScoreDb(
+  actor: User,
+  validationId: string,
+  reason?: string
+): Promise<MutationResult> {
+  try {
+    const [val] = await db
+      .select()
+      .from(attendanceValidations)
+      .where(eq(attendanceValidations.id, validationId))
+      .limit(1);
+    if (!val) return { ok: false, message: 'Data penilaian tidak ditemukan.' };
+
+    const [att] = await db
+      .select()
+      .from(attendanceRecords)
+      .where(eq(attendanceRecords.id, val.attendanceId))
+      .limit(1);
+    if (att) {
+      const authCheck = await assertCanManageStudentRecord(actor, att.studentId, att.locationId);
+      if (!authCheck.ok) return authCheck;
+    } else if (actor.role !== 'super_admin') {
+      return { ok: false, message: 'Data absensi induk tidak ditemukan.' };
+    }
+
+    await db.delete(attendanceValidations).where(eq(attendanceValidations.id, val.id));
+    if (att) {
+      await db
+        .update(attendanceRecords)
+        .set({ validationStatus: 'Menunggu validasi' })
+        .where(eq(attendanceRecords.id, att.id));
+    }
+
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: 'Hapus Penilaian Kompetensi',
+        module: 'Validasi',
+        recordId: val.id,
+        beforeData: `Attendance: ${val.attendanceId} · Sikap:${val.scores.sikap}`,
+        afterData: 'Dihapus (status absen kembali Menunggu validasi)',
+        reason: reason?.trim() || 'Penghapusan penilaian kompetensi',
+        result: 'Berhasil',
+        isFlagged: true,
+        flagLabel: 'Hapus Nilai',
+      })
+    );
+
+    return { ok: true, message: 'Data penilaian berhasil dihapus.' };
+  } catch (error) {
+    console.error('deleteValidationScoreDb failed:', error);
+    throw new Error('Gagal menghapus data penilaian.', { cause: error });
+  }
+}
+

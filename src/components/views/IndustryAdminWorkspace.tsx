@@ -12,6 +12,7 @@ import {
   Home,
   MapPin,
   Navigation,
+  Plus,
   Printer,
   QrCode,
   RefreshCw,
@@ -34,6 +35,8 @@ import type {
 } from '../../domain/types';
 import { LayoutShell, type NavDestination } from '../LayoutShell';
 import { AttendanceJournalChartsPanel } from '../shared/AttendanceJournalChartsPanel';
+import { BulkPlacementModal } from '../shared/BulkPlacementModal';
+import { ConfirmDialog, type ConfirmTone } from '../shared/ConfirmDialog';
 import { EmptyState } from '../shared/EmptyState';
 import { JournalRecapPanel } from '../shared/JournalRecapPanel';
 import { Modal } from '../shared/Modal';
@@ -52,6 +55,7 @@ import { StatusLabel } from '../shared/StatusLabel';
 import { StudentPortfolioRecapPanel } from '../shared/StudentPortfolioRecapPanel';
 import { ToastBanner, type FeedbackBanner } from '../shared/ToastBanner';
 import { UserAvatar } from '../shared/UserAvatar';
+import { OverallDivisionTableCard } from './industry/OverallDivisionTableCard';
 
 const SCORE_DESC: Record<number, string> = {
   1: '1 — Kurang',
@@ -74,6 +78,7 @@ export const IndustryAdminWorkspace: React.FC = () => {
     refreshLocationQr,
     savePracticeLocation,
     validatePlacementByAdmin,
+    bulkUpdatePlacementDivisions,
     deleteAttendanceRecord,
     deleteDailyJournalRecord,
     deleteValidationScore,
@@ -220,8 +225,21 @@ export const IndustryAdminWorkspace: React.FC = () => {
     if (res.ok) setValTarget(null);
   };
 
-  // Placement edit modal state
+  // Placement edit modal & overall student division/bulk state
   const [editingPlacement, setEditingPlacement] = useState<StudentPlacement | null>(null);
+  const [selectedOverallStudentIds, setSelectedOverallStudentIds] = useState<string[]>([]);
+  const [bulkPlaceOpen, setBulkPlaceOpen] = useState(false);
+
+  const [confirmDialog, setConfirmDialog] = useState<{
+    title: string;
+    message: string;
+    confirmLabel: string;
+    tone: ConfirmTone;
+    withReason?: boolean;
+    reasonRequired?: boolean;
+    defaultReason?: string;
+    onConfirm: (reason?: string) => Promise<void>;
+  } | null>(null);
 
   // Journal review state
   const [journalSubView, setJournalSubView] = useState<'review' | 'recap' | 'portfolio'>('review');
@@ -241,6 +259,27 @@ export const IndustryAdminWorkspace: React.FC = () => {
   const [editingVal, setEditingVal] = useState<AttendanceValidation | null>(null);
   const [editingReview, setEditingReview] = useState<JournalReview | null>(null);
   const [placementNoteMap, setPlacementNoteMap] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    const placeableIds = new Set(
+      db.students
+        .filter((stu) => {
+          const activePlc =
+            db.placements.find((p) => p.studentId === stu.id && p.status === 'Aktif') ??
+            db.placements.find(
+              (p) => p.studentId === stu.id && p.status === 'Menunggu Validasi Admin'
+            ) ??
+            null;
+          const isPlacedElsewhere = Boolean(
+            activePlc && location && activePlc.locationId !== location.id
+          );
+          const isLocal = Boolean(activePlc && location && activePlc.locationId === location.id);
+          return Boolean(location) && !isLocal && !isPlacedElsewhere;
+        })
+        .map((s) => s.id)
+    );
+    setSelectedOverallStudentIds((prev) => prev.filter((id) => placeableIds.has(id)));
+  }, [db.students, db.placements, location]);
 
   // Location identity & GPS form state
   const [locName, setLocName] = useState(location?.name ?? '');
@@ -450,11 +489,25 @@ export const IndustryAdminWorkspace: React.FC = () => {
                         <button
                           type="button"
                           disabled={isReadOnlyArchive}
-                          onClick={async () => {
-                            const res = await validatePlacementByAdmin(p.id, 'Ditolak', 'Ditolak Admin Tempat Praktik');
-                            setFeedback({ ok: res.ok, message: res.message });
-                          }}
-                          className="px-3 py-1.5 font-semibold text-red-700 border border-red-200 bg-white hover:bg-red-50 rounded-lg disabled:opacity-50"
+                          onClick={() =>
+                            setConfirmDialog({
+                              title: 'Tolak Penempatan Siswa',
+                              message: `Tolak pengajuan penempatan ${stu?.name ?? 'siswa'} di ${location?.name ?? 'lokasi ini'}?`,
+                              confirmLabel: 'Ya, Tolak Penempatan',
+                              tone: 'danger',
+                              withReason: true,
+                              defaultReason: 'Ditolak Admin Tempat Praktik',
+                              onConfirm: async (reason) => {
+                                const res = await validatePlacementByAdmin(
+                                  p.id,
+                                  'Ditolak',
+                                  reason || 'Ditolak Admin Tempat Praktik'
+                                );
+                                setFeedback({ ok: res.ok, message: res.message });
+                              },
+                            })
+                          }
+                          className="px-3 py-1.5 font-semibold text-red-700 border border-red-200 bg-red-50 hover:bg-red-100 rounded-lg disabled:opacity-50"
                         >
                           Tolak
                         </button>
@@ -497,6 +550,20 @@ export const IndustryAdminWorkspace: React.FC = () => {
               <span className="text-xs text-slate-500 mt-1 block">Koreksi absensi masuk</span>
             </div>
           </div>
+
+          <OverallDivisionTableCard
+            location={location ?? null}
+            locations={db.practiceLocations}
+            students={db.students}
+            placements={db.placements}
+            teachers={db.teachers}
+            isReadOnlyArchive={isReadOnlyArchive}
+            selectedStudentIds={selectedOverallStudentIds}
+            onChangeSelectedStudentIds={setSelectedOverallStudentIds}
+            onOpenBulkPlace={() => setBulkPlaceOpen(true)}
+            onSaveDivisions={bulkUpdatePlacementDivisions}
+            onFeedback={setFeedback}
+          />
 
           <AttendanceJournalChartsPanel
             attendance={localAttendance}
@@ -552,6 +619,7 @@ export const IndustryAdminWorkspace: React.FC = () => {
                           </div>
                           <div className="text-xs text-slate-600 truncate">
                             {stu.className} · {plc?.shiftName} ({plc?.checkInStart}–{plc?.checkOutEnd})
+                            {plc?.assignedDivision ? ` · Bagian: ${plc.assignedDivision}` : ''}
                           </div>
                           {attToday && (
                             <div className="text-xs text-slate-600 mt-1">
@@ -576,7 +644,7 @@ export const IndustryAdminWorkspace: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => setEditingPlacement(plc)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-slate-700 border border-slate-300 hover:bg-slate-50 rounded-lg whitespace-nowrap"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-amber-800 border border-amber-300 bg-amber-50 hover:bg-amber-100 rounded-lg whitespace-nowrap"
                           >
                             <Edit3 className="w-3.5 h-3.5" aria-hidden="true" />
                             Ubah Shift / Tempat
@@ -586,7 +654,7 @@ export const IndustryAdminWorkspace: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => openValidationModal(attToday)}
-                            className="px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg whitespace-nowrap"
+                            className="px-3.5 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg whitespace-nowrap"
                           >
                             Validasi &amp; Nilai
                           </button>
@@ -631,7 +699,7 @@ export const IndustryAdminWorkspace: React.FC = () => {
                   const res = await refreshLocationQr(location.id);
                   setFeedback({ ok: res.ok, message: res.message });
                 }}
-                className="mt-4 w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-slate-800 border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50"
+                className="mt-4 w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-blue-800 border border-blue-200 bg-blue-50 hover:bg-blue-100 rounded-lg disabled:opacity-50"
               >
                 <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
                 Terbitkan QR Baru
@@ -726,15 +794,25 @@ export const IndustryAdminWorkspace: React.FC = () => {
                         <button
                           type="button"
                           disabled={isReadOnlyArchive}
-                          onClick={async () => {
-                            const res = await validatePlacementByAdmin(
-                              p.id,
-                              'Ditolak',
-                              placementNoteMap[p.id] ?? 'Ditolak Admin Tempat Praktik'
-                            );
-                            setFeedback({ ok: res.ok, message: res.message });
-                          }}
-                          className="px-3 py-1.5 text-xs font-semibold text-red-700 border border-red-200 hover:bg-red-50 rounded-lg disabled:opacity-50"
+                          onClick={() =>
+                            setConfirmDialog({
+                              title: 'Tolak Penempatan Siswa',
+                              message: `Tolak pengajuan penempatan ${stu?.name ?? 'siswa'} di lokasi ini?`,
+                              confirmLabel: 'Ya, Tolak Penempatan',
+                              tone: 'danger',
+                              withReason: true,
+                              defaultReason: placementNoteMap[p.id] || 'Ditolak Admin Tempat Praktik',
+                              onConfirm: async (reason) => {
+                                const res = await validatePlacementByAdmin(
+                                  p.id,
+                                  'Ditolak',
+                                  reason || 'Ditolak Admin Tempat Praktik'
+                                );
+                                setFeedback({ ok: res.ok, message: res.message });
+                              },
+                            })
+                          }
+                          className="px-3 py-1.5 text-xs font-semibold text-red-700 border border-red-200 bg-red-50 hover:bg-red-100 rounded-lg disabled:opacity-50"
                         >
                           Tolak
                         </button>
@@ -800,7 +878,11 @@ export const IndustryAdminWorkspace: React.FC = () => {
                                 type="button"
                                 disabled={isReadOnlyArchive}
                                 onClick={() => openValidationModal(att)}
-                                className="px-2.5 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50 rounded-lg disabled:opacity-50"
+                                className={`px-2.5 py-1.5 text-xs font-semibold rounded-lg disabled:opacity-50 ${
+                                  existingVal
+                                    ? 'text-amber-800 border border-amber-300 bg-amber-50 hover:bg-amber-100'
+                                    : 'text-white bg-emerald-700 hover:bg-emerald-800'
+                                }`}
                               >
                                 {existingVal ? 'Ubah Validasi' : 'Validasi & Nilai'}
                               </button>
@@ -808,18 +890,31 @@ export const IndustryAdminWorkspace: React.FC = () => {
                                 type="button"
                                 disabled={isReadOnlyArchive}
                                 onClick={() => setEditingAtt(att)}
-                                className="px-2 py-1.5 text-xs font-semibold text-slate-700 border border-slate-300 hover:bg-slate-100 rounded-lg disabled:opacity-50"
+                                className="px-2 py-1.5 text-xs font-semibold text-amber-800 border border-amber-300 bg-amber-50 hover:bg-amber-100 rounded-lg disabled:opacity-50"
                               >
                                 Edit Absen
                               </button>
                               <button
                                 type="button"
                                 disabled={isReadOnlyArchive}
-                                onClick={async () => {
-                                  const res = await deleteAttendanceRecord(att.id, 'Dihapus oleh Admin Tempat Praktik');
-                                  setFeedback({ ok: res.ok, message: res.message });
-                                }}
-                                className="px-2 py-1.5 text-xs font-semibold text-red-700 border border-red-200 hover:bg-red-50 rounded-lg disabled:opacity-50"
+                                onClick={() =>
+                                  setConfirmDialog({
+                                    title: 'Hapus Data Absensi',
+                                    message: `Hapus catatan absensi tanggal ${att.date} untuk ${stu?.name ?? 'siswa'}?`,
+                                    confirmLabel: 'Ya, Hapus Absensi',
+                                    tone: 'danger',
+                                    withReason: true,
+                                    defaultReason: 'Dihapus oleh Admin Tempat Praktik',
+                                    onConfirm: async (reason) => {
+                                      const res = await deleteAttendanceRecord(
+                                        att.id,
+                                        reason || 'Dihapus oleh Admin Tempat Praktik'
+                                      );
+                                      setFeedback({ ok: res.ok, message: res.message });
+                                    },
+                                  })
+                                }
+                                className="px-2 py-1.5 text-xs font-semibold text-red-700 border border-red-200 bg-red-50 hover:bg-red-100 rounded-lg disabled:opacity-50"
                               >
                                 Hapus
                               </button>
@@ -829,18 +924,31 @@ export const IndustryAdminWorkspace: React.FC = () => {
                                     type="button"
                                     disabled={isReadOnlyArchive}
                                     onClick={() => setEditingVal(existingVal)}
-                                    className="px-2 py-1.5 text-xs font-semibold text-amber-800 border border-amber-200 hover:bg-amber-50 rounded-lg disabled:opacity-50"
+                                    className="px-2 py-1.5 text-xs font-semibold text-amber-800 border border-amber-300 bg-amber-50 hover:bg-amber-100 rounded-lg disabled:opacity-50"
                                   >
                                     Edit Nilai
                                   </button>
                                   <button
                                     type="button"
                                     disabled={isReadOnlyArchive}
-                                    onClick={async () => {
-                                      const res = await deleteValidationScore(existingVal.id, 'Hapus nilai kompetensi oleh Admin Tempat Praktik');
-                                      setFeedback({ ok: res.ok, message: res.message });
-                                    }}
-                                    className="px-2 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50 rounded-lg disabled:opacity-50"
+                                    onClick={() =>
+                                      setConfirmDialog({
+                                        title: 'Hapus Nilai Kompetensi',
+                                        message: `Hapus nilai kompetensi tanggal ${att.date} untuk ${stu?.name ?? 'siswa'}?`,
+                                        confirmLabel: 'Ya, Hapus Nilai',
+                                        tone: 'danger',
+                                        withReason: true,
+                                        defaultReason: 'Hapus nilai kompetensi oleh Admin Tempat Praktik',
+                                        onConfirm: async (reason) => {
+                                          const res = await deleteValidationScore(
+                                            existingVal.id,
+                                            reason || 'Hapus nilai kompetensi oleh Admin Tempat Praktik'
+                                          );
+                                          setFeedback({ ok: res.ok, message: res.message });
+                                        },
+                                      })
+                                    }
+                                    className="px-2 py-1.5 text-xs font-semibold text-red-700 border border-red-200 bg-red-50 hover:bg-red-100 rounded-lg disabled:opacity-50"
                                   >
                                     Hapus Nilai
                                   </button>
@@ -918,15 +1026,25 @@ export const IndustryAdminWorkspace: React.FC = () => {
                           </button>
                           <button
                             type="button"
-                            onClick={async () => {
-                              const res = await reviewCorrectionRequest(
-                                c.id,
-                                'Rejected',
-                                corrNoteMap[c.id] ?? ''
-                              );
-                              setFeedback({ ok: res.ok, message: res.message });
-                            }}
-                            className="px-3 py-1.5 text-xs font-semibold text-red-700 border border-red-200 hover:bg-red-50 rounded-lg"
+                            onClick={() =>
+                              setConfirmDialog({
+                                title: 'Tolak Permintaan Koreksi',
+                                message: `Tolak permintaan koreksi (${c.issueType}) dari ${stu?.name ?? 'siswa'}?`,
+                                confirmLabel: 'Ya, Tolak Koreksi',
+                                tone: 'danger',
+                                withReason: true,
+                                defaultReason: corrNoteMap[c.id] || 'Ditolak oleh Admin Tempat Praktik',
+                                onConfirm: async (reason) => {
+                                  const res = await reviewCorrectionRequest(
+                                    c.id,
+                                    'Rejected',
+                                    reason || corrNoteMap[c.id] || ''
+                                  );
+                                  setFeedback({ ok: res.ok, message: res.message });
+                                },
+                              })
+                            }
+                            className="px-3 py-1.5 text-xs font-semibold text-red-700 border border-red-200 bg-red-50 hover:bg-red-100 rounded-lg"
                           >
                             Tolak
                           </button>
@@ -1072,7 +1190,7 @@ export const IndustryAdminWorkspace: React.FC = () => {
                         type="button"
                         disabled={isReadOnlyArchive}
                         onClick={() => setEditingJournal(j)}
-                        className="inline-flex items-center gap-1 px-2 py-1 text-xs font-semibold text-slate-700 border border-slate-300 hover:bg-slate-50 rounded-lg disabled:opacity-50"
+                        className="inline-flex items-center gap-1 px-2 py-1 text-xs font-semibold text-amber-800 border border-amber-300 bg-amber-50 hover:bg-amber-100 rounded-lg disabled:opacity-50"
                       >
                         <Edit3 className="w-3 h-3" aria-hidden="true" />
                         Edit
@@ -1080,11 +1198,24 @@ export const IndustryAdminWorkspace: React.FC = () => {
                       <button
                         type="button"
                         disabled={isReadOnlyArchive}
-                        onClick={async () => {
-                          const res = await deleteDailyJournalRecord(j.id, 'Dihapus oleh Admin Tempat Praktik');
-                          setFeedback({ ok: res.ok, message: res.message });
-                        }}
-                        className="inline-flex items-center gap-1 px-2 py-1 text-xs font-semibold text-red-700 border border-red-200 hover:bg-red-50 rounded-lg disabled:opacity-50"
+                        onClick={() =>
+                          setConfirmDialog({
+                            title: 'Hapus Jurnal Harian',
+                            message: `Hapus jurnal harian tanggal ${j.date} milik ${stu?.name ?? 'siswa'}?`,
+                            confirmLabel: 'Ya, Hapus Jurnal',
+                            tone: 'danger',
+                            withReason: true,
+                            defaultReason: 'Dihapus oleh Admin Tempat Praktik',
+                            onConfirm: async (reason) => {
+                              const res = await deleteDailyJournalRecord(
+                                j.id,
+                                reason || 'Dihapus oleh Admin Tempat Praktik'
+                              );
+                              setFeedback({ ok: res.ok, message: res.message });
+                            },
+                          })
+                        }
+                        className="inline-flex items-center gap-1 px-2 py-1 text-xs font-semibold text-red-700 border border-red-200 bg-red-50 hover:bg-red-100 rounded-lg disabled:opacity-50"
                       >
                         <Trash2 className="w-3 h-3" aria-hidden="true" />
                         Hapus
@@ -1125,17 +1256,30 @@ export const IndustryAdminWorkspace: React.FC = () => {
                               type="button"
                               disabled={isReadOnlyArchive}
                               onClick={() => setEditingReview(r)}
-                              className="text-[11px] font-semibold text-blue-700 hover:underline disabled:opacity-50"
+                              className="text-[11px] font-semibold text-amber-700 hover:underline disabled:opacity-50"
                             >
                               Edit Nilai ★
                             </button>
                             <button
                               type="button"
                               disabled={isReadOnlyArchive}
-                              onClick={async () => {
-                                const res = await deleteJournalReview(r.id, 'Dihapus oleh Admin Tempat Praktik');
-                                setFeedback({ ok: res.ok, message: res.message });
-                              }}
+                              onClick={() =>
+                                setConfirmDialog({
+                                  title: 'Hapus Nilai Bintang Jurnal',
+                                  message: `Hapus ulasan dan tanda bintang dari ${r.reviewerName}?`,
+                                  confirmLabel: 'Ya, Hapus Nilai',
+                                  tone: 'danger',
+                                  withReason: true,
+                                  defaultReason: 'Dihapus oleh Admin Tempat Praktik',
+                                  onConfirm: async (reason) => {
+                                    const res = await deleteJournalReview(
+                                      r.id,
+                                      reason || 'Dihapus oleh Admin Tempat Praktik'
+                                    );
+                                    setFeedback({ ok: res.ok, message: res.message });
+                                  },
+                                })
+                              }
                               className="text-[11px] font-semibold text-red-700 hover:underline disabled:opacity-50"
                             >
                               Hapus Nilai
@@ -1196,7 +1340,7 @@ export const IndustryAdminWorkspace: React.FC = () => {
                             setStarNoteMap((prev) => ({ ...prev, [j.id]: '' }));
                           }
                         }}
-                        className="px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg whitespace-nowrap"
+                        className="px-3.5 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg whitespace-nowrap"
                       >
                         Tandai Sesuai &amp; Simpan ★
                       </button>
@@ -1212,7 +1356,7 @@ export const IndustryAdminWorkspace: React.FC = () => {
                           });
                           setFeedback({ ok: res.ok, message: res.message });
                         }}
-                        className="px-3.5 py-2 text-xs font-semibold text-amber-800 border border-amber-300 hover:bg-amber-50 rounded-lg whitespace-nowrap"
+                        className="px-3.5 py-2 text-xs font-semibold text-amber-800 border border-amber-300 bg-amber-50 hover:bg-amber-100 rounded-lg whitespace-nowrap"
                       >
                         Minta Revisi
                       </button>
@@ -1287,15 +1431,25 @@ export const IndustryAdminWorkspace: React.FC = () => {
                         </button>
                         <button
                           type="button"
-                          onClick={async () => {
-                            const res = await reviewLeaveOrSickRequest(
-                              req.id,
-                              'Rejected',
-                              leaveNoteMap[req.id] ?? ''
-                            );
-                            setFeedback({ ok: res.ok, message: res.message });
-                          }}
-                          className="px-3 py-1.5 text-xs font-semibold text-red-700 border border-red-200 hover:bg-red-50 rounded-lg"
+                          onClick={() =>
+                            setConfirmDialog({
+                              title: 'Tolak Pengajuan Izin / Sakit',
+                              message: `Tolak pengajuan ${req.kind === 'izin' ? 'Izin' : 'Sakit'} (${req.targetDate}) dari ${stu?.name ?? 'siswa'}?`,
+                              confirmLabel: 'Ya, Tolak Pengajuan',
+                              tone: 'danger',
+                              withReason: true,
+                              defaultReason: leaveNoteMap[req.id] || 'Ditolak oleh Admin Tempat Praktik',
+                              onConfirm: async (reason) => {
+                                const res = await reviewLeaveOrSickRequest(
+                                  req.id,
+                                  'Rejected',
+                                  reason || leaveNoteMap[req.id] || ''
+                                );
+                                setFeedback({ ok: res.ok, message: res.message });
+                              },
+                            })
+                          }
+                          className="px-3 py-1.5 text-xs font-semibold text-red-700 border border-red-200 bg-red-50 hover:bg-red-100 rounded-lg"
                         >
                           Tolak
                         </button>
@@ -1441,7 +1595,7 @@ export const IndustryAdminWorkspace: React.FC = () => {
                 <button
                   type="submit"
                   disabled={isReadOnlyArchive}
-                  className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg disabled:opacity-50"
+                  className="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-50"
                 >
                   {location ? 'Simpan Perubahan Lokasi' : 'Daftarkan Lokasi Praktik'}
                 </button>
@@ -1735,7 +1889,7 @@ export const IndustryAdminWorkspace: React.FC = () => {
             </button>
             <button
               type="submit"
-              className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg"
+              className="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg"
             >
               Simpan Validasi &amp; Evaluasi
             </button>
@@ -1747,7 +1901,33 @@ export const IndustryAdminWorkspace: React.FC = () => {
         open={Boolean(editingPlacement)}
         onClose={() => setEditingPlacement(null)}
         initialPlacement={editingPlacement}
+        lockLocation={currentUser?.role === 'admin_industri'}
         onFeedback={setFeedback}
+      />
+
+      <BulkPlacementModal
+        open={bulkPlaceOpen}
+        onClose={() => setBulkPlaceOpen(false)}
+        selectedStudents={db.students.filter((s) => selectedOverallStudentIds.includes(s.id))}
+        defaultLocationId={location?.id}
+        lockLocation
+        onSuccess={() => setSelectedOverallStudentIds([])}
+        onFeedback={setFeedback}
+      />
+
+      <ConfirmDialog
+        open={Boolean(confirmDialog)}
+        onClose={() => setConfirmDialog(null)}
+        title={confirmDialog?.title ?? ''}
+        message={confirmDialog?.message ?? ''}
+        confirmLabel={confirmDialog?.confirmLabel}
+        tone={confirmDialog?.tone ?? 'danger'}
+        withReason={confirmDialog?.withReason}
+        reasonRequired={confirmDialog?.reasonRequired}
+        defaultReason={confirmDialog?.defaultReason}
+        onConfirm={async (reason) => {
+          await confirmDialog?.onConfirm(reason);
+        }}
       />
 
       <AttendanceEditModal

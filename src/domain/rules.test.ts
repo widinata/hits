@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -19,6 +21,7 @@ import {
   evaluateLeaveOrSickRequest,
   filterJournalsByPeriod,
   formatCsvExport,
+  formatExcelHtmlExport,
   generateMonthlyLocationScheduleRows,
   generateMonthlyScheduleTemplateCsv,
   getAcademicYearBounds,
@@ -898,3 +901,194 @@ test('normalizeBulkDivisionAssignments and normalizeUniqueIdSelection clean and 
     ['stu-1', 'stu-2', 'stu-3']
   );
 });
+
+test('formatExcelHtmlExport generates Office HTML workbook and neutralizes formula injection & XSS', () => {
+  const html = formatExcelHtmlExport({
+    title: 'REKAP JURNAL <SMK>',
+    subtitle: 'SMK Negeri 1 Kubutambahan',
+    metaLines: ['Periode: 2026-12-01 s.d. 2026-12-15'],
+    headers: ['Siswa', 'Catatan', 'Bintang'],
+    rows: [
+      ['Raka & Nadia', '=CMD("calc")', 5],
+      ['Dewa', '<script>alert(1)</script>', '+100'],
+    ],
+  });
+
+  assert.ok(html.includes('xmlns:x="urn:schemas-microsoft-com:office:excel"'));
+  assert.ok(html.includes('REKAP JURNAL &lt;SMK&gt;'));
+  assert.ok(html.includes('Raka &amp; Nadia'));
+  assert.ok(html.includes("'=CMD(&quot;calc&quot;)"));
+  assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+  assert.ok(html.includes("'+100"));
+});
+
+test('buildRoleNotificationItems emits dueBadge deadline reminders for overdue items & ending placements', () => {
+  const baseSettings = {
+    lateGraceMinutes: 10,
+    defaultRadiusMeters: 150,
+    maxGpsAccuracyMeters: 60,
+    lateRepeatThreshold: 3,
+    consecutiveAlpaThreshold: 2,
+    validationDelayHours: 24,
+    overdueJournalDays: 2,
+    countLateAsPresent: true,
+    excludeExcusedFromDenominator: true,
+    requireDynamicQr: true,
+    allowParentSickNote: true,
+  };
+
+  // Student ending placement within 5 days
+  const stuNotifs = buildRoleNotificationItems({
+    role: 'siswa',
+    userId: 'u-s1',
+    today: '2026-12-15',
+    data: {
+      users: [],
+      students: [
+        { id: 'stu-1', userId: 'u-s1', nis: '1', name: 'Raka', className: 'XII', major: 'HITS', teacherId: 't1' },
+      ],
+      teachers: [],
+      practiceLocations: [],
+      locationShifts: [],
+      practiceAdmins: [],
+      placements: [
+        {
+          id: 'plc-1',
+          studentId: 'stu-1',
+          locationId: 'loc-1',
+          practiceAdminId: 'a1',
+          teacherId: 't1',
+          startDate: '2026-08-01',
+          endDate: '2026-12-20',
+          practiceDays: [1, 2, 3, 4, 5],
+          shiftName: 'Morning',
+          checkInStart: '07:00',
+          checkOutEnd: '15:00',
+          radiusMeters: 150,
+          status: 'Aktif',
+        },
+      ],
+      schedules: [],
+      attendanceRecords: [],
+      attendanceValidations: [],
+      attendanceCorrections: [],
+      leaveRequests: [],
+      dailyJournals: [],
+      journalReviews: [],
+      warnings: [],
+      activityLogs: [],
+      loginLogs: [],
+      settings: baseSettings,
+    },
+  });
+  const ending = stuNotifs.find((n) => n.id === 'notif-stu-ending');
+  assert.ok(ending);
+  assert.equal(ending.dueBadge, 'H-5 Selesai');
+
+  // Industry admin with overdue validation & journal (>= 2 days old)
+  const indNotifs = buildRoleNotificationItems({
+    role: 'admin_industri',
+    userId: 'u-ind1',
+    today: '2026-12-15',
+    data: {
+      users: [],
+      students: [],
+      teachers: [],
+      practiceLocations: [],
+      locationShifts: [],
+      practiceAdmins: [
+        { id: 'adm-1', userId: 'u-ind1', locationId: 'loc-1', name: 'Budi', position: 'Manager' },
+      ],
+      placements: [],
+      schedules: [],
+      attendanceRecords: [
+        {
+          id: 'att-old',
+          studentId: 'stu-1',
+          placementId: 'plc-1',
+          locationId: 'loc-1',
+          date: '2026-12-10',
+          validationStatus: 'Menunggu validasi',
+        } as AttendanceRecord,
+      ],
+      attendanceValidations: [],
+      attendanceCorrections: [],
+      leaveRequests: [],
+      dailyJournals: [
+        {
+          id: 'jrn-old',
+          studentId: 'stu-1',
+          placementId: 'plc-1',
+          locationId: 'loc-1',
+          date: '2026-12-11',
+          status: 'Submitted',
+        } as DailyJournal,
+      ],
+      journalReviews: [],
+      warnings: [],
+      activityLogs: [],
+      loginLogs: [],
+      settings: baseSettings,
+    },
+  });
+  assert.equal(indNotifs.find((n) => n.id === 'notif-ind-val')?.dueBadge, 'Terlewat 1 Entri');
+  assert.equal(indNotifs.find((n) => n.id === 'notif-ind-jrn')?.dueBadge, 'Tenggat ≥ 2 Hari');
+
+  // Super Admin with pending user >= 2 days
+  const saNotifs = buildRoleNotificationItems({
+    role: 'super_admin',
+    userId: 'u-sa',
+    today: '2026-12-15',
+    data: {
+      users: [
+        {
+          id: 'u-pending',
+          name: 'Calon Siswa',
+          email: 'calon@smkhits.sch.id',
+          role: 'siswa',
+          status: 'pending_approval',
+          phone: '081',
+          passwordHash: 'hash-placeholder',
+          identityNumber: '20269999',
+          otpVerified: true,
+          createdAt: '2026-12-10T08:00:00',
+        },
+      ],
+      students: [],
+      teachers: [],
+      practiceLocations: [],
+      locationShifts: [],
+      practiceAdmins: [],
+      placements: [],
+      schedules: [],
+      attendanceRecords: [],
+      attendanceValidations: [],
+      attendanceCorrections: [],
+      leaveRequests: [],
+      dailyJournals: [],
+      journalReviews: [],
+      warnings: [],
+      activityLogs: [],
+      loginLogs: [],
+      settings: baseSettings,
+    },
+  });
+  assert.equal(saNotifs.find((n) => n.id === 'notif-sa-users')?.dueBadge, '1 Menunggu ≥ 2 Hari');
+});
+
+test('hosting configuration files (firebase.json, vercel.json, package.json, .env.example) stay synchronized', () => {
+  const root = process.cwd();
+  const firebaseJson = JSON.parse(fs.readFileSync(path.join(root, 'firebase.json'), 'utf8'));
+  const vercelJson = JSON.parse(fs.readFileSync(path.join(root, 'vercel.json'), 'utf8'));
+  const pkgJson = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  const envExample = fs.readFileSync(path.join(root, '.env.example'), 'utf8');
+
+  assert.equal(firebaseJson.hosting.public, 'dist');
+  assert.ok(firebaseJson.hosting.ignore.includes('api/**'));
+  assert.ok(firebaseJson.hosting.ignore.includes('src/**'));
+  assert.ok(vercelJson.rewrites.some((r: { source: string; destination: string }) => r.source === '/api/(.*)' && r.destination === '/api'));
+  assert.ok(fs.existsSync(path.join(root, 'src/vercelEntry.ts')));
+  assert.equal('nodemailer' in (pkgJson.dependencies ?? {}), false);
+  assert.equal(/SMTP_HOST/i.test(envExample), false);
+});
+

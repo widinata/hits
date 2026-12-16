@@ -1,0 +1,504 @@
+import { and, eq } from 'drizzle-orm';
+import { canStudentEditJournal, sanitizeExternalHttpUrl } from '../../domain/rules.ts';
+import type { DailyJournal, JournalReview, User } from '../../domain/types.ts';
+import { db } from '../index.ts';
+import { insertActivityLog } from '../repository.ts';
+import {
+  attendanceRecords,
+  dailyJournals,
+  journalReviews,
+  placements,
+  practiceAdmins,
+  schedules,
+  students,
+  teachers,
+} from '../schema.ts';
+import {
+  assertCanManageStudentRecord,
+  buildAuditEntry,
+  nowIso,
+  resolveActorStudent,
+  type MutationResult,
+} from './shared.ts';
+
+export async function saveDailyJournalDb(
+  actor: User,
+  input: {
+    id?: string;
+    studentId: string;
+    date: string;
+    startTime: string;
+    endTime: string;
+    competency: string;
+    activities: string;
+    outcomes: string;
+    obstacles: string;
+    solutions: string;
+    reflection: string;
+    documentationName: string | null;
+    evidenceUrl?: string | null;
+    submit: boolean;
+    revisionNote?: string;
+  }
+): Promise<MutationResult> {
+  try {
+    if (!input.competency.trim() || !input.activities.trim() || !input.outcomes.trim()) {
+      return {
+        ok: false,
+        message: 'Kompetensi, deskripsi kegiatan, dan hasil pembelajaran wajib diisi.',
+      };
+    }
+
+    const urlCheck = sanitizeExternalHttpUrl(input.evidenceUrl);
+    if (!urlCheck.valid) {
+      return {
+        ok: false,
+        message: urlCheck.error || 'Link bukti foto Drive / media sosial tidak valid.',
+      };
+    }
+
+    const stuCheck = await resolveActorStudent(actor, input.studentId);
+    if (stuCheck === 'FORBIDDEN') {
+      return { ok: false, message: 'Tidak diizinkan mengubah jurnal siswa lain.' };
+    }
+
+    const [placement] = await db
+      .select()
+      .from(placements)
+      .where(and(eq(placements.studentId, input.studentId), eq(placements.status, 'Aktif')))
+      .limit(1);
+    if (!placement) return { ok: false, message: 'Penempatan aktif tidak ditemukan.' };
+
+    const [matchingAtt] = await db
+      .select()
+      .from(attendanceRecords)
+      .where(
+        and(
+          eq(attendanceRecords.studentId, input.studentId),
+          eq(attendanceRecords.date, input.date)
+        )
+      )
+      .limit(1);
+
+    const attendanceMismatch =
+      !matchingAtt ||
+      matchingAtt.validationStatus !== 'Valid' ||
+      matchingAtt.incompleteWarning;
+
+    const journalId = input.id || `jrn-${Date.now()}`;
+    const [existing] = await db
+      .select()
+      .from(dailyJournals)
+      .where(eq(dailyJournals.id, journalId))
+      .limit(1);
+    if (existing) {
+      if (existing.studentId !== input.studentId) {
+        return { ok: false, message: 'Data jurnal tidak sesuai dengan akun siswa.' };
+      }
+      if (
+        actor.role === 'siswa' &&
+        !canStudentEditJournal(existing.status as DailyJournal['status'])
+      ) {
+        return {
+          ok: false,
+          message:
+            'Jurnal sudah divalidasi atau diberi penilaian oleh pembimbing sehingga tidak dapat diubah lagi oleh siswa.',
+        };
+      }
+    }
+    const nextStatus = input.submit ? 'Submitted' : 'Draft';
+
+    const payload = {
+      id: journalId,
+      studentId: input.studentId,
+      placementId: placement.id,
+      locationId: placement.locationId,
+      date: input.date,
+      shiftName: placement.shiftName,
+      startTime: input.startTime,
+      endTime: input.endTime,
+      competency: input.competency.trim(),
+      activities: input.activities.trim(),
+      outcomes: input.outcomes.trim(),
+      obstacles: input.obstacles.trim() || '-',
+      solutions: input.solutions.trim() || '-',
+      reflection: input.reflection.trim() || '-',
+      documentationName: input.documentationName,
+      evidenceUrl: urlCheck.normalized,
+      status: nextStatus,
+      attendanceMismatch,
+      studentRevisionNote: input.revisionNote ?? null,
+      updatedAt: nowIso(),
+    };
+
+    if (existing) {
+      await db
+        .update(dailyJournals)
+        .set(payload)
+        .where(eq(dailyJournals.id, journalId));
+    } else {
+      await db.insert(dailyJournals).values(payload);
+    }
+
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: input.submit ? 'Kirim Jurnal Harian' : 'Simpan Draft Jurnal',
+        module: 'Jurnal',
+        recordId: journalId,
+        beforeData: existing ? `Status: ${existing.status}` : null,
+        afterData: `Tanggal: ${input.date} · Status: ${nextStatus}${urlCheck.normalized ? ' · Link Bukti Terlampir' : ''}`,
+        reason: input.revisionNote || 'Dokumentasi kegiatan praktik harian',
+        result: 'Berhasil',
+      })
+    );
+
+    return {
+      ok: true,
+      message: input.submit
+        ? 'Jurnal harian berhasil dikirim ke mentor industri & guru.'
+        : 'Draft jurnal berhasil disimpan.',
+    };
+  } catch (error) {
+    console.error('saveDailyJournalDb failed:', error);
+    throw new Error('Gagal menyimpan jurnal harian.', { cause: error });
+  }
+}
+
+export async function reviewJournalDb(
+  actor: User,
+  input: {
+    journalId: string;
+    comment: string;
+    followUpInstruction?: string;
+    starRating?: number;
+    starNote?: string;
+    verdict: 'Reviewed' | 'Revision Required' | 'Completed';
+  }
+): Promise<MutationResult> {
+  try {
+    if (!input.comment.trim()) {
+      return { ok: false, message: 'Komentar review wajib diisi.' };
+    }
+    const [journal] = await db
+      .select()
+      .from(dailyJournals)
+      .where(eq(dailyJournals.id, input.journalId))
+      .limit(1);
+    if (!journal) return { ok: false, message: 'Jurnal tidak ditemukan.' };
+
+    const rawStars = Number(input.starRating ?? 5);
+    const starRating = Number.isFinite(rawStars)
+      ? Math.min(5, Math.max(1, Math.round(rawStars)))
+      : 5;
+    const starNote = input.starNote?.trim() || null;
+
+    const isTeacher = actor.role === 'guru' || actor.role === 'super_admin';
+    const nextStatus: DailyJournal['status'] =
+      input.verdict === 'Revision Required'
+        ? 'Revision Required'
+        : input.verdict === 'Completed'
+        ? 'Completed'
+        : isTeacher
+        ? 'Reviewed by Teacher'
+        : 'Reviewed by Admin';
+
+    await db
+      .update(dailyJournals)
+      .set({ status: nextStatus, updatedAt: nowIso() })
+      .where(eq(dailyJournals.id, journal.id));
+
+    await db.insert(journalReviews).values({
+      id: `jrev-${Date.now()}`,
+      journalId: journal.id,
+      reviewerUserId: actor.id,
+      reviewerRole: isTeacher ? 'guru' : 'admin_industri',
+      reviewerName: actor.name,
+      comment: input.comment.trim(),
+      followUpInstruction: input.followUpInstruction?.trim() || null,
+      starRating,
+      starNote,
+      verdict: input.verdict,
+      createdAt: nowIso(),
+    });
+
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: `Review Jurnal (${nextStatus} · ${starRating}★)`,
+        module: isTeacher ? 'Guru' : 'Jurnal',
+        recordId: journal.id,
+        beforeData: `Status: ${journal.status}`,
+        afterData: `Status: ${nextStatus} · Bintang: ${starRating}/5${starNote ? ` (${starNote})` : ''}`,
+        reason: input.comment.trim(),
+        result: 'Berhasil',
+      })
+    );
+
+    return { ok: true, message: `Review & tanda bintang (${starRating}★) tersimpan.` };
+  } catch (error) {
+    console.error('reviewJournalDb failed:', error);
+    throw new Error('Gagal menyimpan review jurnal.', { cause: error });
+  }
+}
+
+
+export async function updateDailyJournalRecordDb(
+  actor: User,
+  input: {
+    journalId: string;
+    date: string;
+    competency: string;
+    activities: string;
+    outcomes: string;
+    obstacles: string;
+    solutions: string;
+    reflection: string;
+    evidenceUrl?: string | null;
+    status: DailyJournal['status'];
+    reason?: string;
+  }
+): Promise<MutationResult> {
+  try {
+    const [jrn] = await db
+      .select()
+      .from(dailyJournals)
+      .where(eq(dailyJournals.id, input.journalId))
+      .limit(1);
+    if (!jrn) return { ok: false, message: 'Data jurnal tidak ditemukan.' };
+
+    const authCheck = await assertCanManageStudentRecord(actor, jrn.studentId, jrn.locationId);
+    if (!authCheck.ok) return authCheck;
+
+    const urlCheck = sanitizeExternalHttpUrl(input.evidenceUrl);
+    if (!urlCheck.valid) {
+      return { ok: false, message: urlCheck.error || 'Link bukti foto tidak valid.' };
+    }
+
+    const nextDate = input.date?.trim() || jrn.date;
+    const nextComp = input.competency?.trim() || jrn.competency;
+    const nextAct = input.activities?.trim() || jrn.activities;
+    const nextOut = input.outcomes?.trim() || jrn.outcomes;
+    const nextStatus = input.status ?? jrn.status;
+
+    await db
+      .update(dailyJournals)
+      .set({
+        date: nextDate,
+        competency: nextComp,
+        activities: nextAct,
+        outcomes: nextOut,
+        obstacles: input.obstacles?.trim() || jrn.obstacles || '-',
+        solutions: input.solutions?.trim() || jrn.solutions || '-',
+        reflection: input.reflection?.trim() || jrn.reflection || '-',
+        evidenceUrl:
+          input.evidenceUrl !== undefined ? urlCheck.normalized : jrn.evidenceUrl,
+        status: nextStatus,
+        updatedAt: nowIso(),
+      })
+      .where(eq(dailyJournals.id, jrn.id));
+
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: 'Edit Jurnal Harian',
+        module: 'Jurnal',
+        recordId: jrn.id,
+        beforeData: `${jrn.date} · ${jrn.competency} (${jrn.status})`,
+        afterData: `${nextDate} · ${nextComp} (${nextStatus})`,
+        reason: input.reason?.trim() || 'Pembaruan jurnal oleh guru/admin',
+        result: 'Berhasil',
+        isFlagged: true,
+        flagLabel: 'Edit Jurnal',
+      })
+    );
+
+    return { ok: true, message: 'Data jurnal berhasil diperbarui.' };
+  } catch (error) {
+    console.error('updateDailyJournalRecordDb failed:', error);
+    throw new Error('Gagal memperbarui data jurnal.', { cause: error });
+  }
+}
+
+export async function deleteDailyJournalRecordDb(
+  actor: User,
+  journalId: string,
+  reason?: string
+): Promise<MutationResult> {
+  try {
+    const [jrn] = await db
+      .select()
+      .from(dailyJournals)
+      .where(eq(dailyJournals.id, journalId))
+      .limit(1);
+    if (!jrn) return { ok: false, message: 'Data jurnal tidak ditemukan.' };
+
+    const authCheck = await assertCanManageStudentRecord(actor, jrn.studentId, jrn.locationId);
+    if (!authCheck.ok) return authCheck;
+
+    await db.delete(dailyJournals).where(eq(dailyJournals.id, jrn.id));
+
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: 'Hapus Jurnal Harian',
+        module: 'Jurnal',
+        recordId: jrn.id,
+        beforeData: `${jrn.date} · ${jrn.competency}`,
+        afterData: 'Dihapus permanen',
+        reason: reason?.trim() || 'Penghapusan entri jurnal oleh pembimbing/admin',
+        result: 'Berhasil',
+        isFlagged: true,
+        flagLabel: 'Hapus Jurnal',
+      })
+    );
+
+    return { ok: true, message: 'Jurnal dan review terkait berhasil dihapus.' };
+  } catch (error) {
+    console.error('deleteDailyJournalRecordDb failed:', error);
+    throw new Error('Gagal menghapus data jurnal.', { cause: error });
+  }
+}
+
+
+export async function updateJournalReviewDb(
+  actor: User,
+  input: {
+    reviewId: string;
+    comment: string;
+    followUpInstruction?: string;
+    starRating: number;
+    starNote?: string;
+    verdict: JournalReview['verdict'];
+    reason?: string;
+  }
+): Promise<MutationResult> {
+  try {
+    const [rev] = await db
+      .select()
+      .from(journalReviews)
+      .where(eq(journalReviews.id, input.reviewId))
+      .limit(1);
+    if (!rev) return { ok: false, message: 'Data review & bintang jurnal tidak ditemukan.' };
+
+    const [jrn] = await db
+      .select()
+      .from(dailyJournals)
+      .where(eq(dailyJournals.id, rev.journalId))
+      .limit(1);
+    if (jrn) {
+      const authCheck = await assertCanManageStudentRecord(actor, jrn.studentId, jrn.locationId);
+      if (!authCheck.ok) return authCheck;
+    } else if (actor.role !== 'super_admin') {
+      return { ok: false, message: 'Jurnal induk tidak ditemukan.' };
+    }
+
+    const starRating = Math.min(5, Math.max(1, Math.round(Number(input.starRating ?? rev.starRating) || 5)));
+    const nextVerdict = input.verdict ?? rev.verdict;
+    await db
+      .update(journalReviews)
+      .set({
+        comment: input.comment?.trim() || rev.comment,
+        followUpInstruction:
+          input.followUpInstruction !== undefined
+            ? input.followUpInstruction?.trim() || null
+            : rev.followUpInstruction,
+        starRating,
+        starNote:
+          input.starNote !== undefined ? input.starNote?.trim() || null : rev.starNote,
+        verdict: nextVerdict,
+      })
+      .where(eq(journalReviews.id, rev.id));
+
+    if (jrn) {
+      const nextStatus: DailyJournal['status'] =
+        nextVerdict === 'Revision Required'
+          ? 'Revision Required'
+          : nextVerdict === 'Completed'
+          ? 'Completed'
+          : rev.reviewerRole === 'guru'
+          ? 'Reviewed by Teacher'
+          : 'Reviewed by Admin';
+      await db
+        .update(dailyJournals)
+        .set({ status: nextStatus, updatedAt: nowIso() })
+        .where(eq(dailyJournals.id, jrn.id));
+    }
+
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: 'Edit Nilai Bintang Jurnal',
+        module: 'Jurnal',
+        recordId: rev.id,
+        beforeData: `Bintang: ${rev.starRating}/5 · Verdict: ${rev.verdict}`,
+        afterData: `Bintang: ${starRating}/5 · Verdict: ${nextVerdict}`,
+        reason: input.reason?.trim() || 'Pembaruan penilaian bintang jurnal',
+        result: 'Berhasil',
+        isFlagged: true,
+        flagLabel: 'Edit Nilai Bintang',
+      })
+    );
+
+    return { ok: true, message: 'Nilai bintang & review jurnal diperbarui.' };
+  } catch (error) {
+    console.error('updateJournalReviewDb failed:', error);
+    throw new Error('Gagal memperbarui nilai bintang jurnal.', { cause: error });
+  }
+}
+
+export async function deleteJournalReviewDb(
+  actor: User,
+  reviewId: string,
+  reason?: string
+): Promise<MutationResult> {
+  try {
+    const [rev] = await db
+      .select()
+      .from(journalReviews)
+      .where(eq(journalReviews.id, reviewId))
+      .limit(1);
+    if (!rev) return { ok: false, message: 'Data review jurnal tidak ditemukan.' };
+
+    const [jrn] = await db
+      .select()
+      .from(dailyJournals)
+      .where(eq(dailyJournals.id, rev.journalId))
+      .limit(1);
+    if (jrn) {
+      const authCheck = await assertCanManageStudentRecord(actor, jrn.studentId, jrn.locationId);
+      if (!authCheck.ok) return authCheck;
+    } else if (actor.role !== 'super_admin') {
+      return { ok: false, message: 'Jurnal induk tidak ditemukan.' };
+    }
+
+    await db.delete(journalReviews).where(eq(journalReviews.id, rev.id));
+    if (jrn) {
+      const remaining = await db
+        .select()
+        .from(journalReviews)
+        .where(eq(journalReviews.journalId, jrn.id));
+      if (remaining.length === 0) {
+        await db
+          .update(dailyJournals)
+          .set({ status: 'Submitted', updatedAt: nowIso() })
+          .where(eq(dailyJournals.id, jrn.id));
+      }
+    }
+
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: 'Hapus Nilai Bintang Jurnal',
+        module: 'Jurnal',
+        recordId: rev.id,
+        beforeData: `Jurnal: ${rev.journalId} · ${rev.starRating}★`,
+        afterData: 'Dihapus',
+        reason: reason?.trim() || 'Penghapusan penilaian bintang jurnal',
+        result: 'Berhasil',
+        isFlagged: true,
+        flagLabel: 'Hapus Nilai Bintang',
+      })
+    );
+
+    return { ok: true, message: 'Penilaian bintang jurnal berhasil dihapus.' };
+  } catch (error) {
+    console.error('deleteJournalReviewDb failed:', error);
+    throw new Error('Gagal menghapus review jurnal.', { cause: error });
+  }
+}
+

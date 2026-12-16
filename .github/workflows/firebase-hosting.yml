@@ -21,6 +21,17 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Run TypeScript check
+        run: npm run lint
+
+      - name: Verify split API base URL for Firebase Hosting
+        env:
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL || secrets.VITE_API_BASE_URL }}
+        run: |
+          if [ -z "$VITE_API_BASE_URL" ]; then
+            echo "::warning::VITE_API_BASE_URL belum diisi. Firebase Hosting hanya menyajikan frontend statis; arahkan VITE_API_BASE_URL ke URL backend Express/Vercel."
+          fi
+
       - name: Build Vite frontend
         env:
           VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL || secrets.VITE_API_BASE_URL }}

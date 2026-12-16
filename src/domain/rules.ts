@@ -1335,6 +1335,14 @@ export interface RoleNotificationItem {
   title: string;
   detail: string;
   targetTab: string;
+  dueBadge?: string;
+}
+
+function daysBetweenIsoDates(fromIso: string, toIso: string): number {
+  const fromMs = Date.parse(`${fromIso.slice(0, 10)}T00:00:00Z`);
+  const toMs = Date.parse(`${toIso.slice(0, 10)}T00:00:00Z`);
+  if (!Number.isFinite(fromMs) || !Number.isFinite(toMs)) return 0;
+  return Math.round((toMs - fromMs) / 86400000);
 }
 
 export function buildRoleNotificationItems(params: {
@@ -1364,6 +1372,9 @@ export function buildRoleNotificationItems(params: {
     const revJournals = data.dailyJournals.filter(
       (j) => j.studentId === stu.id && j.status === 'Revision Required'
     );
+    const activePlacement = data.placements.find(
+      (p) => p.studentId === stu.id && p.status === 'Aktif'
+    );
 
     if (todaySchedule && !todaySchedule.isHoliday && !todayAtt) {
       items.push({
@@ -1372,6 +1383,7 @@ export function buildRoleNotificationItems(params: {
         title: 'Belum Check-In Hari Ini',
         detail: `Shift ${todaySchedule.shiftName} (${todaySchedule.startTime}–${todaySchedule.endTime}) belum tercatat absen masuk.`,
         targetTab: 'absen',
+        dueBadge: `Shift ${todaySchedule.startTime}`,
       });
     }
     if (todayAtt?.checkInTime && !todayAtt.checkOutTime) {
@@ -1381,15 +1393,17 @@ export function buildRoleNotificationItems(params: {
         title: 'Jangan Lupa Check-Out',
         detail: `Anda sudah check-in pukul ${todayAtt.checkInTime}. Lakukan check-out sesuai jam pulang shift.`,
         targetTab: 'absen',
+        dueBadge: 'Tenggat Hari Ini',
       });
     }
     if (!todayJournal || todayJournal.status === 'Draft') {
       items.push({
         id: 'notif-stu-journal',
-        severity: 'medium',
+        severity: todayAtt ? 'high' : 'medium',
         title: 'Jurnal Harian Belum Dikirim',
-        detail: `Isi kegiatan dan sertakan tautan foto bukti untuk tanggal ${today}.`,
+        detail: `Isi kegiatan dan sertakan tautan foto bukti sebelum tenggat akhir hari ${today}.`,
         targetTab: 'jurnal',
+        dueBadge: 'Tenggat Hari Ini',
       });
     }
     if (revJournals.length > 0) {
@@ -1399,6 +1413,7 @@ export function buildRoleNotificationItems(params: {
         title: `${revJournals.length} Jurnal Memerlukan Revisi`,
         detail: 'Perbaiki isi jurnal sesuai catatan mentor industri atau guru pembimbing.',
         targetTab: 'jurnal',
+        dueBadge: 'Revisi Segera',
       });
     }
     if (openWarnings.length > 0) {
@@ -1408,7 +1423,21 @@ export function buildRoleNotificationItems(params: {
         title: `${openWarnings.length} Warning Pembinaan Aktif`,
         detail: 'Berikan klarifikasi pada tab Penilaian & Warning.',
         targetTab: 'evaluasi',
+        dueBadge: 'Prioritas Pembinaan',
       });
+    }
+    if (activePlacement) {
+      const daysLeft = daysBetweenIsoDates(today, activePlacement.endDate);
+      if (daysLeft >= 0 && daysLeft <= 7) {
+        items.push({
+          id: 'notif-stu-ending',
+          severity: 'info',
+          title: `Masa Praktik Berakhir dalam ${daysLeft} Hari`,
+          detail: `Periode penempatan berakhir pada ${activePlacement.endDate}. Lengkapi seluruh jurnal dan unduh portofolio akhir PKL.`,
+          targetTab: 'rekap',
+          dueBadge: daysLeft === 0 ? 'Hari Terakhir' : `H-${daysLeft} Selesai`,
+        });
+      }
     }
     return items;
   }
@@ -1421,12 +1450,18 @@ export function buildRoleNotificationItems(params: {
     const pendingVal = data.attendanceRecords.filter(
       (a) => a.locationId === locId && a.validationStatus === 'Menunggu validasi'
     );
+    const overdueValCount = pendingVal.filter(
+      (a) => daysBetweenIsoDates(a.date, today) >= 2
+    ).length;
     const pendingCorr = data.attendanceCorrections.filter(
       (c) => stuIds.has(c.studentId) && c.status === 'Waiting Verification'
     );
     const pendingJrn = data.dailyJournals.filter(
       (j) => j.locationId === locId && j.status === 'Submitted'
     );
+    const overdueJrnCount = pendingJrn.filter(
+      (j) => daysBetweenIsoDates(j.date, today) >= 2
+    ).length;
     const pendingLeave = data.leaveRequests.filter(
       (r) =>
         stuIds.has(r.studentId) &&
@@ -1443,6 +1478,7 @@ export function buildRoleNotificationItems(params: {
         title: `${pendingPlacements.length} Penempatan Siswa Menunggu Validasi`,
         detail: 'Validasi penempatan siswa yang didaftarkan oleh Guru Pembimbing.',
         targetTab: 'dashboard',
+        dueBadge: 'Perlu Persetujuan',
       });
     }
     if (pendingVal.length > 0) {
@@ -1450,17 +1486,25 @@ export function buildRoleNotificationItems(params: {
         id: 'notif-ind-val',
         severity: 'high',
         title: `${pendingVal.length} Absensi Menunggu Validasi`,
-        detail: 'Periksa bukti GPS/QR dan beri nilai kompetensi siswa skala 1–5.',
+        detail:
+          overdueValCount > 0
+            ? `${overdueValCount} absensi telah tertunda ≥ 2 hari. Periksa GPS/QR dan beri nilai kompetensi 1–5.`
+            : 'Periksa bukti GPS/QR dan beri nilai kompetensi siswa skala 1–5.',
         targetTab: 'validasi',
+        dueBadge: overdueValCount > 0 ? `Terlewat ${overdueValCount} Entri` : 'Validasi Harian',
       });
     }
     if (pendingJrn.length > 0) {
       items.push({
         id: 'notif-ind-jrn',
-        severity: 'medium',
+        severity: overdueJrnCount > 0 ? 'high' : 'medium',
         title: `${pendingJrn.length} Jurnal Siswa Menunggu Review & Bintang`,
-        detail: 'Tinjau tautan foto kegiatan serta beri tanda bintang monitoring.',
+        detail:
+          overdueJrnCount > 0
+            ? `${overdueJrnCount} jurnal menunggu review ≥ 2 hari. Beri ulasan dan bintang monitoring.`
+            : 'Tinjau tautan foto kegiatan serta beri tanda bintang monitoring.',
         targetTab: 'jurnal',
+        dueBadge: overdueJrnCount > 0 ? 'Tenggat ≥ 2 Hari' : 'Antrean Review',
       });
     }
     if (pendingCorr.length > 0) {
@@ -1470,6 +1514,7 @@ export function buildRoleNotificationItems(params: {
         title: `${pendingCorr.length} Pengajuan Koreksi Absensi`,
         detail: 'Verifikasi alasan lupa check-out atau kendala GPS siswa.',
         targetTab: 'validasi',
+        dueBadge: 'Verifikasi Koreksi',
       });
     }
     if (pendingLeave.length > 0) {
@@ -1494,6 +1539,14 @@ export function buildRoleNotificationItems(params: {
     const pendingJrn = data.dailyJournals.filter(
       (j) => myIds.has(j.studentId) && (j.status === 'Submitted' || j.status === 'Reviewed by Admin')
     );
+    const overdueGuruJrn = pendingJrn.filter(
+      (j) => daysBetweenIsoDates(j.date, today) >= 2
+    ).length;
+    const endingPlacements = data.placements.filter((p) => {
+      if (!myIds.has(p.studentId) || p.status !== 'Aktif') return false;
+      const daysLeft = daysBetweenIsoDates(today, p.endDate);
+      return daysLeft >= 0 && daysLeft <= 7;
+    });
     const activeWarn = data.warnings.filter(
       (w) => myIds.has(w.studentId) && w.status !== 'Resolved' && w.status !== 'Closed'
     );
@@ -1508,6 +1561,7 @@ export function buildRoleNotificationItems(params: {
         title: `${activeWarn.length} Warning Siswa Bimbingan Aktif`,
         detail: 'Tindak lanjuti kasus kedisiplinan atau absensi tidak lengkap siswa.',
         targetTab: 'warning',
+        dueBadge: 'Perlu Pembinaan',
       });
     }
     if (notCheckedIn.length > 0) {
@@ -1517,15 +1571,30 @@ export function buildRoleNotificationItems(params: {
         title: `${notCheckedIn.length} Siswa Belum Check-In (${today})`,
         detail: 'Pantau status kehadiran hari ini atau hubungi pembimbing lapangan.',
         targetTab: 'dashboard',
+        dueBadge: 'Pantau Hari Ini',
       });
     }
     if (pendingJrn.length > 0) {
       items.push({
         id: 'notif-guru-jrn',
-        severity: 'medium',
+        severity: overdueGuruJrn > 0 ? 'high' : 'medium',
         title: `${pendingJrn.length} Jurnal Menunggu Evaluasi Guru`,
-        detail: 'Berikan komentar pembinaan dan tanda bintang guru (1–5★).',
+        detail:
+          overdueGuruJrn > 0
+            ? `${overdueGuruJrn} jurnal menunggu evaluasi ≥ 2 hari. Segera berikan komentar & bintang guru.`
+            : 'Berikan komentar pembinaan dan tanda bintang guru (1–5★).',
         targetTab: 'jurnal',
+        dueBadge: overdueGuruJrn > 0 ? `Tenggat ≥ 2 Hari` : 'Antrean Evaluasi',
+      });
+    }
+    if (endingPlacements.length > 0) {
+      items.push({
+        id: 'notif-guru-ending',
+        severity: 'info',
+        title: `${endingPlacements.length} Siswa Mendekati Akhir Masa Praktik`,
+        detail: 'Jadwalkan kunjungan/evaluasi akhir dan verifikasi kelengkapan portofolio siswa.',
+        targetTab: 'rekap',
+        dueBadge: 'Tenggat ≤ 7 Hari',
       });
     }
     if (flaggedCount > 0) {
@@ -1541,7 +1610,10 @@ export function buildRoleNotificationItems(params: {
   }
 
   // super_admin
-  const pendingUsers = data.users.filter((u) => u.status === 'pending_approval').length;
+  const pendingUsers = data.users.filter((u) => u.status === 'pending_approval');
+  const overdueUsers = pendingUsers.filter(
+    (u) => daysBetweenIsoDates(u.createdAt, today) >= 2
+  ).length;
   const flaggedToday = data.activityLogs.filter(
     (l) => l.isFlagged && l.timestamp.startsWith(today)
   ).length;
@@ -1549,13 +1621,17 @@ export function buildRoleNotificationItems(params: {
     (j) => j.status === 'Submitted' || j.status === 'Reviewed by Admin'
   ).length;
 
-  if (pendingUsers > 0) {
+  if (pendingUsers.length > 0) {
     items.push({
       id: 'notif-sa-users',
       severity: 'high',
-      title: `${pendingUsers} Akun Menunggu Approval`,
-      detail: 'Verifikasi pendaftar baru pada menu User & Approval Akun.',
+      title: `${pendingUsers.length} Akun Menunggu Approval`,
+      detail:
+        overdueUsers > 0
+          ? `${overdueUsers} pendaftar menunggu aktivasi ≥ 2 hari di menu User & Approval Akun.`
+          : 'Verifikasi pendaftar baru pada menu User & Approval Akun.',
       targetTab: 'users',
+      dueBadge: overdueUsers > 0 ? `${overdueUsers} Menunggu ≥ 2 Hari` : 'Antrean Approval',
     });
   }
   if (flaggedToday > 0) {
@@ -1565,6 +1641,7 @@ export function buildRoleNotificationItems(params: {
       title: `${flaggedToday} Aktivitas Perubahan Data Ditandai Hari Ini`,
       detail: 'Periksa log audit bertanda untuk pengawasan perubahan penempatan/shift.',
       targetTab: 'audit',
+      dueBadge: 'Audit Hari Ini',
     });
   }
   if (pendingJrnAll > 0) {
@@ -2115,3 +2192,84 @@ export function normalizeUniqueIdSelection(ids: string[]): string[] {
   }
   return out;
 }
+
+function escapeExcelHtml(raw: unknown): string {
+  const str = String(raw ?? '');
+  const trimmed = str.trimStart();
+  const safe = /^[=+\-@\t\r]/.test(trimmed) ? `'${str}` : str;
+  return safe
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/\n/g, '<br/>');
+}
+
+export function formatExcelHtmlExport(params: {
+  title: string;
+  subtitle?: string;
+  metaLines?: string[];
+  headers: string[];
+  rows: (string | number | boolean | null | undefined)[][];
+}): string {
+  const { title, subtitle, metaLines = [], headers, rows } = params;
+  const colSpan = Math.max(1, headers.length);
+  const headerCells = headers
+    .map(
+      (h) =>
+        `<th style="background:#112238;color:#FFFFFF;font-weight:bold;border:1px solid #CBD5E1;padding:6px 8px;text-align:left;">${escapeExcelHtml(
+          h
+        )}</th>`
+    )
+    .join('');
+  const bodyRows = rows
+    .map((r, idx) => {
+      const bg = idx % 2 === 1 ? '#F8FAFC' : '#FFFFFF';
+      const cells = r
+        .map(
+          (cell) =>
+            `<td style="background:${bg};border:1px solid #CBD5E1;padding:5px 8px;vertical-align:top;">${escapeExcelHtml(
+              cell ?? '-'
+            )}</td>`
+        )
+        .join('');
+      return `<tr>${cells}</tr>`;
+    })
+    .join('\n');
+
+  const metaHtml = metaLines
+    .map(
+      (line) =>
+        `<tr><td colspan="${colSpan}" style="font-size:11px;color:#475569;padding:2px 4px;">${escapeExcelHtml(
+          line
+        )}</td></tr>`
+    )
+    .join('\n');
+
+  return `<!DOCTYPE html>
+<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
+<head>
+<meta charset="UTF-8" />
+<title>${escapeExcelHtml(title)}</title>
+</head>
+<body style="font-family:Calibri,Arial,sans-serif;font-size:12px;">
+<table>
+  <tr><td colspan="${colSpan}" style="font-size:15px;font-weight:bold;color:#112238;padding:4px;">${escapeExcelHtml(
+    title
+  )}</td></tr>
+  ${
+    subtitle
+      ? `<tr><td colspan="${colSpan}" style="font-size:12px;color:#334155;padding:2px 4px;">${escapeExcelHtml(
+          subtitle
+        )}</td></tr>`
+      : ''
+  }
+  ${metaHtml}
+  <tr><td colspan="${colSpan}"></td></tr>
+  <thead><tr>${headerCells}</tr></thead>
+  <tbody>${bodyRows}</tbody>
+</table>
+</body>
+</html>`;
+}
+

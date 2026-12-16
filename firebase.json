@@ -3,8 +3,32 @@
     "public": "dist",
     "ignore": [
       "firebase.json",
+      "vercel.json",
       "**/.*",
-      "**/node_modules/**"
+      "**/node_modules/**",
+      "api/**",
+      "src/**",
+      "server.ts"
+    ],
+    "headers": [
+      {
+        "source": "/assets/**",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "public, max-age=31536000, immutable"
+          }
+        ]
+      },
+      {
+        "source": "/index.html",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "no-cache"
+          }
+        ]
+      }
     ],
     "rewrites": [
       {

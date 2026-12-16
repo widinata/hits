@@ -1,0 +1,199 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import type { User } from '../domain/types.ts';
+import * as mutations from './mutations.ts';
+import { buildAuditEntry, nowHHmm, nowIso } from './mutations/shared.ts';
+
+function makeActor(role: User['role'], id = `usr-${role}`): User {
+  return {
+    id,
+    name: `Penguji ${role}`,
+    email: `${role}@smkhits.sch.id`,
+    role,
+    status: 'active',
+    phone: '081234567890',
+    passwordHash: 'hash-placeholder',
+    identityNumber: 'ID-001',
+    otpVerified: true,
+    createdAt: '2026-12-01T08:00:00',
+  };
+}
+
+test('mutations barrel exposes all modular domain mutation functions cleanly', () => {
+  const expectedExports = [
+    // Attendance & validation
+    'performGpsCheckInDb',
+    'performCheckOutDb',
+    'submitAttendanceCorrectionDb',
+    'validateAttendanceAndEvaluateDb',
+    'reviewCorrectionRequestDb',
+    'updateWarningStatusDb',
+    'respondToWarningDb',
+    'createManualWarningDb',
+    'runAutoWarningScanDb',
+    'updateAttendanceRecordDb',
+    'deleteAttendanceRecordDb',
+    'updateValidationScoreDb',
+    'deleteValidationScoreDb',
+    // Journals & reviews
+    'saveDailyJournalDb',
+    'reviewJournalDb',
+    'updateDailyJournalRecordDb',
+    'deleteDailyJournalRecordDb',
+    'updateJournalReviewDb',
+    'deleteJournalReviewDb',
+    // Placements, schedules, locations, divisions
+    'refreshLocationQrDb',
+    'saveLocationShiftDb',
+    'deleteLocationShiftDb',
+    'savePracticeLocationDb',
+    'deletePracticeLocationDb',
+    'savePlacementDb',
+    'importMonthlySchedulesDb',
+    'updateDailyScheduleDb',
+    'swapDailyShiftsDb',
+    'assignStudentTeacherDb',
+    'bulkAssignStudentTeacherDb',
+    'bulkSavePlacementsDb',
+    'bulkUpdatePlacementDivisionsDb',
+    'validatePlacementByAdminDb',
+    // Leave, users, backups, settings
+    'submitLeaveOrSickRequestDb',
+    'reviewLeaveOrSickRequestDb',
+    'updateUserAccountStatusDb',
+    'changeUserRoleDb',
+    'resetUserPasswordDb',
+    'createUserBySuperAdminDb',
+    'updateSystemSettingsDb',
+    'recordAcademicYearBackupDb',
+    'sendEmailNotificationDigestDb',
+    'updateUserAvatarDb',
+    'changeOwnPasswordDb',
+    'bulkCreateUsersDb',
+    'updateUserBySuperAdminDb',
+    'deleteUserBySuperAdminDb',
+    'archiveSessionAndCleanDb',
+    'restoreSessionBackupDb',
+    'setActiveArchiveViewDb',
+  ] as const;
+
+  for (const name of expectedExports) {
+    assert.equal(
+      typeof (mutations as Record<string, unknown>)[name],
+      'function',
+      `Missing exported mutation: ${name}`
+    );
+  }
+});
+
+test('shared mutation helpers generate formatted timestamps and consistent audit entries', () => {
+  const hhmm = nowHHmm();
+  assert.match(hhmm, /^\d{2}:\d{2}$/);
+
+  const iso = nowIso();
+  assert.match(iso, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/);
+
+  const guru = makeActor('guru', 'usr-guru-1');
+  const entry = buildAuditEntry(guru, {
+    action: 'Ubah Penempatan',
+    module: 'Penempatan',
+    recordId: 'plc-9',
+    beforeData: 'Divisi: Lama',
+    afterData: 'Divisi: Front Office',
+    reason: 'Rotasi tugas',
+    result: 'Berhasil',
+    isFlagged: true,
+  });
+
+  assert.ok(entry.id.startsWith('log-'));
+  assert.equal(entry.userId, 'usr-guru-1');
+  assert.equal(entry.userName, 'Penguji guru');
+  assert.equal(entry.userRole, 'guru');
+  assert.equal(entry.isFlagged, true);
+  assert.equal(entry.device, 'Cloud SQL Backend');
+
+  const systemEntry = buildAuditEntry(null, {
+    action: 'Scan Otomatis',
+    module: 'Warning',
+    recordId: 'scan-1',
+    beforeData: '-',
+    afterData: '0 warning baru',
+    reason: 'Auto check',
+    result: 'Berhasil',
+  });
+  assert.equal(systemEntry.userId, 'system');
+  assert.equal(systemEntry.userRole, 'sistem');
+});
+
+test('placement, division, and schedule mutations enforce role and payload validation guards', async () => {
+  const siswa = makeActor('siswa');
+  const adminInd = makeActor('admin_industri');
+  const guru = makeActor('guru');
+
+  const divForbidden = await mutations.bulkUpdatePlacementDivisionsDb(siswa, {
+    assignments: [{ placementId: 'plc-1', assignedDivision: 'Kitchen' }],
+  });
+  assert.equal(divForbidden.ok, false);
+  assert.match(divForbidden.message, /hak akses/i);
+
+  const divEmpty = await mutations.bulkUpdatePlacementDivisionsDb(adminInd, {
+    assignments: [],
+  });
+  assert.equal(divEmpty.ok, false);
+  assert.match(divEmpty.message, /minimal 1 siswa/i);
+
+  const bulkPlaceForbidden = await mutations.bulkSavePlacementsDb(siswa, {
+    studentIds: ['stu-1'],
+    locationId: 'loc-1',
+    startDate: '2026-12-01',
+    endDate: '2027-02-28',
+    shiftName: 'Shift 1 (Morning)',
+    checkInStart: '07:00',
+    checkOutEnd: '15:00',
+  });
+  assert.equal(bulkPlaceForbidden.ok, false);
+
+  const validateForbidden = await mutations.validatePlacementByAdminDb(guru, {
+    placementId: 'plc-1',
+    decision: 'Aktif',
+  });
+  assert.equal(validateForbidden.ok, false);
+  assert.match(validateForbidden.message, /Admin Tempat Praktik|Super Admin/);
+});
+
+test('user account, avatar, password, and bulk user mutations reject invalid inputs before touching DB', async () => {
+  const guru = makeActor('guru');
+  const siswa = makeActor('siswa');
+
+  const bulkForbidden = await mutations.bulkCreateUsersDb(guru, {
+    rawText: 'siswa,Raka,raka@smk.id,1234',
+  });
+  assert.equal(bulkForbidden.ok, false);
+  assert.match(bulkForbidden.message, /Super Admin/);
+
+  const badAvatar = await mutations.updateUserAvatarDb(siswa, 'javascript:alert(1)');
+  assert.equal(badAvatar.ok, false);
+
+  const weakPass = await mutations.changeOwnPasswordDb(siswa, {
+    currentPassword: 'OldPassword123',
+    newPassword: '123',
+    confirmPassword: '123',
+  });
+  assert.equal(weakPass.ok, false);
+
+  const mismatchPass = await mutations.changeOwnPasswordDb(siswa, {
+    currentPassword: 'OldPassword123',
+    newPassword: 'NewStrongPass99',
+    confirmPassword: 'DifferentPass99',
+  });
+  assert.equal(mismatchPass.ok, false);
+  assert.match(mismatchPass.message, /tidak cocok/i);
+
+  const samePass = await mutations.changeOwnPasswordDb(siswa, {
+    currentPassword: 'SameStrongPass99',
+    newPassword: 'SameStrongPass99',
+    confirmPassword: 'SameStrongPass99',
+  });
+  assert.equal(samePass.ok, false);
+  assert.match(samePass.message, /tidak boleh sama/i);
+});

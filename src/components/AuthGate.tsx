@@ -263,7 +263,7 @@ export const AuthGate: React.FC = () => {
           <div className="mt-6 pt-4 border-t border-[#243D5E] text-[11px] text-slate-300 leading-relaxed">
             <span className="font-semibold text-white">Keamanan Akun:</span>{' '}
             Pendaftaran baru langsung masuk antrean persetujuan Super Admin
-            sekolah tanpa perlu verifikasi OTP. Panduan lengkap{' '}
+            sekolah untuk verifikasi dan aktivasi akun resmi. Panduan lengkap{' '}
             <span className="text-[#F2D58B] font-medium">
               Tutorial &amp; Mind Map
             </span>{' '}

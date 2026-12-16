@@ -33,6 +33,7 @@ import type {
   Student,
   StudentPlacement,
 } from '../../domain/types';
+import { ConfirmDialog } from './ConfirmDialog';
 import { Modal } from './Modal';
 import type { FeedbackBanner } from './ToastBanner';
 
@@ -171,6 +172,7 @@ export const ScheduleManagerPanel: React.FC<{
   const [swapIdA, setSwapIdA] = useState<string>('');
   const [swapIdB, setSwapIdB] = useState<string>('');
   const [swapReason, setSwapReason] = useState<string>('');
+  const [pendingDeleteShift, setPendingDeleteShift] = useState<LocationShift | null>(null);
 
   // Map student -> active placement -> location
   const activePlacementByStudent = useMemo(() => {
@@ -586,15 +588,15 @@ export const ScheduleManagerPanel: React.FC<{
                 setGenShiftId('');
                 setGenOpen(true);
               }}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-800 border border-slate-300 bg-white hover:bg-slate-50 rounded-lg min-h-[40px]"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg min-h-[40px]"
             >
-              <Sparkles className="w-3.5 h-3.5 text-blue-700" aria-hidden="true" />
+              <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
               Susun Jadwal 1 Bulan
             </button>
             <button
               type="button"
               onClick={handleDownloadTemplate}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-800 border border-slate-300 bg-white hover:bg-slate-50 rounded-lg min-h-[40px]"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-blue-800 border border-blue-200 bg-blue-50 hover:bg-blue-100 rounded-lg min-h-[40px]"
             >
               <Download className="w-3.5 h-3.5" aria-hidden="true" />
               Template CSV
@@ -613,7 +615,7 @@ export const ScheduleManagerPanel: React.FC<{
               type="button"
               onClick={() => openSwapModal()}
               disabled={swappableList.length < 2}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-800 border border-slate-300 bg-white hover:bg-slate-50 rounded-lg min-h-[40px] disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-amber-900 border border-amber-300 bg-amber-50 hover:bg-amber-100 rounded-lg min-h-[40px] disabled:opacity-50"
             >
               <ArrowLeftRight className="w-3.5 h-3.5" aria-hidden="true" />
               Tukar Shift
@@ -708,11 +710,8 @@ export const ScheduleManagerPanel: React.FC<{
                   <button
                     type="button"
                     aria-label={`Hapus shift ${sh.shiftName}`}
-                    onClick={async () => {
-                      const res = await deleteLocationShift(sh.id);
-                      onFeedback({ ok: res.ok, message: res.message });
-                    }}
-                    className="p-1.5 text-slate-400 hover:text-red-700 rounded"
+                    onClick={() => setPendingDeleteShift(sh)}
+                    className="p-1.5 text-red-600 hover:text-red-800 hover:bg-red-50 rounded"
                   >
                     <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                   </button>
@@ -756,7 +755,7 @@ export const ScheduleManagerPanel: React.FC<{
               />
               <button
                 type="submit"
-                className="sm:col-span-2 inline-flex items-center justify-center gap-1 px-3 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg"
+                className="sm:col-span-2 inline-flex items-center justify-center gap-1 px-3 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg"
               >
                 <Plus className="w-3.5 h-3.5" aria-hidden="true" />
                 Tambah Shift
@@ -1198,7 +1197,7 @@ export const ScheduleManagerPanel: React.FC<{
                           <button
                             type="button"
                             onClick={() => openEditModal(sch)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50 rounded-lg"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-amber-800 border border-amber-200 bg-amber-50 hover:bg-amber-100 rounded-lg"
                           >
                             <Edit3 className="w-3.5 h-3.5" aria-hidden="true" />
                             Edit Shift
@@ -1206,7 +1205,7 @@ export const ScheduleManagerPanel: React.FC<{
                           <button
                             type="button"
                             onClick={() => openSwapModal(sch.id)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded-lg"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-blue-700 border border-blue-200 hover:bg-blue-50 rounded-lg"
                           >
                             Tukar
                           </button>
@@ -1416,7 +1415,7 @@ export const ScheduleManagerPanel: React.FC<{
             </button>
             <button
               type="submit"
-              className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg"
+              className="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg"
             >
               Terbitkan Jadwal 1 Bulan
             </button>
@@ -1548,7 +1547,7 @@ export const ScheduleManagerPanel: React.FC<{
             </button>
             <button
               type="submit"
-              className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg"
+              className="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg"
             >
               Simpan Perubahan Shift
             </button>
@@ -1635,13 +1634,32 @@ export const ScheduleManagerPanel: React.FC<{
             </button>
             <button
               type="submit"
-              className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg"
+              className="px-4 py-2 text-xs font-semibold text-white bg-amber-600 hover:bg-amber-700 rounded-lg"
             >
               Tukar Shift Sekarang
             </button>
           </div>
         </form>
       </Modal>
+
+      <ConfirmDialog
+        open={Boolean(pendingDeleteShift)}
+        onClose={() => setPendingDeleteShift(null)}
+        title="Hapus Shift Lokasi"
+        message={
+          pendingDeleteShift
+            ? `Apakah Anda yakin ingin menghapus master shift "${pendingDeleteShift.shiftName}" (${pendingDeleteShift.startTime}–${pendingDeleteShift.endTime})?`
+            : ''
+        }
+        confirmLabel="Ya, Hapus Shift"
+        tone="danger"
+        onConfirm={async () => {
+          if (!pendingDeleteShift) return;
+          const res = await deleteLocationShift(pendingDeleteShift.id);
+          onFeedback({ ok: res.ok, message: res.message });
+          setPendingDeleteShift(null);
+        }}
+      />
     </div>
   );
 };

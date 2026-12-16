@@ -12,8 +12,10 @@ import {
 import { useAppStore } from '../../context/AppStore';
 import {
   buildAcademicYearBackupPackage,
+  formatExcelHtmlExport,
   getAvailableAcademicYears,
 } from '../../domain/rules';
+import { ConfirmDialog } from './ConfirmDialog';
 import type { FeedbackBanner } from './ToastBanner';
 
 interface AcademicYearBackupPanelProps {
@@ -59,6 +61,12 @@ export const AcademicYearBackupPanel: React.FC<AcademicYearBackupPanelProps> = (
     `Sesi Praktik ${availableYears[0] ?? '2026/2027'}`
   );
   const [busy, setBusy] = useState(false);
+  const [confirmState, setConfirmState] = useState<
+    | { kind: 'archive_clean' }
+    | { kind: 'restore_archive'; archiveId: string; title: string }
+    | { kind: 'restore_json'; fileName: string; parsed: Record<string, unknown> }
+    | null
+  >(null);
 
   const backupPkg = useMemo(() => {
     return buildAcademicYearBackupPackage({
@@ -130,14 +138,105 @@ export const AcademicYearBackupPanel: React.FC<AcademicYearBackupPanelProps> = (
     onFeedback({ ok: res.ok, message: res.message });
   };
 
-  const handleArchiveAndClean = async () => {
-    if (isReadOnlyArchive) {
-      onFeedback({
-        ok: false,
-        message: 'Keluar dari Mode Pantau Arsip (Read-Only) terlebih dahulu sebelum mengarsipkan sesi aktif.',
-      });
-      return;
-    }
+  const handleDownloadExcel = async () => {
+    setBusy(true);
+    const slug =
+      selectedYear === 'all' ? 'semua-tahun' : selectedYear.replace(/\//g, '-');
+    const headers = [
+      'NIS',
+      'Nama Siswa',
+      'Kelas',
+      'Lokasi Praktik',
+      'Status Penempatan',
+      'Bagian / Divisi',
+      'Hadir',
+      'Terlambat',
+      'Izin/Sakit',
+      'Alpa',
+      'Kehadiran (%)',
+      'Jumlah Jurnal',
+      'Rata-rata Nilai',
+    ];
+    const rows = db.students.map((s) => {
+      const plc = db.placements.find((p) => p.studentId === s.id);
+      const loc = plc ? db.practiceLocations.find((l) => l.id === plc.locationId) : null;
+      const att = db.attendanceRecords.filter((a) => a.studentId === s.id);
+      const present = att.filter((a) => a.attendanceStatus === 'Hadir').length;
+      const late = att.filter((a) => a.attendanceStatus === 'Terlambat').length;
+      const excused = att.filter(
+        (a) => a.attendanceStatus === 'Izin' || a.attendanceStatus === 'Sakit'
+      ).length;
+      const absent = att.filter((a) => a.attendanceStatus === 'Alpa').length;
+      const denom = Math.max(1, present + late + absent);
+      const rate = Math.round(((present + late) / denom) * 1000) / 10;
+      const jrns = db.dailyJournals.filter((j) => j.studentId === s.id).length;
+      const attIds = new Set(att.map((a) => a.id));
+      const vals = db.attendanceValidations.filter((v) => attIds.has(v.attendanceId));
+      const avgScore =
+        vals.length > 0
+          ? (
+              vals.reduce(
+                (acc, v) =>
+                  acc +
+                  (v.scores.sikap +
+                    v.scores.disiplin +
+                    v.scores.keterampilan +
+                    v.scores.inisiatif) /
+                    4,
+                0
+              ) / vals.length
+            ).toFixed(1)
+          : '-';
+      return [
+        s.nis,
+        s.name,
+        s.className,
+        loc?.name ?? '-',
+        plc?.status ?? 'Belum Ditempatkan',
+        plc?.assignedDivision ?? '-',
+        present,
+        late,
+        excused,
+        absent,
+        `${rate}%`,
+        jrns,
+        avgScore,
+      ];
+    });
+    const html = formatExcelHtmlExport({
+      title: `REKAP KONTROL & ARSIP TAHUN AJARAN ${backupPkg.academicYearLabel}`,
+      subtitle: 'SMK Negeri 1 Kubutambahan · Program HITS Perhotelan',
+      metaLines: [
+        `Total Siswa: ${backupPkg.controlSummary.totalStudents} · Penempatan: ${backupPkg.controlSummary.totalPlacements} · Kehadiran Keseluruhan: ${backupPkg.controlSummary.overallAttendanceRate}%`,
+        `Tanggal Ekspor: ${today}`,
+      ],
+      headers,
+      rows,
+    });
+    const blob = new Blob([html], { type: 'application/vnd.ms-excel;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `rekap-kontrol-ta-${slug}-${today}.xls`;
+    a.click();
+    URL.revokeObjectURL(url);
+
+    const summaryText = `Rekap kontrol Excel ${backupPkg.controlSummary.totalStudents} siswa (${backupPkg.controlSummary.overallAttendanceRate}% kehadiran)`;
+    const res = await recordAcademicYearBackup({
+      academicYear: backupPkg.academicYearLabel,
+      format: 'CSV',
+      summaryText,
+    });
+    setBusy(false);
+    onFeedback({
+      ok: res.ok,
+      message: res.ok
+        ? `Rekap Excel TA ${backupPkg.academicYearLabel} berhasil diunduh & dicatat ke log.`
+        : res.message,
+    });
+  };
+
+  const executeArchiveAndClean = async () => {
     setBusy(true);
     const res = await archiveSessionAndClean({
       title: archiveTitle.trim() || `Arsip Sesi TA ${selectedYear}`,
@@ -147,7 +246,18 @@ export const AcademicYearBackupPanel: React.FC<AcademicYearBackupPanelProps> = (
     onFeedback({ ok: res.ok, message: res.message });
   };
 
-  const handleRestoreFromArchive = async (archiveId: string) => {
+  const handleArchiveAndClean = () => {
+    if (isReadOnlyArchive) {
+      onFeedback({
+        ok: false,
+        message: 'Keluar dari Mode Pantau Arsip (Read-Only) terlebih dahulu sebelum mengarsipkan sesi aktif.',
+      });
+      return;
+    }
+    setConfirmState({ kind: 'archive_clean' });
+  };
+
+  const handleRestoreFromArchive = (archiveId: string, title: string) => {
     if (isReadOnlyArchive) {
       onFeedback({
         ok: false,
@@ -155,10 +265,7 @@ export const AcademicYearBackupPanel: React.FC<AcademicYearBackupPanelProps> = (
       });
       return;
     }
-    setBusy(true);
-    const res = await restoreSessionBackup({ archiveId });
-    setBusy(false);
-    onFeedback({ ok: res.ok, message: res.message });
+    setConfirmState({ kind: 'restore_archive', archiveId, title });
   };
 
   const handleJsonUploadRestore = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -172,16 +279,13 @@ export const AcademicYearBackupPanel: React.FC<AcademicYearBackupPanelProps> = (
       });
       return;
     }
-    setBusy(true);
     try {
       const text = await file.text();
       const parsed = JSON.parse(text) as Record<string, unknown>;
-      const res = await restoreSessionBackup({ snapshotData: parsed });
-      onFeedback({ ok: res.ok, message: res.message });
+      setConfirmState({ kind: 'restore_json', fileName: file.name, parsed });
     } catch {
       onFeedback({ ok: false, message: 'File JSON backup tidak valid atau gagal dibaca.' });
     }
-    setBusy(false);
   };
 
   const archives = db.sessionArchives ?? [];
@@ -266,7 +370,7 @@ export const AcademicYearBackupPanel: React.FC<AcademicYearBackupPanelProps> = (
             type="button"
             disabled={busy || isReadOnlyArchive}
             onClick={() => void handleDownloadCsv()}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-800 border border-slate-300 bg-white hover:bg-slate-50 rounded-lg disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-blue-800 border border-blue-200 bg-blue-50 hover:bg-blue-100 rounded-lg disabled:opacity-50"
           >
             <FileSpreadsheet className="w-3.5 h-3.5" aria-hidden="true" />
             Unduh Rekap CSV
@@ -274,8 +378,17 @@ export const AcademicYearBackupPanel: React.FC<AcademicYearBackupPanelProps> = (
           <button
             type="button"
             disabled={busy || isReadOnlyArchive}
-            onClick={() => void handleDownloadJson()}
+            onClick={() => void handleDownloadExcel()}
             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg disabled:opacity-50"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5" aria-hidden="true" />
+            Unduh Excel (.xls)
+          </button>
+          <button
+            type="button"
+            disabled={busy || isReadOnlyArchive}
+            onClick={() => void handleDownloadJson()}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-[#112238] hover:bg-[#1B3352] rounded-lg disabled:opacity-50"
           >
             <Download className="w-3.5 h-3.5" aria-hidden="true" />
             Unduh Backup JSON
@@ -318,10 +431,10 @@ export const AcademicYearBackupPanel: React.FC<AcademicYearBackupPanelProps> = (
           <button
             type="button"
             disabled={busy || isReadOnlyArchive}
-            onClick={() => void handleArchiveAndClean()}
-            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#112238] hover:bg-[#1C3557] rounded-lg disabled:opacity-50 shrink-0"
+            onClick={() => handleArchiveAndClean()}
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-amber-600 hover:bg-amber-700 rounded-lg disabled:opacity-50 shrink-0"
           >
-            <Sparkles className="w-3.5 h-3.5 text-[#E6C77A]" aria-hidden="true" />
+            <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
             Arsipkan &amp; Bersihkan Data Sesi Baru
           </button>
         </div>
@@ -411,7 +524,7 @@ export const AcademicYearBackupPanel: React.FC<AcademicYearBackupPanelProps> = (
                     <button
                       type="button"
                       disabled={busy || isReadOnlyArchive}
-                      onClick={() => void handleRestoreFromArchive(arc.id)}
+                      onClick={() => handleRestoreFromArchive(arc.id, arc.title)}
                       className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-amber-900 border border-amber-300 bg-white hover:bg-amber-50 rounded-lg disabled:opacity-50"
                     >
                       <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
@@ -447,6 +560,47 @@ export const AcademicYearBackupPanel: React.FC<AcademicYearBackupPanelProps> = (
           </div>
         </div>
       )}
+      <ConfirmDialog
+        open={Boolean(confirmState)}
+        onClose={() => setConfirmState(null)}
+        title={
+          confirmState?.kind === 'archive_clean'
+            ? 'Arsipkan Sesi & Bersihkan Data Operasional'
+            : 'Timpa Data Aktif dari Backup'
+        }
+        message={
+          confirmState?.kind === 'archive_clean'
+            ? `Sesi aktif akan disimpan ke arsip "${archiveTitle.trim() || selectedYear}", lalu data operasional (absensi, jurnal, nilai, jadwal, penempatan, izin, warning) akan dibersihkan untuk memulai sesi baru. Lanjutkan?`
+            : confirmState?.kind === 'restore_archive'
+            ? `Data sesi aktif saat ini akan ditimpa dengan snapshot arsip "${confirmState.title}". Pastikan data terbaru sudah di-backup jika diperlukan.`
+            : confirmState?.kind === 'restore_json'
+            ? `Data sesi aktif saat ini akan ditimpa dengan isi file JSON "${confirmState.fileName}". Pastikan file backup sudah benar.`
+            : ''
+        }
+        confirmLabel={
+          confirmState?.kind === 'archive_clean'
+            ? 'Ya, Arsipkan & Bersihkan'
+            : 'Ya, Timpa Data Aktif'
+        }
+        tone="warning"
+        onConfirm={async () => {
+          if (!confirmState) return;
+          if (confirmState.kind === 'archive_clean') {
+            await executeArchiveAndClean();
+          } else if (confirmState.kind === 'restore_archive') {
+            setBusy(true);
+            const res = await restoreSessionBackup({ archiveId: confirmState.archiveId });
+            setBusy(false);
+            onFeedback({ ok: res.ok, message: res.message });
+          } else if (confirmState.kind === 'restore_json') {
+            setBusy(true);
+            const res = await restoreSessionBackup({ snapshotData: confirmState.parsed });
+            setBusy(false);
+            onFeedback({ ok: res.ok, message: res.message });
+          }
+          setConfirmState(null);
+        }}
+      />
     </section>
   );
 };
