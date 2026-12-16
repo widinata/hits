@@ -5,7 +5,11 @@ import {
   encryptSecret,
   generateSixDigitOtp,
   hashOtpCode,
+  hashPassword,
+  signSessionToken,
   verifyOtpHash,
+  verifyPassword,
+  verifySessionToken,
 } from './security';
 
 test('generateSixDigitOtp generates cryptographic 6-digit codes and hashOtpCode/verifyOtpHash bind to userId and email', () => {
@@ -51,4 +55,38 @@ test('encryptSecret and decryptSecret perform AES-256-GCM round-trip and reject 
   assert.equal(decryptSecret(tampered), '');
   assert.equal(decryptSecret(null), '');
   assert.equal(decryptSecret('plain-text'), '');
+});
+
+test('signSessionToken and verifySessionToken sign deterministically and reject tampered tokens', () => {
+  const previousSecret = process.env.SESSION_SECRET;
+  delete process.env.SESSION_SECRET;
+  try {
+    const token = signSessionToken({
+      userId: 'usr-admin-1',
+      role: 'super_admin',
+      email: 'superadmin@smkhits.sch.id',
+    });
+    const verified = verifySessionToken(token);
+    assert.ok(verified);
+    assert.equal(verified?.userId, 'usr-admin-1');
+    assert.equal(verified?.role, 'super_admin');
+    assert.equal(verified?.email, 'superadmin@smkhits.sch.id');
+
+    const [encoded, sig] = token.split('.');
+    const tamperedSig = `${sig.slice(0, -1)}${sig.endsWith('A') ? 'B' : 'A'}`;
+    assert.equal(verifySessionToken(`${encoded}.${tamperedSig}`), null);
+    assert.equal(verifySessionToken('invalid-token'), null);
+  } finally {
+    if (previousSecret !== undefined) {
+      process.env.SESSION_SECRET = previousSecret;
+    }
+  }
+});
+
+test('hashPassword and verifyPassword securely hash and verify user passwords', () => {
+  const hash = hashPassword('demo123');
+  assert.ok(hash.startsWith('scrypt$'));
+  assert.equal(verifyPassword('demo123', hash), true);
+  assert.equal(verifyPassword('wrongpass', hash), false);
+  assert.equal(verifyPassword('demo123', 'plain-text'), false);
 });

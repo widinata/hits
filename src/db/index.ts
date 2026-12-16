@@ -105,6 +105,12 @@ export function diagnoseDatabaseError(error: unknown): string {
   if (code === '42P01' || /relation\s+"[^"]+"\s+does\s+not\s+exist/i.test(message)) {
     return 'Tabel database belum dibuat di Neon. Jalankan "npm run db:push" menggunakan DATABASE_URL Neon Anda.';
   }
+  if (code === '42703' || /column\s+"[^"]+"\s+of\s+relation/i.test(message) || /column\s+[^\s]+\s+does\s+not\s+exist/i.test(message)) {
+    return 'Skema kolom database belum sinkron (42703). Jalankan "npm run db:push" menggunakan owner database.';
+  }
+  if (code === '42501') {
+    return 'Hak akses database tidak mencukupi untuk mengubah skema tabel (42501). Jalankan "npm run db:push" memakai kredensial pemilik database.';
+  }
   if (code === '28P01' || /password authentication failed/i.test(message)) {
     return 'Autentikasi PostgreSQL gagal. Periksa username/password DATABASE_URL Neon di Vercel.';
   }

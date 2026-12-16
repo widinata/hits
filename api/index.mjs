@@ -448,6 +448,12 @@ function diagnoseDatabaseError(error) {
   if (code === "42P01" || /relation\s+"[^"]+"\s+does\s+not\s+exist/i.test(message)) {
     return 'Tabel database belum dibuat di Neon. Jalankan "npm run db:push" menggunakan DATABASE_URL Neon Anda.';
   }
+  if (code === "42703" || /column\s+"[^"]+"\s+of\s+relation/i.test(message) || /column\s+[^\s]+\s+does\s+not\s+exist/i.test(message)) {
+    return 'Skema kolom database belum sinkron (42703). Jalankan "npm run db:push" menggunakan owner database.';
+  }
+  if (code === "42501") {
+    return 'Hak akses database tidak mencukupi untuk mengubah skema tabel (42501). Jalankan "npm run db:push" memakai kredensial pemilik database.';
+  }
   if (code === "28P01" || /password authentication failed/i.test(message)) {
     return "Autentikasi PostgreSQL gagal. Periksa username/password DATABASE_URL Neon di Vercel.";
   }
@@ -2547,7 +2553,10 @@ var init_firebase_applet_config = __esm({
 // src/lib/security.ts
 import crypto from "node:crypto";
 function getSessionSecret() {
-  return process.env.SESSION_SECRET?.trim() || RUNTIME_SESSION_SECRET;
+  const explicit = process.env.SESSION_SECRET?.trim();
+  if (explicit) return explicit;
+  const fallbackMaterial = process.env.DATABASE_URL?.trim() || process.env.POSTGRES_URL?.trim() || process.env.SQL_PASSWORD?.trim() || `${firebase_applet_config_default.projectId}:${firebase_applet_config_default.appId}`;
+  return crypto.createHash("sha256").update(`simapraktik-session:${fallbackMaterial}`).digest("hex");
 }
 function hashPassword(password) {
   const salt = crypto.randomBytes(16).toString("hex");
@@ -2598,10 +2607,531 @@ function verifySessionToken(token) {
     return null;
   }
 }
-var RUNTIME_SESSION_SECRET;
 var init_security = __esm({
   "src/lib/security.ts"() {
-    RUNTIME_SESSION_SECRET = crypto.randomBytes(32).toString("hex");
+    init_firebase_applet_config();
+  }
+});
+
+// src/db/runtimeSchemaSync.ts
+async function ensureRuntimeSchemaSynced() {
+  if (schemaSyncPromise) {
+    return schemaSyncPromise;
+  }
+  schemaSyncPromise = (async () => {
+    try {
+      const pool = createPool();
+      const { rows } = await pool.query(
+        `SELECT table_name, column_name
+         FROM information_schema.columns
+         WHERE table_schema = 'public'`
+      );
+      const existingTables = new Set(rows.map((r) => r.table_name));
+      const existingColumns = new Set(rows.map((r) => `${r.table_name}.${r.column_name}`));
+      const pendingDdl = [];
+      for (const spec of REQUIRED_TABLES) {
+        if (!existingTables.has(spec.table)) {
+          pendingDdl.push(spec.ddl);
+        }
+      }
+      for (const col of REQUIRED_COLUMNS) {
+        if (!existingColumns.has(`${col.table}.${col.column}`)) {
+          if (existingTables.has(col.table)) {
+            pendingDdl.push(col.ddl);
+          }
+        }
+      }
+      if (pendingDdl.length === 0) {
+        return;
+      }
+      try {
+        await pool.query(`${pendingDdl.join(";\n")};`);
+      } catch {
+        for (const ddl of pendingDdl) {
+          await pool.query(ddl);
+        }
+      }
+    } catch (error) {
+      schemaSyncPromise = null;
+      throw error;
+    }
+  })();
+  return schemaSyncPromise;
+}
+function resetRuntimeSchemaSyncCache() {
+  schemaSyncPromise = null;
+}
+var REQUIRED_TABLES, REQUIRED_COLUMNS, schemaSyncPromise;
+var init_runtimeSchemaSync = __esm({
+  "src/db/runtimeSchemaSync.ts"() {
+    init_db();
+    REQUIRED_TABLES = [
+      {
+        table: "users",
+        ddl: `CREATE TABLE IF NOT EXISTS users (
+      id text PRIMARY KEY,
+      uid text UNIQUE,
+      name text NOT NULL,
+      email text NOT NULL UNIQUE,
+      phone text NOT NULL DEFAULT '',
+      password_hash text NOT NULL,
+      role text NOT NULL,
+      status text NOT NULL,
+      identity_number text NOT NULL DEFAULT '',
+      otp_verified boolean NOT NULL DEFAULT false,
+      avatar_url text,
+      created_at text NOT NULL DEFAULT ''
+    )`
+      },
+      {
+        table: "otp_verifications",
+        ddl: `CREATE TABLE IF NOT EXISTS otp_verifications (
+      id text PRIMARY KEY,
+      user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      email text NOT NULL,
+      code_salt text NOT NULL,
+      code_hash text NOT NULL,
+      attempts integer NOT NULL DEFAULT 0,
+      max_attempts integer NOT NULL DEFAULT 5,
+      expires_at text NOT NULL,
+      last_sent_at text NOT NULL,
+      consumed_at text,
+      created_at text NOT NULL
+    )`
+      },
+      {
+        table: "teachers",
+        ddl: `CREATE TABLE IF NOT EXISTS teachers (
+      id text PRIMARY KEY,
+      user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      nip text NOT NULL,
+      name text NOT NULL,
+      department text NOT NULL
+    )`
+      },
+      {
+        table: "students",
+        ddl: `CREATE TABLE IF NOT EXISTS students (
+      id text PRIMARY KEY,
+      user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      nis text NOT NULL,
+      name text NOT NULL,
+      class_name text NOT NULL,
+      major text NOT NULL,
+      teacher_id text NOT NULL
+    )`
+      },
+      {
+        table: "practice_locations",
+        ddl: `CREATE TABLE IF NOT EXISTS practice_locations (
+      id text PRIMARY KEY,
+      name text NOT NULL,
+      industry_sector text NOT NULL,
+      address text NOT NULL,
+      latitude double precision NOT NULL,
+      longitude double precision NOT NULL,
+      radius_meters integer NOT NULL,
+      dynamic_qr_code text NOT NULL,
+      qr_updated_at text NOT NULL
+    )`
+      },
+      {
+        table: "location_shifts",
+        ddl: `CREATE TABLE IF NOT EXISTS location_shifts (
+      id text PRIMARY KEY,
+      location_id text NOT NULL REFERENCES practice_locations(id) ON DELETE CASCADE,
+      shift_name text NOT NULL,
+      start_time text NOT NULL,
+      end_time text NOT NULL,
+      description text NOT NULL DEFAULT ''
+    )`
+      },
+      {
+        table: "practice_admins",
+        ddl: `CREATE TABLE IF NOT EXISTS practice_admins (
+      id text PRIMARY KEY,
+      user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      location_id text NOT NULL REFERENCES practice_locations(id) ON DELETE CASCADE,
+      name text NOT NULL,
+      position text NOT NULL
+    )`
+      },
+      {
+        table: "placements",
+        ddl: `CREATE TABLE IF NOT EXISTS placements (
+      id text PRIMARY KEY,
+      student_id text NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+      location_id text NOT NULL REFERENCES practice_locations(id) ON DELETE CASCADE,
+      practice_admin_id text NOT NULL,
+      teacher_id text NOT NULL,
+      start_date text NOT NULL,
+      end_date text NOT NULL,
+      practice_days jsonb NOT NULL,
+      shift_name text NOT NULL,
+      check_in_start text NOT NULL,
+      check_out_end text NOT NULL,
+      radius_meters integer NOT NULL,
+      assigned_division text,
+      status text NOT NULL
+    )`
+      },
+      {
+        table: "schedules",
+        ddl: `CREATE TABLE IF NOT EXISTS schedules (
+      id text PRIMARY KEY,
+      placement_id text NOT NULL REFERENCES placements(id) ON DELETE CASCADE,
+      student_id text NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+      date text NOT NULL,
+      shift_name text NOT NULL,
+      start_time text NOT NULL,
+      end_time text NOT NULL,
+      task_role text,
+      is_holiday boolean NOT NULL DEFAULT false
+    )`
+      },
+      {
+        table: "attendance_records",
+        ddl: `CREATE TABLE IF NOT EXISTS attendance_records (
+      id text PRIMARY KEY,
+      student_id text NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+      placement_id text NOT NULL,
+      location_id text NOT NULL,
+      date text NOT NULL,
+      shift_name text NOT NULL,
+      task_role text NOT NULL,
+      check_in_time text,
+      check_out_time text,
+      check_in_lat double precision,
+      check_in_lng double precision,
+      check_in_accuracy_meters integer,
+      distance_meters integer,
+      device_info text NOT NULL,
+      qr_verified boolean NOT NULL DEFAULT false,
+      photo_proof_name text,
+      attendance_status text NOT NULL,
+      validation_status text NOT NULL,
+      incomplete_warning boolean NOT NULL DEFAULT false
+    )`
+      },
+      {
+        table: "attendance_validations",
+        ddl: `CREATE TABLE IF NOT EXISTS attendance_validations (
+      id text PRIMARY KEY,
+      attendance_id text NOT NULL REFERENCES attendance_records(id) ON DELETE CASCADE,
+      validator_id text NOT NULL,
+      check_in_verdict text NOT NULL,
+      check_out_verdict text NOT NULL,
+      final_attendance_status text NOT NULL,
+      activity_alignment text NOT NULL,
+      scores jsonb NOT NULL,
+      notes text NOT NULL,
+      follow_up_flag text NOT NULL,
+      validated_at text NOT NULL
+    )`
+      },
+      {
+        table: "attendance_corrections",
+        ddl: `CREATE TABLE IF NOT EXISTS attendance_corrections (
+      id text PRIMARY KEY,
+      attendance_id text NOT NULL REFERENCES attendance_records(id) ON DELETE CASCADE,
+      student_id text NOT NULL,
+      requested_by_user_id text NOT NULL,
+      issue_type text NOT NULL,
+      before_snapshot jsonb NOT NULL,
+      proposed_change jsonb NOT NULL,
+      reason text NOT NULL,
+      evidence_file_name text,
+      status text NOT NULL,
+      reviewed_by_user_id text,
+      reviewed_at text,
+      review_note text,
+      created_at text NOT NULL
+    )`
+      },
+      {
+        table: "leave_requests",
+        ddl: `CREATE TABLE IF NOT EXISTS leave_requests (
+      id text PRIMARY KEY,
+      kind text NOT NULL,
+      student_id text NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+      placement_id text NOT NULL,
+      target_date text NOT NULL,
+      duration_days integer NOT NULL,
+      reason text NOT NULL,
+      letter_type text NOT NULL,
+      attachment_name text NOT NULL,
+      is_late_request boolean NOT NULL DEFAULT false,
+      status text NOT NULL,
+      submitted_at text NOT NULL,
+      reviewed_by_user_id text,
+      review_note text
+    )`
+      },
+      {
+        table: "daily_journals",
+        ddl: `CREATE TABLE IF NOT EXISTS daily_journals (
+      id text PRIMARY KEY,
+      student_id text NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+      placement_id text NOT NULL,
+      location_id text NOT NULL,
+      date text NOT NULL,
+      shift_name text NOT NULL,
+      start_time text NOT NULL,
+      end_time text NOT NULL,
+      competency text NOT NULL,
+      activities text NOT NULL,
+      outcomes text NOT NULL,
+      obstacles text NOT NULL,
+      solutions text NOT NULL,
+      reflection text NOT NULL,
+      documentation_name text,
+      evidence_url text,
+      status text NOT NULL,
+      attendance_mismatch boolean NOT NULL DEFAULT false,
+      student_revision_note text,
+      updated_at text NOT NULL
+    )`
+      },
+      {
+        table: "journal_reviews",
+        ddl: `CREATE TABLE IF NOT EXISTS journal_reviews (
+      id text PRIMARY KEY,
+      journal_id text NOT NULL REFERENCES daily_journals(id) ON DELETE CASCADE,
+      reviewer_user_id text NOT NULL,
+      reviewer_role text NOT NULL,
+      reviewer_name text NOT NULL,
+      comment text NOT NULL,
+      follow_up_instruction text,
+      star_rating integer NOT NULL DEFAULT 5,
+      star_note text,
+      verdict text NOT NULL,
+      created_at text NOT NULL
+    )`
+      },
+      {
+        table: "warnings",
+        ddl: `CREATE TABLE IF NOT EXISTS warnings (
+      id text PRIMARY KEY,
+      student_id text NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+      location_id text NOT NULL,
+      teacher_id text NOT NULL,
+      priority text NOT NULL,
+      category text NOT NULL,
+      title text NOT NULL,
+      description text NOT NULL,
+      source text NOT NULL,
+      status text NOT NULL,
+      follow_up_notes text NOT NULL,
+      student_response text,
+      created_at text NOT NULL,
+      updated_at text NOT NULL
+    )`
+      },
+      {
+        table: "activity_logs",
+        ddl: `CREATE TABLE IF NOT EXISTS activity_logs (
+      id text PRIMARY KEY,
+      timestamp text NOT NULL,
+      user_id text NOT NULL,
+      user_name text NOT NULL,
+      user_role text NOT NULL,
+      action text NOT NULL,
+      module text NOT NULL,
+      record_id text NOT NULL,
+      before_data text,
+      after_data text,
+      reason text NOT NULL,
+      ip_address text NOT NULL,
+      device text NOT NULL,
+      result text NOT NULL,
+      approval_id text,
+      is_flagged boolean NOT NULL DEFAULT false,
+      flag_label text
+    )`
+      },
+      {
+        table: "login_logs",
+        ddl: `CREATE TABLE IF NOT EXISTS login_logs (
+      id text PRIMARY KEY,
+      timestamp text NOT NULL,
+      email text NOT NULL,
+      user_name text NOT NULL,
+      role text NOT NULL,
+      status text NOT NULL,
+      ip_address text NOT NULL,
+      device text NOT NULL,
+      note text NOT NULL
+    )`
+      },
+      {
+        table: "system_settings",
+        ddl: `CREATE TABLE IF NOT EXISTS system_settings (
+      id text PRIMARY KEY,
+      late_grace_minutes integer NOT NULL,
+      default_radius_meters integer NOT NULL,
+      max_gps_accuracy_meters integer NOT NULL,
+      late_repeat_threshold integer NOT NULL,
+      consecutive_alpa_threshold integer NOT NULL,
+      validation_delay_hours integer NOT NULL,
+      overdue_journal_days integer NOT NULL,
+      count_late_as_present boolean NOT NULL,
+      exclude_excused_from_denominator boolean NOT NULL,
+      require_dynamic_qr boolean NOT NULL,
+      allow_parent_sick_note boolean NOT NULL,
+      active_archive_id text
+    )`
+      },
+      {
+        table: "otp_mail_configs",
+        ddl: `CREATE TABLE IF NOT EXISTS otp_mail_configs (
+      id text PRIMARY KEY,
+      provider text NOT NULL DEFAULT 'disabled',
+      from_name text NOT NULL DEFAULT 'SimaPraktik HITS',
+      from_email text NOT NULL DEFAULT '',
+      resend_api_key_enc text,
+      smtp_host text,
+      smtp_port integer,
+      smtp_secure boolean NOT NULL DEFAULT true,
+      smtp_user text,
+      smtp_pass_enc text,
+      updated_by_user_id text,
+      updated_by_name text,
+      updated_at text NOT NULL DEFAULT ''
+    )`
+      },
+      {
+        table: "session_archives",
+        ddl: `CREATE TABLE IF NOT EXISTS session_archives (
+      id text PRIMARY KEY,
+      title text NOT NULL,
+      academic_year text NOT NULL,
+      created_at text NOT NULL,
+      created_by_user_id text NOT NULL,
+      created_by_name text NOT NULL,
+      summary_json jsonb NOT NULL,
+      snapshot_json jsonb NOT NULL
+    )`
+      }
+    ];
+    REQUIRED_COLUMNS = [
+      { table: "users", column: "uid", ddl: `ALTER TABLE users ADD COLUMN IF NOT EXISTS uid text` },
+      {
+        table: "users",
+        column: "otp_verified",
+        ddl: `ALTER TABLE users ADD COLUMN IF NOT EXISTS otp_verified boolean NOT NULL DEFAULT false`
+      },
+      {
+        table: "users",
+        column: "avatar_url",
+        ddl: `ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_url text`
+      },
+      {
+        table: "location_shifts",
+        column: "description",
+        ddl: `ALTER TABLE location_shifts ADD COLUMN IF NOT EXISTS description text NOT NULL DEFAULT ''`
+      },
+      {
+        table: "placements",
+        column: "assigned_division",
+        ddl: `ALTER TABLE placements ADD COLUMN IF NOT EXISTS assigned_division text`
+      },
+      {
+        table: "schedules",
+        column: "task_role",
+        ddl: `ALTER TABLE schedules ADD COLUMN IF NOT EXISTS task_role text`
+      },
+      {
+        table: "schedules",
+        column: "is_holiday",
+        ddl: `ALTER TABLE schedules ADD COLUMN IF NOT EXISTS is_holiday boolean NOT NULL DEFAULT false`
+      },
+      {
+        table: "attendance_records",
+        column: "check_in_accuracy_meters",
+        ddl: `ALTER TABLE attendance_records ADD COLUMN IF NOT EXISTS check_in_accuracy_meters integer`
+      },
+      {
+        table: "attendance_records",
+        column: "distance_meters",
+        ddl: `ALTER TABLE attendance_records ADD COLUMN IF NOT EXISTS distance_meters integer`
+      },
+      {
+        table: "attendance_records",
+        column: "qr_verified",
+        ddl: `ALTER TABLE attendance_records ADD COLUMN IF NOT EXISTS qr_verified boolean NOT NULL DEFAULT false`
+      },
+      {
+        table: "attendance_records",
+        column: "photo_proof_name",
+        ddl: `ALTER TABLE attendance_records ADD COLUMN IF NOT EXISTS photo_proof_name text`
+      },
+      {
+        table: "attendance_records",
+        column: "incomplete_warning",
+        ddl: `ALTER TABLE attendance_records ADD COLUMN IF NOT EXISTS incomplete_warning boolean NOT NULL DEFAULT false`
+      },
+      {
+        table: "leave_requests",
+        column: "is_late_request",
+        ddl: `ALTER TABLE leave_requests ADD COLUMN IF NOT EXISTS is_late_request boolean NOT NULL DEFAULT false`
+      },
+      {
+        table: "daily_journals",
+        column: "evidence_url",
+        ddl: `ALTER TABLE daily_journals ADD COLUMN IF NOT EXISTS evidence_url text`
+      },
+      {
+        table: "daily_journals",
+        column: "attendance_mismatch",
+        ddl: `ALTER TABLE daily_journals ADD COLUMN IF NOT EXISTS attendance_mismatch boolean NOT NULL DEFAULT false`
+      },
+      {
+        table: "daily_journals",
+        column: "student_revision_note",
+        ddl: `ALTER TABLE daily_journals ADD COLUMN IF NOT EXISTS student_revision_note text`
+      },
+      {
+        table: "journal_reviews",
+        column: "follow_up_instruction",
+        ddl: `ALTER TABLE journal_reviews ADD COLUMN IF NOT EXISTS follow_up_instruction text`
+      },
+      {
+        table: "journal_reviews",
+        column: "star_rating",
+        ddl: `ALTER TABLE journal_reviews ADD COLUMN IF NOT EXISTS star_rating integer NOT NULL DEFAULT 5`
+      },
+      {
+        table: "journal_reviews",
+        column: "star_note",
+        ddl: `ALTER TABLE journal_reviews ADD COLUMN IF NOT EXISTS star_note text`
+      },
+      {
+        table: "warnings",
+        column: "student_response",
+        ddl: `ALTER TABLE warnings ADD COLUMN IF NOT EXISTS student_response text`
+      },
+      {
+        table: "activity_logs",
+        column: "approval_id",
+        ddl: `ALTER TABLE activity_logs ADD COLUMN IF NOT EXISTS approval_id text`
+      },
+      {
+        table: "activity_logs",
+        column: "is_flagged",
+        ddl: `ALTER TABLE activity_logs ADD COLUMN IF NOT EXISTS is_flagged boolean NOT NULL DEFAULT false`
+      },
+      {
+        table: "activity_logs",
+        column: "flag_label",
+        ddl: `ALTER TABLE activity_logs ADD COLUMN IF NOT EXISTS flag_label text`
+      },
+      {
+        table: "system_settings",
+        column: "active_archive_id",
+        ddl: `ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS active_archive_id text`
+      }
+    ];
+    schemaSyncPromise = null;
   }
 });
 
@@ -2680,6 +3210,7 @@ async function ensureSeededIfEmpty() {
   }
   seedPromise = (async () => {
     try {
+      await ensureRuntimeSchemaSynced();
       const existing = await db.select({ id: users.id }).from(users).limit(1);
       if (existing.length === 0) {
         await seedDatabaseRows();
@@ -2689,9 +3220,19 @@ async function ensureSeededIfEmpty() {
           const seed = createSeedDatabase();
           await db.insert(locationShifts).values(seed.locationShifts).onConflictDoNothing();
         }
+        const existingSettings = await db.select({ id: systemSettings.id }).from(systemSettings).where(eq(systemSettings.id, "default")).limit(1);
+        if (existingSettings.length === 0) {
+          const seed = createSeedDatabase();
+          await db.insert(systemSettings).values({
+            id: "default",
+            ...seed.settings,
+            activeArchiveId: null
+          }).onConflictDoNothing();
+        }
       }
     } catch (error) {
       seedPromise = null;
+      resetRuntimeSchemaSyncCache();
       console.error("Failed ensuring seed data in database:", error);
       throw new Error(diagnoseDatabaseError(error), {
         cause: error
@@ -2754,37 +3295,39 @@ async function findUserRecordById(id) {
 }
 async function getOrCreateFirebaseUser(input) {
   try {
-    await ensureSeededIfEmpty();
-    const normalizedEmail = input.email.trim().toLowerCase();
-    const byUid = await db.select().from(users).where(eq(users.uid, input.uid)).limit(1);
-    if (byUid[0]) {
-      return byUid[0];
-    }
-    const byEmail = await db.select().from(users).where(eq(users.email, normalizedEmail)).limit(1);
-    if (byEmail[0]) {
-      const updated = await db.update(users).set({ uid: input.uid, otpVerified: true }).where(eq(users.id, byEmail[0].id)).returning();
-      return updated[0];
-    }
-    const adminEmail = (process.env.ADMIN_EMAIL?.trim() || "dinata.wihendra@gmail.com").toLowerCase();
-    const isInitialAdmin = normalizedEmail === adminEmail;
-    const newId = `usr-fb-${Date.now()}`;
-    const inserted = await db.insert(users).values({
-      id: newId,
-      uid: input.uid,
-      name: input.name?.trim() || normalizedEmail.split("@")[0] || "Pengguna Google",
-      email: normalizedEmail,
-      phone: "-",
-      passwordHash: hashPassword(`fb-${input.uid}`),
-      role: isInitialAdmin ? "super_admin" : "siswa",
-      status: isInitialAdmin ? "active" : "pending_approval",
-      identityNumber: isInitialAdmin ? "ADM-GOOGLE-001" : `G-${Date.now().toString().slice(-6)}`,
-      otpVerified: true,
-      createdAt: (/* @__PURE__ */ new Date()).toISOString().slice(0, 19)
-    }).onConflictDoUpdate({
-      target: users.uid,
-      set: { email: normalizedEmail }
-    }).returning();
-    return inserted[0];
+    return await withDbRetry(async () => {
+      await ensureSeededIfEmpty();
+      const normalizedEmail = input.email.trim().toLowerCase();
+      const byUid = await db.select().from(users).where(eq(users.uid, input.uid)).limit(1);
+      if (byUid[0]) {
+        return byUid[0];
+      }
+      const byEmail = await db.select().from(users).where(eq(users.email, normalizedEmail)).limit(1);
+      if (byEmail[0]) {
+        const updated = await db.update(users).set({ uid: input.uid, otpVerified: true }).where(eq(users.id, byEmail[0].id)).returning();
+        return updated[0];
+      }
+      const adminEmail = (process.env.ADMIN_EMAIL?.trim() || "dinata.wihendra@gmail.com").toLowerCase();
+      const isInitialAdmin = normalizedEmail === adminEmail;
+      const newId = `usr-fb-${Date.now()}`;
+      const inserted = await db.insert(users).values({
+        id: newId,
+        uid: input.uid,
+        name: input.name?.trim() || normalizedEmail.split("@")[0] || "Pengguna Google",
+        email: normalizedEmail,
+        phone: "-",
+        passwordHash: hashPassword(`fb-${input.uid}`),
+        role: isInitialAdmin ? "super_admin" : "siswa",
+        status: isInitialAdmin ? "active" : "pending_approval",
+        identityNumber: isInitialAdmin ? "ADM-GOOGLE-001" : `G-${Date.now().toString().slice(-6)}`,
+        otpVerified: true,
+        createdAt: (/* @__PURE__ */ new Date()).toISOString().slice(0, 19)
+      }).onConflictDoUpdate({
+        target: users.uid,
+        set: { email: normalizedEmail }
+      }).returning();
+      return inserted[0];
+    });
   } catch (error) {
     console.error("Database query failed (getOrCreateFirebaseUser):", error);
     throw new Error(diagnoseDatabaseError(error), { cause: error });
@@ -2799,13 +3342,15 @@ async function insertLoginLog(entry) {
 }
 async function insertActivityLog(entry) {
   try {
-    await db.insert(activityLogs).values({
-      ...entry,
-      beforeData: entry.beforeData ?? null,
-      afterData: entry.afterData ?? null,
-      approvalId: entry.approvalId ?? null,
-      isFlagged: Boolean(entry.isFlagged),
-      flagLabel: entry.flagLabel ?? null
+    await withDbRetry(async () => {
+      await db.insert(activityLogs).values({
+        ...entry,
+        beforeData: entry.beforeData ?? null,
+        afterData: entry.afterData ?? null,
+        approvalId: entry.approvalId ?? null,
+        isFlagged: Boolean(entry.isFlagged),
+        flagLabel: entry.flagLabel ?? null
+      });
     });
   } catch (error) {
     console.error("Failed inserting activity log:", error);
@@ -2814,29 +3359,31 @@ async function insertActivityLog(entry) {
 }
 async function getPublicDemoDirectory() {
   try {
-    await ensureSeededIfEmpty();
-    const demoIds = [
-      "usr-sis-1",
-      "usr-ind-1",
-      "usr-guru-1",
-      "usr-guru-2",
-      "usr-guru-3",
-      "usr-super"
-    ];
-    const [demoUsers, teacherRows] = await Promise.all([
-      db.select().from(users).where(inArray(users.id, demoIds)),
-      db.select().from(teachers)
-    ]);
-    const teacherByUser = new Map(teacherRows.map((t) => [t.userId, t.department]));
-    const orderMap = new Map(demoIds.map((id, idx) => [id, idx]));
-    return demoUsers.filter((u) => u.status === "active").sort((a, b) => (orderMap.get(a.id) ?? 99) - (orderMap.get(b.id) ?? 99)).map((u) => ({
-      id: u.id,
-      name: u.name,
-      email: u.email,
-      role: u.role,
-      department: teacherByUser.get(u.id) ?? null,
-      avatarUrl: u.avatarUrl ?? null
-    }));
+    return await withDbRetry(async () => {
+      await ensureSeededIfEmpty();
+      const demoIds = [
+        "usr-sis-1",
+        "usr-ind-1",
+        "usr-guru-1",
+        "usr-guru-2",
+        "usr-guru-3",
+        "usr-super"
+      ];
+      const [demoUsers, teacherRows] = await Promise.all([
+        db.select().from(users).where(inArray(users.id, demoIds)),
+        db.select().from(teachers)
+      ]);
+      const teacherByUser = new Map(teacherRows.map((t) => [t.userId, t.department]));
+      const orderMap = new Map(demoIds.map((id, idx) => [id, idx]));
+      return demoUsers.filter((u) => u.status === "active").sort((a, b) => (orderMap.get(a.id) ?? 99) - (orderMap.get(b.id) ?? 99)).map((u) => ({
+        id: u.id,
+        name: u.name,
+        email: u.email,
+        role: u.role,
+        department: teacherByUser.get(u.id) ?? null,
+        avatarUrl: u.avatarUrl ?? null
+      }));
+    });
   } catch (error) {
     console.error("Database query failed (getPublicDemoDirectory):", error);
     throw new Error("Database query failed. Please try again later.", { cause: error });
@@ -3196,12 +3743,14 @@ async function loadScopedDatabaseState(actor, options) {
     return await executeLoadScopedDatabaseState(actor, options);
   } catch (firstError) {
     console.warn("Retrying loadScopedDatabaseState after connection/query error:", firstError);
+    seedPromise = null;
+    resetRuntimeSchemaSyncCache();
     await resetDatabasePool();
     try {
       return await executeLoadScopedDatabaseState(actor, options);
     } catch (secondError) {
       console.error("Database query failed (loadScopedDatabaseState) after retry:", secondError);
-      throw new Error("Failed to load system data from Cloud SQL.", { cause: secondError });
+      throw new Error(diagnoseDatabaseError(secondError), { cause: secondError });
     }
   }
 }
@@ -3416,6 +3965,7 @@ var init_repository = __esm({
     init_rules();
     init_security();
     init_db();
+    init_runtimeSchemaSync();
     init_schema();
     seedPromise = null;
     ROLE_EXPORT_LABEL = {

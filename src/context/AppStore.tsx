@@ -434,9 +434,22 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
   const [simOriginSuperAdminId, setSimOriginSuperAdminId] = useState<string | null>(null);
   const [authLoading, setAuthLoading] = useState<boolean>(true);
 
-  // Token held strictly in memory (never localStorage)
+  const SESSION_STORAGE_KEY = 'simapraktik_session_token';
   const tokenRef = useRef<string | null>(null);
   const isFirebaseSessionRef = useRef<boolean>(false);
+
+  const persistSessionToken = useCallback((token: string | null) => {
+    tokenRef.current = token;
+    try {
+      if (token) {
+        window.sessionStorage.setItem(SESSION_STORAGE_KEY, token);
+      } else {
+        window.sessionStorage.removeItem(SESSION_STORAGE_KEY);
+      }
+    } catch {
+      // Ignore storage access restrictions
+    }
+  }, []);
 
   const canUseSimulationMode = Boolean(
     currentUser && (currentUser.role === 'super_admin' || simOriginSuperAdminId)
@@ -479,6 +492,14 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
           Authorization: `Bearer ${token}`,
         },
       });
+      if (res.status === 401) {
+        persistSessionToken(null);
+        isFirebaseSessionRef.current = false;
+        setCurrentUser(null);
+        setSimOriginSuperAdminId(null);
+        setDemoDirectory([]);
+        return false;
+      }
       const data = await res.json();
       if (res.ok && data?.ok && data.state && data.user) {
         setDb(data.state);
@@ -496,7 +517,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
     } catch {
       return false;
     }
-  }, [loadDemoDirectory]);
+  }, [loadDemoDirectory, persistSessionToken]);
 
   const refreshState = useCallback(async () => {
     let activeToken = tokenRef.current;
@@ -508,7 +529,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
     await fetchAuthenticatedState(activeToken);
   }, [fetchAuthenticatedState]);
 
-  // Listen to Firebase Google Auth state
+  // Listen to Firebase Google Auth state & restore credential session token on reload
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (fbUser) => {
       if (fbUser) {
@@ -519,6 +540,17 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
           await fetchAuthenticatedState(idToken);
         } catch {
           // Ignore token retrieval failures
+        }
+      } else {
+        try {
+          const savedToken = window.sessionStorage.getItem(SESSION_STORAGE_KEY);
+          if (savedToken) {
+            tokenRef.current = savedToken;
+            isFirebaseSessionRef.current = false;
+            await fetchAuthenticatedState(savedToken);
+          }
+        } catch {
+          // Ignore storage access errors
         }
       }
       setAuthLoading(false);
@@ -660,7 +692,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
         await signOut(auth);
         isFirebaseSessionRef.current = false;
       }
-      tokenRef.current = data.token;
+      persistSessionToken(data.token);
       setDb(data.state);
       setCurrentUser(data.user);
       setSimOriginSuperAdminId(null);
@@ -705,7 +737,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
         };
       }
       isFirebaseSessionRef.current = false;
-      tokenRef.current = data.token;
+      persistSessionToken(data.token);
       setDb(data.state);
       setCurrentUser(data.user);
       setSimOriginSuperAdminId(data.simOriginSuperAdminId ?? null);
@@ -743,7 +775,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
       }
       isFirebaseSessionRef.current = false;
     }
-    tokenRef.current = null;
+    persistSessionToken(null);
     setCurrentUser(null);
     setSimOriginSuperAdminId(null);
     setDemoDirectory([]);

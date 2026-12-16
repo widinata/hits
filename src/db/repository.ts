@@ -40,6 +40,10 @@ import {
   withDbRetry,
 } from './index.ts';
 import {
+  ensureRuntimeSchemaSynced,
+  resetRuntimeSchemaSyncCache,
+} from './runtimeSchemaSync.ts';
+import {
   activityLogs,
   attendanceCorrections,
   attendanceRecords,
@@ -191,6 +195,7 @@ export async function ensureSeededIfEmpty(): Promise<void> {
 
   seedPromise = (async () => {
     try {
+      await ensureRuntimeSchemaSynced();
       const existing = await db.select({ id: users.id }).from(users).limit(1);
       if (existing.length === 0) {
         await seedDatabaseRows();
@@ -203,9 +208,26 @@ export async function ensureSeededIfEmpty(): Promise<void> {
           const seed = createSeedDatabase();
           await db.insert(locationShifts).values(seed.locationShifts).onConflictDoNothing();
         }
+        const existingSettings = await db
+          .select({ id: systemSettings.id })
+          .from(systemSettings)
+          .where(eq(systemSettings.id, 'default'))
+          .limit(1);
+        if (existingSettings.length === 0) {
+          const seed = createSeedDatabase();
+          await db
+            .insert(systemSettings)
+            .values({
+              id: 'default',
+              ...seed.settings,
+              activeArchiveId: null,
+            })
+            .onConflictDoNothing();
+        }
       }
     } catch (error) {
       seedPromise = null;
+      resetRuntimeSchemaSyncCache();
       console.error('Failed ensuring seed data in database:', error);
       throw new Error(diagnoseDatabaseError(error), {
         cause: error,
@@ -281,60 +303,62 @@ export async function getOrCreateFirebaseUser(input: {
   name?: string | null;
 }): Promise<typeof users.$inferSelect> {
   try {
-    await ensureSeededIfEmpty();
-    const normalizedEmail = input.email.trim().toLowerCase();
+    return await withDbRetry(async () => {
+      await ensureSeededIfEmpty();
+      const normalizedEmail = input.email.trim().toLowerCase();
 
-    const byUid = await db
-      .select()
-      .from(users)
-      .where(eq(users.uid, input.uid))
-      .limit(1);
-    if (byUid[0]) {
-      return byUid[0];
-    }
+      const byUid = await db
+        .select()
+        .from(users)
+        .where(eq(users.uid, input.uid))
+        .limit(1);
+      if (byUid[0]) {
+        return byUid[0];
+      }
 
-    const byEmail = await db
-      .select()
-      .from(users)
-      .where(eq(users.email, normalizedEmail))
-      .limit(1);
-    if (byEmail[0]) {
-      const updated = await db
-        .update(users)
-        .set({ uid: input.uid, otpVerified: true })
-        .where(eq(users.id, byEmail[0].id))
+      const byEmail = await db
+        .select()
+        .from(users)
+        .where(eq(users.email, normalizedEmail))
+        .limit(1);
+      if (byEmail[0]) {
+        const updated = await db
+          .update(users)
+          .set({ uid: input.uid, otpVerified: true })
+          .where(eq(users.id, byEmail[0].id))
+          .returning();
+        return updated[0];
+      }
+
+      const adminEmail = (
+        process.env.ADMIN_EMAIL?.trim() || 'dinata.wihendra@gmail.com'
+      ).toLowerCase();
+      const isInitialAdmin = normalizedEmail === adminEmail;
+
+      const newId = `usr-fb-${Date.now()}`;
+      const inserted = await db
+        .insert(users)
+        .values({
+          id: newId,
+          uid: input.uid,
+          name: input.name?.trim() || normalizedEmail.split('@')[0] || 'Pengguna Google',
+          email: normalizedEmail,
+          phone: '-',
+          passwordHash: hashPassword(`fb-${input.uid}`),
+          role: isInitialAdmin ? 'super_admin' : 'siswa',
+          status: isInitialAdmin ? 'active' : 'pending_approval',
+          identityNumber: isInitialAdmin ? 'ADM-GOOGLE-001' : `G-${Date.now().toString().slice(-6)}`,
+          otpVerified: true,
+          createdAt: new Date().toISOString().slice(0, 19),
+        })
+        .onConflictDoUpdate({
+          target: users.uid,
+          set: { email: normalizedEmail },
+        })
         .returning();
-      return updated[0];
-    }
 
-    const adminEmail = (
-      process.env.ADMIN_EMAIL?.trim() || 'dinata.wihendra@gmail.com'
-    ).toLowerCase();
-    const isInitialAdmin = normalizedEmail === adminEmail;
-
-    const newId = `usr-fb-${Date.now()}`;
-    const inserted = await db
-      .insert(users)
-      .values({
-        id: newId,
-        uid: input.uid,
-        name: input.name?.trim() || normalizedEmail.split('@')[0] || 'Pengguna Google',
-        email: normalizedEmail,
-        phone: '-',
-        passwordHash: hashPassword(`fb-${input.uid}`),
-        role: isInitialAdmin ? 'super_admin' : 'siswa',
-        status: isInitialAdmin ? 'active' : 'pending_approval',
-        identityNumber: isInitialAdmin ? 'ADM-GOOGLE-001' : `G-${Date.now().toString().slice(-6)}`,
-        otpVerified: true,
-        createdAt: new Date().toISOString().slice(0, 19),
-      })
-      .onConflictDoUpdate({
-        target: users.uid,
-        set: { email: normalizedEmail },
-      })
-      .returning();
-
-    return inserted[0];
+      return inserted[0];
+    });
   } catch (error) {
     console.error('Database query failed (getOrCreateFirebaseUser):', error);
     throw new Error(diagnoseDatabaseError(error), { cause: error });
@@ -351,13 +375,15 @@ export async function insertLoginLog(entry: LoginLog): Promise<void> {
 
 export async function insertActivityLog(entry: ActivityLog): Promise<void> {
   try {
-    await db.insert(activityLogs).values({
-      ...entry,
-      beforeData: entry.beforeData ?? null,
-      afterData: entry.afterData ?? null,
-      approvalId: entry.approvalId ?? null,
-      isFlagged: Boolean(entry.isFlagged),
-      flagLabel: entry.flagLabel ?? null,
+    await withDbRetry(async () => {
+      await db.insert(activityLogs).values({
+        ...entry,
+        beforeData: entry.beforeData ?? null,
+        afterData: entry.afterData ?? null,
+        approvalId: entry.approvalId ?? null,
+        isFlagged: Boolean(entry.isFlagged),
+        flagLabel: entry.flagLabel ?? null,
+      });
     });
   } catch (error) {
     console.error('Failed inserting activity log:', error);
@@ -376,32 +402,34 @@ export async function getPublicDemoDirectory(): Promise<
   }>
 > {
   try {
-    await ensureSeededIfEmpty();
-    const demoIds = [
-      'usr-sis-1',
-      'usr-ind-1',
-      'usr-guru-1',
-      'usr-guru-2',
-      'usr-guru-3',
-      'usr-super',
-    ];
-    const [demoUsers, teacherRows] = await Promise.all([
-      db.select().from(users).where(inArray(users.id, demoIds)),
-      db.select().from(teachers),
-    ]);
-    const teacherByUser = new Map(teacherRows.map((t) => [t.userId, t.department]));
-    const orderMap = new Map(demoIds.map((id, idx) => [id, idx]));
-    return demoUsers
-      .filter((u) => u.status === 'active')
-      .sort((a, b) => (orderMap.get(a.id) ?? 99) - (orderMap.get(b.id) ?? 99))
-      .map((u) => ({
-        id: u.id,
-        name: u.name,
-        email: u.email,
-        role: u.role as RoleCode,
-        department: teacherByUser.get(u.id) ?? null,
-        avatarUrl: u.avatarUrl ?? null,
-      }));
+    return await withDbRetry(async () => {
+      await ensureSeededIfEmpty();
+      const demoIds = [
+        'usr-sis-1',
+        'usr-ind-1',
+        'usr-guru-1',
+        'usr-guru-2',
+        'usr-guru-3',
+        'usr-super',
+      ];
+      const [demoUsers, teacherRows] = await Promise.all([
+        db.select().from(users).where(inArray(users.id, demoIds)),
+        db.select().from(teachers),
+      ]);
+      const teacherByUser = new Map(teacherRows.map((t) => [t.userId, t.department]));
+      const orderMap = new Map(demoIds.map((id, idx) => [id, idx]));
+      return demoUsers
+        .filter((u) => u.status === 'active')
+        .sort((a, b) => (orderMap.get(a.id) ?? 99) - (orderMap.get(b.id) ?? 99))
+        .map((u) => ({
+          id: u.id,
+          name: u.name,
+          email: u.email,
+          role: u.role as RoleCode,
+          department: teacherByUser.get(u.id) ?? null,
+          avatarUrl: u.avatarUrl ?? null,
+        }));
+    });
   } catch (error) {
     console.error('Database query failed (getPublicDemoDirectory):', error);
     throw new Error('Database query failed. Please try again later.', { cause: error });
@@ -814,12 +842,14 @@ export async function loadScopedDatabaseState(
     return await executeLoadScopedDatabaseState(actor, options);
   } catch (firstError) {
     console.warn('Retrying loadScopedDatabaseState after connection/query error:', firstError);
+    seedPromise = null;
+    resetRuntimeSchemaSyncCache();
     await resetDatabasePool();
     try {
       return await executeLoadScopedDatabaseState(actor, options);
     } catch (secondError) {
       console.error('Database query failed (loadScopedDatabaseState) after retry:', secondError);
-      throw new Error('Failed to load system data from Cloud SQL.', { cause: secondError });
+      throw new Error(diagnoseDatabaseError(secondError), { cause: secondError });
     }
   }
 }

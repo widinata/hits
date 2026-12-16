@@ -2,10 +2,18 @@ import crypto from 'node:crypto';
 import firebaseConfig from '../../firebase-applet-config.json' with { type: 'json' };
 import type { RoleCode } from '../domain/types.ts';
 
-const RUNTIME_SESSION_SECRET = crypto.randomBytes(32).toString('hex');
-
 function getSessionSecret(): string {
-  return process.env.SESSION_SECRET?.trim() || RUNTIME_SESSION_SECRET;
+  const explicit = process.env.SESSION_SECRET?.trim();
+  if (explicit) return explicit;
+  const fallbackMaterial =
+    process.env.DATABASE_URL?.trim() ||
+    process.env.POSTGRES_URL?.trim() ||
+    process.env.SQL_PASSWORD?.trim() ||
+    `${firebaseConfig.projectId}:${firebaseConfig.appId}`;
+  return crypto
+    .createHash('sha256')
+    .update(`simapraktik-session:${fallbackMaterial}`)
+    .digest('hex');
 }
 
 export function hashPassword(password: string): string {

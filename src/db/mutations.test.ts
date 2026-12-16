@@ -235,3 +235,22 @@ test('isTransientConnectionError and withDbRetry recover cleanly from idle SQL d
   );
   assert.equal(permAttempts, 1);
 });
+
+test('runtimeSchemaSync defines idempotent migrations for all v1.2 tables and columns', async () => {
+  const { REQUIRED_TABLES, REQUIRED_COLUMNS } = await import('./runtimeSchemaSync.ts');
+  const tableNames = new Set(REQUIRED_TABLES.map((t) => t.table));
+  const colKeys = new Set(REQUIRED_COLUMNS.map((c) => `${c.table}.${c.column}`));
+
+  for (const tbl of ['users', 'location_shifts', 'session_archives', 'placements', 'system_settings']) {
+    assert.ok(tableNames.has(tbl), `Missing required table spec: ${tbl}`);
+  }
+  for (const col of [
+    'users.avatar_url',
+    'placements.assigned_division',
+    'system_settings.active_archive_id',
+    'journal_reviews.star_rating',
+    'activity_logs.is_flagged',
+  ]) {
+    assert.ok(colKeys.has(col), `Missing required column spec: ${col}`);
+  }
+});
