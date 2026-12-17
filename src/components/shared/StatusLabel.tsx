@@ -12,6 +12,7 @@ type Tone = 'success' | 'warning' | 'danger' | 'neutral' | 'info';
 
 const TONE_MAP: Record<string, Tone> = {
   Hadir: 'success',
+  'Tepat Waktu': 'success',
   Valid: 'success',
   Approved: 'success',
   Completed: 'success',
@@ -24,6 +25,7 @@ const TONE_MAP: Record<string, Tone> = {
   Success: 'success',
 
   Terlambat: 'warning',
+  'Pulang Mendahului': 'warning',
   'Menunggu validasi': 'warning',
   'Menunggu Validasi Admin': 'warning',
   'Waiting Verification': 'warning',
@@ -45,6 +47,8 @@ const TONE_MAP: Record<string, Tone> = {
   'Absen diperbaiki': 'info',
   'Absen dikoreksi oleh admin': 'info',
 
+  'Tugas Luar': 'info',
+  Lembur: 'info',
   Izin: 'info',
   Sakit: 'info',
   Draft: 'neutral',

@@ -534,6 +534,14 @@ export async function captureFullDatabaseSnapshot(): Promise<{
     })),
     attendanceRecords: attendanceRows.map((a) => ({
       ...a,
+      attendanceType:
+        (a.attendanceType as AttendanceRecord['attendanceType']) ?? 'praktek_ditempat',
+      externalTaskDetail: a.externalTaskDetail ?? null,
+      checkOutStatus:
+        (a.checkOutStatus as AttendanceRecord['checkOutStatus']) ?? null,
+      overtimeConfirmed: Boolean(a.overtimeConfirmed),
+      overtimeMinutes: a.overtimeMinutes ?? null,
+      overtimeNote: a.overtimeNote ?? null,
       attendanceStatus: a.attendanceStatus as AttendanceRecord['attendanceStatus'],
       validationStatus: a.validationStatus as AttendanceRecord['validationStatus'],
     })),

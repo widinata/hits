@@ -5,11 +5,13 @@ import {
   detectAutomaticWarnings,
   evaluateGpsCheckIn,
   evaluateGpsCheckOut,
+  normalizeEditableTaskRole,
 } from '../../domain/rules.ts';
 import type {
   AttendanceCorrection,
   AttendanceRecord,
   AttendanceStatus,
+  AttendanceType,
   AttendanceValidation,
   User,
   WarningItem,
@@ -46,10 +48,11 @@ export async function performGpsCheckInDb(
     studentId: string;
     lat: number;
     lng: number;
-    accuracyMeters: number;
+    accuracyMeters?: number;
     taskRole: string;
     qrCode?: string;
-    photoProofName?: string | null;
+    attendanceType?: AttendanceType;
+    externalTaskDetail?: string | null;
     customTime?: string;
   }
 ): Promise<MutationResult> {
@@ -61,6 +64,10 @@ export async function performGpsCheckInDb(
         message: 'Peran tugas praktik wajib dipilih atau diisi saat absen.',
       };
     }
+
+    const attendanceType: AttendanceType =
+      input.attendanceType === 'tugas_luar' ? 'tugas_luar' : 'praktek_ditempat';
+    const cleanExternalDetail = (input.externalTaskDetail ?? '').trim();
 
     const stuCheck = await resolveActorStudent(actor, input.studentId);
     if (stuCheck === 'FORBIDDEN') {
@@ -116,22 +123,28 @@ export async function performGpsCheckInDb(
       .where(eq(systemSettings.id, 'default'))
       .limit(1);
 
+    const adminRadiusMeters = location.radiusMeters;
     const nowTime = input.customTime || nowHHmm();
+    const hasShiftToday = Boolean(schedule ? !schedule.isHoliday : placement);
+    const scheduledStart = schedule?.startTime ?? placement.checkInStart;
     const evalRes = evaluateGpsCheckIn({
       studentLat: input.lat,
       studentLng: input.lng,
       locationLat: location.latitude,
       locationLng: location.longitude,
-      radiusMeters: placement.radiusMeters,
-      gpsAccuracyMeters: input.accuracyMeters,
+      radiusMeters: adminRadiusMeters,
+      gpsAccuracyMeters: input.accuracyMeters ?? 10,
       maxGpsAccuracyMeters: settingsRow?.maxGpsAccuracyMeters ?? 80,
-      scheduledStartTime: schedule?.startTime ?? placement.checkInStart,
+      scheduledStartTime: scheduledStart,
       checkInTime: nowTime,
       lateGraceMinutes: settingsRow?.lateGraceMinutes ?? 10,
-      hasActiveSchedule: Boolean(schedule && !schedule.isHoliday),
-      requireDynamicQr: settingsRow?.requireDynamicQr ?? true,
+      hasActiveSchedule: hasShiftToday,
+      requireDynamicQr:
+        attendanceType === 'praktek_ditempat' && (settingsRow?.requireDynamicQr ?? true),
       providedQrCode: input.qrCode,
       expectedQrCode: location.dynamicQrCode,
+      attendanceType,
+      externalTaskDetail: cleanExternalDetail,
     });
 
     if (!evalRes.allowed) {
@@ -142,25 +155,38 @@ export async function performGpsCheckInDb(
     }
 
     const recordId = `att-${Date.now()}`;
+    const isQrMatched =
+      attendanceType === 'praktek_ditempat' &&
+      Boolean(input.qrCode) &&
+      input.qrCode?.trim().toUpperCase() === location.dynamicQrCode.toUpperCase();
+
     await db.insert(attendanceRecords).values({
       id: recordId,
       studentId: input.studentId,
       placementId: placement.id,
       locationId: location.id,
       date: today,
-      shiftName: schedule?.shiftName ?? placement.shiftName,
+      shiftName:
+        attendanceType === 'tugas_luar'
+          ? 'Tugas Luar (Tanpa Shift)'
+          : schedule?.shiftName ?? placement.shiftName,
       taskRole: cleanTaskRole,
+      attendanceType,
+      externalTaskDetail:
+        attendanceType === 'tugas_luar' ? cleanExternalDetail : null,
       checkInTime: nowTime,
       checkOutTime: null,
+      checkOutStatus: null,
+      overtimeConfirmed: false,
+      overtimeMinutes: null,
+      overtimeNote: null,
       checkInLat: input.lat,
       checkInLng: input.lng,
-      checkInAccuracyMeters: input.accuracyMeters,
+      checkInAccuracyMeters: input.accuracyMeters ?? 10,
       distanceMeters: evalRes.distanceMeters,
       deviceInfo: 'Web / Mobile Browser',
-      qrVerified:
-        Boolean(input.qrCode) &&
-        input.qrCode?.trim().toUpperCase() === location.dynamicQrCode.toUpperCase(),
-      photoProofName: input.photoProofName ?? null,
+      qrVerified: isQrMatched,
+      photoProofName: null,
       attendanceStatus: evalRes.attendanceStatus,
       validationStatus: 'Menunggu validasi',
       incompleteWarning: false,
@@ -168,21 +194,28 @@ export async function performGpsCheckInDb(
 
     await insertActivityLog(
       buildAuditEntry(actor, {
-        action: 'Check-in GPS',
+        action: attendanceType === 'tugas_luar' ? 'Check-in Tugas Luar' : 'Check-in GPS',
         module: 'Absensi',
         recordId,
         beforeData: null,
-        afterData: `Status: ${evalRes.attendanceStatus} · Peran Tugas: ${cleanTaskRole} · Jam: ${nowTime} · Jarak: ${evalRes.distanceMeters}m`,
-        reason: 'Absensi masuk sesuai jadwal praktik HITS',
+        afterData:
+          attendanceType === 'tugas_luar'
+            ? `Status: Tugas Luar · Peran: ${cleanTaskRole} · Jam: ${nowTime} · Kegiatan: ${cleanExternalDetail}`
+            : `Status: ${evalRes.attendanceStatus} · Peran Tugas: ${cleanTaskRole} · Jam: ${nowTime} · Jarak: ${evalRes.distanceMeters}m (batas ${adminRadiusMeters}m)`,
+        reason:
+          attendanceType === 'tugas_luar'
+            ? 'Absensi Tugas Luar tanpa shift'
+            : 'Absensi masuk sesuai jadwal praktik HITS',
         result: 'Berhasil',
       })
     );
 
-    const warnNote =
-      evalRes.warnings.length > 0 ? ` Catatan: ${evalRes.warnings[0]}` : '';
     return {
       ok: true,
-      message: `Check-in berhasil (${evalRes.attendanceStatus} · Tugas: ${cleanTaskRole}, jarak ${evalRes.distanceMeters}m). Menunggu validasi admin tempat praktik.${warnNote}`,
+      message:
+        attendanceType === 'tugas_luar'
+          ? `Absen Tugas Luar berhasil tercatat pukul ${nowTime} (${cleanTaskRole}). Menunggu validasi admin tempat praktik.`
+          : `Absen masuk berhasil tercatat pukul ${nowTime} (${evalRes.attendanceStatus} · Tugas: ${cleanTaskRole}, jarak ${evalRes.distanceMeters}m/${adminRadiusMeters}m). Menunggu validasi admin tempat praktik.`,
     };
   } catch (error) {
     console.error('performGpsCheckInDb failed:', error);
@@ -193,7 +226,11 @@ export async function performGpsCheckInDb(
 export async function performCheckOutDb(
   actor: User,
   attendanceId: string,
-  customTime?: string
+  customTime?: string,
+  options?: {
+    confirmOvertime?: boolean;
+    overtimeNote?: string;
+  }
 ): Promise<MutationResult> {
   try {
     const [rec] = await db
@@ -225,15 +262,39 @@ export async function performCheckOutDb(
 
     const schStart = schedule?.startTime ?? placement?.checkInStart ?? '07:00';
     const schEnd = schedule?.endTime ?? placement?.checkOutEnd ?? '15:00';
+    const recType: AttendanceType =
+      rec.attendanceType === 'tugas_luar' || rec.attendanceStatus === 'Tugas Luar'
+        ? 'tugas_luar'
+        : 'praktek_ditempat';
+
     const outEval = evaluateGpsCheckOut({
       checkOutTime: outTime,
       scheduledStartTime: schStart,
       scheduledEndTime: schEnd,
+      attendanceType: recType,
+      confirmOvertime: Boolean(options?.confirmOvertime),
     });
 
+    if (!outEval.allowed) {
+      return {
+        ok: false,
+        message: outEval.rejectionReason || outEval.note,
+        requiresOvertimeConfirmation: outEval.requiresOvertimeConfirmation,
+        overtimeMinutes: outEval.overtimeMinutes,
+      };
+    }
+
+    const cleanOvertimeNote = options?.overtimeNote?.trim() || null;
     await db
       .update(attendanceRecords)
-      .set({ checkOutTime: outTime, incompleteWarning: false })
+      .set({
+        checkOutTime: outTime,
+        checkOutStatus: outEval.checkOutStatus,
+        overtimeConfirmed: Boolean(options?.confirmOvertime),
+        overtimeMinutes: outEval.overtimeMinutes > 0 ? outEval.overtimeMinutes : null,
+        overtimeNote: cleanOvertimeNote,
+        incompleteWarning: false,
+      })
       .where(eq(attendanceRecords.id, attendanceId));
 
     await insertActivityLog(
@@ -242,7 +303,9 @@ export async function performCheckOutDb(
         module: 'Absensi',
         recordId: attendanceId,
         beforeData: `Check-in: ${rec.checkInTime} · Check-out: -`,
-        afterData: `Check-in: ${rec.checkInTime} · Check-out: ${outTime} (Shift ${schStart}-${schEnd})`,
+        afterData: `Check-in: ${rec.checkInTime} · Check-out: ${outTime} (${outEval.verdict}${
+          cleanOvertimeNote ? ` · Catatan lembur: ${cleanOvertimeNote}` : ''
+        })`,
         reason: outEval.note,
         result: 'Berhasil',
       })
@@ -341,8 +404,16 @@ export async function validateAttendanceAndEvaluateDb(
     scores: AttendanceValidation['scores'];
     notes: string;
     followUpFlag: AttendanceValidation['followUpFlag'];
+    correctedTaskRole?: string;
+    syncDivisionToPlacement?: boolean;
   }
 ): Promise<MutationResult> {
+  if (actor.role !== 'admin_industri' && actor.role !== 'super_admin') {
+    return {
+      ok: false,
+      message: 'Hanya Admin Tempat Praktik atau Super Admin yang dapat memvalidasi absensi.',
+    };
+  }
   try {
     const [att] = await db
       .select()
@@ -350,6 +421,12 @@ export async function validateAttendanceAndEvaluateDb(
       .where(eq(attendanceRecords.id, input.attendanceId))
       .limit(1);
     if (!att) return { ok: false, message: 'Data absensi tidak ditemukan.' };
+
+    const effectiveTaskRole = normalizeEditableTaskRole(
+      input.correctedTaskRole,
+      att.taskRole
+    );
+    const taskRoleEdited = effectiveTaskRole !== att.taskRole;
 
     const [padm] = await db
       .select()
@@ -376,8 +453,18 @@ export async function validateAttendanceAndEvaluateDb(
       .set({
         attendanceStatus: input.finalAttendanceStatus,
         validationStatus: nextValidationStatus,
+        taskRole: effectiveTaskRole,
       })
       .where(eq(attendanceRecords.id, att.id));
+
+    let syncedDivision = false;
+    if (input.syncDivisionToPlacement && att.placementId) {
+      await db
+        .update(placements)
+        .set({ assignedDivision: effectiveTaskRole })
+        .where(eq(placements.id, att.placementId));
+      syncedDivision = true;
+    }
 
     const valPayload = {
       id: valId,
@@ -404,11 +491,15 @@ export async function validateAttendanceAndEvaluateDb(
 
     await insertActivityLog(
       buildAuditEntry(actor, {
-        action: 'Validasi & Penilaian Industri',
+        action: taskRoleEdited
+          ? 'Validasi & Koreksi Peran Tugas Industri'
+          : 'Validasi & Penilaian Industri',
         module: 'Validasi',
         recordId: att.id,
-        beforeData: `Status: ${att.attendanceStatus} (${att.validationStatus})`,
-        afterData: `Status: ${input.finalAttendanceStatus} (${nextValidationStatus}) · Skor rata-rata ${
+        beforeData: `Status: ${att.attendanceStatus} (${att.validationStatus}) · Peran: ${att.taskRole}`,
+        afterData: `Status: ${input.finalAttendanceStatus} (${nextValidationStatus}) · Peran: ${effectiveTaskRole}${
+          syncedDivision ? ' (Divisi penempatan diperbarui)' : ''
+        } · Skor rata-rata ${
           Math.round(
             ((input.scores.sikap +
               input.scores.disiplin +
@@ -424,7 +515,10 @@ export async function validateAttendanceAndEvaluateDb(
       })
     );
 
-    return { ok: true, message: 'Validasi absensi dan evaluasi berhasil disimpan.' };
+    const feedbackParts = ['Validasi absensi dan evaluasi berhasil disimpan'];
+    if (taskRoleEdited) feedbackParts.push(`peran bertugas dikoreksi ke "${effectiveTaskRole}"`);
+    if (syncedDivision) feedbackParts.push('divisi penempatan siswa ikut diperbarui');
+    return { ok: true, message: `${feedbackParts.join(' · ')}.` };
   } catch (error) {
     console.error('validateAttendanceAndEvaluateDb failed:', error);
     throw new Error('Gagal menyimpan validasi absensi.', { cause: error });

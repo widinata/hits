@@ -9,6 +9,7 @@ import {
   calculateHaversineDistanceMeters,
   canStudentEditJournal,
   canTransitionWarningStatus,
+  classifyMonthlyAttendanceDay,
   classifyShiftCategory,
   computeCompetencyAverages,
   computeJournalStarSummary,
@@ -37,7 +38,9 @@ import {
   DEFAULT_TEMP_PASSWORD,
   evaluatePasswordStrength,
   normalizeBulkDivisionAssignments,
+  normalizeEditableTaskRole,
   normalizeUniqueIdSelection,
+  resolveSuggestedTaskRole,
   validateRegistrationFields,
   validateStrongPassword,
 } from './rules';
@@ -92,7 +95,7 @@ test('evaluateGpsCheckIn handles on-time, late, out-of-radius, low accuracy, and
 
   const lowAcc = evaluateGpsCheckIn({ ...base, gpsAccuracyMeters: 85 });
   assert.equal(lowAcc.allowed, true);
-  assert.equal(lowAcc.warnings.length, 1);
+  assert.equal(lowAcc.gpsAccurateEnough, false);
 
   const badQr = evaluateGpsCheckIn({
     ...base,
@@ -404,27 +407,68 @@ test('swapScheduleShifts exchanges shift details and taskRole cleanly between tw
   assert.equal(swapScheduleShifts(initial, 'sch-a', 'sch-a'), null);
 });
 
-test('evaluateGpsCheckOut handles normal, early checkout, overtime, and overnight shifts', () => {
-  const onTime = evaluateGpsCheckOut({
-    checkOutTime: '15:05',
+test('evaluateGpsCheckOut handles 2h early, +1h regular, overtime confirmation, tugas luar, and overnight shifts', () => {
+  const tooEarly = evaluateGpsCheckOut({
+    checkOutTime: '12:45',
     scheduledStartTime: '07:00',
     scheduledEndTime: '15:00',
   });
-  assert.equal(onTime.verdict, 'Sesuai Jadwal Shift');
+  assert.equal(tooEarly.allowed, false);
+  assert.equal(tooEarly.verdict, 'Belum Boleh Pulang');
 
   const early = evaluateGpsCheckOut({
-    checkOutTime: '14:15',
+    checkOutTime: '13:30',
     scheduledStartTime: '07:00',
     scheduledEndTime: '15:00',
   });
-  assert.equal(early.verdict, 'Pulang Lebih Awal');
+  assert.equal(early.allowed, true);
+  assert.equal(early.verdict, 'Pulang Mendahului');
+  assert.equal(early.checkOutStatus, 'Pulang Mendahului');
+
+  const onTime = evaluateGpsCheckOut({
+    checkOutTime: '15:45',
+    scheduledStartTime: '07:00',
+    scheduledEndTime: '15:00',
+  });
+  assert.equal(onTime.allowed, true);
+  assert.equal(onTime.verdict, 'Tepat Waktu');
+  assert.equal(onTime.checkOutStatus, 'Tepat Waktu');
+
+  const needsOvertimeConfirm = evaluateGpsCheckOut({
+    checkOutTime: '16:15',
+    scheduledStartTime: '07:00',
+    scheduledEndTime: '15:00',
+  });
+  assert.equal(needsOvertimeConfirm.allowed, false);
+  assert.equal(needsOvertimeConfirm.requiresOvertimeConfirmation, true);
+  assert.equal(needsOvertimeConfirm.overtimeMinutes, 75);
+
+  const confirmedOvertime = evaluateGpsCheckOut({
+    checkOutTime: '16:15',
+    scheduledStartTime: '07:00',
+    scheduledEndTime: '15:00',
+    confirmOvertime: true,
+  });
+  assert.equal(confirmedOvertime.allowed, true);
+  assert.equal(confirmedOvertime.verdict, 'Lembur');
+  assert.equal(confirmedOvertime.checkOutStatus, 'Lembur');
+
+  const tugasLuar = evaluateGpsCheckOut({
+    checkOutTime: '11:30',
+    scheduledStartTime: '07:00',
+    scheduledEndTime: '15:00',
+    attendanceType: 'tugas_luar',
+  });
+  assert.equal(tugasLuar.allowed, true);
+  assert.equal(tugasLuar.verdict, 'Tugas Luar');
 
   const overnight = evaluateGpsCheckOut({
     checkOutTime: '06:05',
     scheduledStartTime: '22:00',
     scheduledEndTime: '06:00',
   });
-  assert.equal(overnight.verdict, 'Sesuai Jadwal Shift');
+  assert.equal(overnight.allowed, true);
+  assert.equal(overnight.verdict, 'Tepat Waktu');
 });
 
 test('sanitizeExternalHttpUrl accepts Drive/social URLs and blocks unsafe schemes', () => {
@@ -1091,4 +1135,171 @@ test('hosting configuration files (firebase.json, vercel.json, package.json, .en
   assert.equal('nodemailer' in (pkgJson.dependencies ?? {}), false);
   assert.equal(/SMTP_HOST/i.test(envExample), false);
 });
+
+test('resolveSuggestedTaskRole and normalizeEditableTaskRole prioritize schedule, placement, history and ignore holiday placeholders', () => {
+  assert.equal(normalizeEditableTaskRole('-', 'Fallback Role'), 'Fallback Role');
+  assert.equal(normalizeEditableTaskRole('  Banquet Staff  ', 'Fallback Role'), 'Banquet Staff');
+
+  assert.deepEqual(
+    resolveSuggestedTaskRole({
+      scheduleTaskRole: '-',
+      placementDivision: 'Housekeeping / Room Attendant',
+      lastTaskRole: 'Front Office / Receptionist',
+    }),
+    { suggestedRole: 'Housekeeping / Room Attendant', source: 'placement' }
+  );
+
+  assert.deepEqual(
+    resolveSuggestedTaskRole({
+      scheduleTaskRole: 'F&B Service / Waiter',
+      placementDivision: 'Housekeeping / Room Attendant',
+      lastTaskRole: 'Front Office / Receptionist',
+    }),
+    { suggestedRole: 'F&B Service / Waiter', source: 'schedule' }
+  );
+
+  assert.deepEqual(
+    resolveSuggestedTaskRole({
+      scheduleTaskRole: null,
+      placementDivision: '',
+      lastTaskRole: 'Concierge & Bellboy',
+    }),
+    { suggestedRole: 'Concierge & Bellboy', source: 'history' }
+  );
+});
+
+test('evaluateGpsCheckIn enforces 1h pre-shift check-in window and Tugas Luar activity details', () => {
+  const tooEarly = evaluateGpsCheckIn({
+    studentLat: -8.69,
+    studentLng: 115.26,
+    locationLat: -8.69,
+    locationLng: 115.26,
+    radiusMeters: 100,
+    gpsAccuracyMeters: 10,
+    maxGpsAccuracyMeters: 80,
+    scheduledStartTime: '07:00',
+    checkInTime: '05:45',
+    lateGraceMinutes: 10,
+    hasActiveSchedule: true,
+    requireDynamicQr: false,
+  });
+  assert.equal(tooEarly.allowed, false);
+  assert.match(tooEarly.rejectionReason ?? '', /1 jam/);
+
+  const valid1hBefore = evaluateGpsCheckIn({
+    studentLat: -8.69,
+    studentLng: 115.26,
+    locationLat: -8.69,
+    locationLng: 115.26,
+    radiusMeters: 100,
+    gpsAccuracyMeters: 10,
+    maxGpsAccuracyMeters: 80,
+    scheduledStartTime: '07:00',
+    checkInTime: '06:05',
+    lateGraceMinutes: 10,
+    hasActiveSchedule: true,
+    requireDynamicQr: false,
+  });
+  assert.equal(valid1hBefore.allowed, true);
+  assert.equal(valid1hBefore.attendanceStatus, 'Hadir');
+
+  const tugasLuarMissingDetail = evaluateGpsCheckIn({
+    studentLat: -8.75,
+    studentLng: 115.20,
+    locationLat: -8.69,
+    locationLng: 115.26,
+    radiusMeters: 100,
+    gpsAccuracyMeters: 15,
+    maxGpsAccuracyMeters: 80,
+    scheduledStartTime: '07:00',
+    checkInTime: '09:00',
+    lateGraceMinutes: 10,
+    hasActiveSchedule: false,
+    requireDynamicQr: true,
+    attendanceType: 'tugas_luar',
+    externalTaskDetail: 'abc',
+  });
+  assert.equal(tugasLuarMissingDetail.allowed, false);
+
+  const tugasLuarOk = evaluateGpsCheckIn({
+    studentLat: -8.75,
+    studentLng: 115.20,
+    locationLat: -8.69,
+    locationLng: 115.26,
+    radiusMeters: 100,
+    gpsAccuracyMeters: 15,
+    maxGpsAccuracyMeters: 80,
+    scheduledStartTime: '07:00',
+    checkInTime: '09:00',
+    lateGraceMinutes: 10,
+    hasActiveSchedule: false,
+    requireDynamicQr: true,
+    attendanceType: 'tugas_luar',
+    externalTaskDetail: 'Event banquet catering luar hotel',
+  });
+  assert.equal(tugasLuarOk.allowed, true);
+  assert.equal(tugasLuarOk.attendanceStatus, 'Tugas Luar');
+});
+
+test('classifyMonthlyAttendanceDay classifies all 8 monthly attendance color states cleanly', () => {
+  const mkRec = (patch: Partial<AttendanceRecord>): AttendanceRecord =>
+    ({
+      id: 'att-1',
+      studentId: 'stu-1',
+      placementId: 'plc-1',
+      locationId: 'loc-1',
+      date: '2026-12-10',
+      shiftName: 'Morning',
+      taskRole: 'Front Office / Receptionist',
+      checkInTime: '07:00',
+      checkOutTime: '15:05',
+      checkInLat: -8.69,
+      checkInLng: 115.26,
+      checkInAccuracyMeters: 10,
+      distanceMeters: 10,
+      deviceInfo: 'Browser',
+      qrVerified: true,
+      attendanceStatus: 'Hadir',
+      validationStatus: 'Valid',
+      incompleteWarning: false,
+      ...patch,
+    } as AttendanceRecord);
+
+  assert.equal(
+    classifyMonthlyAttendanceDay({ date: '2026-12-10', attendance: mkRec({ checkOutStatus: 'Tepat Waktu' }) }).category,
+    'hadir_tepat_waktu'
+  );
+  assert.equal(
+    classifyMonthlyAttendanceDay({ date: '2026-12-10', attendance: mkRec({ attendanceStatus: 'Terlambat' }) }).category,
+    'terlambat'
+  );
+  assert.equal(
+    classifyMonthlyAttendanceDay({ date: '2026-12-10', attendance: mkRec({ checkOutTime: '13:45', checkOutStatus: 'Pulang Mendahului' }) }).category,
+    'mendahului'
+  );
+  assert.equal(
+    classifyMonthlyAttendanceDay({ date: '2026-12-10', attendance: mkRec({ checkOutTime: '16:30', checkOutStatus: 'Lembur', overtimeMinutes: 90 }) }).category,
+    'lembur'
+  );
+  assert.equal(
+    classifyMonthlyAttendanceDay({ date: '2026-12-10', attendance: mkRec({ attendanceStatus: 'Izin', checkInTime: null, checkOutTime: null }) }).category,
+    'izin'
+  );
+  assert.equal(
+    classifyMonthlyAttendanceDay({ date: '2026-12-10', attendance: mkRec({ attendanceStatus: 'Sakit', checkInTime: null, checkOutTime: null }) }).category,
+    'sakit'
+  );
+  assert.equal(
+    classifyMonthlyAttendanceDay({ date: '2026-12-10', attendance: mkRec({ attendanceStatus: 'Alpa', checkInTime: null, checkOutTime: null }) }).category,
+    'alpa'
+  );
+  assert.equal(
+    classifyMonthlyAttendanceDay({
+      date: '2026-12-10',
+      attendance: mkRec({ attendanceType: 'tugas_luar', attendanceStatus: 'Tugas Luar', externalTaskDetail: 'Catering event' }),
+    }).category,
+    'tugas_luar'
+  );
+});
+
 

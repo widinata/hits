@@ -99,11 +99,20 @@ export interface PracticeSchedule {
   isHoliday?: boolean;
 }
 
+export type AttendanceType = 'praktek_ditempat' | 'tugas_luar';
+
+export type CheckOutTimingStatus =
+  | 'Tepat Waktu'
+  | 'Pulang Mendahului'
+  | 'Lembur'
+  | 'Tugas Luar';
+
 export type AttendanceStatus =
   | 'Belum dijadwalkan'
   | 'Belum Absen'
   | 'Hadir'
   | 'Terlambat'
+  | 'Tugas Luar'
   | 'Izin'
   | 'Sakit'
   | 'Alpa';
@@ -124,8 +133,14 @@ export interface AttendanceRecord {
   date: string; // YYYY-MM-DD
   shiftName: string;
   taskRole: string;
+  attendanceType?: AttendanceType;
+  externalTaskDetail?: string | null;
   checkInTime: string | null; // HH:mm
   checkOutTime: string | null; // HH:mm
+  checkOutStatus?: CheckOutTimingStatus | null;
+  overtimeConfirmed?: boolean;
+  overtimeMinutes?: number | null;
+  overtimeNote?: string | null;
   checkInLat: number | null;
   checkInLng: number | null;
   checkInAccuracyMeters: number | null;

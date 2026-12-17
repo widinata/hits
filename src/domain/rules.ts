@@ -3,7 +3,9 @@ import type {
   AttendanceCorrection,
   AttendanceRecord,
   AttendanceStatus,
+  AttendanceType,
   AttendanceValidation,
+  CheckOutTimingStatus,
   DailyJournal,
   JournalReview,
   JournalStatus,
@@ -55,6 +57,13 @@ export function timeToMinutes(hhmm: string): number {
   return h * 60 + m;
 }
 
+export function formatMinutesToHHmm(totalMinutes: number): string {
+  const norm = ((Math.round(totalMinutes) % 1440) + 1440) % 1440;
+  const h = String(Math.floor(norm / 60)).padStart(2, '0');
+  const m = String(norm % 60).padStart(2, '0');
+  return `${h}:${m}`;
+}
+
 export interface GpsCheckInInput {
   studentLat: number;
   studentLng: number;
@@ -70,6 +79,8 @@ export interface GpsCheckInInput {
   requireDynamicQr?: boolean;
   providedQrCode?: string;
   expectedQrCode?: string;
+  attendanceType?: AttendanceType;
+  externalTaskDetail?: string | null;
 }
 
 export interface GpsCheckInEvaluation {
@@ -92,6 +103,34 @@ export function evaluateGpsCheckIn(input: GpsCheckInInput): GpsCheckInEvaluation
   );
   const withinRadius = distanceMeters <= input.radiusMeters;
   const gpsAccurateEnough = input.gpsAccuracyMeters <= input.maxGpsAccuracyMeters;
+  const attendanceType: AttendanceType = input.attendanceType ?? 'praktek_ditempat';
+
+  if (attendanceType === 'tugas_luar') {
+    const cleanDetail = (input.externalTaskDetail ?? '').trim();
+    if (cleanDetail.length < 5) {
+      return {
+        allowed: false,
+        distanceMeters,
+        withinRadius,
+        gpsAccurateEnough,
+        qrMatched: true,
+        attendanceStatus: 'Belum Absen',
+        warnings: [],
+        rejectionReason: 'Detail kegiatan tugas luar wajib diisi minimal 5 karakter.',
+      };
+    }
+    return {
+      allowed: true,
+      distanceMeters,
+      withinRadius,
+      gpsAccurateEnough,
+      qrMatched: true,
+      attendanceStatus: 'Tugas Luar',
+      warnings: [],
+      rejectionReason: null,
+    };
+  }
+
   const qrMatched =
     !input.requireDynamicQr ||
     (Boolean(input.providedQrCode) &&
@@ -113,6 +152,26 @@ export function evaluateGpsCheckIn(input: GpsCheckInInput): GpsCheckInEvaluation
     };
   }
 
+  const startMins = timeToMinutes(input.scheduledStartTime);
+  let actualMins = timeToMinutes(input.checkInTime);
+  // Handle early morning check-in before a 00:xx shift or late night check-in before early morning shift
+  if (startMins < 180 && actualMins > 1200) {
+    actualMins -= 1440;
+  }
+  const earliestAllowedMins = startMins - 60;
+  if (actualMins < earliestAllowedMins) {
+    return {
+      allowed: false,
+      distanceMeters,
+      withinRadius,
+      gpsAccurateEnough,
+      qrMatched,
+      attendanceStatus: 'Belum Absen',
+      warnings,
+      rejectionReason: `Absen masuk baru dapat dilakukan maksimal 1 jam sebelum jadwal masuk (${formatMinutesToHHmm(earliestAllowedMins)}).`,
+    };
+  }
+
   if (!withinRadius) {
     return {
       allowed: false,
@@ -122,7 +181,7 @@ export function evaluateGpsCheckIn(input: GpsCheckInInput): GpsCheckInEvaluation
       qrMatched,
       attendanceStatus: 'Belum Absen',
       warnings,
-      rejectionReason: `Posisi berada ${distanceMeters}m dari lokasi praktik (batas radius ${input.radiusMeters}m). Ajukan koreksi jika GPS bermasalah.`,
+      rejectionReason: `Posisi berada ${distanceMeters}m di luar batas zona radius admin (${input.radiusMeters}m). Tidak dapat melakukan absen.`,
     };
   }
 
@@ -135,18 +194,10 @@ export function evaluateGpsCheckIn(input: GpsCheckInInput): GpsCheckInEvaluation
       qrMatched,
       attendanceStatus: 'Belum Absen',
       warnings,
-      rejectionReason: 'Kode QR dinamis lokasi praktik tidak cocok atau kosong.',
+      rejectionReason: 'Scan QR / Barcode dari Admin Tempat Praktik wajib valid.',
     };
   }
 
-  if (!gpsAccurateEnough) {
-    warnings.push(
-      `Akurasi GPS rendah (${input.gpsAccuracyMeters}m). Diperlukan verifikasi tambahan admin.`
-    );
-  }
-
-  const startMins = timeToMinutes(input.scheduledStartTime);
-  const actualMins = timeToMinutes(input.checkInTime);
   const isLate = actualMins > startMins + input.lateGraceMinutes;
 
   return {
@@ -162,18 +213,42 @@ export function evaluateGpsCheckIn(input: GpsCheckInInput): GpsCheckInEvaluation
 }
 
 export interface GpsCheckOutEvaluation {
-  verdict: 'Sesuai Jadwal Shift' | 'Pulang Lebih Awal' | 'Lembur / Melebihi Jam Shift';
+  allowed: boolean;
+  requiresOvertimeConfirmation: boolean;
+  checkOutStatus: CheckOutTimingStatus | null;
+  verdict: CheckOutTimingStatus | 'Belum Boleh Pulang';
+  overtimeMinutes: number;
   note: string;
+  rejectionReason: string | null;
 }
 
 /**
- * Evaluates check-out time against the scheduled shift endTime (supports overnight shifts).
+ * Evaluates check-out time against scheduled shift endTime:
+ * - Praktek di tempat:
+ *   - Earliest allowed: 2 hours (120m) before endTime -> recorded as 'Pulang Mendahului'
+ *   - On-time window: [endTime, endTime + 60m] -> 'Tepat Waktu'
+ *   - > 1 hour (60m) after endTime -> requires confirmOvertime ('Lembur')
+ * - Tugas Luar: allowed anytime -> 'Tugas Luar'
  */
 export function evaluateGpsCheckOut(params: {
   checkOutTime: string;
   scheduledStartTime: string;
   scheduledEndTime: string;
+  attendanceType?: AttendanceType;
+  confirmOvertime?: boolean;
 }): GpsCheckOutEvaluation {
+  if (params.attendanceType === 'tugas_luar') {
+    return {
+      allowed: true,
+      requiresOvertimeConfirmation: false,
+      checkOutStatus: 'Tugas Luar',
+      verdict: 'Tugas Luar',
+      overtimeMinutes: 0,
+      note: `Check-out Tugas Luar tercatat pukul ${params.checkOutTime}.`,
+      rejectionReason: null,
+    };
+  }
+
   const startM = timeToMinutes(params.scheduledStartTime);
   let endM = timeToMinutes(params.scheduledEndTime);
   let outM = timeToMinutes(params.checkOutTime);
@@ -186,22 +261,68 @@ export function evaluateGpsCheckOut(params: {
     }
   }
 
-  const diff = outM - endM;
-  if (diff < -15) {
+  const earliestOutM = endM - 120;
+  const latestRegularOutM = endM + 60;
+
+  if (outM < earliestOutM) {
+    const reason = `Absen pulang maksimal dimulai 2 jam sebelum jam pulang shift (${formatMinutesToHHmm(earliestOutM)}).`;
     return {
-      verdict: 'Pulang Lebih Awal',
-      note: `Check-out ${params.checkOutTime} lebih awal ${Math.abs(diff)} menit dari jam pulang shift (${params.scheduledEndTime}).`,
+      allowed: false,
+      requiresOvertimeConfirmation: false,
+      checkOutStatus: null,
+      verdict: 'Belum Boleh Pulang',
+      overtimeMinutes: 0,
+      note: reason,
+      rejectionReason: reason,
     };
   }
-  if (diff > 30) {
+
+  if (outM < endM) {
     return {
-      verdict: 'Lembur / Melebihi Jam Shift',
-      note: `Check-out ${params.checkOutTime} melebihi ${diff} menit dari jam pulang shift (${params.scheduledEndTime}).`,
+      allowed: true,
+      requiresOvertimeConfirmation: false,
+      checkOutStatus: 'Pulang Mendahului',
+      verdict: 'Pulang Mendahului',
+      overtimeMinutes: 0,
+      note: `Check-out ${params.checkOutTime} tercatat Pulang Mendahului (${endM - outM} menit sebelum ${params.scheduledEndTime}).`,
+      rejectionReason: null,
     };
   }
+
+  if (outM <= latestRegularOutM) {
+    return {
+      allowed: true,
+      requiresOvertimeConfirmation: false,
+      checkOutStatus: 'Tepat Waktu',
+      verdict: 'Tepat Waktu',
+      overtimeMinutes: 0,
+      note: `Check-out ${params.checkOutTime} tercatat Pulang Tepat Waktu (batas reguler s.d. ${formatMinutesToHHmm(latestRegularOutM)}).`,
+      rejectionReason: null,
+    };
+  }
+
+  const overtimeMinutes = outM - endM;
+  if (!params.confirmOvertime) {
+    const reason = `Waktu pulang (${params.checkOutTime}) melewati batas maksimal 1 jam setelah jam pulang (${formatMinutesToHHmm(latestRegularOutM)}). Konfirmasikan lembur untuk melanjutkan check-out.`;
+    return {
+      allowed: false,
+      requiresOvertimeConfirmation: true,
+      checkOutStatus: 'Lembur',
+      verdict: 'Lembur',
+      overtimeMinutes,
+      note: reason,
+      rejectionReason: reason,
+    };
+  }
+
   return {
-    verdict: 'Sesuai Jadwal Shift',
-    note: `Check-out ${params.checkOutTime} sesuai pedoman jam pulang shift (${params.scheduledEndTime}).`,
+    allowed: true,
+    requiresOvertimeConfirmation: false,
+    checkOutStatus: 'Lembur',
+    verdict: 'Lembur',
+    overtimeMinutes,
+    note: `Check-out Lembur tercatat pukul ${params.checkOutTime} (+${overtimeMinutes} menit dari jam pulang ${params.scheduledEndTime}).`,
+    rejectionReason: null,
   };
 }
 
@@ -360,6 +481,7 @@ export function evaluateLeaveOrSickRequest(params: {
 export interface AttendanceSummaryMetrics {
   hadir: number;
   terlambat: number;
+  tugasLuar: number;
   izin: number;
   sakit: number;
   alpa: number;
@@ -375,6 +497,7 @@ export function calculateAttendanceSummary(
 ): AttendanceSummaryMetrics {
   let hadir = 0;
   let terlambat = 0;
+  let tugasLuar = 0;
   let izin = 0;
   let sakit = 0;
   let alpa = 0;
@@ -382,29 +505,34 @@ export function calculateAttendanceSummary(
   for (const rec of records) {
     if (rec.attendanceStatus === 'Hadir') hadir++;
     else if (rec.attendanceStatus === 'Terlambat') terlambat++;
+    else if (rec.attendanceStatus === 'Tugas Luar') tugasLuar++;
     else if (rec.attendanceStatus === 'Izin') izin++;
     else if (rec.attendanceStatus === 'Sakit') sakit++;
     else if (rec.attendanceStatus === 'Alpa') alpa++;
   }
 
-  const totalScheduled = hadir + terlambat + izin + sakit + alpa;
+  const totalScheduled = hadir + terlambat + tugasLuar + izin + sakit + alpa;
   const effectiveDenominator = options.excludeExcusedFromDenominator
     ? Math.max(0, totalScheduled - izin - sakit)
     : totalScheduled;
 
-  const presentCount = options.countLateAsPresent ? hadir + terlambat : hadir;
+  const presentCount =
+    (options.countLateAsPresent ? hadir + terlambat : hadir) + tugasLuar;
   const attendancePercentage =
     effectiveDenominator > 0
       ? Math.round((presentCount / effectiveDenominator) * 1000) / 10
       : 0;
 
-  const attendedDays = hadir + terlambat;
+  const attendedDays = hadir + terlambat + tugasLuar;
   const onTimePercentage =
-    attendedDays > 0 ? Math.round((hadir / attendedDays) * 1000) / 10 : 0;
+    attendedDays > 0
+      ? Math.round(((hadir + tugasLuar) / attendedDays) * 1000) / 10
+      : 0;
 
   return {
     hadir,
     terlambat,
+    tugasLuar,
     izin,
     sakit,
     alpa,
@@ -2272,4 +2400,241 @@ export function formatExcelHtmlExport(params: {
 </body>
 </html>`;
 }
+
+export function normalizeEditableTaskRole(
+  rawRole: string | null | undefined,
+  fallbackRole = '',
+  maxLen = 80
+): string {
+  const cleaned = String(rawRole ?? '').trim().slice(0, maxLen);
+  if (!cleaned || cleaned === '-' || cleaned === '—') {
+    return fallbackRole;
+  }
+  return cleaned;
+}
+
+export function resolveSuggestedTaskRole(params: {
+  scheduleTaskRole?: string | null;
+  placementDivision?: string | null;
+  lastTaskRole?: string | null;
+  fallbackRole?: string;
+}): {
+  suggestedRole: string;
+  source: 'schedule' | 'placement' | 'history' | 'default';
+} {
+  const sch = normalizeEditableTaskRole(params.scheduleTaskRole);
+  if (sch) return { suggestedRole: sch, source: 'schedule' };
+  const plc = normalizeEditableTaskRole(params.placementDivision);
+  if (plc) return { suggestedRole: plc, source: 'placement' };
+  const hist = normalizeEditableTaskRole(params.lastTaskRole);
+  if (hist) return { suggestedRole: hist, source: 'history' };
+  return {
+    suggestedRole: params.fallbackRole ?? 'Front Office / Receptionist',
+    source: 'default',
+  };
+}
+
+export type MonthlyCalendarCategory =
+  | 'hadir_tepat_waktu'
+  | 'terlambat'
+  | 'mendahului'
+  | 'lembur'
+  | 'izin'
+  | 'sakit'
+  | 'alpa'
+  | 'tugas_luar'
+  | 'libur'
+  | 'kosong';
+
+export interface MonthlyCalendarDayCell {
+  date: string;
+  category: MonthlyCalendarCategory;
+  label: string;
+  secondaryFlags: MonthlyCalendarCategory[];
+  checkInTime: string | null;
+  checkOutTime: string | null;
+  taskRole: string | null;
+  note: string | null;
+}
+
+export function deriveCheckOutStatusForRecord(
+  att: AttendanceRecord,
+  schedule?: PracticeSchedule | null
+): CheckOutTimingStatus | null {
+  if (!att.checkOutTime) return att.checkOutStatus ?? null;
+  if (att.checkOutStatus) return att.checkOutStatus;
+  if (att.attendanceType === 'tugas_luar' || att.attendanceStatus === 'Tugas Luar') {
+    return 'Tugas Luar';
+  }
+  const start = schedule?.startTime ?? '07:00';
+  const end = schedule?.endTime ?? '15:00';
+  const res = evaluateGpsCheckOut({
+    checkOutTime: att.checkOutTime,
+    scheduledStartTime: start,
+    scheduledEndTime: end,
+    attendanceType: att.attendanceType ?? 'praktek_ditempat',
+    confirmOvertime: true,
+  });
+  return res.checkOutStatus;
+}
+
+export function classifyMonthlyAttendanceDay(params: {
+  date: string;
+  attendance?: AttendanceRecord | null;
+  schedule?: PracticeSchedule | null;
+  leaveRequest?: LeaveOrSickRequest | null;
+}): MonthlyCalendarDayCell {
+  const { date, attendance, schedule, leaveRequest } = params;
+
+  if (attendance) {
+    const outStatus = deriveCheckOutStatusForRecord(attendance, schedule);
+    const secondaryFlags: MonthlyCalendarCategory[] = [];
+
+    if (
+      attendance.attendanceType === 'tugas_luar' ||
+      attendance.attendanceStatus === 'Tugas Luar'
+    ) {
+      return {
+        date,
+        category: 'tugas_luar',
+        label: 'Tugas Luar',
+        secondaryFlags,
+        checkInTime: attendance.checkInTime,
+        checkOutTime: attendance.checkOutTime,
+        taskRole: attendance.taskRole,
+        note: attendance.externalTaskDetail ?? null,
+      };
+    }
+
+    if (attendance.attendanceStatus === 'Izin') {
+      return {
+        date,
+        category: 'izin',
+        label: 'Izin',
+        secondaryFlags,
+        checkInTime: null,
+        checkOutTime: null,
+        taskRole: attendance.taskRole,
+        note: null,
+      };
+    }
+
+    if (attendance.attendanceStatus === 'Sakit') {
+      return {
+        date,
+        category: 'sakit',
+        label: 'Sakit',
+        secondaryFlags,
+        checkInTime: null,
+        checkOutTime: null,
+        taskRole: attendance.taskRole,
+        note: null,
+      };
+    }
+
+    if (attendance.attendanceStatus === 'Alpa') {
+      return {
+        date,
+        category: 'alpa',
+        label: 'Alpa',
+        secondaryFlags,
+        checkInTime: null,
+        checkOutTime: null,
+        taskRole: attendance.taskRole,
+        note: null,
+      };
+    }
+
+    if (attendance.attendanceStatus === 'Terlambat') {
+      if (outStatus === 'Pulang Mendahului') secondaryFlags.push('mendahului');
+      if (outStatus === 'Lembur') secondaryFlags.push('lembur');
+      return {
+        date,
+        category: 'terlambat',
+        label: 'Terlambat',
+        secondaryFlags,
+        checkInTime: attendance.checkInTime,
+        checkOutTime: attendance.checkOutTime,
+        taskRole: attendance.taskRole,
+        note: attendance.overtimeNote ?? null,
+      };
+    }
+
+    if (attendance.attendanceStatus === 'Hadir') {
+      if (outStatus === 'Pulang Mendahului') {
+        return {
+          date,
+          category: 'mendahului',
+          label: 'Pulang Mendahului',
+          secondaryFlags,
+          checkInTime: attendance.checkInTime,
+          checkOutTime: attendance.checkOutTime,
+          taskRole: attendance.taskRole,
+          note: null,
+        };
+      }
+      if (outStatus === 'Lembur') {
+        return {
+          date,
+          category: 'lembur',
+          label: 'Lembur',
+          secondaryFlags,
+          checkInTime: attendance.checkInTime,
+          checkOutTime: attendance.checkOutTime,
+          taskRole: attendance.taskRole,
+          note: attendance.overtimeNote ?? null,
+        };
+      }
+      return {
+        date,
+        category: 'hadir_tepat_waktu',
+        label: 'Hadir & Pulang Tepat Waktu',
+        secondaryFlags,
+        checkInTime: attendance.checkInTime,
+        checkOutTime: attendance.checkOutTime,
+        taskRole: attendance.taskRole,
+        note: null,
+      };
+    }
+  }
+
+  if (leaveRequest && leaveRequest.status === 'Approved') {
+    const isSakit = leaveRequest.kind === 'sakit';
+    return {
+      date,
+      category: isSakit ? 'sakit' : 'izin',
+      label: isSakit ? 'Sakit' : 'Izin',
+      secondaryFlags: [],
+      checkInTime: null,
+      checkOutTime: null,
+      taskRole: null,
+      note: leaveRequest.reason,
+    };
+  }
+
+  if (schedule?.isHoliday) {
+    return {
+      date,
+      category: 'libur',
+      label: 'Libur / Off',
+      secondaryFlags: [],
+      checkInTime: null,
+      checkOutTime: null,
+      taskRole: null,
+      note: null,
+    };
+  }
+
+  return {
+    date,
+    category: 'kosong',
+    label: schedule ? 'Belum / Tidak Ada Absen' : 'Tidak Terjadwal',
+    secondaryFlags: [],
+    checkInTime: null,
+    checkOutTime: null,
+    taskRole: schedule?.taskRole ?? null,
+    note: null,
+  };
+}
+
 

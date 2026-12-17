@@ -144,6 +144,7 @@ export const AttendanceEditModal: React.FC<{
             >
               <option value="Hadir">Hadir</option>
               <option value="Terlambat">Terlambat</option>
+              <option value="Tugas Luar">Tugas Luar</option>
               <option value="Izin">Izin</option>
               <option value="Sakit">Sakit</option>
               <option value="Alpa">Alpa</option>

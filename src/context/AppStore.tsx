@@ -38,6 +38,8 @@ export interface ActionResult {
   message: string;
   count?: number;
   deliveredViaApi?: boolean;
+  requiresOvertimeConfirmation?: boolean;
+  overtimeMinutes?: number;
 }
 
 export interface DemoDirectoryUser {
@@ -116,13 +118,18 @@ interface AppContextValue {
     studentId: string;
     lat: number;
     lng: number;
-    accuracyMeters: number;
+    accuracyMeters?: number;
     taskRole: string;
     qrCode?: string;
-    photoProofName?: string | null;
+    attendanceType?: 'praktek_ditempat' | 'tugas_luar';
+    externalTaskDetail?: string;
     customTime?: string;
   }) => Promise<ActionResult>;
-  performCheckOut: (attendanceId: string, customTime?: string) => Promise<ActionResult>;
+  performCheckOut: (
+    attendanceId: string,
+    customTime?: string,
+    options?: { confirmOvertime?: boolean; overtimeNote?: string }
+  ) => Promise<ActionResult>;
   submitAttendanceCorrection: (input: {
     attendanceId: string;
     studentId: string;
@@ -187,6 +194,8 @@ interface AppContextValue {
     scores: AttendanceValidation['scores'];
     notes: string;
     followUpFlag: AttendanceValidation['followUpFlag'];
+    correctedTaskRole?: string;
+    syncDivisionToPlacement?: boolean;
   }) => Promise<ActionResult>;
   reviewCorrectionRequest: (
     correctionId: string,
@@ -604,6 +613,9 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
           ok: Boolean(data?.ok),
           message: String(data?.message || (res.ok ? 'Berhasil.' : 'Permintaan gagal.')),
           count: typeof data?.count === 'number' ? data.count : undefined,
+          requiresOvertimeConfirmation: Boolean(data?.requiresOvertimeConfirmation),
+          overtimeMinutes:
+            typeof data?.overtimeMinutes === 'number' ? data.overtimeMinutes : undefined,
         };
       } catch {
         return {
@@ -804,8 +816,15 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const performCheckOut: AppContextValue['performCheckOut'] = (
     attendanceId,
-    customTime
-  ) => apiAction('/api/actions/check-out', 'POST', { attendanceId, customTime });
+    customTime,
+    options
+  ) =>
+    apiAction('/api/actions/check-out', 'POST', {
+      attendanceId,
+      customTime,
+      confirmOvertime: options?.confirmOvertime,
+      overtimeNote: options?.overtimeNote,
+    });
 
   const submitAttendanceCorrection: AppContextValue['submitAttendanceCorrection'] = (
     input

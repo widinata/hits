@@ -1,10 +1,12 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BookOpen,
+  Calendar,
   CalendarClock,
   CheckCircle2,
   ClipboardCheck,
+  Clock,
   Compass,
   ExternalLink,
   FileText,
@@ -12,6 +14,7 @@ import {
   MapPin,
   Navigation,
   Printer,
+  QrCode,
   TrendingUp,
 } from 'lucide-react';
 import { useAppStore } from '../../context/AppStore';
@@ -21,20 +24,29 @@ import {
   calculateHaversineDistanceMeters,
   canStudentEditJournal,
   computeCompetencyAverages,
+  deriveCheckOutStatusForRecord,
+  formatMinutesToHHmm,
+  normalizeEditableTaskRole,
+  resolveSuggestedTaskRole,
   sanitizeExternalHttpUrl,
+  timeToMinutes,
 } from '../../domain/rules';
 import type {
   AttendanceCorrection,
   AttendanceRecord,
   AttendanceStatus,
+  AttendanceType,
   DailyJournal,
   LeaveOrSickRequest,
 } from '../../domain/types';
 import { LayoutShell, type NavDestination } from '../LayoutShell';
+import { AttendanceRadiusMap } from '../shared/AttendanceRadiusMap';
 import { EmptyState } from '../shared/EmptyState';
 import { JournalRecapPanel } from '../shared/JournalRecapPanel';
 import { Modal } from '../shared/Modal';
+import { MonthlyAttendanceCalendarPanel } from '../shared/MonthlyAttendanceCalendarPanel';
 import { NotificationAlertPanel } from '../shared/NotificationAlertPanel';
+import { StudentQrScannerModal } from '../shared/QrBarcodeToolkit';
 import { RoleTutorialAndMindMapPage } from '../shared/RoleTutorialAndMindMapPage';
 import { JournalStarSummaryStrip } from '../shared/StarRatingControl';
 import { PriorityLabel, StatusLabel } from '../shared/StatusLabel';
@@ -164,107 +176,319 @@ export const StudentWorkspace: React.FC = () => {
     [studentValidations]
   );
 
-  // GPS Check-in state
-  const [gpsMode, setGpsMode] = useState<'valid' | 'low_acc' | 'outside' | 'device'>('valid');
-  const [deviceLat, setDeviceLat] = useState<number>(location?.latitude ?? -8.69452);
-  const [deviceLng, setDeviceLng] = useState<number>(location?.longitude ?? 115.26231);
-  const [deviceAcc, setDeviceAcc] = useState<number>(12);
+  // Real-time Digital Clock above Tanggal Aktif
+  const [nowClock, setNowClock] = useState<string>(() =>
+    new Date().toLocaleTimeString('id-ID', {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    })
+  );
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setNowClock(
+        new Date().toLocaleTimeString('id-ID', {
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+          hour12: false,
+        })
+      );
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  // Guided Check-in State (Type + Duty Role -> Red-Zone Map + 3s GPS Lock -> Admin QR Scan)
+  const [attendanceType, setAttendanceType] = useState<AttendanceType>('praktek_ditempat');
+  const [externalTaskDetail, setExternalTaskDetail] = useState<string>('');
+  const [studentLat, setStudentLat] = useState<number | null>(null);
+  const [studentLng, setStudentLng] = useState<number | null>(null);
+  const [studentAcc, setStudentAcc] = useState<number | null>(null);
+  const [gpsCountdown, setGpsCountdown] = useState<number | null>(null);
+  const [gpsLocked, setGpsLocked] = useState<boolean>(false);
+  const [gpsLoading, setGpsLoading] = useState<boolean>(false);
+  const [gpsErrorMsg, setGpsErrorMsg] = useState<string>('');
+  const countdownTimerRef = useRef<number | null>(null);
+
   const [qrInput, setQrInput] = useState<string>('');
-  const [photoProof, setPhotoProof] = useState<string>('selfie_lokasi.jpg');
-  const [gpsLoading, setGpsLoading] = useState(false);
+  const [qrScannerOpen, setQrScannerOpen] = useState<boolean>(false);
+
+  // Post-Attendance & Overtime Confirmation Modals
+  const [attendanceConfirmModal, setAttendanceConfirmModal] = useState<{
+    kind: 'checkin' | 'checkout';
+    title: string;
+    message: string;
+    time: string;
+    statusLabel: string;
+    detailLabel: string;
+  } | null>(null);
+  const [overtimeModalOpen, setOvertimeModalOpen] = useState<boolean>(false);
+  const [overtimeMinutesPending, setOvertimeMinutesPending] = useState<number>(0);
+  const [overtimeNote, setOvertimeNote] = useState<string>('');
+
+  const roleSuggestion = useMemo(
+    () =>
+      resolveSuggestedTaskRole({
+        scheduleTaskRole: todaySchedule?.taskRole,
+        placementDivision: anyPlacement?.assignedDivision,
+        lastTaskRole: studentAttendance[0]?.taskRole,
+        fallbackRole: HOSPITALITY_TASK_ROLE_PRESETS[0],
+      }),
+    [
+      todaySchedule?.taskRole,
+      anyPlacement?.assignedDivision,
+      studentAttendance,
+    ]
+  );
+
   const [taskRolePreset, setTaskRolePreset] = useState<string>(
-    todaySchedule?.taskRole ?? anyPlacement?.assignedDivision ?? HOSPITALITY_TASK_ROLE_PRESETS[0]
+    roleSuggestion.suggestedRole
   );
   const [customTaskRole, setCustomTaskRole] = useState<string>('');
 
   useEffect(() => {
-    const preferredRole = todaySchedule?.taskRole ?? anyPlacement?.assignedDivision;
+    const preferredRole = roleSuggestion.suggestedRole;
     if (preferredRole) {
       const isPreset = (HOSPITALITY_TASK_ROLE_PRESETS as readonly string[]).includes(
         preferredRole
       );
       if (isPreset) {
         setTaskRolePreset(preferredRole);
+        setCustomTaskRole('');
       } else {
         setTaskRolePreset('Lainnya');
         setCustomTaskRole(preferredRole);
       }
     }
-  }, [todaySchedule?.taskRole, anyPlacement?.assignedDivision, student?.id]);
+  }, [roleSuggestion.suggestedRole, student?.id]);
 
-  const activeCoords = useMemo(() => {
-    if (!location) return { lat: deviceLat, lng: deviceLng, acc: deviceAcc };
-    if (gpsMode === 'valid') {
-      return { lat: location.latitude + 0.00004, lng: location.longitude + 0.00003, acc: 11 };
-    }
-    if (gpsMode === 'low_acc') {
-      return { lat: location.latitude + 0.00005, lng: location.longitude, acc: 92 };
-    }
-    if (gpsMode === 'outside') {
-      return { lat: location.latitude + 0.0045, lng: location.longitude + 0.002, acc: 15 };
-    }
-    return { lat: deviceLat, lng: deviceLng, acc: deviceAcc };
-  }, [gpsMode, location, deviceLat, deviceLng, deviceAcc]);
+  useEffect(() => {
+    return () => {
+      if (countdownTimerRef.current !== null) {
+        window.clearInterval(countdownTimerRef.current);
+      }
+    };
+  }, []);
+
+  const adminRadiusMeters = location?.radiusMeters ?? placement?.radiusMeters ?? 150;
 
   const liveDistance = useMemo(() => {
-    if (!location) return 0;
+    if (!location || studentLat === null || studentLng === null) return null;
     return calculateHaversineDistanceMeters(
-      activeCoords.lat,
-      activeCoords.lng,
+      studentLat,
+      studentLng,
       location.latitude,
       location.longitude
     );
-  }, [activeCoords, location]);
+  }, [studentLat, studentLng, location]);
 
-  const handleFetchRealGps = () => {
+  const withinAdminRadius = useMemo(() => {
+    if (liveDistance === null) return false;
+    return liveDistance <= adminRadiusMeters;
+  }, [liveDistance, adminRadiusMeters]);
+
+  const startGpsCountdownLock = (lat: number, lng: number, acc: number) => {
+    if (countdownTimerRef.current !== null) {
+      window.clearInterval(countdownTimerRef.current);
+      countdownTimerRef.current = null;
+    }
+    setStudentLat(lat);
+    setStudentLng(lng);
+    setStudentAcc(acc);
+    setGpsLocked(false);
+    setGpsCountdown(3);
+    setGpsErrorMsg('');
+
+    let rem = 3;
+    countdownTimerRef.current = window.setInterval(() => {
+      rem -= 1;
+      if (rem <= 0) {
+        if (countdownTimerRef.current !== null) {
+          window.clearInterval(countdownTimerRef.current);
+          countdownTimerRef.current = null;
+        }
+        setGpsCountdown(null);
+        setGpsLocked(true);
+        const dist = location
+          ? calculateHaversineDistanceMeters(lat, lng, location.latitude, location.longitude)
+          : 0;
+        const okRadius = dist <= adminRadiusMeters;
+        setFeedback({
+          ok: attendanceType === 'tugas_luar' || okRadius,
+          message: okRadius
+            ? `GPS terkunci (${dist}m dari ${location?.name ?? 'lokasi'}, batas ${adminRadiusMeters}m).`
+            : attendanceType === 'tugas_luar'
+            ? `GPS tercatat (${dist}m). Mode Tugas Luar aktif — silakan lengkapi detail kegiatan.`
+            : `Posisi Anda ${dist}m di luar batas zona merah admin (${adminRadiusMeters}m). Tidak dapat melakukan absen di tempat.`,
+        });
+      } else {
+        setGpsCountdown(rem);
+      }
+    }, 1000);
+  };
+
+  const handleDetectAndLockGps = () => {
     if (!navigator.geolocation) {
+      setGpsErrorMsg('Browser tidak mendukung Geolocation API.');
       setFeedback({ ok: false, message: 'Browser tidak mendukung Geolocation API.' });
       return;
     }
     setGpsLoading(true);
+    setGpsLocked(false);
+    setGpsErrorMsg('');
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        setDeviceLat(Number(pos.coords.latitude.toFixed(6)));
-        setDeviceLng(Number(pos.coords.longitude.toFixed(6)));
-        setDeviceAcc(Math.round(pos.coords.accuracy));
-        setGpsMode('device');
         setGpsLoading(false);
-        setFeedback({
-          ok: true,
-          message: `Koordinat perangkat terbaca (${pos.coords.latitude.toFixed(5)}, ${pos.coords.longitude.toFixed(5)}).`,
-        });
+        startGpsCountdownLock(
+          Number(pos.coords.latitude.toFixed(6)),
+          Number(pos.coords.longitude.toFixed(6)),
+          Math.round(pos.coords.accuracy)
+        );
       },
-      () => {
+      (err) => {
         setGpsLoading(false);
-        setFeedback({
-          ok: false,
-          message: 'Izin GPS browser ditolak atau tidak tersedia; gunakan mode koordinat terukur.',
-        });
+        const msg =
+          err.code === 1
+            ? 'Izin akses lokasi/GPS browser ditolak. Aktifkan izin lokasi pada browser lalu coba kunci ulang.'
+            : 'Gagal membaca sinyal GPS terkini perangkat. Pastikan layanan lokasi aktif lalu coba kembali.';
+        setGpsErrorMsg(msg);
+        setFeedback({ ok: false, message: msg });
       },
-      { enableHighAccuracy: true, timeout: 6000 }
+      { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 }
     );
   };
 
+  const effectiveTaskRole =
+    taskRolePreset === 'Lainnya' ? customTaskRole.trim() : taskRolePreset;
+
+  const canSubmitCheckIn = useMemo(() => {
+    if (!placement || isReadOnlyArchive || todayAttendance?.checkInTime) return false;
+    if (!effectiveTaskRole) return false;
+    if (!gpsLocked || studentLat === null || studentLng === null) return false;
+    if (attendanceType === 'tugas_luar') {
+      return externalTaskDetail.trim().length >= 5;
+    }
+    if (!withinAdminRadius) return false;
+    if (db.settings.requireDynamicQr && !qrInput.trim()) return false;
+    return true;
+  }, [
+    placement,
+    isReadOnlyArchive,
+    todayAttendance?.checkInTime,
+    effectiveTaskRole,
+    gpsLocked,
+    studentLat,
+    studentLng,
+    attendanceType,
+    externalTaskDetail,
+    withinAdminRadius,
+    db.settings.requireDynamicQr,
+    qrInput,
+  ]);
+
   const handleCheckIn = async () => {
-    if (!student) return;
-    const effectiveTaskRole =
-      taskRolePreset === 'Lainnya' ? customTaskRole.trim() : taskRolePreset;
+    if (!student || studentLat === null || studentLng === null) return;
+    if (!effectiveTaskRole) {
+      setFeedback({
+        ok: false,
+        message: 'Konfirmasi peran bertugas hari ini wajib dipilih atau diisi sebelum check-in.',
+      });
+      return;
+    }
+    if (!gpsLocked) {
+      setFeedback({
+        ok: false,
+        message: 'Silakan konfirmasi & kunci GPS terkini (hitung mundur 3 detik) terlebih dahulu.',
+      });
+      return;
+    }
+    if (attendanceType === 'praktek_ditempat' && !withinAdminRadius) {
+      setFeedback({
+        ok: false,
+        message: `Posisi berada ${liveDistance ?? 0}m di luar batas zona radius admin (${adminRadiusMeters}m). Tidak dapat melakukan absen.`,
+      });
+      return;
+    }
+    if (attendanceType === 'tugas_luar' && externalTaskDetail.trim().length < 5) {
+      setFeedback({
+        ok: false,
+        message: 'Detail kegiatan tugas luar wajib diisi minimal 5 karakter.',
+      });
+      return;
+    }
+
     const res = await performGpsCheckIn({
       studentId: student.id,
-      lat: activeCoords.lat,
-      lng: activeCoords.lng,
-      accuracyMeters: activeCoords.acc,
+      lat: studentLat,
+      lng: studentLng,
+      accuracyMeters: studentAcc ?? 15,
       taskRole: effectiveTaskRole,
-      qrCode: qrInput,
-      photoProofName: photoProof || null,
+      qrCode: attendanceType === 'praktek_ditempat' ? qrInput.trim() : undefined,
+      attendanceType,
+      externalTaskDetail: attendanceType === 'tugas_luar' ? externalTaskDetail.trim() : undefined,
     });
     setFeedback({ ok: res.ok, message: res.message });
+    if (res.ok) {
+      setAttendanceConfirmModal({
+        kind: 'checkin',
+        title:
+          attendanceType === 'tugas_luar'
+            ? 'Konfirmasi Absen Tugas Luar Berhasil'
+            : 'Konfirmasi Absen Datang Berhasil',
+        message: res.message,
+        time: nowClock.slice(0, 5).replace('.', ':'),
+        statusLabel: attendanceType === 'tugas_luar' ? 'Tugas Luar' : 'Check-in Tercatat',
+        detailLabel:
+          attendanceType === 'tugas_luar'
+            ? `${effectiveTaskRole} · ${externalTaskDetail.trim()}`
+            : `${effectiveTaskRole} · Jarak ${liveDistance ?? 0}m`,
+      });
+    }
   };
 
   const handleCheckOut = async () => {
     if (!todayAttendance) return;
     const res = await performCheckOut(todayAttendance.id);
+    if (!res.ok && res.requiresOvertimeConfirmation) {
+      setOvertimeMinutesPending(res.overtimeMinutes ?? 61);
+      setOvertimeNote('');
+      setOvertimeModalOpen(true);
+      return;
+    }
     setFeedback({ ok: res.ok, message: res.message });
+    if (res.ok) {
+      setAttendanceConfirmModal({
+        kind: 'checkout',
+        title: 'Konfirmasi Absen Pulang Berhasil',
+        message: res.message,
+        time: nowClock.slice(0, 5).replace('.', ':'),
+        statusLabel: 'Pulang Tercatat',
+        detailLabel: todayAttendance.taskRole,
+      });
+    }
+  };
+
+  const handleConfirmOvertimeCheckOut = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!todayAttendance) return;
+    const res = await performCheckOut(todayAttendance.id, undefined, {
+      confirmOvertime: true,
+      overtimeNote: overtimeNote.trim() || 'Lembur dikonfirmasi siswa',
+    });
+    setFeedback({ ok: res.ok, message: res.message });
+    if (res.ok) {
+      setOvertimeModalOpen(false);
+      setAttendanceConfirmModal({
+        kind: 'checkout',
+        title: 'Konfirmasi Absen Pulang Lembur Berhasil',
+        message: res.message,
+        time: nowClock.slice(0, 5).replace('.', ':'),
+        statusLabel: 'Lembur',
+        detailLabel: `${todayAttendance.taskRole}${overtimeNote.trim() ? ` · ${overtimeNote.trim()}` : ''}`,
+      });
+    }
   };
 
   // Correction modal state
@@ -402,6 +626,7 @@ export const StudentWorkspace: React.FC = () => {
   const destinations: NavDestination[] = [
     { id: 'dashboard', label: 'Dashboard Praktik', shortLabel: 'Beranda', icon: Home },
     { id: 'absensi', label: 'Absensi & Koreksi', shortLabel: 'Absensi', icon: ClipboardCheck },
+    { id: 'kalender', label: 'Tampilan Absen Bulanan', shortLabel: 'Kalender', icon: Calendar },
     { id: 'jurnal', label: 'Jurnal Harian', shortLabel: 'Jurnal', icon: BookOpen },
     { id: 'izin', label: 'Izin & Sakit', shortLabel: 'Izin/Sakit', icon: FileText },
     {
@@ -441,7 +666,7 @@ export const StudentWorkspace: React.FC = () => {
       {/* 1. DASHBOARD */}
       {activeTab === 'dashboard' && (
         <div className="space-y-6">
-          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
             <div>
               <p className="text-xs text-slate-600">
                 {student.className} · {student.major} · NIS {student.nis}
@@ -450,8 +675,16 @@ export const StudentWorkspace: React.FC = () => {
                 Selamat Bertugas, {student.name}
               </h1>
             </div>
-            <div className="text-xs text-slate-600 tabular-nums">
-              Tanggal aktif: <span className="font-mono font-semibold text-slate-900">{today}</span>
+            <div className="bg-white border border-slate-200 rounded-xl px-4 py-2.5 sm:text-right shadow-2xs">
+              <div
+                aria-label="Jam digital saat ini"
+                className="text-3xl sm:text-4xl font-bold font-mono tabular-nums tracking-tight text-slate-900 leading-none"
+              >
+                {nowClock.replace(/\./g, ':')}
+              </div>
+              <div className="text-xs text-slate-600 tabular-nums mt-1.5">
+                Tanggal aktif: <span className="font-mono font-semibold text-slate-900">{today}</span>
+              </div>
             </div>
           </div>
 
@@ -497,223 +730,379 @@ export const StudentWorkspace: React.FC = () => {
                     </h2>
                     <p className="text-xs text-slate-600 mt-0.5">
                       {location
-                        ? `${location.name} · Radius toleransi ${placement?.radiusMeters ?? 150}m`
+                        ? `${location.name} · Zona Merah Admin ${adminRadiusMeters}m`
                         : 'Belum ada lokasi penempatan aktif'}
                     </p>
                   </div>
-                  <StatusLabel
-                    value={
-                      todayAttendance
-                        ? todayAttendance.validationStatus
-                        : 'Belum Absen'
-                    }
-                  />
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('kalender')}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg"
+                    >
+                      <Calendar className="w-3.5 h-3.5" aria-hidden="true" />
+                      Kalender Bulanan
+                    </button>
+                    <StatusLabel
+                      value={
+                        todayAttendance
+                          ? todayAttendance.validationStatus
+                          : 'Belum Absen'
+                      }
+                    />
+                  </div>
                 </div>
 
+                {/* Shift timing guidelines */}
                 {todaySchedule && placement && !todaySchedule.isHoliday ? (
                   <div className="mt-4 space-y-2.5">
-                    <div className="bg-blue-50/70 border border-blue-200 rounded-lg px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <span className="font-semibold text-blue-900">
-                        Pedoman Absen Masuk &amp; Keluar ({location?.name ?? 'Lokasi'}):
-                      </span>
-                      <span className="font-mono tabular-nums font-bold text-blue-900">
-                        Masuk {todaySchedule.startTime} · Pulang {todaySchedule.endTime}
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 py-3 border-y border-slate-100 text-xs">
-                      <div>
-                        <span className="text-slate-500 block">Shift Aktif</span>
-                        <span className="font-semibold text-slate-900 mt-0.5 block">
-                          {todaySchedule.shiftName}
-                        </span>
-                      </div>
-                      <div>
-                        <span className="text-slate-500 block">Jam Praktik</span>
-                        <span className="font-mono tabular-nums font-semibold text-slate-900 mt-0.5 block">
-                          {todaySchedule.startTime} – {todaySchedule.endTime}
-                        </span>
-                      </div>
-                      <div>
-                        <span className="text-slate-500 block">Tugas / Divisi</span>
-                        <span className="font-semibold text-slate-900 mt-0.5 block">
-                          {todaySchedule.taskRole ?? placement.assignedDivision ?? 'Front Office / Receptionist'}
-                        </span>
-                      </div>
-                      <div>
-                        <span className="text-slate-500 block">Jarak GPS Terukur</span>
-                        <span
-                          className={`font-mono tabular-nums font-semibold mt-0.5 block ${
-                            liveDistance <= placement.radiusMeters
-                              ? 'text-emerald-700'
-                              : 'text-red-700'
-                          }`}
-                        >
-                          {liveDistance} m (±{activeCoords.acc}m)
-                        </span>
-                      </div>
-                    </div>
+                    {(() => {
+                      const sM = timeToMinutes(todaySchedule.startTime);
+                      const eM = timeToMinutes(todaySchedule.endTime);
+                      const adjEnd = eM <= sM ? eM + 1440 : eM;
+                      return (
+                        <div className="bg-blue-50/70 border border-blue-200 rounded-lg px-3.5 py-2.5 text-xs space-y-1">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-semibold text-blue-900">
+                              Pedoman Shift {todaySchedule.shiftName} ({location?.name ?? 'Lokasi'}):
+                            </span>
+                            <span className="font-mono tabular-nums font-bold text-blue-900">
+                              Masuk {todaySchedule.startTime} · Pulang {todaySchedule.endTime}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-blue-800">
+                            Masuk dibuka maks. 1 jam sebelum shift ({formatMinutesToHHmm(sM - 60)}). Pulang dimulai maks. 2 jam sebelum jam pulang ({formatMinutesToHHmm(adjEnd - 120)}, tercatat Pulang Mendahului) s.d. 1 jam setelah jam pulang ({formatMinutesToHHmm(adjEnd + 60)}); lewat itu dikonfirmasi Lembur.
+                          </p>
+                        </div>
+                      );
+                    })()}
                   </div>
                 ) : (
                   <p className="mt-4 text-sm text-amber-700">
                     {todaySchedule?.isHoliday
-                      ? 'Hari ini dijadwalkan Libur / Off Duty (Tidak ada kewajiban check-in/out).'
+                      ? 'Hari ini dijadwalkan Libur / Off Duty (Jika ada Tugas Luar tanpa shift, pilih mode Tugas Luar di bawah).'
                       : placement
                       ? `Pedoman shift aktif: ${placement.shiftName} (${placement.checkInStart} – ${placement.checkOutEnd})${placement.assignedDivision ? ` · Bagian: ${placement.assignedDivision}` : ''}.`
                       : 'Tidak ada jadwal praktik aktif hari ini.'}
                   </p>
                 )}
 
-                {!todayAttendance?.checkInTime && location && (
+                {/* Two Rounded Cards (Jam Absen Datang & Jam Absen Pulang) */}
+                {todayAttendance && (
                   <div className="mt-4 space-y-3">
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
-                        <label
-                          htmlFor="checkin-task-role"
-                          className="block text-xs font-semibold text-slate-700 mb-1"
-                        >
-                          Peran Tugas Saat Praktik (Wajib)
-                        </label>
-                        <select
-                          id="checkin-task-role"
-                          value={taskRolePreset}
-                          onChange={(e) => setTaskRolePreset(e.target.value)}
-                          className="w-full px-3 py-2 text-xs font-medium border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
-                        >
-                          {HOSPITALITY_TASK_ROLE_PRESETS.map((role) => (
-                            <option key={role} value={role}>
-                              {role}
-                            </option>
-                          ))}
-                          <option value="Lainnya">Lainnya (Isi manual)...</option>
-                        </select>
+                      {/* Card 1: Jam Absen Datang */}
+                      {(() => {
+                        const isTugasLuar =
+                          todayAttendance.attendanceType === 'tugas_luar' ||
+                          todayAttendance.attendanceStatus === 'Tugas Luar';
+                        const isTerlambat = todayAttendance.attendanceStatus === 'Terlambat';
+                        const boxClass = isTugasLuar
+                          ? 'bg-indigo-50 border-indigo-300 text-indigo-950'
+                          : isTerlambat
+                          ? 'bg-red-50 border-red-300 text-red-950'
+                          : 'bg-emerald-50 border-emerald-300 text-emerald-950';
+                        const badgeClass = isTugasLuar
+                          ? 'bg-indigo-600 text-white'
+                          : isTerlambat
+                          ? 'bg-red-600 text-white'
+                          : 'bg-emerald-700 text-white';
+                        const label = isTugasLuar
+                          ? 'Tugas Luar'
+                          : isTerlambat
+                          ? 'Terlambat'
+                          : 'Tepat Waktu';
+                        return (
+                          <div className={`rounded-2xl border-2 p-4 ${boxClass}`}>
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-semibold uppercase tracking-wide opacity-80">
+                                Jam Absen Datang
+                              </span>
+                              <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${badgeClass}`}>
+                                {label}
+                              </span>
+                            </div>
+                            <div className="text-3xl font-bold font-mono tabular-nums mt-2">
+                              {todayAttendance.checkInTime ?? '—'}
+                            </div>
+                            <div className="text-xs mt-1.5 opacity-90">
+                              Peran: <strong>{todayAttendance.taskRole}</strong>
+                              {todayAttendance.externalTaskDetail
+                                ? ` · ${todayAttendance.externalTaskDetail}`
+                                : ''}
+                            </div>
+                          </div>
+                        );
+                      })()}
+
+                      {/* Card 2: Jam Absen Pulang */}
+                      {(() => {
+                        const isTugasLuar =
+                          todayAttendance.attendanceType === 'tugas_luar' ||
+                          todayAttendance.attendanceStatus === 'Tugas Luar';
+                        const derivedOut = deriveCheckOutStatusForRecord(
+                          todayAttendance,
+                          todaySchedule
+                        );
+                        const hasOut = Boolean(todayAttendance.checkOutTime);
+                        const boxClass = !hasOut
+                          ? 'bg-slate-50 border-slate-200 border-dashed text-slate-700'
+                          : isTugasLuar || derivedOut === 'Tugas Luar'
+                          ? 'bg-indigo-50 border-indigo-300 text-indigo-950'
+                          : derivedOut === 'Pulang Mendahului'
+                          ? 'bg-amber-50 border-amber-300 text-amber-950'
+                          : derivedOut === 'Lembur'
+                          ? 'bg-purple-50 border-purple-300 text-purple-950'
+                          : 'bg-emerald-50 border-emerald-300 text-emerald-950';
+                        const badgeClass = !hasOut
+                          ? 'bg-slate-200 text-slate-700'
+                          : isTugasLuar || derivedOut === 'Tugas Luar'
+                          ? 'bg-indigo-600 text-white'
+                          : derivedOut === 'Pulang Mendahului'
+                          ? 'bg-amber-600 text-white'
+                          : derivedOut === 'Lembur'
+                          ? 'bg-purple-700 text-white'
+                          : 'bg-emerald-700 text-white';
+                        const outLabel = !hasOut
+                          ? 'Belum Pulang'
+                          : derivedOut ?? 'Tepat Waktu';
+
+                        return (
+                          <div className={`rounded-2xl border-2 p-4 ${boxClass}`}>
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-semibold uppercase tracking-wide opacity-80">
+                                Jam Absen Pulang
+                              </span>
+                              <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${badgeClass}`}>
+                                {outLabel}
+                              </span>
+                            </div>
+                            <div className="text-3xl font-bold font-mono tabular-nums mt-2">
+                              {todayAttendance.checkOutTime ?? '—:—'}
+                            </div>
+                            <div className="text-xs mt-1.5 opacity-90">
+                              {hasOut
+                                ? todayAttendance.overtimeMinutes
+                                  ? `Lembur +${todayAttendance.overtimeMinutes} menit${
+                                      todayAttendance.overtimeNote
+                                        ? ` (${todayAttendance.overtimeNote})`
+                                        : ''
+                                    }`
+                                  : `Validasi: ${todayAttendance.validationStatus}`
+                                : 'Tekan Check-out saat selesai bertugas'}
+                            </div>
+                          </div>
+                        );
+                      })()}
+                    </div>
+                  </div>
+                )}
+
+                {/* Guided 3-Step Check-in Flow (No Photo Proof) */}
+                {!todayAttendance?.checkInTime && location && (
+                  <div className="mt-4 space-y-4">
+                    {/* STEP 1: Jenis Absen & Konfirmasi Peran */}
+                    <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-slate-900 uppercase tracking-wide">
+                          1. Jenis Absen &amp; Konfirmasi Peran / Tugas
+                        </span>
                       </div>
-                      {taskRolePreset === 'Lainnya' && (
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setAttendanceType('praktek_ditempat')}
+                          className={`p-2.5 rounded-lg border text-left transition-colors ${
+                            attendanceType === 'praktek_ditempat'
+                              ? 'bg-slate-900 text-white border-slate-900'
+                              : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-50'
+                          }`}
+                        >
+                          <span className="block text-xs font-bold">
+                            Praktik di Tempat (Sesuai Shift)
+                          </span>
+                          <span className="block text-[11px] opacity-80 mt-0.5">
+                            Wajib GPS dalam zona merah admin &amp; scan QR
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setAttendanceType('tugas_luar')}
+                          className={`p-2.5 rounded-lg border text-left transition-colors ${
+                            attendanceType === 'tugas_luar'
+                              ? 'bg-indigo-700 text-white border-indigo-700'
+                              : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-50'
+                          }`}
+                        >
+                          <span className="block text-xs font-bold">
+                            Tugas Luar (Tanpa Shift)
+                          </span>
+                          <span className="block text-[11px] opacity-80 mt-0.5">
+                            Mencantumkan detail kegiatan tugas luar lokasi
+                          </span>
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
                           <label
-                            htmlFor="checkin-task-custom"
+                            htmlFor="checkin-task-role"
                             className="block text-xs font-semibold text-slate-700 mb-1"
                           >
-                            Tulis Peran Tugas Khusus
+                            Konfirmasi Peran Bertugas (Wajib)
                           </label>
-                          <input
-                            id="checkin-task-custom"
-                            type="text"
-                            value={customTaskRole}
-                            onChange={(e) => setCustomTaskRole(e.target.value)}
-                            placeholder="Contoh: Banquet Event Staff"
-                            className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                          <select
+                            id="checkin-task-role"
+                            value={taskRolePreset}
+                            onChange={(e) => setTaskRolePreset(e.target.value)}
+                            className="w-full px-3 py-2 text-xs font-medium border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                          >
+                            {HOSPITALITY_TASK_ROLE_PRESETS.map((role) => (
+                              <option key={role} value={role}>
+                                {role}
+                              </option>
+                            ))}
+                            <option value="Lainnya">Lainnya (Isi manual)...</option>
+                          </select>
+                        </div>
+                        {taskRolePreset === 'Lainnya' && (
+                          <div>
+                            <label
+                              htmlFor="checkin-task-custom"
+                              className="block text-xs font-semibold text-slate-700 mb-1"
+                            >
+                              Tulis Peran Tugas Khusus
+                            </label>
+                            <input
+                              id="checkin-task-custom"
+                              type="text"
+                              value={customTaskRole}
+                              onChange={(e) => setCustomTaskRole(e.target.value)}
+                              placeholder="Contoh: Banquet Event Staff"
+                              className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                            />
+                          </div>
+                        )}
+                      </div>
+
+                      {attendanceType === 'tugas_luar' && (
+                        <div>
+                          <label
+                            htmlFor="checkin-external-detail"
+                            className="block text-xs font-semibold text-indigo-950 mb-1"
+                          >
+                            Detail Kegiatan Tugas Luar (Wajib, min. 5 karakter)
+                          </label>
+                          <textarea
+                            id="checkin-external-detail"
+                            rows={2}
+                            value={externalTaskDetail}
+                            onChange={(e) => setExternalTaskDetail(e.target.value)}
+                            placeholder="Contoh: Mendampingi tim Banquet Catering event luar hotel di Bali Nusa Dua Convention Center..."
+                            className="w-full px-3 py-2 text-xs border border-indigo-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-indigo-600"
                           />
                         </div>
                       )}
                     </div>
 
-                    <div>
-                      <span className="block text-xs font-semibold text-slate-700 mb-1.5">
-                        Sumber Koordinat GPS
-                      </span>
-                      <div className="flex flex-wrap gap-1.5">
+                    {/* STEP 2: Konfirmasi GPS Terkini + MAP Zona Merah + Kunci 3 Detik */}
+                    <div className="rounded-xl border border-slate-200 bg-white p-3.5 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-slate-900 uppercase tracking-wide">
+                          2. Konfirmasi GPS Terkini &amp; Peta Zona Merah (Kunci 3 Detik)
+                        </span>
                         <button
                           type="button"
-                          onClick={() => setGpsMode('valid')}
-                          className={`px-3 py-1.5 text-xs font-medium rounded-lg border min-h-[36px] ${
-                            gpsMode === 'valid'
-                              ? 'bg-slate-900 text-white border-slate-900'
-                              : 'bg-white text-slate-700 border-slate-300'
-                          }`}
-                        >
-                          Dalam Radius (4m)
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setGpsMode('low_acc')}
-                          className={`px-3 py-1.5 text-xs font-medium rounded-lg border min-h-[36px] ${
-                            gpsMode === 'low_acc'
-                              ? 'bg-slate-900 text-white border-slate-900'
-                              : 'bg-white text-slate-700 border-slate-300'
-                          }`}
-                        >
-                          GPS Lemah (±92m)
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setGpsMode('outside')}
-                          className={`px-3 py-1.5 text-xs font-medium rounded-lg border min-h-[36px] ${
-                            gpsMode === 'outside'
-                              ? 'bg-slate-900 text-white border-slate-900'
-                              : 'bg-white text-slate-700 border-slate-300'
-                          }`}
-                        >
-                          Luar Radius (540m)
-                        </button>
-                        <button
-                          type="button"
-                          onClick={handleFetchRealGps}
-                          disabled={gpsLoading}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-blue-200 text-blue-700 bg-blue-50 hover:bg-blue-100 min-h-[36px]"
+                          onClick={handleDetectAndLockGps}
+                          disabled={gpsLoading || (gpsCountdown !== null && gpsCountdown > 0)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-60"
                         >
                           <Navigation className="w-3.5 h-3.5" aria-hidden="true" />
-                          {gpsLoading ? 'Membaca GPS...' : 'Gunakan GPS Perangkat'}
+                          {gpsLoading
+                            ? 'Mengambil Lokasi...'
+                            : gpsCountdown !== null && gpsCountdown > 0
+                            ? `Mengunci (${gpsCountdown}s)...`
+                            : gpsLocked
+                            ? 'Perbarui & Kunci Ulang GPS (3s)'
+                            : 'Konfirmasi & Kunci GPS Terkini (3s)'}
                         </button>
                       </div>
+
+                      <AttendanceRadiusMap
+                        locationName={location.name}
+                        locationLat={location.latitude}
+                        locationLng={location.longitude}
+                        radiusMeters={adminRadiusMeters}
+                        studentLat={studentLat}
+                        studentLng={studentLng}
+                        distanceMeters={liveDistance}
+                        withinRadius={withinAdminRadius}
+                        gpsLocked={gpsLocked}
+                        countdownSeconds={gpsCountdown}
+                      />
+
+                      {gpsErrorMsg && (
+                        <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+                          {gpsErrorMsg}
+                        </p>
+                      )}
+
+                      {attendanceType === 'praktek_ditempat' &&
+                        gpsLocked &&
+                        !withinAdminRadius && (
+                          <div className="text-xs text-red-800 bg-red-50 border border-red-300 rounded-lg px-3 py-2 font-medium">
+                            Anda berada {liveDistance} meter di luar batas zona merah admin ({adminRadiusMeters}m). Absen praktik di tempat dikunci dan tidak dapat dilakukan di luar radius.
+                          </div>
+                        )}
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
-                        <label
-                          htmlFor="checkin-qr"
-                          className="block text-xs font-medium text-slate-700 mb-1"
-                        >
-                          Kode QR Lokasi {db.settings.requireDynamicQr ? '(Wajib)' : '(Opsional)'}
-                        </label>
-                        <input
-                          id="checkin-qr"
-                          type="text"
-                          value={qrInput}
-                          onChange={(e) => setQrInput(e.target.value)}
-                          placeholder={`Contoh: ${location.dynamicQrCode}`}
-                          className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
-                        />
-                      </div>
-                      <div>
-                        <label
-                          htmlFor="checkin-proof"
-                          className="block text-xs font-medium text-slate-700 mb-1"
-                        >
-                          Bukti Foto Kehadiran (Opsional)
-                        </label>
-                        <input
-                          id="checkin-proof"
-                          type="text"
-                          value={photoProof}
-                          onChange={(e) => setPhotoProof(e.target.value)}
-                          placeholder="nama_file_foto.jpg"
-                          className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
-                        />
-                      </div>
-                    </div>
-                  </div>
-                )}
+                    {/* STEP 3: Scan QR / Barcode dari Admin (khusus Praktik di Tempat) */}
+                    {attendanceType === 'praktek_ditempat' && (
+                      <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <span className="text-xs font-bold text-slate-900 uppercase tracking-wide block">
+                              3. Scan QR / Barcode dari Admin{' '}
+                              {db.settings.requireDynamicQr ? '(Wajib)' : '(Opsional)'}
+                            </span>
+                            <span className="text-[11px] text-slate-600">
+                              Scan QR Code yang ditampilkan di layar Admin Tempat Praktik.
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setQrScannerOpen(true)}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg"
+                          >
+                            <QrCode className="w-4 h-4" aria-hidden="true" />
+                            {qrInput ? 'Scan Ulang QR Admin' : 'Scan QR / Barcode Admin'}
+                          </button>
+                        </div>
 
-                {todayAttendance && (
-                  <div className="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-4 bg-slate-50 rounded-lg p-3.5 text-xs">
-                    <div>
-                      <span className="text-slate-500 block">Peran Tugas</span>
-                      <span className="text-sm font-semibold text-slate-900">
-                        {todayAttendance.taskRole}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-slate-500 block">Waktu Check-in</span>
-                      <span className="font-mono tabular-nums text-sm font-semibold text-slate-900">
-                        {todayAttendance.checkInTime ?? '—'}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-slate-500 block">Waktu Check-out</span>
-                      <span className="font-mono tabular-nums text-sm font-semibold text-slate-900">
-                        {todayAttendance.checkOutTime ?? 'Belum tercatat'}
-                      </span>
-                    </div>
+                        {qrInput && (
+                          <div
+                            className={`text-xs rounded-lg px-3 py-2 border font-medium flex items-center justify-between gap-2 ${
+                              qrInput.trim().toUpperCase() ===
+                              location.dynamicQrCode.trim().toUpperCase()
+                                ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                                : 'bg-red-50 border-red-300 text-red-900'
+                            }`}
+                          >
+                            <span>
+                              Hasil Scan QR:{' '}
+                              <strong className="font-mono">{qrInput}</strong>
+                            </span>
+                            <span>
+                              {qrInput.trim().toUpperCase() ===
+                              location.dynamicQrCode.trim().toUpperCase()
+                                ? 'Cocok dengan QR Lokasi'
+                                : 'Kode QR tidak cocok'}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -723,11 +1112,13 @@ export const StudentWorkspace: React.FC = () => {
                   <button
                     type="button"
                     onClick={handleCheckIn}
-                    disabled={!placement || isReadOnlyArchive}
-                    className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg transition-colors disabled:opacity-50"
+                    disabled={!canSubmitCheckIn}
+                    className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     <MapPin className="w-4 h-4" aria-hidden="true" />
-                    Check-in Sekarang
+                    {attendanceType === 'tugas_luar'
+                      ? 'Simpan Absen Tugas Luar'
+                      : 'Check-in & Konfirmasi Peran'}
                   </button>
                 ) : !todayAttendance.checkOutTime ? (
                   <button
@@ -771,8 +1162,21 @@ export const StudentWorkspace: React.FC = () => {
                   <div className="pt-3">
                     <span className="text-xs text-slate-500 block">Bagian / Divisi Bertugas</span>
                     <span className="font-semibold text-slate-900">
-                      {anyPlacement?.assignedDivision || 'Menunggu penempatan divisi oleh Admin Industri'}
+                      {todayAttendance?.taskRole
+                        ? `${todayAttendance.taskRole} (${
+                            todayAttendance.validationStatus === 'Valid'
+                              ? 'Tervalidasi Admin'
+                              : 'Konfirmasi Siswa · Menunggu Validasi'
+                          })`
+                        : anyPlacement?.assignedDivision || 'Konfirmasi langsung saat check-in harian'}
                     </span>
+                    {todayAttendance?.taskRole &&
+                      anyPlacement?.assignedDivision &&
+                      todayAttendance.taskRole !== anyPlacement.assignedDivision && (
+                        <span className="block text-xs text-slate-500 mt-0.5">
+                          Divisi tetap di penempatan: {anyPlacement.assignedDivision}
+                        </span>
+                      )}
                   </div>
                   <div className="pt-3">
                     <span className="text-xs text-slate-500 block">Guru Pembimbing</span>
@@ -912,57 +1316,70 @@ export const StudentWorkspace: React.FC = () => {
                   <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
                     <th className="py-3 px-4">Tanggal</th>
                     <th className="py-3 px-4">Shift</th>
-                    <th className="py-3 px-4">Peran Tugas</th>
+                    <th className="py-3 px-4">Peran Tugas &amp; Jenis</th>
                     <th className="py-3 px-4">Check-in</th>
                     <th className="py-3 px-4">Check-out</th>
                     <th className="py-3 px-4">Jarak GPS</th>
-                    <th className="py-3 px-4">Status</th>
+                    <th className="py-3 px-4">Status Datang / Pulang</th>
                     <th className="py-3 px-4">Validasi</th>
                     <th className="py-3 px-4 text-right">Aksi</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-sm">
-                  {studentAttendance.map((att) => (
-                    <tr key={att.id} className="hover:bg-slate-50">
-                      <td className="py-3 px-4 font-mono tabular-nums text-slate-900 whitespace-nowrap">
-                        {att.date}
-                      </td>
-                      <td className="py-3 px-4 text-slate-700 whitespace-nowrap">
-                        {att.shiftName}
-                      </td>
-                      <td className="py-3 px-4 text-xs text-slate-700">
-                        {att.taskRole}
-                      </td>
-                      <td className="py-3 px-4 font-mono tabular-nums text-slate-900">
-                        {att.checkInTime ?? '—'}
-                      </td>
-                      <td className="py-3 px-4 font-mono tabular-nums text-slate-900">
-                        {att.checkOutTime ?? (
-                          <span className="text-amber-700 font-sans text-xs font-medium">
-                            Belum check-out
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-3 px-4 font-mono tabular-nums text-xs text-slate-600">
-                        {att.distanceMeters !== null ? `${att.distanceMeters} m` : '—'}
-                      </td>
-                      <td className="py-3 px-4">
-                        <StatusLabel value={att.attendanceStatus} />
-                      </td>
-                      <td className="py-3 px-4">
-                        <StatusLabel value={att.validationStatus} />
-                      </td>
-                      <td className="py-3 px-4 text-right whitespace-nowrap">
-                        <button
-                          type="button"
-                          onClick={() => openCorrectionModal(att)}
-                          className="px-3 py-1.5 text-xs font-semibold text-amber-800 border border-amber-300 bg-amber-50 hover:bg-amber-100 rounded-lg transition-colors"
-                        >
-                          Ajukan Koreksi
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
+                  {studentAttendance.map((att) => {
+                    const outStatus = deriveCheckOutStatusForRecord(att);
+                    return (
+                      <tr key={att.id} className="hover:bg-slate-50">
+                        <td className="py-3 px-4 font-mono tabular-nums text-slate-900 whitespace-nowrap">
+                          {att.date}
+                        </td>
+                        <td className="py-3 px-4 text-slate-700 whitespace-nowrap">
+                          {att.shiftName}
+                        </td>
+                        <td className="py-3 px-4 text-xs text-slate-700">
+                          <span className="font-semibold text-slate-900 block">{att.taskRole}</span>
+                          {att.externalTaskDetail && (
+                            <span className="text-[11px] text-indigo-700 block mt-0.5">
+                              Tugas Luar: {att.externalTaskDetail}
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 font-mono tabular-nums text-slate-900">
+                          {att.checkInTime ?? '—'}
+                        </td>
+                        <td className="py-3 px-4 font-mono tabular-nums text-slate-900">
+                          {att.checkOutTime ?? (
+                            <span className="text-amber-700 font-sans text-xs font-medium">
+                              Belum check-out
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 font-mono tabular-nums text-xs text-slate-600">
+                          {att.distanceMeters !== null ? `${att.distanceMeters} m` : '—'}
+                        </td>
+                        <td className="py-3 px-4">
+                          <div className="flex flex-wrap items-center gap-1">
+                            <StatusLabel value={att.attendanceStatus} />
+                            {outStatus && outStatus !== 'Tugas Luar' && (
+                              <StatusLabel value={outStatus} />
+                            )}
+                          </div>
+                        </td>
+                        <td className="py-3 px-4">
+                          <StatusLabel value={att.validationStatus} />
+                        </td>
+                        <td className="py-3 px-4 text-right whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => openCorrectionModal(att)}
+                            className="px-3 py-1.5 text-xs font-semibold text-amber-800 border border-amber-300 bg-amber-50 hover:bg-amber-100 rounded-lg transition-colors"
+                          >
+                            Ajukan Koreksi
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -1687,35 +2104,25 @@ export const StudentWorkspace: React.FC = () => {
                     </span>
                   </div>
                   <div>
-                    <span className="text-slate-500 block">Radius Toleransi GPS</span>
+                    <span className="text-slate-500 block">Radius Toleransi GPS (Admin)</span>
                     <span className="font-mono tabular-nums font-semibold text-slate-900">
-                      {placement.radiusMeters} meter
+                      {adminRadiusMeters} meter
                     </span>
                   </div>
                 </div>
 
-                {/* Clean Technical Geofence Radar SVG */}
-                <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 flex flex-col items-center">
-                  <svg
-                    viewBox="0 0 260 160"
-                    className="w-full max-w-[280px] h-40"
-                    role="img"
-                    aria-label="Visualisasi radius lokasi praktik dan posisi GPS"
-                  >
-                    <circle cx="130" cy="80" r="62" fill="#EFF6FF" stroke="#93C5FD" strokeDasharray="4 4" />
-                    <circle cx="130" cy="80" r="34" fill="#DBEAFE" stroke="#3B82F6" strokeWidth="1" />
-                    <circle cx="130" cy="80" r="6" fill="#1D4ED8" />
-                    <circle
-                      cx={gpsMode === 'outside' ? 215 : 138}
-                      cy={gpsMode === 'outside' ? 42 : 76}
-                      r="5"
-                      fill={liveDistance <= placement.radiusMeters ? '#15803D' : '#B91C1C'}
-                    />
-                    <text x="130" y="152" textAnchor="middle" fontSize="10" fill="#475569">
-                      Titik Lokasi ({placement.radiusMeters}m) · Jarak Anda {liveDistance}m
-                    </text>
-                  </svg>
-                </div>
+                <AttendanceRadiusMap
+                  locationName={location.name}
+                  locationLat={location.latitude}
+                  locationLng={location.longitude}
+                  radiusMeters={adminRadiusMeters}
+                  studentLat={studentLat}
+                  studentLng={studentLng}
+                  distanceMeters={liveDistance}
+                  withinRadius={withinAdminRadius}
+                  gpsLocked={gpsLocked}
+                  countdownSeconds={gpsCountdown}
+                />
               </>
             )}
           </section>
@@ -1758,6 +2165,29 @@ export const StudentWorkspace: React.FC = () => {
                 ))}
             </div>
           </section>
+        </div>
+      )}
+
+      {/* KALENDER ABSEN BULANAN */}
+      {activeTab === 'kalender' && (
+        <div className="space-y-5">
+          <div>
+            <h1 className="text-xl font-bold text-slate-900">
+              Tampilan Absen Bulanan
+            </h1>
+            <p className="text-sm text-slate-600 mt-0.5">
+              Pantau rekap status kehadiran setiap tanggal dalam sebulan: Hadir &amp; Pulang Tepat Waktu, Terlambat, Pulang Mendahului, Lembur, Izin, Sakit, Alpa, dan Tugas Luar.
+            </p>
+          </div>
+          <MonthlyAttendanceCalendarPanel
+            students={[student]}
+            attendanceRecords={studentAttendance}
+            schedules={db.schedules}
+            leaveRequests={studentRequests}
+            defaultMonth={today.slice(0, 7)}
+            lockStudentId={student.id}
+            title={`Kalender Kehadiran — ${student.name}`}
+          />
         </div>
       )}
 
@@ -1882,6 +2312,108 @@ export const StudentWorkspace: React.FC = () => {
             </button>
           </div>
         </form>
+      </Modal>
+
+      <StudentQrScannerModal
+        open={qrScannerOpen}
+        onClose={() => setQrScannerOpen(false)}
+        onScanned={(code) => {
+          setQrInput(code);
+          setFeedback({
+            ok: true,
+            message: `QR Code berhasil dipindai: ${code}.`,
+          });
+        }}
+        currentCode={qrInput}
+      />
+
+      {/* Modal: Konfirmasi Lembur (>1 jam setelah jam pulang) */}
+      <Modal
+        open={overtimeModalOpen}
+        onClose={() => setOvertimeModalOpen(false)}
+        title="Konfirmasi Pulang Lembur"
+        subtitle={`Waktu pulang melebihi batas maksimal 1 jam setelah shift (+${overtimeMinutesPending} menit).`}
+        maxWidth="max-w-md"
+      >
+        <form onSubmit={handleConfirmOvertimeCheckOut} className="space-y-4">
+          <div className="bg-purple-50 border border-purple-200 rounded-xl p-3.5 text-xs text-purple-950 space-y-1">
+            <div className="flex items-center gap-1.5 font-bold">
+              <Clock className="w-4 h-4 text-purple-700" aria-hidden="true" />
+              <span>Konfirmasi Catatan Lembur Diperlukan</span>
+            </div>
+            <p>
+              Anda melakukan check-out lebih dari 1 jam setelah jam pulang yang ditetapkan. Konfirmasikan bahwa Anda memang bertugas lembur.
+            </p>
+          </div>
+          <div>
+            <label htmlFor="overtime-note" className="block text-xs font-semibold text-slate-700 mb-1">
+              Keterangan / Alasan Lembur
+            </label>
+            <textarea
+              id="overtime-note"
+              rows={2}
+              value={overtimeNote}
+              onChange={(e) => setOvertimeNote(e.target.value)}
+              placeholder="Contoh: Membantu penyelesaian event Banquet / handover shift..."
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setOvertimeModalOpen(false)}
+              className="px-4 py-2 text-xs font-semibold text-slate-700 border border-slate-300 rounded-lg"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              className="px-4 py-2 text-xs font-semibold text-white bg-purple-700 hover:bg-purple-800 rounded-lg"
+            >
+              Konfirmasi &amp; Simpan Lembur
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Modal: Pesan Konfirmasi Setelah Absen */}
+      <Modal
+        open={Boolean(attendanceConfirmModal)}
+        onClose={() => setAttendanceConfirmModal(null)}
+        title={attendanceConfirmModal?.title ?? 'Konfirmasi Absensi'}
+        maxWidth="max-w-md"
+      >
+        {attendanceConfirmModal && (
+          <div className="space-y-4">
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 flex items-start gap-3">
+              <CheckCircle2 className="w-6 h-6 text-emerald-700 shrink-0 mt-0.5" aria-hidden="true" />
+              <div className="space-y-1 text-xs text-emerald-950">
+                <div className="font-bold text-sm">{attendanceConfirmModal.statusLabel} · {attendanceConfirmModal.time}</div>
+                <p>{attendanceConfirmModal.message}</p>
+                <p className="text-emerald-800 font-medium">{attendanceConfirmModal.detailLabel}</p>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setAttendanceConfirmModal(null);
+                  setActiveTab('jurnal');
+                }}
+                className="px-4 py-2 text-xs font-semibold text-blue-700 border border-blue-200 bg-blue-50 hover:bg-blue-100 rounded-lg"
+              >
+                Lanjut ke Jurnal
+              </button>
+              <button
+                type="button"
+                onClick={() => setAttendanceConfirmModal(null)}
+                className="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg"
+              >
+                Selesai / Tutup
+              </button>
+            </div>
+          </div>
+        )}
       </Modal>
     </LayoutShell>
   );

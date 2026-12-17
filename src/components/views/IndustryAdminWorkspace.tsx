@@ -19,10 +19,13 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useAppStore } from '../../context/AppStore';
+import { HOSPITALITY_TASK_ROLE_PRESETS } from '../../data/seedData';
 import {
   calculateAttendanceSummary,
   computeCompetencyAverages,
+  deriveCheckOutStatusForRecord,
   formatCsvExport,
+  normalizeEditableTaskRole,
   sanitizeExternalHttpUrl,
 } from '../../domain/rules';
 import type {
@@ -40,6 +43,7 @@ import { ConfirmDialog, type ConfirmTone } from '../shared/ConfirmDialog';
 import { EmptyState } from '../shared/EmptyState';
 import { JournalRecapPanel } from '../shared/JournalRecapPanel';
 import { Modal } from '../shared/Modal';
+import { MonthlyAttendanceCalendarPanel } from '../shared/MonthlyAttendanceCalendarPanel';
 import { NotificationAlertPanel } from '../shared/NotificationAlertPanel';
 import {
   AttendanceEditModal,
@@ -48,6 +52,7 @@ import {
   ValidationScoreEditModal,
 } from '../shared/OperationalRecordModals';
 import { PlacementEditModal } from '../shared/PlacementEditModal';
+import { QrBarcodeExportActions, QrCodeGraphic } from '../shared/QrBarcodeToolkit';
 import { RoleTutorialAndMindMapPage } from '../shared/RoleTutorialAndMindMapPage';
 import { ScheduleManagerPanel } from '../shared/ScheduleManagerPanel';
 import { JournalStarSummaryStrip, StarRatingPicker } from '../shared/StarRatingControl';
@@ -184,12 +189,29 @@ export const IndustryAdminWorkspace: React.FC = () => {
   const [valNotes, setValNotes] = useState('');
   const [followUpFlag, setFollowUpFlag] =
     useState<AttendanceValidation['followUpFlag']>('Aman');
+  const [valTaskRolePreset, setValTaskRolePreset] = useState<string>(
+    HOSPITALITY_TASK_ROLE_PRESETS[0]
+  );
+  const [valCustomTaskRole, setValCustomTaskRole] = useState<string>('');
+  const [syncDivisionToPlacement, setSyncDivisionToPlacement] = useState<boolean>(false);
 
   const openValidationModal = (att: AttendanceRecord) => {
     const existing = db.attendanceValidations.find(
       (v) => v.attendanceId === att.id
     );
     setValTarget(att);
+    const currentRole = normalizeEditableTaskRole(
+      att.taskRole,
+      HOSPITALITY_TASK_ROLE_PRESETS[0]
+    );
+    if ((HOSPITALITY_TASK_ROLE_PRESETS as readonly string[]).includes(currentRole)) {
+      setValTaskRolePreset(currentRole);
+      setValCustomTaskRole('');
+    } else {
+      setValTaskRolePreset('Lainnya');
+      setValCustomTaskRole(currentRole);
+    }
+    setSyncDivisionToPlacement(false);
     setCheckInVerdict(existing?.checkInVerdict ?? 'Valid');
     setCheckOutVerdict(
       existing?.checkOutVerdict ?? (att.checkOutTime ? 'Valid' : 'Belum')
@@ -211,6 +233,15 @@ export const IndustryAdminWorkspace: React.FC = () => {
   const handleSaveValidation = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!valTarget) return;
+    const correctedTaskRole =
+      valTaskRolePreset === 'Lainnya' ? valCustomTaskRole.trim() : valTaskRolePreset;
+    if (!correctedTaskRole) {
+      setFeedback({
+        ok: false,
+        message: 'Peran bertugas siswa wajib dipilih atau diisi saat validasi.',
+      });
+      return;
+    }
     const res = await validateAttendanceAndEvaluate({
       attendanceId: valTarget.id,
       checkInVerdict,
@@ -220,6 +251,8 @@ export const IndustryAdminWorkspace: React.FC = () => {
       scores,
       notes: valNotes,
       followUpFlag,
+      correctedTaskRole,
+      syncDivisionToPlacement,
     });
     setFeedback({ ok: res.ok, message: res.message });
     if (res.ok) setValTarget(null);
@@ -330,8 +363,8 @@ export const IndustryAdminWorkspace: React.FC = () => {
     setFeedback({ ok: res.ok, message: res.message });
   };
 
-  // Filter for attendance table
-  const [attFilter, setAttFilter] = useState<'all' | 'pending'>('all');
+  // Filter for attendance table & calendar view
+  const [attFilter, setAttFilter] = useState<'all' | 'pending' | 'kalender'>('all');
 
   const handleExportCsv = () => {
     const headers = ['Siswa', 'NIS', 'Hadir', 'Terlambat', 'Izin', 'Sakit', 'Alpa', '% Kehadiran', 'Rata-rata Skor'];
@@ -672,22 +705,32 @@ export const IndustryAdminWorkspace: React.FC = () => {
                 <div className="flex items-center gap-2">
                   <QrCode className="w-4 h-4 text-slate-700" aria-hidden="true" />
                   <h2 className="text-base font-semibold text-slate-900">
-                    Token QR Lokasi Dinamis
+                    QR Code Lokasi untuk Scan Siswa
                   </h2>
                 </div>
                 <p className="text-xs text-slate-600 mt-1">
-                  Berikan kode ini kepada siswa di lokasi untuk verifikasi kehadiran fisik
-                  selain GPS.
+                  Tampilkan atau cetak QR Code ini agar siswa memindainya langsung saat check-in Praktik di Tempat.
                 </p>
 
-                <div className="mt-4 bg-slate-50 rounded-xl p-4 text-center">
-                  <span className="text-xs text-slate-500 block">Kode Aktif Lokasi</span>
-                  <span className="text-2xl font-bold font-mono tracking-wider text-slate-900 mt-1 block">
-                    {location?.dynamicQrCode}
-                  </span>
-                  <span className="text-xs text-slate-500 mt-2 block font-mono tabular-nums">
-                    Diperbarui: {location?.qrUpdatedAt.replace('T', ' · ').slice(0, 18)}
-                  </span>
+                <div className="mt-4 bg-slate-50 rounded-xl p-4 text-center space-y-2.5">
+                  {location?.dynamicQrCode ? (
+                    <QrCodeGraphic value={location.dynamicQrCode} size={172} />
+                  ) : null}
+                  <div>
+                    <span className="text-xs text-slate-500 block">Kode Aktif Lokasi</span>
+                    <span className="text-xl font-bold font-mono tracking-wider text-slate-900 mt-0.5 block">
+                      {location?.dynamicQrCode}
+                    </span>
+                    <span className="text-xs text-slate-500 mt-1 block font-mono tabular-nums">
+                      Diperbarui: {location?.qrUpdatedAt.replace('T', ' · ').slice(0, 18)}
+                    </span>
+                  </div>
+                  {location?.dynamicQrCode && (
+                    <QrBarcodeExportActions
+                      value={location.dynamicQrCode}
+                      locationName={location.name}
+                    />
+                  )}
                 </div>
               </div>
 
@@ -721,7 +764,7 @@ export const IndustryAdminWorkspace: React.FC = () => {
                 Validasi siswa baru dari guru, nilai kehadiran &amp; kompetensi, serta edit atau hapus data absensi/nilai bila diperlukan.
               </p>
             </div>
-            <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg self-start">
+            <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg self-start">
               <button
                 type="button"
                 onClick={() => setAttFilter('all')}
@@ -740,8 +783,30 @@ export const IndustryAdminWorkspace: React.FC = () => {
               >
                 Menunggu ({pendingValidations.length})
               </button>
+              <button
+                type="button"
+                onClick={() => setAttFilter('kalender')}
+                className={`inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-md ${
+                  attFilter === 'kalender' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+                }`}
+              >
+                <Calendar className="w-3.5 h-3.5" aria-hidden="true" />
+                Kalender Bulanan
+              </button>
             </div>
           </div>
+
+          {attFilter === 'kalender' ? (
+            <MonthlyAttendanceCalendarPanel
+              students={localStudents}
+              attendanceRecords={localAttendance}
+              schedules={db.schedules}
+              leaveRequests={localLeaveRequests}
+              defaultMonth={today.slice(0, 7)}
+              title={`Tampilan Absen Bulanan — ${location?.name ?? 'Lokasi Praktik'}`}
+            />
+          ) : (
+            <>
 
           {pendingPlacements.length > 0 && (
             <section className="bg-white border border-amber-300 rounded-xl p-5 space-y-3">
@@ -843,9 +908,16 @@ export const IndustryAdminWorkspace: React.FC = () => {
                   {(attFilter === 'pending' ? pendingValidations : localAttendance).map(
                     (att) => {
                       const stu = localStudents.find((s) => s.id === att.studentId);
+                      const plc = localPlacements.find((p) => p.id === att.placementId) ??
+                        localPlacements.find((p) => p.studentId === att.studentId);
                       const existingVal = db.attendanceValidations.find(
                         (v) => v.attendanceId === att.id
                       );
+                      const roleDiffersFromDivision = Boolean(
+                        plc?.assignedDivision &&
+                          plc.assignedDivision.trim() !== att.taskRole.trim()
+                      );
+                      const outStatus = deriveCheckOutStatusForRecord(att);
                       return (
                         <tr key={att.id} className="hover:bg-slate-50">
                           <td className="py-3 px-4 font-mono tabular-nums text-slate-900 whitespace-nowrap">
@@ -855,10 +927,25 @@ export const IndustryAdminWorkspace: React.FC = () => {
                             {stu?.name ?? att.studentId}
                           </td>
                           <td className="py-3 px-4 text-xs text-slate-700">
-                            {att.taskRole}
+                            <span className="font-medium text-slate-900">{att.taskRole}</span>
+                            {att.externalTaskDetail && (
+                              <span className="block text-[11px] text-indigo-700 mt-0.5">
+                                Tugas Luar: {att.externalTaskDetail}
+                              </span>
+                            )}
+                            {roleDiffersFromDivision && (
+                              <span className="block text-[11px] text-amber-700 mt-0.5">
+                                Divisi penempatan: {plc?.assignedDivision}
+                              </span>
+                            )}
                           </td>
                           <td className="py-3 px-4 font-mono tabular-nums text-xs text-slate-700 whitespace-nowrap">
                             {att.checkInTime ?? '—'} / {att.checkOutTime ?? '—'}
+                            {att.overtimeMinutes ? (
+                              <span className="block text-[11px] font-sans text-purple-700 mt-0.5">
+                                Lembur +{att.overtimeMinutes}m
+                              </span>
+                            ) : null}
                           </td>
                           <td className="py-3 px-4 text-xs text-slate-600 whitespace-nowrap">
                             {att.distanceMeters !== null
@@ -867,7 +954,12 @@ export const IndustryAdminWorkspace: React.FC = () => {
                             · {att.qrVerified ? 'QR OK' : 'Tanpa QR'}
                           </td>
                           <td className="py-3 px-4">
-                            <StatusLabel value={att.attendanceStatus} />
+                            <div className="flex flex-wrap items-center gap-1">
+                              <StatusLabel value={att.attendanceStatus} />
+                              {outStatus && outStatus !== 'Tugas Luar' && (
+                                <StatusLabel value={outStatus} />
+                              )}
+                            </div>
                           </td>
                           <td className="py-3 px-4">
                             <StatusLabel value={att.validationStatus} />
@@ -1056,6 +1148,8 @@ export const IndustryAdminWorkspace: React.FC = () => {
               </div>
             )}
           </section>
+            </>
+          )}
         </div>
       )}
 
@@ -1582,7 +1676,7 @@ export const IndustryAdminWorkspace: React.FC = () => {
                   <input
                     id="adm-loc-rad"
                     type="number"
-                    min={30}
+                    min={10}
                     max={2000}
                     required
                     value={locRadius}
@@ -1689,40 +1783,118 @@ export const IndustryAdminWorkspace: React.FC = () => {
         maxWidth="max-w-2xl"
       >
         <form onSubmit={handleSaveValidation} className="space-y-4">
-          {valTarget && (
-            <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 text-xs text-slate-700 grid grid-cols-2 sm:grid-cols-5 gap-2">
-              <div>
-                <span className="text-slate-500 block">Peran Tugas</span>
-                <span className="font-semibold text-slate-900">
-                  {valTarget.taskRole}
-                </span>
-              </div>
-              <div>
-                <span className="text-slate-500 block">Check-in</span>
-                <span className="font-mono font-semibold text-slate-900">
-                  {valTarget.checkInTime ?? '—'}
-                </span>
-              </div>
-              <div>
-                <span className="text-slate-500 block">Check-out</span>
-                <span className="font-mono font-semibold text-slate-900">
-                  {valTarget.checkOutTime ?? 'Belum'}
-                </span>
-              </div>
-              <div>
-                <span className="text-slate-500 block">Jarak GPS</span>
-                <span className="font-mono font-semibold text-slate-900">
-                  {valTarget.distanceMeters ?? '—'} m
-                </span>
-              </div>
-              <div>
-                <span className="text-slate-500 block">Akurasi GPS</span>
-                <span className="font-mono font-semibold text-slate-900">
-                  ±{valTarget.checkInAccuracyMeters ?? '—'} m
-                </span>
-              </div>
-            </div>
-          )}
+          {valTarget && (() => {
+            const valPlc =
+              localPlacements.find((p) => p.id === valTarget.placementId) ??
+              localPlacements.find((p) => p.studentId === valTarget.studentId);
+            const activeEditedRole =
+              valTaskRolePreset === 'Lainnya' ? valCustomTaskRole.trim() : valTaskRolePreset;
+            const roleChanged =
+              Boolean(activeEditedRole) && activeEditedRole !== valTarget.taskRole;
+            return (
+              <>
+                <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 text-xs text-slate-700 grid grid-cols-2 sm:grid-cols-5 gap-2">
+                  <div>
+                    <span className="text-slate-500 block">Dilaporkan Siswa</span>
+                    <span className="font-semibold text-slate-900">
+                      {valTarget.taskRole}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 block">Check-in</span>
+                    <span className="font-mono font-semibold text-slate-900">
+                      {valTarget.checkInTime ?? '—'}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 block">Check-out</span>
+                    <span className="font-mono font-semibold text-slate-900">
+                      {valTarget.checkOutTime ?? 'Belum'}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 block">Jarak GPS</span>
+                    <span className="font-mono font-semibold text-slate-900">
+                      {valTarget.distanceMeters ?? '—'} m
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 block">Akurasi GPS</span>
+                    <span className="font-mono font-semibold text-slate-900">
+                      ±{valTarget.checkInAccuracyMeters ?? '—'} m
+                    </span>
+                  </div>
+                </div>
+
+                <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 space-y-2.5">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+                    <span className="text-xs font-semibold text-slate-900">
+                      Validasi / Koreksi Peran Bertugas Siswa
+                    </span>
+                    {valPlc?.assignedDivision && (
+                      <span className="text-[11px] text-slate-600">
+                        Divisi tetap penempatan: <strong className="text-slate-900">{valPlc.assignedDivision}</strong>
+                      </span>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label htmlFor="v-task-role" className="block text-xs font-medium text-slate-700 mb-1">
+                        Peran Bertugas Tervalidasi
+                      </label>
+                      <select
+                        id="v-task-role"
+                        value={valTaskRolePreset}
+                        onChange={(e) => setValTaskRolePreset(e.target.value)}
+                        className="w-full px-3 py-2 text-xs font-medium border border-slate-300 rounded-lg bg-white"
+                      >
+                        {HOSPITALITY_TASK_ROLE_PRESETS.map((role) => (
+                          <option key={role} value={role}>
+                            {role}
+                          </option>
+                        ))}
+                        <option value="Lainnya">Lainnya (Isi manual)...</option>
+                      </select>
+                    </div>
+                    {valTaskRolePreset === 'Lainnya' && (
+                      <div>
+                        <label htmlFor="v-task-role-custom" className="block text-xs font-medium text-slate-700 mb-1">
+                          Tulis Koreksi Peran Bertugas
+                        </label>
+                        <input
+                          id="v-task-role-custom"
+                          type="text"
+                          value={valCustomTaskRole}
+                          onChange={(e) => setValCustomTaskRole(e.target.value)}
+                          placeholder="Contoh: Banquet / Room Service"
+                          className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                        />
+                      </div>
+                    )}
+                  </div>
+                  {roleChanged && (
+                    <p className="text-[11px] text-amber-800">
+                      Peran siswa akan dikoreksi dari <strong>{valTarget.taskRole}</strong> menjadi{' '}
+                      <strong>{activeEditedRole}</strong> saat validasi disimpan.
+                    </p>
+                  )}
+                  {valTarget.placementId && (
+                    <label className="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={syncDivisionToPlacement}
+                        onChange={(e) => setSyncDivisionToPlacement(e.target.checked)}
+                        className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+                      />
+                      <span>
+                        Sekaligus perbarui Bagian / Divisi tetap siswa di data penempatan menjadi peran ini
+                      </span>
+                    </label>
+                  )}
+                </div>
+              </>
+            );
+          })()}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
@@ -1778,6 +1950,7 @@ export const IndustryAdminWorkspace: React.FC = () => {
               >
                 <option value="Hadir">Hadir</option>
                 <option value="Terlambat">Terlambat</option>
+                <option value="Tugas Luar">Tugas Luar</option>
                 <option value="Izin">Izin</option>
                 <option value="Sakit">Sakit</option>
                 <option value="Alpa">Tidak hadir / Alpa</option>

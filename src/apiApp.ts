@@ -581,7 +581,14 @@ export function createApiApp(): express.Express {
       const result = await performCheckOutDb(
         actor,
         String(req.body?.attendanceId ?? ''),
-        req.body?.customTime
+        req.body?.customTime,
+        {
+          confirmOvertime: Boolean(req.body?.confirmOvertime),
+          overtimeNote:
+            typeof req.body?.overtimeNote === 'string'
+              ? req.body.overtimeNote
+              : undefined,
+        }
       );
       return await sendMutationWithState(actor, res, result);
     } catch (error: any) {

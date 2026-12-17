@@ -159,6 +159,21 @@ test('placement, division, and schedule mutations enforce role and payload valid
   });
   assert.equal(validateForbidden.ok, false);
   assert.match(validateForbidden.message, /Admin Tempat Praktik|Super Admin/);
+
+  const evalForbidden = await mutations.validateAttendanceAndEvaluateDb(siswa, {
+    attendanceId: 'att-1',
+    checkInVerdict: 'Valid',
+    checkOutVerdict: 'Valid',
+    finalAttendanceStatus: 'Hadir',
+    activityAlignment: 'Sesuai',
+    scores: { sikap: 4, disiplin: 4, keterampilan: 4, inisiatif: 4 },
+    notes: 'Test',
+    followUpFlag: 'Aman',
+    correctedTaskRole: 'Kitchen',
+    syncDivisionToPlacement: true,
+  });
+  assert.equal(evalForbidden.ok, false);
+  assert.match(evalForbidden.message, /Admin Tempat Praktik|Super Admin/);
 });
 
 test('user account, avatar, password, and bulk user mutations reject invalid inputs before touching DB', async () => {
@@ -250,7 +265,23 @@ test('runtimeSchemaSync defines idempotent migrations for all v1.2 tables and co
     'system_settings.active_archive_id',
     'journal_reviews.star_rating',
     'activity_logs.is_flagged',
+    'attendance_records.attendance_type',
+    'attendance_records.external_task_detail',
+    'attendance_records.check_out_status',
+    'attendance_records.overtime_confirmed',
+    'attendance_records.overtime_minutes',
+    'attendance_records.overtime_note',
   ]) {
     assert.ok(colKeys.has(col), `Missing required column spec: ${col}`);
   }
+
+  const siswa = makeActor('siswa');
+  const emptyRoleCheckIn = await mutations.performGpsCheckInDb(siswa, {
+    studentId: 'stu-1',
+    lat: -8.69,
+    lng: 115.26,
+    taskRole: '   ',
+  });
+  assert.equal(emptyRoleCheckIn.ok, false);
+  assert.match(emptyRoleCheckIn.message, /wajib dipilih/i);
 });

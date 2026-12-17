@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   BookOpen,
+  Calendar,
   CheckSquare,
   Compass,
   Download,
@@ -19,7 +20,10 @@ import {
   Users,
 } from 'lucide-react';
 import { useAppStore } from '../../context/AppStore';
-import { DEFAULT_TEMP_PASSWORD } from '../../domain/rules';
+import {
+  DEFAULT_TEMP_PASSWORD,
+  deriveCheckOutStatusForRecord,
+} from '../../domain/rules';
 import type {
   AttendanceRecord,
   AttendanceValidation,
@@ -38,6 +42,7 @@ import { BulkPlacementModal } from '../shared/BulkPlacementModal';
 import { ConfirmDialog, type ConfirmTone } from '../shared/ConfirmDialog';
 import { JournalRecapPanel } from '../shared/JournalRecapPanel';
 import { Modal } from '../shared/Modal';
+import { MonthlyAttendanceCalendarPanel } from '../shared/MonthlyAttendanceCalendarPanel';
 import { NotificationAlertPanel } from '../shared/NotificationAlertPanel';
 import { PasswordStrengthMeter } from '../shared/PasswordStrengthMeter';
 import {
@@ -137,7 +142,7 @@ export const SuperAdminWorkspace: React.FC = () => {
   const [deletingUser, setDeletingUser] = useState<User | null>(null);
 
   // Operational records sub-tab & edit modals (Attendance, Journals, Scores, Star Reviews)
-  const [recordSubTab, setRecordSubTab] = useState<'recap' | 'portfolio' | 'journals' | 'attendance'>('recap');
+  const [recordSubTab, setRecordSubTab] = useState<'recap' | 'portfolio' | 'journals' | 'attendance' | 'kalender'>('recap');
   const [editingAtt, setEditingAtt] = useState<AttendanceRecord | null>(null);
   const [editingJournal, setEditingJournal] = useState<DailyJournal | null>(null);
   const [editingVal, setEditingVal] = useState<AttendanceValidation | null>(null);
@@ -1155,8 +1160,29 @@ export const SuperAdminWorkspace: React.FC = () => {
               >
                 Edit/Hapus Absensi &amp; Nilai ({db.attendanceRecords.length})
               </button>
+              <button
+                type="button"
+                onClick={() => setRecordSubTab('kalender')}
+                className={`inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-md ${
+                  recordSubTab === 'kalender' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+                }`}
+              >
+                <Calendar className="w-3.5 h-3.5" aria-hidden="true" />
+                Kalender Bulanan
+              </button>
             </div>
           </div>
+
+          {recordSubTab === 'kalender' && (
+            <MonthlyAttendanceCalendarPanel
+              students={db.students}
+              attendanceRecords={db.attendanceRecords}
+              schedules={db.schedules}
+              leaveRequests={db.leaveRequests}
+              defaultMonth={today.slice(0, 7)}
+              title="Tampilan Absen Bulanan Seluruh Siswa"
+            />
+          )}
 
           {recordSubTab === 'recap' && (
             <JournalRecapPanel
@@ -1341,6 +1367,7 @@ export const SuperAdminWorkspace: React.FC = () => {
                         const existingVal = db.attendanceValidations.find(
                           (v) => v.attendanceId === att.id
                         );
+                        const outStatus = deriveCheckOutStatusForRecord(att);
                         return (
                           <tr key={att.id} className="hover:bg-slate-50">
                             <td className="py-3 px-4 font-mono tabular-nums text-xs whitespace-nowrap">
@@ -1348,15 +1375,30 @@ export const SuperAdminWorkspace: React.FC = () => {
                             </td>
                             <td className="py-3 px-4 font-medium text-slate-900 whitespace-nowrap">
                               {stu?.name ?? att.studentId}
+                              {att.externalTaskDetail && (
+                                <span className="block text-[11px] font-normal text-indigo-700 mt-0.5">
+                                  Tugas Luar: {att.externalTaskDetail}
+                                </span>
+                              )}
                             </td>
                             <td className="py-3 px-4 text-xs text-slate-600">
                               {loc?.name ?? att.locationId}
                             </td>
                             <td className="py-3 px-4 font-mono tabular-nums text-xs whitespace-nowrap">
                               {att.checkInTime ?? '—'} / {att.checkOutTime ?? '—'}
+                              {att.overtimeMinutes ? (
+                                <span className="block text-[11px] font-sans text-purple-700 mt-0.5">
+                                  Lembur +{att.overtimeMinutes}m
+                                </span>
+                              ) : null}
                             </td>
                             <td className="py-3 px-4">
-                              <StatusLabel value={att.attendanceStatus} />
+                              <div className="flex flex-wrap items-center gap-1">
+                                <StatusLabel value={att.attendanceStatus} />
+                                {outStatus && outStatus !== 'Tugas Luar' && (
+                                  <StatusLabel value={outStatus} />
+                                )}
+                              </div>
                             </td>
                             <td className="py-3 px-4">
                               <StatusLabel value={att.validationStatus} />
@@ -1711,7 +1753,7 @@ export const SuperAdminWorkspace: React.FC = () => {
                 <input
                   id="loc-rad"
                   type="number"
-                  min={30}
+                  min={10}
                   max={5000}
                   required
                   value={locRadius}

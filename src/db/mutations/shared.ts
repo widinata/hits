@@ -7,6 +7,8 @@ export interface MutationResult {
   ok: boolean;
   message: string;
   count?: number;
+  requiresOvertimeConfirmation?: boolean;
+  overtimeMinutes?: number;
 }
 
 export function nowHHmm(): string {

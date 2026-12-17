@@ -21,6 +21,7 @@ import { useAppStore } from '../../context/AppStore';
 import {
   calculateAttendanceSummary,
   computeCompetencyAverages,
+  deriveCheckOutStatusForRecord,
   formatCsvExport,
   sanitizeExternalHttpUrl,
 } from '../../domain/rules';
@@ -40,6 +41,7 @@ import { ConfirmDialog, type ConfirmTone } from '../shared/ConfirmDialog';
 import { EmptyState } from '../shared/EmptyState';
 import { JournalRecapPanel } from '../shared/JournalRecapPanel';
 import { Modal } from '../shared/Modal';
+import { MonthlyAttendanceCalendarPanel } from '../shared/MonthlyAttendanceCalendarPanel';
 import { NotificationAlertPanel } from '../shared/NotificationAlertPanel';
 import {
   AttendanceEditModal,
@@ -235,6 +237,7 @@ export const TeacherWorkspace: React.FC = () => {
   const [rekapLocation, setRekapLocation] = useState<string>('all');
   const [rekapStatus, setRekapStatus] = useState<string>('all');
   const [rekapSearch, setRekapSearch] = useState<string>('');
+  const [rekapSubView, setRekapSubView] = useState<'list' | 'kalender'>('list');
 
   const filteredRekap = useMemo(() => {
     return myAttendance.filter((att) => {
@@ -1404,15 +1407,50 @@ export const TeacherWorkspace: React.FC = () => {
                 Filter lintas tempat praktik atau unduh laporan rekap dalam format CSV.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={handleExportRekapCsv}
-              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg self-start"
-            >
-              <Download className="w-3.5 h-3.5" aria-hidden="true" />
-              Ekspor Rekap CSV
-            </button>
+            <div className="flex flex-wrap items-center gap-2 self-start">
+              <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+                <button
+                  type="button"
+                  onClick={() => setRekapSubView('list')}
+                  className={`px-3 py-1.5 text-xs font-semibold rounded-md ${
+                    rekapSubView === 'list' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+                  }`}
+                >
+                  Tabel Rekap &amp; Koreksi
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRekapSubView('kalender')}
+                  className={`inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-md ${
+                    rekapSubView === 'kalender' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+                  }`}
+                >
+                  <Calendar className="w-3.5 h-3.5" aria-hidden="true" />
+                  Kalender Bulanan
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={handleExportRekapCsv}
+                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg"
+              >
+                <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                Ekspor Rekap CSV
+              </button>
+            </div>
           </div>
+
+          {rekapSubView === 'kalender' ? (
+            <MonthlyAttendanceCalendarPanel
+              students={myStudents}
+              attendanceRecords={myAttendance}
+              schedules={db.schedules}
+              leaveRequests={db.leaveRequests.filter((r) => myStudentIds.has(r.studentId))}
+              defaultMonth={today.slice(0, 7)}
+              title="Tampilan Absen Bulanan Siswa Bimbingan"
+            />
+          ) : (
+            <>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-white border border-slate-200 rounded-xl p-4">
             <div>
@@ -1459,6 +1497,7 @@ export const TeacherWorkspace: React.FC = () => {
                 <option value="all">Semua Status</option>
                 <option value="Hadir">Hadir</option>
                 <option value="Terlambat">Terlambat</option>
+                <option value="Tugas Luar">Tugas Luar</option>
                 <option value="Izin">Izin</option>
                 <option value="Sakit">Sakit</option>
                 <option value="Alpa">Alpa</option>
@@ -1488,6 +1527,7 @@ export const TeacherWorkspace: React.FC = () => {
                     const existingVal = db.attendanceValidations.find(
                       (v) => v.attendanceId === att.id
                     );
+                    const outStatus = deriveCheckOutStatusForRecord(att);
                     return (
                       <tr key={att.id} className="hover:bg-slate-50">
                         <td className="py-3 px-4 font-mono tabular-nums whitespace-nowrap">
@@ -1500,13 +1540,28 @@ export const TeacherWorkspace: React.FC = () => {
                           {loc?.name}
                         </td>
                         <td className="py-3 px-4 text-xs text-slate-700">
-                          {att.taskRole}
+                          <span className="font-medium text-slate-900 block">{att.taskRole}</span>
+                          {att.externalTaskDetail && (
+                            <span className="block text-[11px] text-indigo-700 mt-0.5">
+                              Tugas Luar: {att.externalTaskDetail}
+                            </span>
+                          )}
                         </td>
                         <td className="py-3 px-4 font-mono tabular-nums text-xs whitespace-nowrap">
                           {att.checkInTime ?? '—'} / {att.checkOutTime ?? '—'}
+                          {att.overtimeMinutes ? (
+                            <span className="block text-[11px] font-sans text-purple-700 mt-0.5">
+                              Lembur +{att.overtimeMinutes}m
+                            </span>
+                          ) : null}
                         </td>
                         <td className="py-3 px-4">
-                          <StatusLabel value={att.attendanceStatus} />
+                          <div className="flex flex-wrap items-center gap-1">
+                            <StatusLabel value={att.attendanceStatus} />
+                            {outStatus && outStatus !== 'Tugas Luar' && (
+                              <StatusLabel value={outStatus} />
+                            )}
+                          </div>
                         </td>
                         <td className="py-3 px-4">
                           <StatusLabel value={att.validationStatus} />
@@ -1745,6 +1800,8 @@ export const TeacherWorkspace: React.FC = () => {
               )}
             </section>
           </div>
+            </>
+          )}
         </div>
       )}
 

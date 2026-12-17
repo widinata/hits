@@ -263,7 +263,7 @@ export async function savePracticeLocationDb(
       address: input.address.trim(),
       latitude: lat,
       longitude: lng,
-      radiusMeters: Math.max(30, Number(input.radiusMeters) || 120),
+      radiusMeters: Math.max(10, Math.round(Number(input.radiusMeters) || 120)),
       dynamicQrCode:
         existing?.dynamicQrCode ?? `PRK-${Math.floor(1000 + Math.random() * 9000)}`,
       qrUpdatedAt: existing?.qrUpdatedAt ?? nowIso(),
@@ -274,6 +274,10 @@ export async function savePracticeLocationDb(
         .update(practiceLocations)
         .set(payload)
         .where(eq(practiceLocations.id, locId));
+      await db
+        .update(placements)
+        .set({ radiusMeters: payload.radiusMeters })
+        .where(eq(placements.locationId, locId));
     } else {
       await db.insert(practiceLocations).values(payload);
       await db.insert(locationShifts).values({
