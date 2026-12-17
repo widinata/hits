@@ -20,10 +20,45 @@ import type {
   StudentPlacement,
   SystemSettings,
   Teacher,
+  TeacherVisit,
+  TeacherVisitObservation,
   User,
   WarningItem,
   WarningStatus,
 } from './types.ts';
+
+export const MAX_ATTENDANCE_RADIUS_METERS = 250;
+
+export function validatePracticeRadiusMeters(rawRadius: number): {
+  valid: boolean;
+  normalized: number;
+  error: string | null;
+} {
+  const num = Number(rawRadius);
+  if (!Number.isFinite(num)) {
+    return {
+      valid: false,
+      normalized: 150,
+      error: 'Radius absensi harus berupa angka (10–250 meter).',
+    };
+  }
+  const rounded = Math.round(num);
+  if (rounded < 10) {
+    return {
+      valid: false,
+      normalized: 10,
+      error: 'Radius absensi minimal 10 meter.',
+    };
+  }
+  if (rounded > MAX_ATTENDANCE_RADIUS_METERS) {
+    return {
+      valid: false,
+      normalized: MAX_ATTENDANCE_RADIUS_METERS,
+      error: `Radius absensi maksimal ${MAX_ATTENDANCE_RADIUS_METERS} meter dari titik tempat praktik.`,
+    };
+  }
+  return { valid: true, normalized: rounded, error: null };
+}
 
 /**
  * Computes distance in meters between two WGS-84 coordinates using Haversine formula.
@@ -101,7 +136,11 @@ export function evaluateGpsCheckIn(input: GpsCheckInInput): GpsCheckInEvaluation
     input.locationLat,
     input.locationLng
   );
-  const withinRadius = distanceMeters <= input.radiusMeters;
+  const effectiveRadiusMeters = Math.min(
+    MAX_ATTENDANCE_RADIUS_METERS,
+    Math.max(10, Math.round(Number(input.radiusMeters) || 150))
+  );
+  const withinRadius = distanceMeters <= effectiveRadiusMeters;
   const gpsAccurateEnough = input.gpsAccuracyMeters <= input.maxGpsAccuracyMeters;
   const attendanceType: AttendanceType = input.attendanceType ?? 'praktek_ditempat';
 
@@ -181,7 +220,7 @@ export function evaluateGpsCheckIn(input: GpsCheckInInput): GpsCheckInEvaluation
       qrMatched,
       attendanceStatus: 'Belum Absen',
       warnings,
-      rejectionReason: `Posisi berada ${distanceMeters}m di luar batas zona radius admin (${input.radiusMeters}m). Tidak dapat melakukan absen.`,
+      rejectionReason: `Posisi berada ${distanceMeters}m di luar batas zona radius maksimal (${effectiveRadiusMeters}m). Tidak dapat melakukan absen.`,
     };
   }
 
@@ -747,7 +786,7 @@ export function detectAutomaticWarnings(params: {
   return newWarnings;
 }
 
-export const APP_VERSION = '1.2';
+export const APP_VERSION = '1.3';
 export const DEFAULT_TEMP_PASSWORD = 'hits2026';
 
 export interface PasswordStrengthReport {
@@ -1264,6 +1303,7 @@ export interface AcademicBackupSourceData {
   leaveRequests: LeaveOrSickRequest[];
   dailyJournals: DailyJournal[];
   journalReviews: JournalReview[];
+  teacherVisits?: TeacherVisit[];
   warnings: WarningItem[];
   activityLogs: ActivityLog[];
   loginLogs: LoginLog[];
@@ -1386,6 +1426,7 @@ export function buildAcademicYearBackupPackage(params: {
       leaveRequests,
       dailyJournals,
       journalReviews,
+      teacherVisits: (params.data.teacherVisits ?? []).filter((v) => inRangeDate(v.visitDate)),
       warnings,
       activityLogs,
       loginLogs,
@@ -1491,9 +1532,6 @@ export function buildRoleNotificationItems(params: {
     const todaySchedule = data.schedules.find(
       (s) => s.studentId === stu.id && s.date === today
     );
-    const todayJournal = data.dailyJournals.find(
-      (j) => j.studentId === stu.id && j.date === today
-    );
     const openWarnings = data.warnings.filter(
       (w) => w.studentId === stu.id && w.status !== 'Resolved' && w.status !== 'Closed'
     );
@@ -1503,14 +1541,30 @@ export function buildRoleNotificationItems(params: {
     const activePlacement = data.placements.find(
       (p) => p.studentId === stu.id && p.status === 'Aktif'
     );
+    const lockState = evaluateStudentJournalAndLockoutState({
+      studentId: stu.id,
+      today,
+      attendanceRecords: data.attendanceRecords,
+      dailyJournals: data.dailyJournals,
+      journalReviews: data.journalReviews,
+    });
 
-    if (todaySchedule && !todaySchedule.isHoliday && !todayAtt) {
+    if (lockState.attendanceLocked) {
+      items.push({
+        id: 'notif-stu-att-locked',
+        severity: 'high',
+        title: 'Akun Absensi Terkunci — Hanya Jurnal Dibuka',
+        detail: lockState.lockReasons.join(' '),
+        targetTab: 'jurnal',
+        dueBadge: 'Wajib Selesaikan Jurnal',
+      });
+    } else if (todaySchedule && !todaySchedule.isHoliday && !todayAtt) {
       items.push({
         id: 'notif-stu-checkin',
         severity: 'high',
         title: 'Belum Check-In Hari Ini',
         detail: `Shift ${todaySchedule.shiftName} (${todaySchedule.startTime}–${todaySchedule.endTime}) belum tercatat absen masuk.`,
-        targetTab: 'absen',
+        targetTab: 'dashboard',
         dueBadge: `Shift ${todaySchedule.startTime}`,
       });
     }
@@ -1520,18 +1574,27 @@ export function buildRoleNotificationItems(params: {
         severity: 'medium',
         title: 'Jangan Lupa Check-Out',
         detail: `Anda sudah check-in pukul ${todayAtt.checkInTime}. Lakukan check-out sesuai jam pulang shift.`,
-        targetTab: 'absen',
+        targetTab: 'dashboard',
         dueBadge: 'Tenggat Hari Ini',
       });
     }
-    if (!todayJournal || todayJournal.status === 'Draft') {
+    if (lockState.canCreateNewJournal) {
       items.push({
-        id: 'notif-stu-journal',
-        severity: todayAtt ? 'high' : 'medium',
-        title: 'Jurnal Harian Belum Dikirim',
-        detail: `Isi kegiatan dan sertakan tautan foto bukti sebelum tenggat akhir hari ${today}.`,
+        id: 'notif-stu-journal-cycle',
+        severity: lockState.overdueMissingJournal ? 'high' : 'medium',
+        title: `Jurnal Siklus ke-${lockState.submittedJournalCount + 1} (Per 5 Hari Praktik) Siap Diisi`,
+        detail: `Anda telah mencapai ${lockState.practiceDaysCount} hari praktik. Segera isi dan ajukan jurnal sebelum lewat 3 hari agar absensi tidak terkunci.`,
         targetTab: 'jurnal',
-        dueBadge: 'Tenggat Hari Ini',
+        dueBadge: 'Siklus 5 Hari',
+      });
+    } else if (lockState.daysUntilNextCycle > 0) {
+      items.push({
+        id: 'notif-stu-journal-next',
+        severity: 'info',
+        title: `Siklus Jurnal Berikutnya dalam ${lockState.daysUntilNextCycle} Hari Praktik`,
+        detail: `Jurnal diisi setiap 5 hari praktik (${lockState.practiceDaysCount}/${lockState.nextCycleTargetDays} hari terpenuhi).`,
+        targetTab: 'jurnal',
+        dueBadge: `${lockState.practiceDaysCount}/${lockState.nextCycleTargetDays} Hari`,
       });
     }
     if (revJournals.length > 0) {
@@ -1549,8 +1612,8 @@ export function buildRoleNotificationItems(params: {
         id: 'notif-stu-warn',
         severity: 'high',
         title: `${openWarnings.length} Warning Pembinaan Aktif`,
-        detail: 'Berikan klarifikasi pada tab Penilaian & Warning.',
-        targetTab: 'evaluasi',
+        detail: 'Berikan klarifikasi pada tab Progres & Warning.',
+        targetTab: 'perkembangan',
         dueBadge: 'Prioritas Pembinaan',
       });
     }
@@ -1562,7 +1625,7 @@ export function buildRoleNotificationItems(params: {
           severity: 'info',
           title: `Masa Praktik Berakhir dalam ${daysLeft} Hari`,
           detail: `Periode penempatan berakhir pada ${activePlacement.endDate}. Lengkapi seluruh jurnal dan unduh portofolio akhir PKL.`,
-          targetTab: 'rekap',
+          targetTab: 'jurnal',
           dueBadge: daysLeft === 0 ? 'Hari Terakhir' : `H-${daysLeft} Selesai`,
         });
       }
@@ -1588,7 +1651,7 @@ export function buildRoleNotificationItems(params: {
       (j) => j.locationId === locId && j.status === 'Submitted'
     );
     const overdueJrnCount = pendingJrn.filter(
-      (j) => daysBetweenIsoDates(j.date, today) >= 2
+      (j) => daysBetweenIsoDates(j.date, today) >= 3
     ).length;
     const pendingLeave = data.leaveRequests.filter(
       (r) =>
@@ -1626,13 +1689,13 @@ export function buildRoleNotificationItems(params: {
       items.push({
         id: 'notif-ind-jrn',
         severity: overdueJrnCount > 0 ? 'high' : 'medium',
-        title: `${pendingJrn.length} Jurnal Siswa Menunggu Review & Bintang`,
+        title: `${pendingJrn.length} Jurnal Siswa Menunggu Validasi Industri`,
         detail:
           overdueJrnCount > 0
-            ? `${overdueJrnCount} jurnal menunggu review ≥ 2 hari. Beri ulasan dan bintang monitoring.`
-            : 'Tinjau tautan foto kegiatan serta beri tanda bintang monitoring.',
+            ? `${overdueJrnCount} jurnal menunggu ≥ 3 hari (berisiko mengunci absensi siswa). Segera validasi.`
+            : 'Validasi wajib dilakukan maksimal 3 hari setelah pengisian jurnal siswa.',
         targetTab: 'jurnal',
-        dueBadge: overdueJrnCount > 0 ? 'Tenggat ≥ 2 Hari' : 'Antrean Review',
+        dueBadge: overdueJrnCount > 0 ? 'Tenggat > 3 Hari!' : 'Antrean Validasi',
       });
     }
     if (pendingCorr.length > 0) {
@@ -1664,12 +1727,32 @@ export function buildRoleNotificationItems(params: {
     const notCheckedIn = myStudents.filter(
       (s) => !data.attendanceRecords.some((a) => a.studentId === s.id && a.date === today)
     );
-    const pendingJrn = data.dailyJournals.filter(
-      (j) => myIds.has(j.studentId) && (j.status === 'Submitted' || j.status === 'Reviewed by Admin')
+    const myAttIds = new Set(
+      data.attendanceRecords.filter((a) => myIds.has(a.studentId)).map((a) => a.id)
     );
-    const overdueGuruJrn = pendingJrn.filter(
-      (j) => daysBetweenIsoDates(j.date, today) >= 2
-    ).length;
+    const pendingGuruAtt = data.attendanceValidations.filter(
+      (v) => myAttIds.has(v.attendanceId) && !v.teacherValidatedAt
+    );
+    const pendingJrn = data.dailyJournals.filter(
+      (j) =>
+        myIds.has(j.studentId) &&
+        hasAdminValidatedJournal(j, data.journalReviews) &&
+        !hasTeacherValidatedJournal(j, data.journalReviews) &&
+        j.status !== 'Revision Required'
+    );
+    const delayedStudentsCount = myStudents.filter((s) => {
+      const st = evaluateStudentJournalAndLockoutState({
+        studentId: s.id,
+        today,
+        attendanceRecords: data.attendanceRecords,
+        dailyJournals: data.dailyJournals,
+        journalReviews: data.journalReviews,
+      });
+      return st.pendingTeacherJournalCount >= 3;
+    }).length;
+    const myVisits = (data.teacherVisits ?? []).filter(
+      (v) => !teacher || v.teacherId === teacher.id || v.teacherUserId === userId
+    );
     const endingPlacements = data.placements.filter((p) => {
       if (!myIds.has(p.studentId) || p.status !== 'Aktif') return false;
       const daysLeft = daysBetweenIsoDates(today, p.endDate);
@@ -1682,6 +1765,17 @@ export function buildRoleNotificationItems(params: {
       (l) => l.isFlagged && l.timestamp.startsWith(today)
     ).length;
 
+    if (myVisits.length === 0) {
+      items.push({
+        id: 'notif-guru-visit',
+        severity: 'high',
+        title: 'Wajib Melakukan Kunjungan & Mengisi Jurnal Kunjungan Industri',
+        detail:
+          'Guru pembimbing wajib mengunjungi minimal 1 tempat praktik serta mengisi foto/dokumen, wawancara admin, dan tabel observasi seluruh siswa.',
+        targetTab: 'kunjungan',
+        dueBadge: 'Wajib Kunjungan',
+      });
+    }
     if (activeWarn.length > 0) {
       items.push({
         id: 'notif-guru-warn',
@@ -1692,6 +1786,29 @@ export function buildRoleNotificationItems(params: {
         dueBadge: 'Perlu Pembinaan',
       });
     }
+    if (pendingGuruAtt.length > 0) {
+      items.push({
+        id: 'notif-guru-att-val',
+        severity: 'medium',
+        title: `${pendingGuruAtt.length} Validasi Absen Siap Ditinjau Guru`,
+        detail: 'Absensi telah divalidasi industri dan menunggu pengesahan Guru Pembimbing.',
+        targetTab: 'rekap',
+        dueBadge: 'Tahap Guru',
+      });
+    }
+    if (pendingJrn.length > 0) {
+      items.push({
+        id: 'notif-guru-jrn',
+        severity: delayedStudentsCount > 0 ? 'high' : 'medium',
+        title: `${pendingJrn.length} Jurnal Tervalidasi Industri Menunggu Validasi Guru`,
+        detail:
+          delayedStudentsCount > 0
+            ? `${delayedStudentsCount} siswa sudah menumpuk ≥ 3 jurnal belum divalidasi guru (melebihi 3x membuat siswa tidak bisa absen).`
+            : 'Validasi guru maksimal tertunda 3 kali jurnal agar siswa tetap bisa absen.',
+        targetTab: 'jurnal',
+        dueBadge: delayedStudentsCount > 0 ? 'Batas Tertunda ≥ 3!' : 'Tahap Guru',
+      });
+    }
     if (notCheckedIn.length > 0) {
       items.push({
         id: 'notif-guru-att',
@@ -1700,19 +1817,6 @@ export function buildRoleNotificationItems(params: {
         detail: 'Pantau status kehadiran hari ini atau hubungi pembimbing lapangan.',
         targetTab: 'dashboard',
         dueBadge: 'Pantau Hari Ini',
-      });
-    }
-    if (pendingJrn.length > 0) {
-      items.push({
-        id: 'notif-guru-jrn',
-        severity: overdueGuruJrn > 0 ? 'high' : 'medium',
-        title: `${pendingJrn.length} Jurnal Menunggu Evaluasi Guru`,
-        detail:
-          overdueGuruJrn > 0
-            ? `${overdueGuruJrn} jurnal menunggu evaluasi ≥ 2 hari. Segera berikan komentar & bintang guru.`
-            : 'Berikan komentar pembinaan dan tanda bintang guru (1–5★).',
-        targetTab: 'jurnal',
-        dueBadge: overdueGuruJrn > 0 ? `Tenggat ≥ 2 Hari` : 'Antrean Evaluasi',
       });
     }
     if (endingPlacements.length > 0) {
@@ -2635,6 +2739,246 @@ export function classifyMonthlyAttendanceDay(params: {
     taskRole: schedule?.taskRole ?? null,
     note: null,
   };
+}
+
+export function hasAdminValidatedJournal(
+  journal: DailyJournal,
+  reviews: JournalReview[]
+): boolean {
+  return (
+    journal.status === 'Reviewed by Admin' ||
+    journal.status === 'Reviewed by Teacher' ||
+    journal.status === 'Completed' ||
+    reviews.some(
+      (r) => r.journalId === journal.id && r.reviewerRole === 'admin_industri'
+    )
+  );
+}
+
+export function hasTeacherValidatedJournal(
+  journal: DailyJournal,
+  reviews: JournalReview[]
+): boolean {
+  return (
+    journal.status === 'Reviewed by Teacher' ||
+    journal.status === 'Completed' ||
+    reviews.some((r) => r.journalId === journal.id && r.reviewerRole === 'guru')
+  );
+}
+
+export interface StudentJournalCycleAndLockoutState {
+  practiceDaysCount: number;
+  unlockedCycles: number;
+  submittedJournalCount: number;
+  nextCycleTargetDays: number;
+  daysUntilNextCycle: number;
+  canCreateNewJournal: boolean;
+  overdueMissingJournal: boolean;
+  overdueMissingJournalDueDate: string | null;
+  overdueMissingJournalDays: number;
+  overdueUnvalidatedByAdmin: boolean;
+  overdueUnvalidatedJournalDate: string | null;
+  overdueUnvalidatedJournalDays: number;
+  pendingTeacherJournalCount: number;
+  exceededTeacherValidationDelay: boolean;
+  attendanceLocked: boolean;
+  lockReasons: string[];
+}
+
+export function evaluateStudentJournalAndLockoutState(params: {
+  studentId: string;
+  today: string;
+  attendanceRecords: AttendanceRecord[];
+  dailyJournals: DailyJournal[];
+  journalReviews: JournalReview[];
+}): StudentJournalCycleAndLockoutState {
+  const { studentId, today, attendanceRecords, dailyJournals, journalReviews } = params;
+
+  const practiceDates = Array.from(
+    new Set(
+      attendanceRecords
+        .filter(
+          (a) =>
+            a.studentId === studentId &&
+            (a.attendanceStatus === 'Hadir' ||
+              a.attendanceStatus === 'Terlambat' ||
+              a.attendanceStatus === 'Tugas Luar')
+        )
+        .map((a) => a.date)
+    )
+  ).sort((a, b) => a.localeCompare(b));
+
+  const practiceDaysCount = practiceDates.length;
+  const unlockedCycles = Math.floor(practiceDaysCount / 5);
+
+  const studentJournals = dailyJournals
+    .filter((j) => j.studentId === studentId)
+    .sort((a, b) => a.date.localeCompare(b.date));
+  const nonDraftJournals = studentJournals.filter((j) => j.status !== 'Draft');
+  const submittedJournalCount = nonDraftJournals.length;
+
+  const canCreateNewJournal = unlockedCycles > submittedJournalCount;
+  const nextCycleTargetDays = (submittedJournalCount + 1) * 5;
+  const daysUntilNextCycle = Math.max(0, nextCycleTargetDays - practiceDaysCount);
+
+  let overdueMissingJournal = false;
+  let overdueMissingJournalDueDate: string | null = null;
+  let overdueMissingJournalDays = 0;
+
+  for (let cycle = 1; cycle <= unlockedCycles; cycle += 1) {
+    if (!nonDraftJournals[cycle - 1]) {
+      const milestoneDate = practiceDates[cycle * 5 - 1];
+      const elapsed = daysBetweenIsoDates(milestoneDate, today);
+      if (elapsed > 3) {
+        overdueMissingJournal = true;
+        overdueMissingJournalDueDate = milestoneDate;
+        overdueMissingJournalDays = elapsed;
+        break;
+      }
+    }
+  }
+
+  let overdueUnvalidatedByAdmin = false;
+  let overdueUnvalidatedJournalDate: string | null = null;
+  let overdueUnvalidatedJournalDays = 0;
+
+  for (const jrn of nonDraftJournals) {
+    if (!hasAdminValidatedJournal(jrn, journalReviews)) {
+      const waitingDays = daysBetweenIsoDates(jrn.date, today);
+      if (waitingDays > 3) {
+        overdueUnvalidatedByAdmin = true;
+        overdueUnvalidatedJournalDate = jrn.date;
+        overdueUnvalidatedJournalDays = waitingDays;
+        break;
+      }
+    }
+  }
+
+  const pendingTeacherJournalCount = studentJournals.filter(
+    (j) =>
+      hasAdminValidatedJournal(j, journalReviews) &&
+      !hasTeacherValidatedJournal(j, journalReviews) &&
+      j.status !== 'Revision Required'
+  ).length;
+
+  const exceededTeacherValidationDelay = pendingTeacherJournalCount > 3;
+
+  const lockReasons: string[] = [];
+  if (overdueMissingJournal && overdueMissingJournalDueDate) {
+    lockReasons.push(
+      `Jurnal siklus 5 hari praktik (jatuh tempo ${overdueMissingJournalDueDate}) belum dibuat dan telah melewati batas 3 hari (${overdueMissingJournalDays} hari).`
+    );
+  }
+  if (overdueUnvalidatedByAdmin && overdueUnvalidatedJournalDate) {
+    lockReasons.push(
+      `Jurnal tanggal ${overdueUnvalidatedJournalDate} belum divalidasi Admin Tempat Praktik lebih dari 3 hari (${overdueUnvalidatedJournalDays} hari).`
+    );
+  }
+  if (exceededTeacherValidationDelay) {
+    lockReasons.push(
+      `Validasi Guru Pembimbing tertunda pada ${pendingTeacherJournalCount} jurnal (melebihi batas maksimal 3 kali jurnal).`
+    );
+  }
+
+  const attendanceLocked =
+    overdueMissingJournal || overdueUnvalidatedByAdmin || exceededTeacherValidationDelay;
+
+  return {
+    practiceDaysCount,
+    unlockedCycles,
+    submittedJournalCount,
+    nextCycleTargetDays,
+    daysUntilNextCycle,
+    canCreateNewJournal,
+    overdueMissingJournal,
+    overdueMissingJournalDueDate,
+    overdueMissingJournalDays,
+    overdueUnvalidatedByAdmin,
+    overdueUnvalidatedJournalDate,
+    overdueUnvalidatedJournalDays,
+    pendingTeacherJournalCount,
+    exceededTeacherValidationDelay,
+    attendanceLocked,
+    lockReasons,
+  };
+}
+
+export function buildTeacherVisitObservationRoster(params: {
+  locationId: string;
+  students: Student[];
+  placements: StudentPlacement[];
+  attendanceRecords: AttendanceRecord[];
+}): TeacherVisitObservation[] {
+  const activePlcs = params.placements.filter(
+    (p) => p.locationId === params.locationId && p.status === 'Aktif'
+  );
+  const stuMap = new Map(params.students.map((s) => [s.id, s]));
+  const roster: TeacherVisitObservation[] = [];
+
+  for (const plc of activePlcs) {
+    const stu = stuMap.get(plc.studentId);
+    if (!stu) continue;
+    const latestAtt = params.attendanceRecords
+      .filter((a) => a.studentId === stu.id && a.locationId === params.locationId)
+      .sort(
+        (a, b) =>
+          b.date.localeCompare(a.date) ||
+          (b.checkInTime ?? '').localeCompare(a.checkInTime ?? '')
+      )[0];
+
+    roster.push({
+      studentId: stu.id,
+      studentName: stu.name,
+      nis: stu.nis,
+      className: stu.className,
+      lastAttendancePosition:
+        latestAtt?.taskRole || plc.assignedDivision || 'Belum ada posisi bertugas',
+      lastAttendanceDate: latestAtt?.date ?? null,
+      lastAttendanceTime: latestAtt?.checkInTime ?? null,
+      disciplineScore: 4,
+      workAttitudeEthicsScore: 4,
+      initiativeLearningScore: 4,
+      competencyPerformanceScore: 4,
+      note: '',
+    });
+  }
+
+  return roster.sort((a, b) => a.studentName.localeCompare(b.studentName));
+}
+
+export function validateVisitAttachmentDataUrl(rawUrl: string | null | undefined): {
+  valid: boolean;
+  normalized: string | null;
+  error?: string;
+} {
+  if (rawUrl === null || rawUrl === undefined) {
+    return { valid: true, normalized: null };
+  }
+  const trimmed = String(rawUrl).trim();
+  if (!trimmed) return { valid: true, normalized: null };
+
+  if (/^data:/i.test(trimmed)) {
+    const allowedPrefix =
+      /^data:(image\/(png|jpeg|jpg|webp)|application\/pdf);base64,[A-Za-z0-9+/=]+$/i;
+    if (!allowedPrefix.test(trimmed)) {
+      return {
+        valid: false,
+        normalized: null,
+        error:
+          'Format dokumen/foto kunjungan harus JPG, PNG, WEBP, atau PDF.',
+      };
+    }
+    if (trimmed.length > 3_600_000) {
+      return {
+        valid: false,
+        normalized: null,
+        error: 'Ukuran file lampiran kunjungan maksimal sekitar 2,5 MB.',
+      };
+    }
+    return { valid: true, normalized: trimmed };
+  }
+
+  return sanitizeExternalHttpUrl(trimmed);
 }
 
 

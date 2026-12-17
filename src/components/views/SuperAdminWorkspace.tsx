@@ -197,6 +197,13 @@ export const SuperAdminWorkspace: React.FC = () => {
 
   const handleSaveLocation = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!Number.isFinite(locRadius) || locRadius < 10 || locRadius > 250) {
+      setFeedback({
+        ok: false,
+        message: 'Radius toleransi lokasi presensi harus antara 10 hingga maksimal 250 meter.',
+      });
+      return;
+    }
     const res = await savePracticeLocation({
       id: editingLocation?.id,
       name: locName,
@@ -1748,13 +1755,13 @@ export const SuperAdminWorkspace: React.FC = () => {
               </div>
               <div>
                 <label htmlFor="loc-rad" className="block text-xs font-semibold text-slate-700 mb-1">
-                  Radius (m)
+                  Radius (Maks. 250 m)
                 </label>
                 <input
                   id="loc-rad"
                   type="number"
                   min={10}
-                  max={5000}
+                  max={250}
                   required
                   value={locRadius}
                   onChange={(e) => setLocRadius(Number(e.target.value))}

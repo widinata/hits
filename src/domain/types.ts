@@ -170,6 +170,11 @@ export interface AttendanceValidation {
   notes: string;
   followUpFlag: 'Aman' | 'Perlu bimbingan' | 'Perlu perhatian';
   validatedAt: string;
+  teacherValidatorId?: string | null;
+  teacherValidatorName?: string | null;
+  teacherVerdict?: 'Valid' | 'Perlu Pembinaan' | 'Ditolak' | null;
+  teacherNotes?: string | null;
+  teacherValidatedAt?: string | null;
 }
 
 export interface AttendanceCorrection {
@@ -378,5 +383,40 @@ export interface SessionArchiveMeta {
   createdByUserId: string;
   createdByName: string;
   summary: SessionArchiveSummary;
+}
+
+export interface TeacherVisitObservation {
+  studentId: string;
+  studentName: string;
+  nis: string;
+  className: string;
+  lastAttendancePosition: string;
+  lastAttendanceDate: string | null;
+  lastAttendanceTime: string | null;
+  disciplineScore: number; // 1-5 Kedisiplinan
+  workAttitudeEthicsScore: number; // 1-5 Sikap Kerja dan Etika
+  initiativeLearningScore: number; // 1-5 Inisiatif dan Kemampuan Belajar
+  competencyPerformanceScore: number; // 1-5 Kesesuaian Kompetensi dan Kinerja
+  note?: string | null;
+}
+
+export interface TeacherVisit {
+  id: string;
+  teacherId: string;
+  teacherUserId: string;
+  teacherName: string;
+  locationId: string;
+  locationName: string;
+  visitDate: string; // YYYY-MM-DD
+  adminContactName: string;
+  activityDescription: string;
+  obstacles: string;
+  specialNotes: string;
+  adminInterviewSummary: string;
+  attachmentName: string | null;
+  attachmentDataUrl: string | null;
+  observations: TeacherVisitObservation[];
+  createdAt: string;
+  updatedAt: string;
 }
 

@@ -2,9 +2,11 @@ import { and, eq, inArray } from 'drizzle-orm';
 import { addDaysIso, getTodayIsoDate } from '../../data/seedData.ts';
 import {
   detectPlacementAndShiftConflict,
+  MAX_ATTENDANCE_RADIUS_METERS,
   normalizeBulkDivisionAssignments,
   normalizeUniqueIdSelection,
   swapScheduleShifts,
+  validatePracticeRadiusMeters,
   type ParsedMonthlyScheduleRow,
 } from '../../domain/rules.ts';
 import type {
@@ -256,6 +258,14 @@ export async function savePracticeLocationDb(
       }
     }
 
+    const radCheck = validatePracticeRadiusMeters(input.radiusMeters);
+    if (!radCheck.valid) {
+      return {
+        ok: false,
+        message: radCheck.error || `Radius maksimal ${MAX_ATTENDANCE_RADIUS_METERS} meter.`,
+      };
+    }
+
     const payload = {
       id: locId,
       name: input.name.trim(),
@@ -263,7 +273,7 @@ export async function savePracticeLocationDb(
       address: input.address.trim(),
       latitude: lat,
       longitude: lng,
-      radiusMeters: Math.max(10, Math.round(Number(input.radiusMeters) || 120)),
+      radiusMeters: radCheck.normalized,
       dynamicQrCode:
         existing?.dynamicQrCode ?? `PRK-${Math.floor(1000 + Math.random() * 9000)}`,
       qrUpdatedAt: existing?.qrUpdatedAt ?? nowIso(),
@@ -467,16 +477,33 @@ export async function savePlacementDb(
         .from(practiceAdmins)
         .where(eq(practiceAdmins.userId, actor.id))
         .limit(1);
-      if (padm && existing && existing.locationId !== padm.locationId) {
+      if (!padm) {
+        return { ok: false, message: 'Profil Admin Tempat Praktik tidak ditemukan.' };
+      }
+      if (!existing) {
         return {
           ok: false,
-          message: 'Admin Tempat Praktik hanya dapat mengubah data siswa di lokasinya saat ini.',
+          message:
+            'Admin Tempat Praktik tidak dapat menambahkan penempatan siswa baru. Penempatan siswa didaftarkan oleh Guru Pembimbing.',
         };
       }
-      if (padm && !existing && input.locationId !== padm.locationId) {
+      const elsewhereActive = studentPlacements.find(
+        (p) =>
+          p.locationId !== padm.locationId &&
+          (p.status === 'Aktif' || p.status === 'Menunggu Validasi Admin')
+      );
+      if (elsewhereActive) {
         return {
           ok: false,
-          message: 'Admin Tempat Praktik tidak dapat menerbitkan penempatan baru di lokasi lain.',
+          message:
+            'Siswa ini sudah memiliki tempat praktik aktif/terdaftar di lokasi lain dan tidak dapat dikelola oleh Admin Tempat Praktik lokasi ini.',
+        };
+      }
+      if (existing.locationId !== padm.locationId || input.locationId !== padm.locationId) {
+        return {
+          ok: false,
+          message:
+            'Admin Tempat Praktik hanya dapat mengubah divisi atau shift siswa di tempat praktiknya sendiri.',
         };
       }
     }
@@ -601,7 +628,10 @@ export async function savePlacementDb(
       shiftName: input.shiftName,
       checkInStart: input.checkInStart,
       checkOutEnd: input.checkOutEnd,
-      radiusMeters: nextLoc?.radiusMeters ?? input.radiusMeters ?? 150,
+      radiusMeters: Math.min(
+        MAX_ATTENDANCE_RADIUS_METERS,
+        Math.max(10, nextLoc?.radiusMeters ?? input.radiusMeters ?? 150)
+      ),
       assignedDivision: resolvedDivision,
       status: effectiveStatus,
     };
@@ -1179,8 +1209,14 @@ export async function bulkSavePlacementsDb(
   }
 ): Promise<MutationResult> {
   try {
-    if (!['super_admin', 'admin_industri', 'guru'].includes(actor.role)) {
-      return { ok: false, message: 'Tidak memiliki izin menempatkan siswa.' };
+    if (!['super_admin', 'guru'].includes(actor.role)) {
+      return {
+        ok: false,
+        message:
+          actor.role === 'admin_industri'
+            ? 'Admin Tempat Praktik tidak dapat menambahkan penempatan siswa baru. Penempatan siswa dilakukan oleh Guru Pembimbing.'
+            : 'Tidak memiliki izin menempatkan siswa.',
+      };
     }
 
     const cleanIds = normalizeUniqueIdSelection(input.studentIds ?? []);

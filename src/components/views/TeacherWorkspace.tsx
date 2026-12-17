@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   BarChart3,
   BookOpen,
+  Building2,
   Calendar,
   CheckSquare,
   ClipboardList,
@@ -22,7 +23,10 @@ import {
   calculateAttendanceSummary,
   computeCompetencyAverages,
   deriveCheckOutStatusForRecord,
+  evaluateStudentJournalAndLockoutState,
   formatCsvExport,
+  hasAdminValidatedJournal,
+  hasTeacherValidatedJournal,
   sanitizeExternalHttpUrl,
 } from '../../domain/rules';
 import type {
@@ -58,6 +62,7 @@ import { StudentPortfolioRecapPanel } from '../shared/StudentPortfolioRecapPanel
 import { ToastBanner, type FeedbackBanner } from '../shared/ToastBanner';
 import { UserAvatar } from '../shared/UserAvatar';
 import { BulkGuidanceCard } from './teacher/BulkGuidanceCard';
+import { TeacherVisitPanel } from './teacher/TeacherVisitPanel';
 
 export const TeacherWorkspace: React.FC = () => {
   const {
@@ -66,6 +71,9 @@ export const TeacherWorkspace: React.FC = () => {
     today,
     isReadOnlyArchive,
     reviewJournal,
+    validateAttendanceByTeacher,
+    saveTeacherVisit,
+    deleteTeacherVisit,
     updateWarningStatus,
     createManualWarning,
     runAutoWarningScan,
@@ -163,6 +171,37 @@ export const TeacherWorkspace: React.FC = () => {
     [myAttendance]
   );
 
+  const myVisits = useMemo(
+    () =>
+      db.teacherVisits
+        .filter((v) =>
+          currentUser?.role === 'super_admin' ? true : teacher ? v.teacherId === teacher.id : false
+        )
+        .sort((a, b) => b.visitDate.localeCompare(a.visitDate)),
+    [db.teacherVisits, teacher, currentUser?.role]
+  );
+
+  const delayedTeacherJournalStudents = useMemo(
+    () =>
+      myStudents
+        .map((stu) => ({
+          student: stu,
+          state: evaluateStudentJournalAndLockoutState({
+            studentId: stu.id,
+            attendanceRecords: db.attendanceRecords,
+            dailyJournals: db.dailyJournals,
+            journalReviews: db.journalReviews,
+            today,
+          }),
+        }))
+        .filter(
+          (item) =>
+            item.state.pendingTeacherJournalCount >= 3 ||
+            item.state.exceededTeacherValidationDelay
+        ),
+    [myStudents, db.attendanceRecords, db.dailyJournals, db.journalReviews, today]
+  );
+
   // Drill-down selected student (sync automatically when switching between the 3 teachers)
   const [selectedStudentId, setSelectedStudentId] = useState<string>(
     myStudents[0]?.id ?? ''
@@ -193,6 +232,12 @@ export const TeacherWorkspace: React.FC = () => {
   const [editingJournal, setEditingJournal] = useState<DailyJournal | null>(null);
   const [editingVal, setEditingVal] = useState<AttendanceValidation | null>(null);
   const [editingReview, setEditingReview] = useState<JournalReview | null>(null);
+  const [teacherValTarget, setTeacherValTarget] = useState<{
+    attendance: AttendanceRecord;
+    validation: AttendanceValidation;
+  } | null>(null);
+  const [teacherVerdict, setTeacherVerdict] = useState<'Valid' | 'Perlu Pembinaan' | 'Ditolak'>('Valid');
+  const [teacherValNotes, setTeacherValNotes] = useState('');
 
   // Teacher Journal Comment & Star inputs
   const [journalSubView, setJournalSubView] = useState<'review' | 'recap' | 'portfolio'>('review');
@@ -319,12 +364,21 @@ export const TeacherWorkspace: React.FC = () => {
     { id: 'siswa', label: 'Siswa & Perkembangan', shortLabel: 'Siswa', icon: Users },
     { id: 'jadwal', label: 'Jadwal & Data Praktik', shortLabel: 'Jadwal', icon: Calendar },
     {
+      id: 'kunjungan',
+      label: 'Kunjungan Industri',
+      shortLabel: 'Kunjungan',
+      icon: Building2,
+      badgeCount: myVisits.length === 0 ? 1 : undefined,
+    },
+    {
       id: 'jurnal',
       label: 'Jurnal & Evaluasi',
       shortLabel: 'Jurnal',
       icon: BookOpen,
       badgeCount: myJournals.filter(
-        (j) => j.status === 'Submitted' || j.status === 'Reviewed by Admin'
+        (j) =>
+          hasAdminValidatedJournal(j, db.journalReviews) &&
+          !hasTeacherValidatedJournal(j, db.journalReviews)
       ).length,
     },
     {
@@ -418,6 +472,26 @@ export const TeacherWorkspace: React.FC = () => {
             scopeLabel={teacher?.name ?? 'Siswa Bimbingan'}
             onOpenJournals={() => setActiveTab('jurnal')}
           />
+
+          {myVisits.length === 0 && teacher && (
+            <div className="bg-amber-50 border border-amber-300 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-bold text-amber-950">
+                  Kewajiban Kunjungan Tempat Praktik Belum Terisi
+                </h2>
+                <p className="text-xs text-amber-900 mt-0.5">
+                  Guru pembimbing wajib mengunjungi minimal 1 lokasi praktik dan mengisi jurnal kunjungan beserta observasi penilaian (1–5) seluruh siswa di lokasi tersebut.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveTab('kunjungan')}
+                className="px-4 py-2 text-xs font-semibold text-white bg-amber-700 hover:bg-amber-800 rounded-lg whitespace-nowrap self-start sm:self-center"
+              >
+                Isi Jurnal Kunjungan
+              </button>
+            </div>
+          )}
 
           <NotificationAlertPanel
             onNavigateTab={setActiveTab}
@@ -956,6 +1030,24 @@ export const TeacherWorkspace: React.FC = () => {
         </div>
       )}
 
+      {/* 2C. KUNJUNGAN INDUSTRI */}
+      {activeTab === 'kunjungan' && (
+        <TeacherVisitPanel
+          teacher={teacher ?? null}
+          currentUserRole={currentUser?.role ?? 'guru'}
+          visits={myVisits}
+          locations={db.practiceLocations}
+          students={db.students}
+          placements={db.placements}
+          attendanceRecords={db.attendanceRecords}
+          today={today}
+          isReadOnlyArchive={isReadOnlyArchive}
+          onSaveVisit={saveTeacherVisit}
+          onDeleteVisit={deleteTeacherVisit}
+          onFeedback={setFeedback}
+        />
+      )}
+
       {/* 3. JURNAL & EVALUASI */}
       {activeTab === 'jurnal' && (
         <div className="space-y-4">
@@ -965,7 +1057,7 @@ export const TeacherWorkspace: React.FC = () => {
                 Monitoring Jurnal, Tanda Bintang &amp; Rekap Guru
               </h1>
               <p className="text-sm text-slate-600 mt-0.5">
-                Periksa tautan foto Google Drive/media sosial, berikan komentar pembinaan dan tanda bintang (1–5★), serta cetak rekap mingguan/bulanan.
+                Validasi jurnal oleh Guru dilakukan setelah Admin Tempat Praktik memvalidasi terlebih dahulu. Tertunda &gt;3 jurnal mengunci absen siswa.
               </p>
             </div>
             <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg self-start">
@@ -1001,6 +1093,21 @@ export const TeacherWorkspace: React.FC = () => {
             </div>
           </div>
 
+          {delayedTeacherJournalStudents.length > 0 && journalSubView === 'review' && (
+            <div className="bg-red-50 border border-red-200 rounded-xl p-4 text-xs text-red-900 space-y-1">
+              <p className="font-bold">
+                Peringatan Batas Tunda Validasi Guru (Maksimal 3 Jurnal):
+              </p>
+              <p>
+                Siswa berikut memiliki 3 atau lebih jurnal yang sudah divalidasi industri namun menunggu validasi Guru (absensi siswa terkunci jika melebihi 3):{' '}
+                {delayedTeacherJournalStudents
+                  .map((d) => `${d.student.name} (${d.state.pendingTeacherJournalCount} jurnal)`)
+                  .join(', ')}
+                .
+              </p>
+            </div>
+          )}
+
           {journalSubView === 'recap' ? (
             <JournalRecapPanel
               journals={myJournals}
@@ -1032,6 +1139,9 @@ export const TeacherWorkspace: React.FC = () => {
               const stu = myStudents.find((s) => s.id === j.studentId);
               const loc = db.practiceLocations.find((l) => l.id === j.locationId);
               const reviews = db.journalReviews.filter((r) => r.journalId === j.id);
+              const adminValidated = hasAdminValidatedJournal(j, db.journalReviews);
+              const teacherValidated = hasTeacherValidatedJournal(j, db.journalReviews);
+              const waitingAdminFirst = !adminValidated && currentUser?.role === 'guru';
               const urlCheck = sanitizeExternalHttpUrl(j.evidenceUrl);
               const currentStar = starMap[j.id] ?? 5;
               const currentStarNote = starNoteMap[j.id] ?? '';
@@ -1051,6 +1161,24 @@ export const TeacherWorkspace: React.FC = () => {
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">
                       <StatusLabel value={j.status} />
+                      <span
+                        className={`px-2 py-0.5 text-[11px] font-semibold rounded-md border ${
+                          adminValidated
+                            ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                            : 'bg-amber-50 text-amber-800 border-amber-200'
+                        }`}
+                      >
+                        {adminValidated ? 'Industri: Tervalidasi' : 'Industri: Belum'}
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 text-[11px] font-semibold rounded-md border ${
+                          teacherValidated
+                            ? 'bg-blue-50 text-blue-800 border-blue-200'
+                            : 'bg-slate-50 text-slate-600 border-slate-200'
+                        }`}
+                      >
+                        {teacherValidated ? 'Guru: Tervalidasi' : 'Guru: Belum'}
+                      </span>
                       <button
                         type="button"
                         disabled={isReadOnlyArchive}
@@ -1163,6 +1291,11 @@ export const TeacherWorkspace: React.FC = () => {
                   )}
 
                   <div className="pt-2 border-t border-slate-100 space-y-2.5">
+                    {waitingAdminFirst && (
+                      <div className="px-3 py-2 text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg">
+                        Menunggu validasi Admin Tempat Praktik terlebih dahulu sebelum Guru dapat memvalidasi jurnal ini.
+                      </div>
+                    )}
                     <div className="flex flex-col md:flex-row md:items-center gap-3">
                       <StarRatingPicker
                         value={currentStar}
@@ -1209,6 +1342,7 @@ export const TeacherWorkspace: React.FC = () => {
                       <div className="sm:col-span-3 flex gap-1.5">
                         <button
                           type="button"
+                          disabled={waitingAdminFirst || isReadOnlyArchive}
                           onClick={async () => {
                             const res = await reviewJournal({
                               journalId: j.id,
@@ -1225,7 +1359,7 @@ export const TeacherWorkspace: React.FC = () => {
                               setStarNoteMap((prev) => ({ ...prev, [j.id]: '' }));
                             }
                           }}
-                          className="flex-1 px-3 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg whitespace-nowrap"
+                          className="flex-1 px-3 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg whitespace-nowrap disabled:opacity-50"
                         >
                           Simpan ★ &amp; Selesai
                         </button>
@@ -1564,10 +1698,57 @@ export const TeacherWorkspace: React.FC = () => {
                           </div>
                         </td>
                         <td className="py-3 px-4">
-                          <StatusLabel value={att.validationStatus} />
+                          <div className="space-y-1">
+                            <StatusLabel value={att.validationStatus} />
+                            {existingVal ? (
+                              <span
+                                className={`block text-[11px] font-semibold ${
+                                  existingVal.teacherVerdict
+                                    ? existingVal.teacherVerdict === 'Valid'
+                                      ? 'text-emerald-700'
+                                      : 'text-amber-700'
+                                    : 'text-blue-700'
+                                }`}
+                              >
+                                {existingVal.teacherVerdict
+                                  ? `Guru: ${existingVal.teacherVerdict}`
+                                  : 'Guru: Siap Divalidasi'}
+                              </span>
+                            ) : (
+                              <span className="block text-[11px] text-slate-500">
+                                Menunggu Industri
+                              </span>
+                            )}
+                            {existingVal?.teacherNotes && (
+                              <span className="block text-[11px] text-slate-600 max-w-[180px] truncate" title={existingVal.teacherNotes}>
+                                {existingVal.teacherNotes}
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td className="py-3 px-4 text-right whitespace-nowrap">
                           <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                            {existingVal ? (
+                              <button
+                                type="button"
+                                disabled={isReadOnlyArchive}
+                                onClick={() => {
+                                  setTeacherValTarget({ attendance: att, validation: existingVal });
+                                  setTeacherVerdict(existingVal.teacherVerdict ?? 'Valid');
+                                  setTeacherValNotes(existingVal.teacherNotes ?? '');
+                                }}
+                                className="px-2 py-1 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-50"
+                              >
+                                {existingVal.teacherVerdict ? 'Ubah Validasi Guru' : 'Validasi Guru'}
+                              </button>
+                            ) : (
+                              <span
+                                title="Menunggu Validasi Admin Tempat Praktik terlebih dahulu"
+                                className="px-2 py-1 text-[11px] font-medium text-slate-500 bg-slate-100 rounded-lg"
+                              >
+                                Tunggu Industri
+                              </span>
+                            )}
                             <button
                               type="button"
                               disabled={isReadOnlyArchive}
@@ -1983,6 +2164,92 @@ export const TeacherWorkspace: React.FC = () => {
         onClose={() => setEditingReview(null)}
         onFeedback={setFeedback}
       />
+
+      {/* Modal: Validasi Absensi oleh Guru Pembimbing (Setelah Validasi Industri) */}
+      <Modal
+        open={Boolean(teacherValTarget)}
+        onClose={() => setTeacherValTarget(null)}
+        title="Validasi Absensi oleh Guru Pembimbing"
+      >
+        {teacherValTarget && (
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const res = await validateAttendanceByTeacher({
+                validationId: teacherValTarget.validation.id,
+                verdict: teacherVerdict,
+                notes: teacherValNotes,
+              });
+              setFeedback({ ok: res.ok, message: res.message });
+              if (res.ok) setTeacherValTarget(null);
+            }}
+            className="space-y-4"
+          >
+            <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs space-y-1">
+              <div className="font-semibold text-slate-900">
+                {myStudents.find((s) => s.id === teacherValTarget.attendance.studentId)?.name ?? 'Siswa'} ·{' '}
+                {teacherValTarget.attendance.date}
+              </div>
+              <div className="text-slate-600">
+                Validasi Industri:{' '}
+                <span className="font-semibold">
+                  {db.practiceAdmins.find((a) => a.id === teacherValTarget.validation.validatorId)?.name ??
+                    teacherValTarget.validation.validatorId}
+                </span>{' '}
+                ({teacherValTarget.validation.finalAttendanceStatus})
+              </div>
+              {teacherValTarget.validation.notes && (
+                <div className="text-slate-600">Catatan Industri: {teacherValTarget.validation.notes}</div>
+              )}
+            </div>
+            <div>
+              <label htmlFor="tv-verdict" className="block text-xs font-semibold text-slate-700 mb-1">
+                Keputusan Validasi Guru
+              </label>
+              <select
+                id="tv-verdict"
+                value={teacherVerdict}
+                onChange={(e) =>
+                  setTeacherVerdict(e.target.value as 'Valid' | 'Perlu Pembinaan' | 'Ditolak')
+                }
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+              >
+                <option value="Valid">Valid (Sesuai Laporan Industri)</option>
+                <option value="Perlu Pembinaan">Perlu Pembinaan</option>
+                <option value="Ditolak">Ditolak</option>
+              </select>
+            </div>
+            <div>
+              <label htmlFor="tv-notes" className="block text-xs font-semibold text-slate-700 mb-1">
+                Catatan Guru Pembimbing
+              </label>
+              <textarea
+                id="tv-notes"
+                rows={3}
+                value={teacherValNotes}
+                onChange={(e) => setTeacherValNotes(e.target.value)}
+                placeholder="Catatan pembinaan atau verifikasi kehadiran..."
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setTeacherValTarget(null)}
+                className="px-4 py-2 text-xs font-semibold text-slate-700 border border-slate-300 rounded-lg"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg"
+              >
+                Simpan Validasi Guru
+              </button>
+            </div>
+          </form>
+        )}
+      </Modal>
     </LayoutShell>
   );
 };

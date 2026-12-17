@@ -218,13 +218,23 @@ export const PlacementEditModal: React.FC<{
     if (res.ok) onClose();
   };
 
+  const isIndustryAdmin = currentUser?.role === 'admin_industri';
+
   return (
     <Modal
       open={open}
       onClose={onClose}
-      title={initialPlacement ? 'Ubah Data Praktik (Tempat & Shift)' : 'Tempatkan / Tarik Siswa ke Tempat Praktik'}
+      title={
+        isIndustryAdmin
+          ? 'Edit Bagian / Divisi & Shift Praktik Siswa'
+          : initialPlacement
+          ? 'Ubah Data Praktik (Tempat & Shift)'
+          : 'Tempatkan / Tarik Siswa ke Tempat Praktik'
+      }
       subtitle={
-        currentUser?.role === 'guru'
+        isIndustryAdmin
+          ? 'Admin Tempat Praktik dapat mengubah bagian/divisi dan shift siswa di lokasi praktik Anda.'
+          : currentUser?.role === 'guru'
           ? 'Sistem memvalidasi agar tidak terjadi double tempat atau double shift. Penempatan dari Guru berstatus Menunggu Validasi Admin.'
           : 'Sistem memeriksa penempatan aktif siswa untuk mencegah double tempat dan double shift.'
       }
@@ -344,8 +354,9 @@ export const PlacementEditModal: React.FC<{
             <select
               id="pm-adm"
               value={adminId}
+              disabled={isIndustryAdmin}
               onChange={(e) => setAdminId(e.target.value)}
-              className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+              className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white disabled:bg-slate-100"
             >
               {db.practiceAdmins.map((a) => (
                 <option key={a.id} value={a.id}>
@@ -361,8 +372,9 @@ export const PlacementEditModal: React.FC<{
             <select
               id="pm-tch"
               value={teacherId}
+              disabled={isIndustryAdmin}
               onChange={(e) => setTeacherId(e.target.value)}
-              className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+              className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white disabled:bg-slate-100"
             >
               {db.teachers.map((t) => (
                 <option key={t.id} value={t.id}>
@@ -462,8 +474,12 @@ export const PlacementEditModal: React.FC<{
             >
               <option value="Menunggu Validasi Admin">Menunggu Validasi Admin</option>
               <option value="Aktif">Aktif</option>
-              <option value="Perubahan Penempatan">Perubahan Penempatan</option>
-              <option value="Selesai">Selesai</option>
+              {!isIndustryAdmin && (
+                <>
+                  <option value="Perubahan Penempatan">Perubahan Penempatan</option>
+                  <option value="Selesai">Selesai</option>
+                </>
+              )}
               <option value="Ditolak">Ditolak</option>
             </select>
           </div>

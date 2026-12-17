@@ -184,6 +184,11 @@ export const attendanceValidations = pgTable('attendance_validations', {
   notes: text('notes').notNull(),
   followUpFlag: text('follow_up_flag').notNull(),
   validatedAt: text('validated_at').notNull(),
+  teacherValidatorId: text('teacher_validator_id'),
+  teacherValidatorName: text('teacher_validator_name'),
+  teacherVerdict: text('teacher_verdict'),
+  teacherNotes: text('teacher_notes'),
+  teacherValidatedAt: text('teacher_validated_at'),
 });
 
 export const attendanceCorrections = pgTable('attendance_corrections', {
@@ -379,6 +384,43 @@ export const sessionArchives = pgTable('session_archives', {
     }>()
     .notNull(),
   snapshotJson: jsonb('snapshot_json').$type<Record<string, unknown>>().notNull(),
+});
+
+export const teacherVisits = pgTable('teacher_visits', {
+  id: text('id').primaryKey(),
+  teacherId: text('teacher_id').notNull(),
+  teacherUserId: text('teacher_user_id').notNull(),
+  teacherName: text('teacher_name').notNull(),
+  locationId: text('location_id').notNull(),
+  locationName: text('location_name').notNull(),
+  visitDate: text('visit_date').notNull(),
+  adminContactName: text('admin_contact_name').notNull(),
+  activityDescription: text('activity_description').notNull(),
+  obstacles: text('obstacles').notNull(),
+  specialNotes: text('special_notes').notNull(),
+  adminInterviewSummary: text('admin_interview_summary').notNull(),
+  attachmentName: text('attachment_name'),
+  attachmentDataUrl: text('attachment_data_url'),
+  observationsJson: jsonb('observations_json')
+    .$type<
+      Array<{
+        studentId: string;
+        studentName: string;
+        nis: string;
+        className: string;
+        lastAttendancePosition: string;
+        lastAttendanceDate: string | null;
+        lastAttendanceTime: string | null;
+        disciplineScore: number;
+        workAttitudeEthicsScore: number;
+        initiativeLearningScore: number;
+        competencyPerformanceScore: number;
+        note?: string | null;
+      }>
+    >()
+    .notNull(),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
 });
 
 export const usersRelations = relations(users, ({ many }) => ({

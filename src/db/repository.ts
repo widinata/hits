@@ -23,6 +23,7 @@ import type {
   StudentPlacement,
   SystemSettings,
   Teacher,
+  TeacherVisit,
   User,
   WarningItem,
 } from '../domain/types.ts';
@@ -61,6 +62,7 @@ import {
   sessionArchives,
   students,
   systemSettings,
+  teacherVisits,
   teachers,
   users,
   warnings,
@@ -83,6 +85,7 @@ export interface ArchiveSnapshotPayload {
   leaveRequests: LeaveOrSickRequest[];
   dailyJournals: DailyJournal[];
   journalReviews: JournalReview[];
+  teacherVisits?: TeacherVisit[];
   warnings: WarningItem[];
   activityLogs: ActivityLog[];
   loginLogs: LoginLog[];
@@ -175,6 +178,32 @@ async function seedDatabaseRows(): Promise<void> {
   await db.insert(leaveRequests).values(seed.leaveRequests).onConflictDoNothing();
   await db.insert(dailyJournals).values(seed.dailyJournals).onConflictDoNothing();
   await db.insert(journalReviews).values(seed.journalReviews).onConflictDoNothing();
+  if (seed.teacherVisits.length > 0) {
+    await db
+      .insert(teacherVisits)
+      .values(
+        seed.teacherVisits.map((v) => ({
+          id: v.id,
+          teacherId: v.teacherId,
+          teacherUserId: v.teacherUserId,
+          teacherName: v.teacherName,
+          locationId: v.locationId,
+          locationName: v.locationName,
+          visitDate: v.visitDate,
+          adminContactName: v.adminContactName,
+          activityDescription: v.activityDescription,
+          obstacles: v.obstacles,
+          specialNotes: v.specialNotes,
+          adminInterviewSummary: v.adminInterviewSummary,
+          attachmentName: v.attachmentName,
+          attachmentDataUrl: v.attachmentDataUrl,
+          observationsJson: v.observations,
+          createdAt: v.createdAt,
+          updatedAt: v.updatedAt,
+        }))
+      )
+      .onConflictDoNothing();
+  }
   await db.insert(warnings).values(seed.warnings).onConflictDoNothing();
   await db.insert(activityLogs).values(seed.activityLogs).onConflictDoNothing();
   await db.insert(loginLogs).values(seed.loginLogs).onConflictDoNothing();
@@ -242,6 +271,7 @@ export async function resetAllToSeedData(): Promise<void> {
   try {
     await db.delete(journalReviews);
     await db.delete(dailyJournals);
+    await db.delete(teacherVisits);
     await db.delete(attendanceCorrections);
     await db.delete(attendanceValidations);
     await db.delete(attendanceRecords);
@@ -469,6 +499,7 @@ export async function captureFullDatabaseSnapshot(): Promise<{
     leaveRows,
     journalRows,
     reviewRows,
+    visitRows,
     warningRows,
     activityRows,
     loginRows,
@@ -488,6 +519,7 @@ export async function captureFullDatabaseSnapshot(): Promise<{
     db.select().from(leaveRequests),
     db.select().from(dailyJournals),
     db.select().from(journalReviews),
+    db.select().from(teacherVisits).orderBy(desc(teacherVisits.visitDate)),
     db.select().from(warnings),
     db.select().from(activityLogs).orderBy(desc(activityLogs.timestamp)),
     db.select().from(loginLogs).orderBy(desc(loginLogs.timestamp)),
@@ -553,6 +585,12 @@ export async function captureFullDatabaseSnapshot(): Promise<{
         v.finalAttendanceStatus as AttendanceValidation['finalAttendanceStatus'],
       activityAlignment: v.activityAlignment as AttendanceValidation['activityAlignment'],
       followUpFlag: v.followUpFlag as AttendanceValidation['followUpFlag'],
+      teacherValidatorId: v.teacherValidatorId ?? null,
+      teacherValidatorName: v.teacherValidatorName ?? null,
+      teacherVerdict:
+        (v.teacherVerdict as AttendanceValidation['teacherVerdict']) ?? null,
+      teacherNotes: v.teacherNotes ?? null,
+      teacherValidatedAt: v.teacherValidatedAt ?? null,
     })),
     attendanceCorrections: correctionRows.map((c) => ({
       ...c,
@@ -588,6 +626,25 @@ export async function captureFullDatabaseSnapshot(): Promise<{
       starRating: r.starRating,
       starNote: r.starNote ?? undefined,
       verdict: r.verdict as JournalReview['verdict'],
+    })),
+    teacherVisits: visitRows.map((v) => ({
+      id: v.id,
+      teacherId: v.teacherId,
+      teacherUserId: v.teacherUserId,
+      teacherName: v.teacherName,
+      locationId: v.locationId,
+      locationName: v.locationName,
+      visitDate: v.visitDate,
+      adminContactName: v.adminContactName,
+      activityDescription: v.activityDescription,
+      obstacles: v.obstacles,
+      specialNotes: v.specialNotes,
+      adminInterviewSummary: v.adminInterviewSummary,
+      attachmentName: v.attachmentName ?? null,
+      attachmentDataUrl: v.attachmentDataUrl ?? null,
+      observations: Array.isArray(v.observationsJson) ? v.observationsJson : [],
+      createdAt: v.createdAt,
+      updatedAt: v.updatedAt,
     })),
     warnings: warningRows.map((w) => ({
       ...w,
@@ -710,6 +767,7 @@ function scopeStateForActor(
     leaveRequests: allLeaves,
     dailyJournals: allJournals,
     journalReviews: allReviews,
+    teacherVisits: allTeacherVisits = [],
     warnings: allWarnings,
     activityLogs: allActivityLogs,
     loginLogs: allLoginLogs,
@@ -732,6 +790,7 @@ function scopeStateForActor(
       leaveRequests: allLeaves,
       dailyJournals: allJournals,
       journalReviews: allReviews,
+      teacherVisits: allTeacherVisits,
       warnings: allWarnings,
       activityLogs: allActivityLogs,
       loginLogs: allLoginLogs,
@@ -757,6 +816,7 @@ function scopeStateForActor(
       leaveRequests: allLeaves,
       dailyJournals: allJournals,
       journalReviews: allReviews,
+      teacherVisits: allTeacherVisits,
       warnings: allWarnings,
       activityLogs: allActivityLogs.filter(
         (l) => l.userId === actor.id || l.isFlagged || l.module !== 'Akun'
@@ -771,13 +831,30 @@ function scopeStateForActor(
   if (actor.role === 'admin_industri') {
     const padm = allAdmins.find((pa) => pa.userId === actor.id);
     const locId = padm?.locationId;
+    // Requirement 1: Admin Tempat Praktik cannot see or add students who already have an active/pending placement at another location.
+    const elsewhereActiveStuIds = new Set(
+      allPlacements
+        .filter(
+          (p) =>
+            p.locationId !== locId &&
+            (p.status === 'Aktif' || p.status === 'Menunggu Validasi Admin')
+        )
+        .map((p) => p.studentId)
+    );
     const locPlacements = locId
-      ? allPlacements.filter((p) => p.locationId === locId)
+      ? allPlacements.filter(
+          (p) => p.locationId === locId && !elsewhereActiveStuIds.has(p.studentId)
+        )
       : [];
     const stuIds = new Set(locPlacements.map((p) => p.studentId));
-    const locAtt = allAttendance.filter((a) => stuIds.has(a.studentId));
+    const plcIds = new Set(locPlacements.map((p) => p.id));
+    const locAtt = locId
+      ? allAttendance.filter((a) => a.locationId === locId && stuIds.has(a.studentId))
+      : [];
     const attIds = new Set(locAtt.map((a) => a.id));
-    const locJournals = allJournals.filter((j) => stuIds.has(j.studentId));
+    const locJournals = locId
+      ? allJournals.filter((j) => j.locationId === locId && stuIds.has(j.studentId))
+      : [];
     const jrnIds = new Set(locJournals.map((j) => j.id));
 
     return {
@@ -788,14 +865,17 @@ function scopeStateForActor(
       locationShifts: allLocationShifts,
       practiceAdmins: allAdmins,
       placements: locPlacements,
-      schedules: allSchedules.filter((s) => stuIds.has(s.studentId)),
+      schedules: allSchedules.filter((s) => stuIds.has(s.studentId) && plcIds.has(s.placementId)),
       attendanceRecords: locAtt,
       attendanceValidations: allValidations.filter((v) => attIds.has(v.attendanceId)),
-      attendanceCorrections: allCorrections.filter((c) => stuIds.has(c.studentId)),
-      leaveRequests: allLeaves.filter((l) => stuIds.has(l.studentId)),
+      attendanceCorrections: allCorrections.filter((c) => stuIds.has(c.studentId) && attIds.has(c.attendanceId)),
+      leaveRequests: allLeaves.filter((l) => stuIds.has(l.studentId) && plcIds.has(l.placementId)),
       dailyJournals: locJournals,
       journalReviews: allReviews.filter((r) => jrnIds.has(r.journalId)),
-      warnings: allWarnings.filter((w) => stuIds.has(w.studentId)),
+      teacherVisits: locId
+        ? allTeacherVisits.filter((v) => v.locationId === locId)
+        : [],
+      warnings: allWarnings.filter((w) => stuIds.has(w.studentId) && (!locId || w.locationId === locId)),
       activityLogs: allActivityLogs.filter(
         (l) =>
           l.userId === actor.id ||
@@ -833,6 +913,7 @@ function scopeStateForActor(
     leaveRequests: allLeaves.filter((l) => l.studentId === stuId),
     dailyJournals: stuJournals,
     journalReviews: allReviews.filter((r) => jrnIds.has(r.journalId)),
+    teacherVisits: [],
     warnings: allWarnings.filter((w) => w.studentId === stuId),
     activityLogs: allActivityLogs.filter((l) => l.userId === actor.id),
     loginLogs: [],
@@ -930,6 +1011,7 @@ async function executeLoadScopedDatabaseState(
         leaveRequests: snap.leaveRequests ?? [],
         dailyJournals: snap.dailyJournals ?? [],
         journalReviews: snap.journalReviews ?? [],
+        teacherVisits: snap.teacherVisits ?? [],
         warnings: snap.warnings ?? [],
         activityLogs: snap.activityLogs ?? [],
         loginLogs: snap.loginLogs ?? [],
@@ -942,6 +1024,7 @@ async function executeLoadScopedDatabaseState(
   const { snapshot } = await captureFullDatabaseSnapshot();
   const liveFullState: AppDatabaseState = {
     ...snapshot,
+    teacherVisits: snapshot.teacherVisits ?? [],
     users: snapshot.users.map(sanitizeUser),
   };
   return scopeStateForActor(actor, liveFullState, archiveList, null);

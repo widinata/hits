@@ -178,7 +178,12 @@ export const REQUIRED_TABLES: readonly TableMigrationSpec[] = [
       scores jsonb NOT NULL,
       notes text NOT NULL,
       follow_up_flag text NOT NULL,
-      validated_at text NOT NULL
+      validated_at text NOT NULL,
+      teacher_validator_id text,
+      teacher_validator_name text,
+      teacher_verdict text,
+      teacher_notes text,
+      teacher_validated_at text
     )`,
   },
   {
@@ -364,6 +369,28 @@ export const REQUIRED_TABLES: readonly TableMigrationSpec[] = [
       snapshot_json jsonb NOT NULL
     )`,
   },
+  {
+    table: 'teacher_visits',
+    ddl: `CREATE TABLE IF NOT EXISTS teacher_visits (
+      id text PRIMARY KEY,
+      teacher_id text NOT NULL,
+      teacher_user_id text NOT NULL,
+      teacher_name text NOT NULL,
+      location_id text NOT NULL,
+      location_name text NOT NULL,
+      visit_date text NOT NULL,
+      admin_contact_name text NOT NULL,
+      activity_description text NOT NULL,
+      obstacles text NOT NULL,
+      special_notes text NOT NULL,
+      admin_interview_summary text NOT NULL,
+      attachment_name text,
+      attachment_data_url text,
+      observations_json jsonb NOT NULL,
+      created_at text NOT NULL,
+      updated_at text NOT NULL
+    )`,
+  },
 ];
 
 export const REQUIRED_COLUMNS: readonly ColumnMigrationSpec[] = [
@@ -512,6 +539,31 @@ export const REQUIRED_COLUMNS: readonly ColumnMigrationSpec[] = [
     table: 'system_settings',
     column: 'active_archive_id',
     ddl: `ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS active_archive_id text`,
+  },
+  {
+    table: 'attendance_validations',
+    column: 'teacher_validator_id',
+    ddl: `ALTER TABLE attendance_validations ADD COLUMN IF NOT EXISTS teacher_validator_id text`,
+  },
+  {
+    table: 'attendance_validations',
+    column: 'teacher_validator_name',
+    ddl: `ALTER TABLE attendance_validations ADD COLUMN IF NOT EXISTS teacher_validator_name text`,
+  },
+  {
+    table: 'attendance_validations',
+    column: 'teacher_verdict',
+    ddl: `ALTER TABLE attendance_validations ADD COLUMN IF NOT EXISTS teacher_verdict text`,
+  },
+  {
+    table: 'attendance_validations',
+    column: 'teacher_notes',
+    ddl: `ALTER TABLE attendance_validations ADD COLUMN IF NOT EXISTS teacher_notes text`,
+  },
+  {
+    table: 'attendance_validations',
+    column: 'teacher_validated_at',
+    ddl: `ALTER TABLE attendance_validations ADD COLUMN IF NOT EXISTS teacher_validated_at text`,
   },
 ];
 

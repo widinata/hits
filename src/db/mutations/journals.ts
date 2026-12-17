@@ -1,6 +1,17 @@
-import { and, eq } from 'drizzle-orm';
-import { canStudentEditJournal, sanitizeExternalHttpUrl } from '../../domain/rules.ts';
-import type { DailyJournal, JournalReview, User } from '../../domain/types.ts';
+import { and, eq, inArray } from 'drizzle-orm';
+import { getTodayIsoDate } from '../../data/seedData.ts';
+import {
+  canStudentEditJournal,
+  evaluateStudentJournalAndLockoutState,
+  hasAdminValidatedJournal,
+  sanitizeExternalHttpUrl,
+} from '../../domain/rules.ts';
+import type {
+  AttendanceRecord,
+  DailyJournal,
+  JournalReview,
+  User,
+} from '../../domain/types.ts';
 import { db } from '../index.ts';
 import { insertActivityLog } from '../repository.ts';
 import {
@@ -8,10 +19,6 @@ import {
   dailyJournals,
   journalReviews,
   placements,
-  practiceAdmins,
-  schedules,
-  students,
-  teachers,
 } from '../schema.ts';
 import {
   assertCanManageStudentRecord,
@@ -105,6 +112,55 @@ export async function saveDailyJournalDb(
             'Jurnal sudah divalidasi atau diberi penilaian oleh pembimbing sehingga tidak dapat diubah lagi oleh siswa.',
         };
       }
+    } else if (actor.role === 'siswa') {
+      // Requirement 3: New journal can only be created once per every 5 practice days
+      const [stuAttRows, stuJournalRows] = await Promise.all([
+        db
+          .select()
+          .from(attendanceRecords)
+          .where(eq(attendanceRecords.studentId, input.studentId)),
+        db
+          .select()
+          .from(dailyJournals)
+          .where(eq(dailyJournals.studentId, input.studentId)),
+      ]);
+      const stuJournalIds = stuJournalRows.map((j) => j.id);
+      const stuReviewRows =
+        stuJournalIds.length > 0
+          ? await db
+              .select()
+              .from(journalReviews)
+              .where(inArray(journalReviews.journalId, stuJournalIds))
+          : [];
+      const cycleState = evaluateStudentJournalAndLockoutState({
+        studentId: input.studentId,
+        today: getTodayIsoDate(),
+        attendanceRecords: stuAttRows.map((a) => ({
+          ...a,
+          attendanceType: (a.attendanceType as AttendanceRecord['attendanceType']) ?? 'praktek_ditempat',
+          checkOutStatus: (a.checkOutStatus as AttendanceRecord['checkOutStatus']) ?? null,
+          attendanceStatus: a.attendanceStatus as AttendanceRecord['attendanceStatus'],
+          validationStatus: a.validationStatus as AttendanceRecord['validationStatus'],
+        })),
+        dailyJournals: stuJournalRows.map((j) => ({
+          ...j,
+          status: j.status as DailyJournal['status'],
+          studentRevisionNote: j.studentRevisionNote ?? undefined,
+        })),
+        journalReviews: stuReviewRows.map((r) => ({
+          ...r,
+          reviewerRole: r.reviewerRole as JournalReview['reviewerRole'],
+          followUpInstruction: r.followUpInstruction ?? undefined,
+          starNote: r.starNote ?? undefined,
+          verdict: r.verdict as JournalReview['verdict'],
+        })),
+      });
+      if (!cycleState.canCreateNewJournal) {
+        return {
+          ok: false,
+          message: `Jurnal hanya dapat diisi per setiap 5 hari praktik. Saat ini tercatat ${cycleState.practiceDaysCount} hari praktik — dibutuhkan ${cycleState.daysUntilNextCycle} hari praktik lagi untuk membuka siklus jurnal berikutnya.`,
+        };
+      }
     }
     const nextStatus = input.submit ? 'Submitted' : 'Draft';
 
@@ -185,6 +241,42 @@ export async function reviewJournalDb(
       .where(eq(dailyJournals.id, input.journalId))
       .limit(1);
     if (!journal) return { ok: false, message: 'Jurnal tidak ditemukan.' };
+
+    const authCheck = await assertCanManageStudentRecord(
+      actor,
+      journal.studentId,
+      journal.locationId
+    );
+    if (!authCheck.ok) return authCheck;
+
+    const existingReviews = await db
+      .select()
+      .from(journalReviews)
+      .where(eq(journalReviews.journalId, journal.id));
+
+    if (
+      actor.role === 'guru' &&
+      !hasAdminValidatedJournal(
+        {
+          ...journal,
+          status: journal.status as DailyJournal['status'],
+          studentRevisionNote: journal.studentRevisionNote ?? undefined,
+        },
+        existingReviews.map((r) => ({
+          ...r,
+          reviewerRole: r.reviewerRole as JournalReview['reviewerRole'],
+          followUpInstruction: r.followUpInstruction ?? undefined,
+          starNote: r.starNote ?? undefined,
+          verdict: r.verdict as JournalReview['verdict'],
+        }))
+      )
+    ) {
+      return {
+        ok: false,
+        message:
+          'Jurnal harus divalidasi oleh Admin Tempat Praktik terlebih dahulu sebelum divalidasi oleh Guru Pembimbing.',
+      };
+    }
 
     const rawStars = Number(input.starRating ?? 5);
     const starRating = Number.isFinite(rawStars)

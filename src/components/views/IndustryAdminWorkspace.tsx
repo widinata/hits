@@ -12,7 +12,6 @@ import {
   Home,
   MapPin,
   Navigation,
-  Plus,
   Printer,
   QrCode,
   RefreshCw,
@@ -38,7 +37,6 @@ import type {
 } from '../../domain/types';
 import { LayoutShell, type NavDestination } from '../LayoutShell';
 import { AttendanceJournalChartsPanel } from '../shared/AttendanceJournalChartsPanel';
-import { BulkPlacementModal } from '../shared/BulkPlacementModal';
 import { ConfirmDialog, type ConfirmTone } from '../shared/ConfirmDialog';
 import { EmptyState } from '../shared/EmptyState';
 import { JournalRecapPanel } from '../shared/JournalRecapPanel';
@@ -258,10 +256,8 @@ export const IndustryAdminWorkspace: React.FC = () => {
     if (res.ok) setValTarget(null);
   };
 
-  // Placement edit modal & overall student division/bulk state
+  // Placement edit modal state
   const [editingPlacement, setEditingPlacement] = useState<StudentPlacement | null>(null);
-  const [selectedOverallStudentIds, setSelectedOverallStudentIds] = useState<string[]>([]);
-  const [bulkPlaceOpen, setBulkPlaceOpen] = useState(false);
 
   const [confirmDialog, setConfirmDialog] = useState<{
     title: string;
@@ -292,27 +288,6 @@ export const IndustryAdminWorkspace: React.FC = () => {
   const [editingVal, setEditingVal] = useState<AttendanceValidation | null>(null);
   const [editingReview, setEditingReview] = useState<JournalReview | null>(null);
   const [placementNoteMap, setPlacementNoteMap] = useState<Record<string, string>>({});
-
-  useEffect(() => {
-    const placeableIds = new Set(
-      db.students
-        .filter((stu) => {
-          const activePlc =
-            db.placements.find((p) => p.studentId === stu.id && p.status === 'Aktif') ??
-            db.placements.find(
-              (p) => p.studentId === stu.id && p.status === 'Menunggu Validasi Admin'
-            ) ??
-            null;
-          const isPlacedElsewhere = Boolean(
-            activePlc && location && activePlc.locationId !== location.id
-          );
-          const isLocal = Boolean(activePlc && location && activePlc.locationId === location.id);
-          return Boolean(location) && !isLocal && !isPlacedElsewhere;
-        })
-        .map((s) => s.id)
-    );
-    setSelectedOverallStudentIds((prev) => prev.filter((id) => placeableIds.has(id)));
-  }, [db.students, db.placements, location]);
 
   // Location identity & GPS form state
   const [locName, setLocName] = useState(location?.name ?? '');
@@ -351,6 +326,13 @@ export const IndustryAdminWorkspace: React.FC = () => {
 
   const handleSaveLocationIdentity = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!Number.isFinite(locRadius) || locRadius < 10 || locRadius > 250) {
+      setFeedback({
+        ok: false,
+        message: 'Radius toleransi presensi harus antara 10 hingga maksimal 250 meter.',
+      });
+      return;
+    }
     const res = await savePracticeLocation({
       id: location?.id,
       name: locName,
@@ -591,9 +573,7 @@ export const IndustryAdminWorkspace: React.FC = () => {
             placements={db.placements}
             teachers={db.teachers}
             isReadOnlyArchive={isReadOnlyArchive}
-            selectedStudentIds={selectedOverallStudentIds}
-            onChangeSelectedStudentIds={setSelectedOverallStudentIds}
-            onOpenBulkPlace={() => setBulkPlaceOpen(true)}
+            onEditPlacement={(plc) => setEditingPlacement(plc)}
             onSaveDivisions={bulkUpdatePlacementDivisions}
             onFeedback={setFeedback}
           />
@@ -1280,6 +1260,26 @@ export const IndustryAdminWorkspace: React.FC = () => {
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">
                       <StatusLabel value={j.status} />
+                      {j.status === 'Submitted' && (() => {
+                        const diffDays = Math.floor(
+                          (Date.parse(`${today}T00:00:00Z`) - Date.parse(`${j.date}T00:00:00Z`)) / 86400000
+                        );
+                        if (!Number.isFinite(diffDays) || diffDays < 0) return null;
+                        const remaining = 3 - diffDays;
+                        return (
+                          <span
+                            className={`px-2 py-0.5 text-[11px] font-semibold rounded-md border ${
+                              remaining < 0
+                                ? 'bg-red-50 text-red-800 border-red-200'
+                                : 'bg-amber-50 text-amber-800 border-amber-200'
+                            }`}
+                          >
+                            {remaining < 0
+                              ? `Terlambat validasi ${Math.abs(remaining)} hr`
+                              : `Batas validasi: ${remaining} hr lagi`}
+                          </span>
+                        );
+                      })()}
                       <button
                         type="button"
                         disabled={isReadOnlyArchive}
@@ -1671,13 +1671,13 @@ export const IndustryAdminWorkspace: React.FC = () => {
                 </div>
                 <div>
                   <label htmlFor="adm-loc-rad" className="block text-xs font-semibold text-slate-700 mb-1">
-                    Radius Toleransi Presensi (Meter)
+                    Radius Toleransi Presensi (Maks. 250 Meter)
                   </label>
                   <input
                     id="adm-loc-rad"
                     type="number"
                     min={10}
-                    max={2000}
+                    max={250}
                     required
                     value={locRadius}
                     onChange={(e) => setLocRadius(Number(e.target.value))}
@@ -2075,16 +2075,6 @@ export const IndustryAdminWorkspace: React.FC = () => {
         onClose={() => setEditingPlacement(null)}
         initialPlacement={editingPlacement}
         lockLocation={currentUser?.role === 'admin_industri'}
-        onFeedback={setFeedback}
-      />
-
-      <BulkPlacementModal
-        open={bulkPlaceOpen}
-        onClose={() => setBulkPlaceOpen(false)}
-        selectedStudents={db.students.filter((s) => selectedOverallStudentIds.includes(s.id))}
-        defaultLocationId={location?.id}
-        lockLocation
-        onSuccess={() => setSelectedOverallStudentIds([])}
         onFeedback={setFeedback}
       />
 

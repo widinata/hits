@@ -25,7 +25,9 @@ import {
   canStudentEditJournal,
   computeCompetencyAverages,
   deriveCheckOutStatusForRecord,
+  evaluateStudentJournalAndLockoutState,
   formatMinutesToHHmm,
+  MAX_ATTENDANCE_RADIUS_METERS,
   normalizeEditableTaskRole,
   resolveSuggestedTaskRole,
   sanitizeExternalHttpUrl,
@@ -176,6 +178,20 @@ export const StudentWorkspace: React.FC = () => {
     [studentValidations]
   );
 
+  const journalLockState = useMemo(
+    () =>
+      student
+        ? evaluateStudentJournalAndLockoutState({
+            studentId: student.id,
+            today,
+            attendanceRecords: studentAttendance,
+            dailyJournals: studentJournals,
+            journalReviews: db.journalReviews,
+          })
+        : null,
+    [student, today, studentAttendance, studentJournals, db.journalReviews]
+  );
+
   // Real-time Digital Clock above Tanggal Aktif
   const [nowClock, setNowClock] = useState<string>(() =>
     new Date().toLocaleTimeString('id-ID', {
@@ -272,7 +288,10 @@ export const StudentWorkspace: React.FC = () => {
     };
   }, []);
 
-  const adminRadiusMeters = location?.radiusMeters ?? placement?.radiusMeters ?? 150;
+  const adminRadiusMeters = Math.min(
+    MAX_ATTENDANCE_RADIUS_METERS,
+    location?.radiusMeters ?? placement?.radiusMeters ?? 150
+  );
 
   const liveDistance = useMemo(() => {
     if (!location || studentLat === null || studentLng === null) return null;
@@ -364,7 +383,14 @@ export const StudentWorkspace: React.FC = () => {
     taskRolePreset === 'Lainnya' ? customTaskRole.trim() : taskRolePreset;
 
   const canSubmitCheckIn = useMemo(() => {
-    if (!placement || isReadOnlyArchive || todayAttendance?.checkInTime) return false;
+    if (
+      !placement ||
+      isReadOnlyArchive ||
+      todayAttendance?.checkInTime ||
+      journalLockState?.attendanceLocked
+    ) {
+      return false;
+    }
     if (!effectiveTaskRole) return false;
     if (!gpsLocked || studentLat === null || studentLng === null) return false;
     if (attendanceType === 'tugas_luar') {
@@ -377,6 +403,7 @@ export const StudentWorkspace: React.FC = () => {
     placement,
     isReadOnlyArchive,
     todayAttendance?.checkInTime,
+    journalLockState?.attendanceLocked,
     effectiveTaskRole,
     gpsLocked,
     studentLat,
@@ -898,8 +925,33 @@ export const StudentWorkspace: React.FC = () => {
                   </div>
                 )}
 
+                {/* Attendance Lockout Banner when 5-day journal / 3-day validation / >3 teacher delay rule triggers */}
+                {journalLockState?.attendanceLocked && (
+                  <div className="mt-4 bg-red-50 border-2 border-red-300 rounded-xl p-4 space-y-2">
+                    <div className="flex items-start gap-2.5">
+                      <AlertTriangle className="w-5 h-5 text-red-700 shrink-0 mt-0.5" aria-hidden="true" />
+                      <div className="space-y-1 text-xs text-red-950">
+                        <p className="font-bold text-sm">
+                          Absensi Dikunci — Akun Hanya Dapat Mengisi Jurnal
+                        </p>
+                        {journalLockState.lockReasons.map((reason, idx) => (
+                          <p key={idx}>{reason}</p>
+                        ))}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('jurnal')}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 rounded-lg"
+                    >
+                      <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                      Buka Menu Jurnal Sekarang
+                    </button>
+                  </div>
+                )}
+
                 {/* Guided 3-Step Check-in Flow (No Photo Proof) */}
-                {!todayAttendance?.checkInTime && location && (
+                {!todayAttendance?.checkInTime && location && !journalLockState?.attendanceLocked && (
                   <div className="mt-4 space-y-4">
                     {/* STEP 1: Jenis Absen & Konfirmasi Peran */}
                     <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-3">
@@ -1328,6 +1380,9 @@ export const StudentWorkspace: React.FC = () => {
                 <tbody className="divide-y divide-slate-100 text-sm">
                   {studentAttendance.map((att) => {
                     const outStatus = deriveCheckOutStatusForRecord(att);
+                    const valObj = db.attendanceValidations.find(
+                      (v) => v.attendanceId === att.id
+                    );
                     return (
                       <tr key={att.id} className="hover:bg-slate-50">
                         <td className="py-3 px-4 font-mono tabular-nums text-slate-900 whitespace-nowrap">
@@ -1366,7 +1421,19 @@ export const StudentWorkspace: React.FC = () => {
                           </div>
                         </td>
                         <td className="py-3 px-4">
-                          <StatusLabel value={att.validationStatus} />
+                          <div className="space-y-1">
+                            <StatusLabel value={att.validationStatus} />
+                            {valObj?.teacherVerdict ? (
+                              <span className="block text-[11px] text-blue-800 font-medium">
+                                Guru: {valObj.teacherVerdict}
+                                {valObj.teacherNotes ? ` (${valObj.teacherNotes})` : ''}
+                              </span>
+                            ) : valObj ? (
+                              <span className="block text-[11px] text-slate-500">
+                                Menunggu validasi guru
+                              </span>
+                            ) : null}
+                          </div>
                         </td>
                         <td className="py-3 px-4 text-right whitespace-nowrap">
                           <button
@@ -1498,10 +1565,68 @@ export const StudentWorkspace: React.FC = () => {
           ) : (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
               <section className="lg:col-span-6 bg-white border border-slate-200 rounded-xl p-5 sm:p-6">
+                {journalLockState && (
+                  <div
+                    className={`mb-4 rounded-xl border p-3.5 text-xs space-y-2 ${
+                      journalLockState.attendanceLocked
+                        ? 'bg-red-50 border-red-300 text-red-950'
+                        : journalLockState.canCreateNewJournal
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
+                        : 'bg-blue-50 border-blue-200 text-blue-950'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-bold">
+                        Siklus Jurnal Per 5 Hari Praktik &amp; Validasi Maks. 3 Hari
+                      </span>
+                      <span className="font-mono font-bold">
+                        {journalLockState.practiceDaysCount}/{journalLockState.nextCycleTargetDays} hari
+                      </span>
+                    </div>
+                    <div className="h-2 bg-white/80 rounded-full overflow-hidden border border-black/10">
+                      <div
+                        className={`h-full rounded-full ${
+                          journalLockState.canCreateNewJournal
+                            ? 'bg-emerald-600'
+                            : 'bg-blue-600'
+                        }`}
+                        style={{
+                          width: `${Math.min(
+                            100,
+                            journalLockState.canCreateNewJournal
+                              ? 100
+                              : ((journalLockState.practiceDaysCount % 5) / 5) * 100
+                          )}%`,
+                        }}
+                      />
+                    </div>
+                    {journalLockState.attendanceLocked ? (
+                      <p className="font-semibold">
+                        {journalLockState.lockReasons.join(' ')}
+                      </p>
+                    ) : journalLockState.canCreateNewJournal ? (
+                      <p>
+                        Siklus jurnal ke-{journalLockState.submittedJournalCount + 1} sudah terbuka! Segera kirim jurnal dan pastikan divalidasi Admin Tempat Praktik maksimal 3 hari.
+                      </p>
+                    ) : (
+                      <p>
+                        Jurnal baru hanya dapat diisi setiap 5 hari praktik. Tersisa{' '}
+                        <strong>{journalLockState.daysUntilNextCycle} hari praktik</strong> lagi untuk membuka siklus jurnal berikutnya.
+                        {journalLockState.pendingTeacherJournalCount > 0 && (
+                          <span>
+                            {' '}
+                            (Antrean validasi guru: {journalLockState.pendingTeacherJournalCount}/3)
+                          </span>
+                        )}
+                      </p>
+                    )}
+                  </div>
+                )}
+
                 <div className="flex items-center justify-between gap-2 mb-4">
                   <div>
                     <h2 className="text-lg font-bold text-slate-900">
-                      {editingJournal ? 'Revisi Jurnal Harian' : 'Tulis Jurnal Harian'}
+                      {editingJournal ? 'Revisi Jurnal Harian' : 'Tulis Jurnal Periode 5 Hari Praktik'}
                     </h2>
                     <p className="text-xs text-slate-600">
                       Dokumentasikan kompetensi, hasil kerja, kendala, solusi, dan link bukti foto kegiatan.
@@ -1675,7 +1800,10 @@ export const StudentWorkspace: React.FC = () => {
                   <div className="flex flex-wrap gap-3 pt-2">
                     <button
                       type="button"
-                      disabled={isReadOnlyArchive}
+                      disabled={
+                        isReadOnlyArchive ||
+                        (!editingJournal && Boolean(journalLockState && !journalLockState.canCreateNewJournal))
+                      }
                       onClick={() => handleSaveJournal(false)}
                       className="min-h-[44px] px-4 py-2 text-xs font-semibold text-slate-800 border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50"
                     >
@@ -1683,7 +1811,10 @@ export const StudentWorkspace: React.FC = () => {
                     </button>
                     <button
                       type="button"
-                      disabled={isReadOnlyArchive}
+                      disabled={
+                        isReadOnlyArchive ||
+                        (!editingJournal && Boolean(journalLockState && !journalLockState.canCreateNewJournal))
+                      }
                       onClick={() => handleSaveJournal(true)}
                       className="flex-1 min-h-[44px] px-4 py-2 text-sm font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-50"
                     >

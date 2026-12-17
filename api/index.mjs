@@ -32,6 +32,7 @@ __export(schema_exports, {
   students: () => students,
   studentsRelations: () => studentsRelations,
   systemSettings: () => systemSettings,
+  teacherVisits: () => teacherVisits,
   teachers: () => teachers,
   users: () => users,
   usersRelations: () => usersRelations,
@@ -46,7 +47,7 @@ import {
   pgTable,
   text
 } from "drizzle-orm/pg-core";
-var users, otpVerifications, teachers, students, practiceLocations, locationShifts, practiceAdmins, placements, schedules, attendanceRecords, attendanceValidations, attendanceCorrections, leaveRequests, dailyJournals, journalReviews, warnings, activityLogs, loginLogs, systemSettings, otpMailConfigs, sessionArchives, usersRelations, studentsRelations, dailyJournalsRelations, journalReviewsRelations;
+var users, otpVerifications, teachers, students, practiceLocations, locationShifts, practiceAdmins, placements, schedules, attendanceRecords, attendanceValidations, attendanceCorrections, leaveRequests, dailyJournals, journalReviews, warnings, activityLogs, loginLogs, systemSettings, otpMailConfigs, sessionArchives, teacherVisits, usersRelations, studentsRelations, dailyJournalsRelations, journalReviewsRelations;
 var init_schema = __esm({
   "src/db/schema.ts"() {
     users = pgTable("users", {
@@ -185,7 +186,12 @@ var init_schema = __esm({
       scores: jsonb("scores").$type().notNull(),
       notes: text("notes").notNull(),
       followUpFlag: text("follow_up_flag").notNull(),
-      validatedAt: text("validated_at").notNull()
+      validatedAt: text("validated_at").notNull(),
+      teacherValidatorId: text("teacher_validator_id"),
+      teacherValidatorName: text("teacher_validator_name"),
+      teacherVerdict: text("teacher_verdict"),
+      teacherNotes: text("teacher_notes"),
+      teacherValidatedAt: text("teacher_validated_at")
     });
     attendanceCorrections = pgTable("attendance_corrections", {
       id: text("id").primaryKey(),
@@ -340,6 +346,25 @@ var init_schema = __esm({
       createdByName: text("created_by_name").notNull(),
       summaryJson: jsonb("summary_json").$type().notNull(),
       snapshotJson: jsonb("snapshot_json").$type().notNull()
+    });
+    teacherVisits = pgTable("teacher_visits", {
+      id: text("id").primaryKey(),
+      teacherId: text("teacher_id").notNull(),
+      teacherUserId: text("teacher_user_id").notNull(),
+      teacherName: text("teacher_name").notNull(),
+      locationId: text("location_id").notNull(),
+      locationName: text("location_name").notNull(),
+      visitDate: text("visit_date").notNull(),
+      adminContactName: text("admin_contact_name").notNull(),
+      activityDescription: text("activity_description").notNull(),
+      obstacles: text("obstacles").notNull(),
+      specialNotes: text("special_notes").notNull(),
+      adminInterviewSummary: text("admin_interview_summary").notNull(),
+      attachmentName: text("attachment_name"),
+      attachmentDataUrl: text("attachment_data_url"),
+      observationsJson: jsonb("observations_json").$type().notNull(),
+      createdAt: text("created_at").notNull(),
+      updatedAt: text("updated_at").notNull()
     });
     usersRelations = relations(users, ({ many }) => ({
       otpVerifications: many(otpVerifications),
@@ -776,7 +801,7 @@ function createSeedDatabase() {
       createdAt: `${today}T06:45:00`
     }
   ];
-  const teachers4 = [
+  const teachers2 = [
     {
       id: "tch-1",
       userId: "usr-guru-1",
@@ -892,7 +917,7 @@ function createSeedDatabase() {
       description: "Dinner service & Banquet Resto"
     }
   ];
-  const practiceAdmins3 = [
+  const practiceAdmins2 = [
     {
       id: "padm-1",
       userId: "usr-ind-1",
@@ -915,7 +940,7 @@ function createSeedDatabase() {
       position: "F&B Service Manager"
     }
   ];
-  const students3 = [
+  const students2 = [
     {
       id: "stu-1",
       userId: "usr-sis-1",
@@ -1021,7 +1046,7 @@ function createSeedDatabase() {
     "stu-3": "Housekeeping / Room Attendant",
     "stu-4": "F&B Service / Waiter"
   };
-  const schedules3 = [];
+  const schedules2 = [];
   const yearMonth = today.slice(0, 7);
   const [ymY, ymM] = yearMonth.split("-").map(Number);
   const daysInMonth = new Date(Date.UTC(ymY, ymM, 0)).getUTCDate();
@@ -1030,7 +1055,7 @@ function createSeedDatabase() {
       const dateStr = `${yearMonth}-${String(day).padStart(2, "0")}`;
       const weekday = (/* @__PURE__ */ new Date(`${dateStr}T12:00:00Z`)).getUTCDay();
       const isOff = weekday === 0 && dateStr !== today;
-      schedules3.push({
+      schedules2.push({
         id: `sch-${plc.studentId}-${dateStr}`,
         placementId: plc.id,
         studentId: plc.studentId,
@@ -1313,7 +1338,12 @@ function createSeedDatabase() {
       scores: { sikap: 4, disiplin: 5, keterampilan: 4, inisiatif: 4 },
       notes: "Cepat beradaptasi dalam proses check-in tamu internasional dan pengoperasian PMS Opera.",
       followUpFlag: "Aman",
-      validatedAt: `${dMinus4}T15:30:00`
+      validatedAt: `${dMinus4}T15:30:00`,
+      teacherValidatorId: "tch-1",
+      teacherValidatorName: "I Gusti Bagus Sumarta",
+      teacherVerdict: "Valid",
+      teacherNotes: "Sudah terverifikasi sesuai laporan mentor industri.",
+      teacherValidatedAt: `${dMinus3}T09:15:00`
     },
     {
       id: "val-102",
@@ -1326,7 +1356,12 @@ function createSeedDatabase() {
       scores: { sikap: 4, disiplin: 3, keterampilan: 4, inisiatif: 4 },
       notes: "Datang terlambat 15 menit saat tugas Concierge & Bellboy, namun penanganan luggage tamu berjalan rapi.",
       followUpFlag: "Perlu perhatian",
-      validatedAt: `${dMinus3}T15:40:00`
+      validatedAt: `${dMinus3}T15:40:00`,
+      teacherValidatorId: "tch-1",
+      teacherValidatorName: "I Gusti Bagus Sumarta",
+      teacherVerdict: "Perlu Pembinaan",
+      teacherNotes: "Diingatkan agar berangkat 20 menit lebih awal.",
+      teacherValidatedAt: `${dMinus2}T10:00:00`
     },
     {
       id: "val-103",
@@ -1734,6 +1769,56 @@ function createSeedDatabase() {
       note: "3x percobaan sandi salah"
     }
   ];
+  const teacherVisits2 = [
+    {
+      id: "vis-101",
+      teacherId: "tch-1",
+      teacherUserId: "usr-guru-1",
+      teacherName: "I Gusti Bagus Sumarta",
+      locationId: "loc-1",
+      locationName: "Hotel Maya Sanur Resort & Spa",
+      visitDate: dMinus1,
+      adminContactName: "Budi Santoso (HRD & Training Coordinator)",
+      activityDescription: "Monitoring langsung area Front Office dan Guest Relation bersama pembimbing industri serta memeriksa kesesuaian shift dan grooming siswa.",
+      obstacles: "Volume rombongan tamu check-in sore cukup tinggi sehingga memerlukan koordinasi cepat antara Concierge dan Housekeeping.",
+      specialNotes: "Siswa disarankan memperdalam kosakata penanganan keluhan tamu VIP dalam Bahasa Inggris.",
+      adminInterviewSummary: "Pihak HRD mengapresiasi kedisiplinan dan etika kerja siswa HITS. Siswa telah mengikuti SOP PMS Opera dan standar pelayanan hotel bintang 5 dengan baik.",
+      attachmentName: "berita_acara_kunjungan_maya_sanur.pdf",
+      attachmentDataUrl: "https://drive.google.com/file/d/demo-kunjungan-maya-sanur/view",
+      observations: [
+        {
+          studentId: "stu-1",
+          studentName: "Raka Pratama",
+          nis: "2401001",
+          className: "XII Perhotelan HITS 1",
+          lastAttendancePosition: "Front Office / Receptionist",
+          lastAttendanceDate: dMinus1,
+          lastAttendanceTime: "06:58",
+          disciplineScore: 4,
+          workAttitudeEthicsScore: 5,
+          initiativeLearningScore: 4,
+          competencyPerformanceScore: 4,
+          note: "Cepat tanggap saat serah terima shift pagi."
+        },
+        {
+          studentId: "stu-2",
+          studentName: "Nadia Kusuma",
+          nis: "2401002",
+          className: "XII Perhotelan HITS 1",
+          lastAttendancePosition: "Guest Relation Officer",
+          lastAttendanceDate: today,
+          lastAttendanceTime: "13:52",
+          disciplineScore: 5,
+          workAttitudeEthicsScore: 5,
+          initiativeLearningScore: 5,
+          competencyPerformanceScore: 5,
+          note: "Komunikasi Bahasa Inggris sangat baik dengan tamu VIP."
+        }
+      ],
+      createdAt: `${dMinus1}T15:10:00`,
+      updatedAt: `${dMinus1}T15:10:00`
+    }
+  ];
   const settings = {
     lateGraceMinutes: 10,
     defaultRadiusMeters: 150,
@@ -1749,19 +1834,20 @@ function createSeedDatabase() {
   };
   return {
     users: users2,
-    students: students3,
-    teachers: teachers4,
+    students: students2,
+    teachers: teachers2,
     practiceLocations: practiceLocations2,
     locationShifts: locationShifts2,
-    practiceAdmins: practiceAdmins3,
+    practiceAdmins: practiceAdmins2,
     placements: placements2,
-    schedules: schedules3,
+    schedules: schedules2,
     attendanceRecords: attendanceRecords2,
     attendanceValidations: attendanceValidations2,
     attendanceCorrections: attendanceCorrections2,
     leaveRequests: leaveRequests2,
     dailyJournals: dailyJournals2,
     journalReviews: journalReviews2,
+    teacherVisits: teacherVisits2,
     warnings: warnings2,
     activityLogs: activityLogs2,
     loginLogs: loginLogs2,
@@ -1774,6 +1860,32 @@ var init_seedData = __esm({
 });
 
 // src/domain/rules.ts
+function validatePracticeRadiusMeters(rawRadius) {
+  const num = Number(rawRadius);
+  if (!Number.isFinite(num)) {
+    return {
+      valid: false,
+      normalized: 150,
+      error: "Radius absensi harus berupa angka (10\u2013250 meter)."
+    };
+  }
+  const rounded = Math.round(num);
+  if (rounded < 10) {
+    return {
+      valid: false,
+      normalized: 10,
+      error: "Radius absensi minimal 10 meter."
+    };
+  }
+  if (rounded > MAX_ATTENDANCE_RADIUS_METERS) {
+    return {
+      valid: false,
+      normalized: MAX_ATTENDANCE_RADIUS_METERS,
+      error: `Radius absensi maksimal ${MAX_ATTENDANCE_RADIUS_METERS} meter dari titik tempat praktik.`
+    };
+  }
+  return { valid: true, normalized: rounded, error: null };
+}
 function calculateHaversineDistanceMeters(lat1, lng1, lat2, lng2) {
   const R = 6371e3;
   const toRad = (deg) => deg * Math.PI / 180;
@@ -1801,7 +1913,11 @@ function evaluateGpsCheckIn(input) {
     input.locationLat,
     input.locationLng
   );
-  const withinRadius = distanceMeters <= input.radiusMeters;
+  const effectiveRadiusMeters = Math.min(
+    MAX_ATTENDANCE_RADIUS_METERS,
+    Math.max(10, Math.round(Number(input.radiusMeters) || 150))
+  );
+  const withinRadius = distanceMeters <= effectiveRadiusMeters;
   const gpsAccurateEnough = input.gpsAccuracyMeters <= input.maxGpsAccuracyMeters;
   const attendanceType = input.attendanceType ?? "praktek_ditempat";
   if (attendanceType === "tugas_luar") {
@@ -1870,7 +1986,7 @@ function evaluateGpsCheckIn(input) {
       qrMatched,
       attendanceStatus: "Belum Absen",
       warnings: warnings2,
-      rejectionReason: `Posisi berada ${distanceMeters}m di luar batas zona radius admin (${input.radiusMeters}m). Tidak dapat melakukan absen.`
+      rejectionReason: `Posisi berada ${distanceMeters}m di luar batas zona radius maksimal (${effectiveRadiusMeters}m). Tidak dapat melakukan absen.`
     };
   }
   if (!qrMatched) {
@@ -2313,11 +2429,11 @@ function formatCsvExport(headers, rows) {
     "\n"
   );
 }
-function swapScheduleShifts(schedules3, scheduleIdA, scheduleIdB) {
-  const a = schedules3.find((s) => s.id === scheduleIdA);
-  const b = schedules3.find((s) => s.id === scheduleIdB);
+function swapScheduleShifts(schedules2, scheduleIdA, scheduleIdB) {
+  const a = schedules2.find((s) => s.id === scheduleIdA);
+  const b = schedules2.find((s) => s.id === scheduleIdB);
   if (!a || !b || a.id === b.id) return null;
-  return schedules3.map((item) => {
+  return schedules2.map((item) => {
     if (item.id === a.id) {
       return {
         ...item,
@@ -2340,6 +2456,12 @@ function swapScheduleShifts(schedules3, scheduleIdA, scheduleIdB) {
     }
     return item;
   });
+}
+function daysBetweenIsoDates(fromIso, toIso) {
+  const fromMs = Date.parse(`${fromIso.slice(0, 10)}T00:00:00Z`);
+  const toMs = Date.parse(`${toIso.slice(0, 10)}T00:00:00Z`);
+  if (!Number.isFinite(fromMs) || !Number.isFinite(toMs)) return 0;
+  return Math.round((toMs - fromMs) / 864e5);
 }
 function formatMonthLabelId(monthKey) {
   const [yStr, mStr] = monthKey.split("-");
@@ -2609,9 +2731,159 @@ function normalizeEditableTaskRole(rawRole, fallbackRole = "", maxLen = 80) {
   }
   return cleaned;
 }
-var WARNING_TRANSITIONS, APP_VERSION, DEFAULT_TEMP_PASSWORD, INDONESIAN_MONTHS;
+function hasAdminValidatedJournal(journal, reviews) {
+  return journal.status === "Reviewed by Admin" || journal.status === "Reviewed by Teacher" || journal.status === "Completed" || reviews.some(
+    (r) => r.journalId === journal.id && r.reviewerRole === "admin_industri"
+  );
+}
+function hasTeacherValidatedJournal(journal, reviews) {
+  return journal.status === "Reviewed by Teacher" || journal.status === "Completed" || reviews.some((r) => r.journalId === journal.id && r.reviewerRole === "guru");
+}
+function evaluateStudentJournalAndLockoutState(params) {
+  const { studentId, today, attendanceRecords: attendanceRecords2, dailyJournals: dailyJournals2, journalReviews: journalReviews2 } = params;
+  const practiceDates = Array.from(
+    new Set(
+      attendanceRecords2.filter(
+        (a) => a.studentId === studentId && (a.attendanceStatus === "Hadir" || a.attendanceStatus === "Terlambat" || a.attendanceStatus === "Tugas Luar")
+      ).map((a) => a.date)
+    )
+  ).sort((a, b) => a.localeCompare(b));
+  const practiceDaysCount = practiceDates.length;
+  const unlockedCycles = Math.floor(practiceDaysCount / 5);
+  const studentJournals = dailyJournals2.filter((j) => j.studentId === studentId).sort((a, b) => a.date.localeCompare(b.date));
+  const nonDraftJournals = studentJournals.filter((j) => j.status !== "Draft");
+  const submittedJournalCount = nonDraftJournals.length;
+  const canCreateNewJournal = unlockedCycles > submittedJournalCount;
+  const nextCycleTargetDays = (submittedJournalCount + 1) * 5;
+  const daysUntilNextCycle = Math.max(0, nextCycleTargetDays - practiceDaysCount);
+  let overdueMissingJournal = false;
+  let overdueMissingJournalDueDate = null;
+  let overdueMissingJournalDays = 0;
+  for (let cycle = 1; cycle <= unlockedCycles; cycle += 1) {
+    if (!nonDraftJournals[cycle - 1]) {
+      const milestoneDate = practiceDates[cycle * 5 - 1];
+      const elapsed = daysBetweenIsoDates(milestoneDate, today);
+      if (elapsed > 3) {
+        overdueMissingJournal = true;
+        overdueMissingJournalDueDate = milestoneDate;
+        overdueMissingJournalDays = elapsed;
+        break;
+      }
+    }
+  }
+  let overdueUnvalidatedByAdmin = false;
+  let overdueUnvalidatedJournalDate = null;
+  let overdueUnvalidatedJournalDays = 0;
+  for (const jrn of nonDraftJournals) {
+    if (!hasAdminValidatedJournal(jrn, journalReviews2)) {
+      const waitingDays = daysBetweenIsoDates(jrn.date, today);
+      if (waitingDays > 3) {
+        overdueUnvalidatedByAdmin = true;
+        overdueUnvalidatedJournalDate = jrn.date;
+        overdueUnvalidatedJournalDays = waitingDays;
+        break;
+      }
+    }
+  }
+  const pendingTeacherJournalCount = studentJournals.filter(
+    (j) => hasAdminValidatedJournal(j, journalReviews2) && !hasTeacherValidatedJournal(j, journalReviews2) && j.status !== "Revision Required"
+  ).length;
+  const exceededTeacherValidationDelay = pendingTeacherJournalCount > 3;
+  const lockReasons = [];
+  if (overdueMissingJournal && overdueMissingJournalDueDate) {
+    lockReasons.push(
+      `Jurnal siklus 5 hari praktik (jatuh tempo ${overdueMissingJournalDueDate}) belum dibuat dan telah melewati batas 3 hari (${overdueMissingJournalDays} hari).`
+    );
+  }
+  if (overdueUnvalidatedByAdmin && overdueUnvalidatedJournalDate) {
+    lockReasons.push(
+      `Jurnal tanggal ${overdueUnvalidatedJournalDate} belum divalidasi Admin Tempat Praktik lebih dari 3 hari (${overdueUnvalidatedJournalDays} hari).`
+    );
+  }
+  if (exceededTeacherValidationDelay) {
+    lockReasons.push(
+      `Validasi Guru Pembimbing tertunda pada ${pendingTeacherJournalCount} jurnal (melebihi batas maksimal 3 kali jurnal).`
+    );
+  }
+  const attendanceLocked = overdueMissingJournal || overdueUnvalidatedByAdmin || exceededTeacherValidationDelay;
+  return {
+    practiceDaysCount,
+    unlockedCycles,
+    submittedJournalCount,
+    nextCycleTargetDays,
+    daysUntilNextCycle,
+    canCreateNewJournal,
+    overdueMissingJournal,
+    overdueMissingJournalDueDate,
+    overdueMissingJournalDays,
+    overdueUnvalidatedByAdmin,
+    overdueUnvalidatedJournalDate,
+    overdueUnvalidatedJournalDays,
+    pendingTeacherJournalCount,
+    exceededTeacherValidationDelay,
+    attendanceLocked,
+    lockReasons
+  };
+}
+function buildTeacherVisitObservationRoster(params) {
+  const activePlcs = params.placements.filter(
+    (p) => p.locationId === params.locationId && p.status === "Aktif"
+  );
+  const stuMap = new Map(params.students.map((s) => [s.id, s]));
+  const roster = [];
+  for (const plc of activePlcs) {
+    const stu = stuMap.get(plc.studentId);
+    if (!stu) continue;
+    const latestAtt = params.attendanceRecords.filter((a) => a.studentId === stu.id && a.locationId === params.locationId).sort(
+      (a, b) => b.date.localeCompare(a.date) || (b.checkInTime ?? "").localeCompare(a.checkInTime ?? "")
+    )[0];
+    roster.push({
+      studentId: stu.id,
+      studentName: stu.name,
+      nis: stu.nis,
+      className: stu.className,
+      lastAttendancePosition: latestAtt?.taskRole || plc.assignedDivision || "Belum ada posisi bertugas",
+      lastAttendanceDate: latestAtt?.date ?? null,
+      lastAttendanceTime: latestAtt?.checkInTime ?? null,
+      disciplineScore: 4,
+      workAttitudeEthicsScore: 4,
+      initiativeLearningScore: 4,
+      competencyPerformanceScore: 4,
+      note: ""
+    });
+  }
+  return roster.sort((a, b) => a.studentName.localeCompare(b.studentName));
+}
+function validateVisitAttachmentDataUrl(rawUrl) {
+  if (rawUrl === null || rawUrl === void 0) {
+    return { valid: true, normalized: null };
+  }
+  const trimmed = String(rawUrl).trim();
+  if (!trimmed) return { valid: true, normalized: null };
+  if (/^data:/i.test(trimmed)) {
+    const allowedPrefix = /^data:(image\/(png|jpeg|jpg|webp)|application\/pdf);base64,[A-Za-z0-9+/=]+$/i;
+    if (!allowedPrefix.test(trimmed)) {
+      return {
+        valid: false,
+        normalized: null,
+        error: "Format dokumen/foto kunjungan harus JPG, PNG, WEBP, atau PDF."
+      };
+    }
+    if (trimmed.length > 36e5) {
+      return {
+        valid: false,
+        normalized: null,
+        error: "Ukuran file lampiran kunjungan maksimal sekitar 2,5 MB."
+      };
+    }
+    return { valid: true, normalized: trimmed };
+  }
+  return sanitizeExternalHttpUrl(trimmed);
+}
+var MAX_ATTENDANCE_RADIUS_METERS, WARNING_TRANSITIONS, APP_VERSION, DEFAULT_TEMP_PASSWORD, INDONESIAN_MONTHS;
 var init_rules = __esm({
   "src/domain/rules.ts"() {
+    MAX_ATTENDANCE_RADIUS_METERS = 250;
     WARNING_TRANSITIONS = {
       New: ["Assigned", "In Progress", "Resolved", "Closed"],
       Assigned: ["In Progress", "Waiting Response", "Resolved", "Closed"],
@@ -2620,7 +2892,7 @@ var init_rules = __esm({
       Resolved: ["Closed", "In Progress"],
       Closed: ["In Progress"]
     };
-    APP_VERSION = "1.2";
+    APP_VERSION = "1.3";
     DEFAULT_TEMP_PASSWORD = "hits2026";
     INDONESIAN_MONTHS = [
       "Januari",
@@ -2940,7 +3212,12 @@ var init_runtimeSchemaSync = __esm({
       scores jsonb NOT NULL,
       notes text NOT NULL,
       follow_up_flag text NOT NULL,
-      validated_at text NOT NULL
+      validated_at text NOT NULL,
+      teacher_validator_id text,
+      teacher_validator_name text,
+      teacher_verdict text,
+      teacher_notes text,
+      teacher_validated_at text
     )`
       },
       {
@@ -3125,6 +3402,28 @@ var init_runtimeSchemaSync = __esm({
       summary_json jsonb NOT NULL,
       snapshot_json jsonb NOT NULL
     )`
+      },
+      {
+        table: "teacher_visits",
+        ddl: `CREATE TABLE IF NOT EXISTS teacher_visits (
+      id text PRIMARY KEY,
+      teacher_id text NOT NULL,
+      teacher_user_id text NOT NULL,
+      teacher_name text NOT NULL,
+      location_id text NOT NULL,
+      location_name text NOT NULL,
+      visit_date text NOT NULL,
+      admin_contact_name text NOT NULL,
+      activity_description text NOT NULL,
+      obstacles text NOT NULL,
+      special_notes text NOT NULL,
+      admin_interview_summary text NOT NULL,
+      attachment_name text,
+      attachment_data_url text,
+      observations_json jsonb NOT NULL,
+      created_at text NOT NULL,
+      updated_at text NOT NULL
+    )`
       }
     ];
     REQUIRED_COLUMNS = [
@@ -3273,6 +3572,31 @@ var init_runtimeSchemaSync = __esm({
         table: "system_settings",
         column: "active_archive_id",
         ddl: `ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS active_archive_id text`
+      },
+      {
+        table: "attendance_validations",
+        column: "teacher_validator_id",
+        ddl: `ALTER TABLE attendance_validations ADD COLUMN IF NOT EXISTS teacher_validator_id text`
+      },
+      {
+        table: "attendance_validations",
+        column: "teacher_validator_name",
+        ddl: `ALTER TABLE attendance_validations ADD COLUMN IF NOT EXISTS teacher_validator_name text`
+      },
+      {
+        table: "attendance_validations",
+        column: "teacher_verdict",
+        ddl: `ALTER TABLE attendance_validations ADD COLUMN IF NOT EXISTS teacher_verdict text`
+      },
+      {
+        table: "attendance_validations",
+        column: "teacher_notes",
+        ddl: `ALTER TABLE attendance_validations ADD COLUMN IF NOT EXISTS teacher_notes text`
+      },
+      {
+        table: "attendance_validations",
+        column: "teacher_validated_at",
+        ddl: `ALTER TABLE attendance_validations ADD COLUMN IF NOT EXISTS teacher_validated_at text`
       }
     ];
     schemaSyncPromise = null;
@@ -3339,6 +3663,29 @@ async function seedDatabaseRows() {
   await db.insert(leaveRequests).values(seed.leaveRequests).onConflictDoNothing();
   await db.insert(dailyJournals).values(seed.dailyJournals).onConflictDoNothing();
   await db.insert(journalReviews).values(seed.journalReviews).onConflictDoNothing();
+  if (seed.teacherVisits.length > 0) {
+    await db.insert(teacherVisits).values(
+      seed.teacherVisits.map((v) => ({
+        id: v.id,
+        teacherId: v.teacherId,
+        teacherUserId: v.teacherUserId,
+        teacherName: v.teacherName,
+        locationId: v.locationId,
+        locationName: v.locationName,
+        visitDate: v.visitDate,
+        adminContactName: v.adminContactName,
+        activityDescription: v.activityDescription,
+        obstacles: v.obstacles,
+        specialNotes: v.specialNotes,
+        adminInterviewSummary: v.adminInterviewSummary,
+        attachmentName: v.attachmentName,
+        attachmentDataUrl: v.attachmentDataUrl,
+        observationsJson: v.observations,
+        createdAt: v.createdAt,
+        updatedAt: v.updatedAt
+      }))
+    ).onConflictDoNothing();
+  }
   await db.insert(warnings).values(seed.warnings).onConflictDoNothing();
   await db.insert(activityLogs).values(seed.activityLogs).onConflictDoNothing();
   await db.insert(loginLogs).values(seed.loginLogs).onConflictDoNothing();
@@ -3389,6 +3736,7 @@ async function resetAllToSeedData() {
   try {
     await db.delete(journalReviews);
     await db.delete(dailyJournals);
+    await db.delete(teacherVisits);
     await db.delete(attendanceCorrections);
     await db.delete(attendanceValidations);
     await db.delete(attendanceRecords);
@@ -3558,6 +3906,7 @@ async function captureFullDatabaseSnapshot() {
     leaveRows,
     journalRows,
     reviewRows,
+    visitRows,
     warningRows,
     activityRows,
     loginRows,
@@ -3577,6 +3926,7 @@ async function captureFullDatabaseSnapshot() {
     db.select().from(leaveRequests),
     db.select().from(dailyJournals),
     db.select().from(journalReviews),
+    db.select().from(teacherVisits).orderBy(desc(teacherVisits.visitDate)),
     db.select().from(warnings),
     db.select().from(activityLogs).orderBy(desc(activityLogs.timestamp)),
     db.select().from(loginLogs).orderBy(desc(loginLogs.timestamp)),
@@ -3634,7 +3984,12 @@ async function captureFullDatabaseSnapshot() {
       checkOutVerdict: v.checkOutVerdict,
       finalAttendanceStatus: v.finalAttendanceStatus,
       activityAlignment: v.activityAlignment,
-      followUpFlag: v.followUpFlag
+      followUpFlag: v.followUpFlag,
+      teacherValidatorId: v.teacherValidatorId ?? null,
+      teacherValidatorName: v.teacherValidatorName ?? null,
+      teacherVerdict: v.teacherVerdict ?? null,
+      teacherNotes: v.teacherNotes ?? null,
+      teacherValidatedAt: v.teacherValidatedAt ?? null
     })),
     attendanceCorrections: correctionRows.map((c) => ({
       ...c,
@@ -3668,6 +4023,25 @@ async function captureFullDatabaseSnapshot() {
       starRating: r.starRating,
       starNote: r.starNote ?? void 0,
       verdict: r.verdict
+    })),
+    teacherVisits: visitRows.map((v) => ({
+      id: v.id,
+      teacherId: v.teacherId,
+      teacherUserId: v.teacherUserId,
+      teacherName: v.teacherName,
+      locationId: v.locationId,
+      locationName: v.locationName,
+      visitDate: v.visitDate,
+      adminContactName: v.adminContactName,
+      activityDescription: v.activityDescription,
+      obstacles: v.obstacles,
+      specialNotes: v.specialNotes,
+      adminInterviewSummary: v.adminInterviewSummary,
+      attachmentName: v.attachmentName ?? null,
+      attachmentDataUrl: v.attachmentDataUrl ?? null,
+      observations: Array.isArray(v.observationsJson) ? v.observationsJson : [],
+      createdAt: v.createdAt,
+      updatedAt: v.updatedAt
     })),
     warnings: warningRows.map((w) => ({
       ...w,
@@ -3770,6 +4144,7 @@ function scopeStateForActor(actor, fullState, sessionArchiveList, activeArchive)
     leaveRequests: allLeaves,
     dailyJournals: allJournals,
     journalReviews: allReviews,
+    teacherVisits: allTeacherVisits = [],
     warnings: allWarnings,
     activityLogs: allActivityLogs,
     loginLogs: allLoginLogs,
@@ -3791,6 +4166,7 @@ function scopeStateForActor(actor, fullState, sessionArchiveList, activeArchive)
       leaveRequests: allLeaves,
       dailyJournals: allJournals,
       journalReviews: allReviews,
+      teacherVisits: allTeacherVisits,
       warnings: allWarnings,
       activityLogs: allActivityLogs,
       loginLogs: allLoginLogs,
@@ -3815,6 +4191,7 @@ function scopeStateForActor(actor, fullState, sessionArchiveList, activeArchive)
       leaveRequests: allLeaves,
       dailyJournals: allJournals,
       journalReviews: allReviews,
+      teacherVisits: allTeacherVisits,
       warnings: allWarnings,
       activityLogs: allActivityLogs.filter(
         (l) => l.userId === actor.id || l.isFlagged || l.module !== "Akun"
@@ -3828,11 +4205,19 @@ function scopeStateForActor(actor, fullState, sessionArchiveList, activeArchive)
   if (actor.role === "admin_industri") {
     const padm = allAdmins.find((pa) => pa.userId === actor.id);
     const locId = padm?.locationId;
-    const locPlacements = locId ? allPlacements.filter((p) => p.locationId === locId) : [];
+    const elsewhereActiveStuIds = new Set(
+      allPlacements.filter(
+        (p) => p.locationId !== locId && (p.status === "Aktif" || p.status === "Menunggu Validasi Admin")
+      ).map((p) => p.studentId)
+    );
+    const locPlacements = locId ? allPlacements.filter(
+      (p) => p.locationId === locId && !elsewhereActiveStuIds.has(p.studentId)
+    ) : [];
     const stuIds = new Set(locPlacements.map((p) => p.studentId));
-    const locAtt = allAttendance.filter((a) => stuIds.has(a.studentId));
+    const plcIds = new Set(locPlacements.map((p) => p.id));
+    const locAtt = locId ? allAttendance.filter((a) => a.locationId === locId && stuIds.has(a.studentId)) : [];
     const attIds2 = new Set(locAtt.map((a) => a.id));
-    const locJournals = allJournals.filter((j) => stuIds.has(j.studentId));
+    const locJournals = locId ? allJournals.filter((j) => j.locationId === locId && stuIds.has(j.studentId)) : [];
     const jrnIds2 = new Set(locJournals.map((j) => j.id));
     return {
       users: cleanUsers.map((u) => ({ ...u, phone: u.id === actor.id ? u.phone : "" })),
@@ -3842,14 +4227,15 @@ function scopeStateForActor(actor, fullState, sessionArchiveList, activeArchive)
       locationShifts: allLocationShifts,
       practiceAdmins: allAdmins,
       placements: locPlacements,
-      schedules: allSchedules.filter((s) => stuIds.has(s.studentId)),
+      schedules: allSchedules.filter((s) => stuIds.has(s.studentId) && plcIds.has(s.placementId)),
       attendanceRecords: locAtt,
       attendanceValidations: allValidations.filter((v) => attIds2.has(v.attendanceId)),
-      attendanceCorrections: allCorrections.filter((c) => stuIds.has(c.studentId)),
-      leaveRequests: allLeaves.filter((l) => stuIds.has(l.studentId)),
+      attendanceCorrections: allCorrections.filter((c) => stuIds.has(c.studentId) && attIds2.has(c.attendanceId)),
+      leaveRequests: allLeaves.filter((l) => stuIds.has(l.studentId) && plcIds.has(l.placementId)),
       dailyJournals: locJournals,
       journalReviews: allReviews.filter((r) => jrnIds2.has(r.journalId)),
-      warnings: allWarnings.filter((w) => stuIds.has(w.studentId)),
+      teacherVisits: locId ? allTeacherVisits.filter((v) => v.locationId === locId) : [],
+      warnings: allWarnings.filter((w) => stuIds.has(w.studentId) && (!locId || w.locationId === locId)),
       activityLogs: allActivityLogs.filter(
         (l) => l.userId === actor.id || l.isFlagged && (l.module === "Penempatan" || l.module === "Jadwal")
       ),
@@ -3880,6 +4266,7 @@ function scopeStateForActor(actor, fullState, sessionArchiveList, activeArchive)
     leaveRequests: allLeaves.filter((l) => l.studentId === stuId),
     dailyJournals: stuJournals,
     journalReviews: allReviews.filter((r) => jrnIds.has(r.journalId)),
+    teacherVisits: [],
     warnings: allWarnings.filter((w) => w.studentId === stuId),
     activityLogs: allActivityLogs.filter((l) => l.userId === actor.id),
     loginLogs: [],
@@ -3956,6 +4343,7 @@ async function executeLoadScopedDatabaseState(actor, options) {
         leaveRequests: snap.leaveRequests ?? [],
         dailyJournals: snap.dailyJournals ?? [],
         journalReviews: snap.journalReviews ?? [],
+        teacherVisits: snap.teacherVisits ?? [],
         warnings: snap.warnings ?? [],
         activityLogs: snap.activityLogs ?? [],
         loginLogs: snap.loginLogs ?? [],
@@ -3967,6 +4355,7 @@ async function executeLoadScopedDatabaseState(actor, options) {
   const { snapshot } = await captureFullDatabaseSnapshot();
   const liveFullState = {
     ...snapshot,
+    teacherVisits: snapshot.teacherVisits ?? [],
     users: snapshot.users.map(sanitizeUser)
   };
   return scopeStateForActor(actor, liveFullState, archiveList, null);
@@ -4209,7 +4598,7 @@ var init_shared = __esm({
 });
 
 // src/db/mutations/attendance.ts
-import { and, eq as eq3 } from "drizzle-orm";
+import { and, eq as eq3, inArray as inArray2 } from "drizzle-orm";
 async function performGpsCheckInDb(actor, input) {
   try {
     const cleanTaskRole = input.taskRole.trim();
@@ -4247,8 +4636,46 @@ async function performGpsCheckInDb(actor, input) {
     if (existingToday && existingToday.checkInTime) {
       return { ok: false, message: "Check-in hari ini sudah tercatat." };
     }
+    const [stuAttRows, stuJournalRows] = await Promise.all([
+      db.select().from(attendanceRecords).where(eq3(attendanceRecords.studentId, input.studentId)),
+      db.select().from(dailyJournals).where(eq3(dailyJournals.studentId, input.studentId))
+    ]);
+    const stuJournalIds = stuJournalRows.map((j) => j.id);
+    const stuReviewRows = stuJournalIds.length > 0 ? await db.select().from(journalReviews).where(inArray2(journalReviews.journalId, stuJournalIds)) : [];
+    const lockoutState = evaluateStudentJournalAndLockoutState({
+      studentId: input.studentId,
+      today,
+      attendanceRecords: stuAttRows.map((a) => ({
+        ...a,
+        attendanceType: a.attendanceType ?? "praktek_ditempat",
+        checkOutStatus: a.checkOutStatus ?? null,
+        attendanceStatus: a.attendanceStatus,
+        validationStatus: a.validationStatus
+      })),
+      dailyJournals: stuJournalRows.map((j) => ({
+        ...j,
+        status: j.status,
+        studentRevisionNote: j.studentRevisionNote ?? void 0
+      })),
+      journalReviews: stuReviewRows.map((r) => ({
+        ...r,
+        reviewerRole: r.reviewerRole,
+        followUpInstruction: r.followUpInstruction ?? void 0,
+        starNote: r.starNote ?? void 0,
+        verdict: r.verdict
+      }))
+    });
+    if (lockoutState.attendanceLocked) {
+      return {
+        ok: false,
+        message: `Akun absensi terkunci sementara (hanya pengisian jurnal yang dibuka): ${lockoutState.lockReasons.join(" ")}`
+      };
+    }
     const [settingsRow] = await db.select().from(systemSettings).where(eq3(systemSettings.id, "default")).limit(1);
-    const adminRadiusMeters = location.radiusMeters;
+    const adminRadiusMeters = Math.min(
+      MAX_ATTENDANCE_RADIUS_METERS,
+      Math.max(10, location.radiusMeters)
+    );
     const nowTime = input.customTime || nowHHmm();
     const hasShiftToday = Boolean(schedule ? !schedule.isHoliday : placement);
     const scheduledStart = schedule?.startTime ?? placement.checkInStart;
@@ -4504,6 +4931,64 @@ async function validateAttendanceAndEvaluateDb(actor, input) {
   } catch (error) {
     console.error("validateAttendanceAndEvaluateDb failed:", error);
     throw new Error("Gagal menyimpan validasi absensi.", { cause: error });
+  }
+}
+async function validateAttendanceByTeacherDb(actor, input) {
+  if (actor.role !== "guru" && actor.role !== "super_admin") {
+    return {
+      ok: false,
+      message: "Hanya Guru Pembimbing atau Super Admin yang dapat melakukan validasi absensi tahap guru."
+    };
+  }
+  try {
+    const [existingVal] = await db.select().from(attendanceValidations).where(eq3(attendanceValidations.id, input.validationId)).limit(1);
+    if (!existingVal) {
+      return {
+        ok: false,
+        message: "Absensi harus divalidasi oleh Admin Tempat Praktik terlebih dahulu sebelum divalidasi oleh Guru Pembimbing."
+      };
+    }
+    const [att] = await db.select().from(attendanceRecords).where(eq3(attendanceRecords.id, existingVal.attendanceId)).limit(1);
+    if (!att) {
+      return { ok: false, message: "Data absensi induk tidak ditemukan." };
+    }
+    const authCheck = await assertCanManageStudentRecord(actor, att.studentId, att.locationId);
+    if (!authCheck.ok) return authCheck;
+    const [tch] = await db.select().from(teachers).where(eq3(teachers.userId, actor.id)).limit(1);
+    const cleanNotes = (input.notes ?? "").trim();
+    const verdict = input.verdict === "Ditolak" ? "Ditolak" : input.verdict === "Perlu Pembinaan" ? "Perlu Pembinaan" : "Valid";
+    await db.update(attendanceValidations).set({
+      teacherValidatorId: tch?.id ?? actor.id,
+      teacherValidatorName: tch?.name ?? actor.name,
+      teacherVerdict: verdict,
+      teacherNotes: cleanNotes || null,
+      teacherValidatedAt: nowIso()
+    }).where(eq3(attendanceValidations.id, existingVal.id));
+    const nextAttValStatus = verdict === "Ditolak" ? "Ditolak" : verdict === "Perlu Pembinaan" ? "Menunggu tindak lanjut guru" : att.validationStatus === "Menunggu tindak lanjut guru" ? "Valid" : att.validationStatus;
+    if (nextAttValStatus !== att.validationStatus) {
+      await db.update(attendanceRecords).set({ validationStatus: nextAttValStatus }).where(eq3(attendanceRecords.id, att.id));
+    }
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: `Validasi Absensi Guru (${verdict})`,
+        module: "Guru",
+        recordId: att.id,
+        beforeData: `Validasi Industri: ${existingVal.checkInVerdict} \xB7 Guru: ${existingVal.teacherVerdict ?? "Belum"}`,
+        afterData: `Validasi Guru: ${verdict}${cleanNotes ? ` \xB7 ${cleanNotes}` : ""}`,
+        reason: cleanNotes || "Pengesahan absensi oleh Guru Pembimbing pasca validasi industri",
+        result: "Berhasil",
+        approvalId: existingVal.id,
+        isFlagged: true,
+        flagLabel: "Validasi Guru"
+      })
+    );
+    return {
+      ok: true,
+      message: `Validasi Guru (${verdict}) berhasil disimpan untuk absensi tanggal ${att.date}.`
+    };
+  } catch (error) {
+    console.error("validateAttendanceByTeacherDb failed:", error);
+    throw new Error("Gagal menyimpan validasi absensi oleh Guru.", { cause: error });
   }
 }
 async function reviewCorrectionRequestDb(actor, correctionId, decision, note) {
@@ -4881,7 +5366,7 @@ var init_attendance = __esm({
 });
 
 // src/db/mutations/journals.ts
-import { and as and2, eq as eq4 } from "drizzle-orm";
+import { and as and2, eq as eq4, inArray as inArray3 } from "drizzle-orm";
 async function saveDailyJournalDb(actor, input) {
   try {
     if (!input.competency.trim() || !input.activities.trim() || !input.outcomes.trim()) {
@@ -4920,6 +5405,42 @@ async function saveDailyJournalDb(actor, input) {
         return {
           ok: false,
           message: "Jurnal sudah divalidasi atau diberi penilaian oleh pembimbing sehingga tidak dapat diubah lagi oleh siswa."
+        };
+      }
+    } else if (actor.role === "siswa") {
+      const [stuAttRows, stuJournalRows] = await Promise.all([
+        db.select().from(attendanceRecords).where(eq4(attendanceRecords.studentId, input.studentId)),
+        db.select().from(dailyJournals).where(eq4(dailyJournals.studentId, input.studentId))
+      ]);
+      const stuJournalIds = stuJournalRows.map((j) => j.id);
+      const stuReviewRows = stuJournalIds.length > 0 ? await db.select().from(journalReviews).where(inArray3(journalReviews.journalId, stuJournalIds)) : [];
+      const cycleState = evaluateStudentJournalAndLockoutState({
+        studentId: input.studentId,
+        today: getTodayIsoDate(),
+        attendanceRecords: stuAttRows.map((a) => ({
+          ...a,
+          attendanceType: a.attendanceType ?? "praktek_ditempat",
+          checkOutStatus: a.checkOutStatus ?? null,
+          attendanceStatus: a.attendanceStatus,
+          validationStatus: a.validationStatus
+        })),
+        dailyJournals: stuJournalRows.map((j) => ({
+          ...j,
+          status: j.status,
+          studentRevisionNote: j.studentRevisionNote ?? void 0
+        })),
+        journalReviews: stuReviewRows.map((r) => ({
+          ...r,
+          reviewerRole: r.reviewerRole,
+          followUpInstruction: r.followUpInstruction ?? void 0,
+          starNote: r.starNote ?? void 0,
+          verdict: r.verdict
+        }))
+      });
+      if (!cycleState.canCreateNewJournal) {
+        return {
+          ok: false,
+          message: `Jurnal hanya dapat diisi per setiap 5 hari praktik. Saat ini tercatat ${cycleState.practiceDaysCount} hari praktik \u2014 dibutuhkan ${cycleState.daysUntilNextCycle} hari praktik lagi untuk membuka siklus jurnal berikutnya.`
         };
       }
     }
@@ -4978,6 +5499,32 @@ async function reviewJournalDb(actor, input) {
     }
     const [journal] = await db.select().from(dailyJournals).where(eq4(dailyJournals.id, input.journalId)).limit(1);
     if (!journal) return { ok: false, message: "Jurnal tidak ditemukan." };
+    const authCheck = await assertCanManageStudentRecord(
+      actor,
+      journal.studentId,
+      journal.locationId
+    );
+    if (!authCheck.ok) return authCheck;
+    const existingReviews = await db.select().from(journalReviews).where(eq4(journalReviews.journalId, journal.id));
+    if (actor.role === "guru" && !hasAdminValidatedJournal(
+      {
+        ...journal,
+        status: journal.status,
+        studentRevisionNote: journal.studentRevisionNote ?? void 0
+      },
+      existingReviews.map((r) => ({
+        ...r,
+        reviewerRole: r.reviewerRole,
+        followUpInstruction: r.followUpInstruction ?? void 0,
+        starNote: r.starNote ?? void 0,
+        verdict: r.verdict
+      }))
+    )) {
+      return {
+        ok: false,
+        message: "Jurnal harus divalidasi oleh Admin Tempat Praktik terlebih dahulu sebelum divalidasi oleh Guru Pembimbing."
+      };
+    }
     const rawStars = Number(input.starRating ?? 5);
     const starRating = Number.isFinite(rawStars) ? Math.min(5, Math.max(1, Math.round(rawStars))) : 5;
     const starNote = input.starNote?.trim() || null;
@@ -5168,6 +5715,7 @@ async function deleteJournalReviewDb(actor, reviewId, reason) {
 }
 var init_journals = __esm({
   "src/db/mutations/journals.ts"() {
+    init_seedData();
     init_rules();
     init_db();
     init_repository();
@@ -5177,7 +5725,7 @@ var init_journals = __esm({
 });
 
 // src/db/mutations/placementsAndSchedules.ts
-import { and as and3, eq as eq5, inArray as inArray2 } from "drizzle-orm";
+import { and as and3, eq as eq5, inArray as inArray4 } from "drizzle-orm";
 async function refreshLocationQrDb(actor, locationId) {
   try {
     const [loc] = await db.select().from(practiceLocations).where(eq5(practiceLocations.id, locationId)).limit(1);
@@ -5326,6 +5874,13 @@ async function savePracticeLocationDb(actor, input) {
         };
       }
     }
+    const radCheck = validatePracticeRadiusMeters(input.radiusMeters);
+    if (!radCheck.valid) {
+      return {
+        ok: false,
+        message: radCheck.error || `Radius maksimal ${MAX_ATTENDANCE_RADIUS_METERS} meter.`
+      };
+    }
     const payload = {
       id: locId,
       name: input.name.trim(),
@@ -5333,7 +5888,7 @@ async function savePracticeLocationDb(actor, input) {
       address: input.address.trim(),
       latitude: lat,
       longitude: lng,
-      radiusMeters: Math.max(10, Math.round(Number(input.radiusMeters) || 120)),
+      radiusMeters: radCheck.normalized,
       dynamicQrCode: existing?.dynamicQrCode ?? `PRK-${Math.floor(1e3 + Math.random() * 9e3)}`,
       qrUpdatedAt: existing?.qrUpdatedAt ?? nowIso()
     };
@@ -5456,16 +6011,28 @@ async function savePlacementDb(actor, input) {
     const existing = input.id ? studentPlacements.find((r) => r.id === input.id) : void 0;
     if (actor.role === "admin_industri") {
       const [padm] = await db.select().from(practiceAdmins).where(eq5(practiceAdmins.userId, actor.id)).limit(1);
-      if (padm && existing && existing.locationId !== padm.locationId) {
+      if (!padm) {
+        return { ok: false, message: "Profil Admin Tempat Praktik tidak ditemukan." };
+      }
+      if (!existing) {
         return {
           ok: false,
-          message: "Admin Tempat Praktik hanya dapat mengubah data siswa di lokasinya saat ini."
+          message: "Admin Tempat Praktik tidak dapat menambahkan penempatan siswa baru. Penempatan siswa didaftarkan oleh Guru Pembimbing."
         };
       }
-      if (padm && !existing && input.locationId !== padm.locationId) {
+      const elsewhereActive = studentPlacements.find(
+        (p) => p.locationId !== padm.locationId && (p.status === "Aktif" || p.status === "Menunggu Validasi Admin")
+      );
+      if (elsewhereActive) {
         return {
           ok: false,
-          message: "Admin Tempat Praktik tidak dapat menerbitkan penempatan baru di lokasi lain."
+          message: "Siswa ini sudah memiliki tempat praktik aktif/terdaftar di lokasi lain dan tidak dapat dikelola oleh Admin Tempat Praktik lokasi ini."
+        };
+      }
+      if (existing.locationId !== padm.locationId || input.locationId !== padm.locationId) {
+        return {
+          ok: false,
+          message: "Admin Tempat Praktik hanya dapat mengubah divisi atau shift siswa di tempat praktiknya sendiri."
         };
       }
     }
@@ -5544,7 +6111,10 @@ async function savePlacementDb(actor, input) {
       shiftName: input.shiftName,
       checkInStart: input.checkInStart,
       checkOutEnd: input.checkOutEnd,
-      radiusMeters: nextLoc?.radiusMeters ?? input.radiusMeters ?? 150,
+      radiusMeters: Math.min(
+        MAX_ATTENDANCE_RADIUS_METERS,
+        Math.max(10, nextLoc?.radiusMeters ?? input.radiusMeters ?? 150)
+      ),
       assignedDivision: resolvedDivision,
       status: effectiveStatus
     };
@@ -5890,13 +6460,13 @@ async function bulkAssignStudentTeacherDb(actor, input) {
     if (!tch) {
       return { ok: false, message: "Guru pembimbing tujuan tidak ditemukan." };
     }
-    const targetStudents = await db.select().from(students).where(inArray2(students.id, cleanIds));
+    const targetStudents = await db.select().from(students).where(inArray4(students.id, cleanIds));
     if (targetStudents.length === 0) {
       return { ok: false, message: "Siswa yang dicentang tidak ditemukan." };
     }
     const targetIds = targetStudents.map((s) => s.id);
-    await db.update(students).set({ teacherId: tch.id }).where(inArray2(students.id, targetIds));
-    await db.update(placements).set({ teacherId: tch.id }).where(inArray2(placements.studentId, targetIds));
+    await db.update(students).set({ teacherId: tch.id }).where(inArray4(students.id, targetIds));
+    await db.update(placements).set({ teacherId: tch.id }).where(inArray4(placements.studentId, targetIds));
     const namesSummary = targetStudents.map((s) => s.name).slice(0, 6).join(", ");
     await insertActivityLog(
       buildAuditEntry(actor, {
@@ -5921,8 +6491,11 @@ async function bulkAssignStudentTeacherDb(actor, input) {
 }
 async function bulkSavePlacementsDb(actor, input) {
   try {
-    if (!["super_admin", "admin_industri", "guru"].includes(actor.role)) {
-      return { ok: false, message: "Tidak memiliki izin menempatkan siswa." };
+    if (!["super_admin", "guru"].includes(actor.role)) {
+      return {
+        ok: false,
+        message: actor.role === "admin_industri" ? "Admin Tempat Praktik tidak dapat menambahkan penempatan siswa baru. Penempatan siswa dilakukan oleh Guru Pembimbing." : "Tidak memiliki izin menempatkan siswa."
+      };
     }
     const cleanIds = normalizeUniqueIdSelection(input.studentIds ?? []);
     if (cleanIds.length === 0) {
@@ -5935,7 +6508,7 @@ async function bulkSavePlacementsDb(actor, input) {
       return { ok: false, message: "Pilih Tempat Praktik tujuan terlebih dahulu." };
     }
     const today = getTodayIsoDate();
-    const allStudents = await db.select().from(students).where(inArray2(students.id, cleanIds));
+    const allStudents = await db.select().from(students).where(inArray4(students.id, cleanIds));
     const studentMap = new Map(allStudents.map((s) => [s.id, s]));
     let resolvedActorTeacherId = input.teacherId?.trim() || "";
     if (actor.role === "guru") {
@@ -6019,7 +6592,7 @@ async function bulkUpdatePlacementDivisionsDb(actor, input) {
       };
     }
     const targetPlacementIds = normalized.valid.map((v) => v.placementId);
-    const placementRows = await db.select().from(placements).where(inArray2(placements.id, targetPlacementIds));
+    const placementRows = await db.select().from(placements).where(inArray4(placements.id, targetPlacementIds));
     const plcMap = new Map(placementRows.map((p) => [p.id, p]));
     let allowedLocationId = null;
     if (actor.role === "admin_industri") {
@@ -6515,9 +7088,16 @@ async function createUserBySuperAdminDb(actor, input) {
 async function updateSystemSettingsDb(actor, next, reason) {
   try {
     const [prev] = await db.select().from(systemSettings).where(eq6(systemSettings.id, "default")).limit(1);
-    await db.insert(systemSettings).values({ id: "default", ...next }).onConflictDoUpdate({
+    const normalizedSettings = {
+      ...next,
+      defaultRadiusMeters: Math.min(
+        MAX_ATTENDANCE_RADIUS_METERS,
+        Math.max(10, Math.round(Number(next.defaultRadiusMeters) || 150))
+      )
+    };
+    await db.insert(systemSettings).values({ id: "default", ...normalizedSettings }).onConflictDoUpdate({
       target: systemSettings.id,
-      set: next
+      set: normalizedSettings
     });
     await insertActivityLog(
       buildAuditEntry(actor, {
@@ -6960,6 +7540,7 @@ async function archiveSessionAndCleanDb(actor, input) {
     });
     await db.delete(journalReviews);
     await db.delete(dailyJournals);
+    await db.delete(teacherVisits);
     await db.delete(attendanceCorrections);
     await db.delete(attendanceValidations);
     await db.delete(attendanceRecords);
@@ -7012,6 +7593,7 @@ function normalizeUploadedBackupPayload(raw) {
       leaveRequests: records.leaveRequests ?? [],
       dailyJournals: records.dailyJournals ?? [],
       journalReviews: records.journalReviews ?? [],
+      teacherVisits: records.teacherVisits ?? [],
       warnings: records.warnings ?? [],
       activityLogs: records.activityLogs ?? [],
       loginLogs: records.loginLogs ?? [],
@@ -7068,6 +7650,7 @@ async function restoreSessionBackupDb(actor, input) {
     }
     await db.delete(journalReviews);
     await db.delete(dailyJournals);
+    await db.delete(teacherVisits);
     await db.delete(attendanceCorrections);
     await db.delete(attendanceValidations);
     await db.delete(attendanceRecords);
@@ -7135,6 +7718,29 @@ async function restoreSessionBackupDb(actor, input) {
     }
     if (snap.journalReviews.length > 0) {
       await db.insert(journalReviews).values(snap.journalReviews).onConflictDoNothing();
+    }
+    if (Array.isArray(snap.teacherVisits) && snap.teacherVisits.length > 0) {
+      await db.insert(teacherVisits).values(
+        snap.teacherVisits.map((v) => ({
+          id: v.id,
+          teacherId: v.teacherId,
+          teacherUserId: v.teacherUserId,
+          teacherName: v.teacherName,
+          locationId: v.locationId,
+          locationName: v.locationName,
+          visitDate: v.visitDate,
+          adminContactName: v.adminContactName,
+          activityDescription: v.activityDescription,
+          obstacles: v.obstacles,
+          specialNotes: v.specialNotes,
+          adminInterviewSummary: v.adminInterviewSummary,
+          attachmentName: v.attachmentName ?? null,
+          attachmentDataUrl: v.attachmentDataUrl ?? null,
+          observationsJson: v.observations ?? [],
+          createdAt: v.createdAt,
+          updatedAt: v.updatedAt
+        }))
+      ).onConflictDoNothing();
     }
     if (snap.warnings.length > 0) {
       await db.insert(warnings).values(snap.warnings).onConflictDoNothing();
@@ -7221,6 +7827,205 @@ var init_usersAndAdmin = __esm({
   }
 });
 
+// src/db/mutations/visits.ts
+import { eq as eq7 } from "drizzle-orm";
+async function saveTeacherVisitDb(actor, input) {
+  try {
+    if (actor.role !== "guru" && actor.role !== "super_admin") {
+      return {
+        ok: false,
+        message: "Hanya Guru Pembimbing atau Super Admin yang dapat menyimpan jurnal kunjungan."
+      };
+    }
+    const locationId = String(input.locationId ?? "").trim();
+    if (!locationId) {
+      return { ok: false, message: "Tempat praktik tujuan kunjungan wajib dipilih." };
+    }
+    const [loc] = await db.select().from(practiceLocations).where(eq7(practiceLocations.id, locationId)).limit(1);
+    if (!loc) {
+      return { ok: false, message: "Tempat praktik tidak ditemukan." };
+    }
+    const cleanActivity = String(input.activityDescription ?? "").trim();
+    const cleanInterview = String(input.adminInterviewSummary ?? "").trim();
+    const cleanAdminContact = String(input.adminContactName ?? "").trim();
+    const cleanObstacles = String(input.obstacles ?? "").trim() || "-";
+    const cleanSpecialNotes = String(input.specialNotes ?? "").trim() || "-";
+    if (cleanActivity.length < 5) {
+      return {
+        ok: false,
+        message: "Deskripsi kegiatan kunjungan wajib diisi minimal 5 karakter."
+      };
+    }
+    if (cleanInterview.length < 5) {
+      return {
+        ok: false,
+        message: "Ringkasan wawancara umum dengan pihak admin tempat praktik wajib diisi."
+      };
+    }
+    const attachmentCheck = validateVisitAttachmentDataUrl(input.attachmentDataUrl);
+    if (!attachmentCheck.valid) {
+      return {
+        ok: false,
+        message: attachmentCheck.error || "Format lampiran foto/dokumen kunjungan tidak valid."
+      };
+    }
+    const cleanAttachmentName = input.attachmentName?.trim() || null;
+    if (!attachmentCheck.normalized && !cleanAttachmentName) {
+      return {
+        ok: false,
+        message: "Unggah foto atau dokumen bukti kunjungan tempat praktik terlebih dahulu."
+      };
+    }
+    const [teacherRow] = await db.select().from(teachers).where(eq7(teachers.userId, actor.id)).limit(1);
+    const [allStudents, allPlacements, locAttendance] = await Promise.all([
+      db.select().from(students),
+      db.select().from(placements).where(eq7(placements.locationId, locationId)),
+      db.select().from(attendanceRecords).where(eq7(attendanceRecords.locationId, locationId))
+    ]);
+    const baseRoster = buildTeacherVisitObservationRoster({
+      locationId,
+      students: allStudents,
+      placements: allPlacements.map((p) => ({
+        ...p,
+        status: p.status
+      })),
+      attendanceRecords: locAttendance.map((a) => ({
+        ...a,
+        attendanceType: a.attendanceType ?? "praktek_ditempat",
+        checkOutStatus: a.checkOutStatus ?? null,
+        attendanceStatus: a.attendanceStatus,
+        validationStatus: a.validationStatus
+      }))
+    });
+    const inputObsMap = new Map(
+      (input.observations ?? []).map((o) => [o.studentId, o])
+    );
+    const clampScore = (val) => {
+      const n = Number(val);
+      return Number.isFinite(n) ? Math.min(5, Math.max(1, Math.round(n))) : 4;
+    };
+    const finalObservations = baseRoster.map((item) => {
+      const submitted = inputObsMap.get(item.studentId);
+      return {
+        ...item,
+        disciplineScore: clampScore(submitted?.disciplineScore),
+        workAttitudeEthicsScore: clampScore(submitted?.workAttitudeEthicsScore),
+        initiativeLearningScore: clampScore(submitted?.initiativeLearningScore),
+        competencyPerformanceScore: clampScore(submitted?.competencyPerformanceScore),
+        note: submitted?.note?.trim() || ""
+      };
+    });
+    const visitId = input.id?.trim() || `vis-${Date.now()}`;
+    const [existing] = await db.select().from(teacherVisits).where(eq7(teacherVisits.id, visitId)).limit(1);
+    if (existing && actor.role === "guru" && existing.teacherUserId !== actor.id && teacherRow?.id !== existing.teacherId) {
+      return {
+        ok: false,
+        message: "Tidak diizinkan mengubah jurnal kunjungan milik guru lain."
+      };
+    }
+    const ts = nowIso();
+    const visitDate = input.visitDate?.trim() || getTodayIsoDate();
+    const payload = {
+      id: visitId,
+      teacherId: existing?.teacherId ?? teacherRow?.id ?? actor.id,
+      teacherUserId: existing?.teacherUserId ?? actor.id,
+      teacherName: existing?.teacherName ?? teacherRow?.name ?? actor.name,
+      locationId,
+      locationName: loc.name,
+      visitDate,
+      adminContactName: cleanAdminContact || "Pihak Admin / HRD Industri",
+      activityDescription: cleanActivity,
+      obstacles: cleanObstacles,
+      specialNotes: cleanSpecialNotes,
+      adminInterviewSummary: cleanInterview,
+      attachmentName: cleanAttachmentName ?? existing?.attachmentName ?? null,
+      attachmentDataUrl: attachmentCheck.normalized ?? existing?.attachmentDataUrl ?? null,
+      observationsJson: finalObservations,
+      createdAt: existing?.createdAt ?? ts,
+      updatedAt: ts
+    };
+    if (existing) {
+      await db.update(teacherVisits).set(payload).where(eq7(teacherVisits.id, visitId));
+    } else {
+      await db.insert(teacherVisits).values(payload);
+    }
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: existing ? `Perbarui Jurnal Kunjungan (${loc.name})` : `Simpan Jurnal Kunjungan Industri (${loc.name})`,
+        module: "Guru",
+        recordId: visitId,
+        beforeData: existing ? `${existing.visitDate} \xB7 ${existing.observationsJson.length} siswa` : null,
+        afterData: `${loc.name} \xB7 ${visitDate} \xB7 ${finalObservations.length} siswa diobservasi`,
+        reason: cleanActivity.slice(0, 120),
+        result: "Berhasil",
+        isFlagged: true,
+        flagLabel: "Kunjungan Industri"
+      })
+    );
+    return {
+      ok: true,
+      message: `Jurnal kunjungan ke ${loc.name} (${finalObservations.length} siswa dinilai) berhasil disimpan.`
+    };
+  } catch (error) {
+    console.error("saveTeacherVisitDb failed:", error);
+    throw new Error("Gagal menyimpan jurnal kunjungan industri.", { cause: error });
+  }
+}
+async function deleteTeacherVisitDb(actor, visitId, reason) {
+  try {
+    if (actor.role !== "guru" && actor.role !== "super_admin") {
+      return {
+        ok: false,
+        message: "Hanya Guru Pembimbing atau Super Admin yang dapat menghapus jurnal kunjungan."
+      };
+    }
+    const [existing] = await db.select().from(teacherVisits).where(eq7(teacherVisits.id, visitId)).limit(1);
+    if (!existing) {
+      return { ok: false, message: "Data jurnal kunjungan tidak ditemukan." };
+    }
+    if (actor.role === "guru") {
+      const [teacherRow] = await db.select().from(teachers).where(eq7(teachers.userId, actor.id)).limit(1);
+      if (existing.teacherUserId !== actor.id && teacherRow?.id !== existing.teacherId) {
+        return {
+          ok: false,
+          message: "Tidak diizinkan menghapus jurnal kunjungan milik guru lain."
+        };
+      }
+    }
+    await db.delete(teacherVisits).where(eq7(teacherVisits.id, visitId));
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: `Hapus Jurnal Kunjungan (${existing.locationName})`,
+        module: "Guru",
+        recordId: visitId,
+        beforeData: `${existing.locationName} \xB7 ${existing.visitDate}`,
+        afterData: "Dihapus",
+        reason: reason?.trim() || "Penghapusan catatan kunjungan guru",
+        result: "Berhasil",
+        isFlagged: true,
+        flagLabel: "Hapus Kunjungan"
+      })
+    );
+    return {
+      ok: true,
+      message: `Jurnal kunjungan ke ${existing.locationName} berhasil dihapus.`
+    };
+  } catch (error) {
+    console.error("deleteTeacherVisitDb failed:", error);
+    throw new Error("Gagal menghapus jurnal kunjungan.", { cause: error });
+  }
+}
+var init_visits = __esm({
+  "src/db/mutations/visits.ts"() {
+    init_seedData();
+    init_rules();
+    init_db();
+    init_repository();
+    init_schema();
+    init_shared();
+  }
+});
+
 // src/db/mutations.ts
 var init_mutations = __esm({
   "src/db/mutations.ts"() {
@@ -7228,6 +8033,7 @@ var init_mutations = __esm({
     init_journals();
     init_placementsAndSchedules();
     init_usersAndAdmin();
+    init_visits();
   }
 });
 
@@ -7867,6 +8673,48 @@ function createApiApp() {
     if (!actor) return;
     try {
       const result = await validateAttendanceAndEvaluateDb(actor, req.body);
+      return await sendMutationWithState(actor, res, result);
+    } catch (error) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+  app.post(
+    "/api/actions/validations/:id/teacher-validate",
+    requireAuth,
+    async (req, res) => {
+      const actor = requireRole(req, res, ["guru", "super_admin"]);
+      if (!actor) return;
+      try {
+        const result = await validateAttendanceByTeacherDb(actor, {
+          validationId: String(req.params.id),
+          verdict: req.body?.verdict === "Ditolak" ? "Ditolak" : req.body?.verdict === "Perlu Pembinaan" ? "Perlu Pembinaan" : "Valid",
+          notes: req.body?.notes ? String(req.body.notes) : void 0
+        });
+        return await sendMutationWithState(actor, res, result);
+      } catch (error) {
+        return res.status(500).json({ ok: false, message: error.message });
+      }
+    }
+  );
+  app.post("/api/actions/teacher-visits", requireAuth, async (req, res) => {
+    const actor = requireRole(req, res, ["guru", "super_admin"]);
+    if (!actor) return;
+    try {
+      const result = await saveTeacherVisitDb(actor, req.body);
+      return await sendMutationWithState(actor, res, result);
+    } catch (error) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+  app.delete("/api/actions/teacher-visits/:id", requireAuth, async (req, res) => {
+    const actor = requireRole(req, res, ["guru", "super_admin"]);
+    if (!actor) return;
+    try {
+      const result = await deleteTeacherVisitDb(
+        actor,
+        String(req.params.id),
+        String(req.body?.reason ?? "")
+      );
       return await sendMutationWithState(actor, res, result);
     } catch (error) {
       return res.status(500).json({ ok: false, message: error.message });

@@ -16,6 +16,7 @@ import type {
   StudentPlacement,
   SystemSettings,
   Teacher,
+  TeacherVisit,
   User,
   WarningItem,
 } from '../domain/types.ts';
@@ -59,6 +60,7 @@ export interface AppDatabaseState {
   leaveRequests: LeaveOrSickRequest[];
   dailyJournals: DailyJournal[];
   journalReviews: JournalReview[];
+  teacherVisits: TeacherVisit[];
   warnings: WarningItem[];
   activityLogs: ActivityLog[];
   loginLogs: LoginLog[];
@@ -786,6 +788,11 @@ export function createSeedDatabase(): AppDatabaseState {
       notes: 'Cepat beradaptasi dalam proses check-in tamu internasional dan pengoperasian PMS Opera.',
       followUpFlag: 'Aman',
       validatedAt: `${dMinus4}T15:30:00`,
+      teacherValidatorId: 'tch-1',
+      teacherValidatorName: 'I Gusti Bagus Sumarta',
+      teacherVerdict: 'Valid',
+      teacherNotes: 'Sudah terverifikasi sesuai laporan mentor industri.',
+      teacherValidatedAt: `${dMinus3}T09:15:00`,
     },
     {
       id: 'val-102',
@@ -799,6 +806,11 @@ export function createSeedDatabase(): AppDatabaseState {
       notes: 'Datang terlambat 15 menit saat tugas Concierge & Bellboy, namun penanganan luggage tamu berjalan rapi.',
       followUpFlag: 'Perlu perhatian',
       validatedAt: `${dMinus3}T15:40:00`,
+      teacherValidatorId: 'tch-1',
+      teacherValidatorName: 'I Gusti Bagus Sumarta',
+      teacherVerdict: 'Perlu Pembinaan',
+      teacherNotes: 'Diingatkan agar berangkat 20 menit lebih awal.',
+      teacherValidatedAt: `${dMinus2}T10:00:00`,
     },
     {
       id: 'val-103',
@@ -1219,6 +1231,61 @@ export function createSeedDatabase(): AppDatabaseState {
     },
   ];
 
+  const teacherVisits: TeacherVisit[] = [
+    {
+      id: 'vis-101',
+      teacherId: 'tch-1',
+      teacherUserId: 'usr-guru-1',
+      teacherName: 'I Gusti Bagus Sumarta',
+      locationId: 'loc-1',
+      locationName: 'Hotel Maya Sanur Resort & Spa',
+      visitDate: dMinus1,
+      adminContactName: 'Budi Santoso (HRD & Training Coordinator)',
+      activityDescription:
+        'Monitoring langsung area Front Office dan Guest Relation bersama pembimbing industri serta memeriksa kesesuaian shift dan grooming siswa.',
+      obstacles:
+        'Volume rombongan tamu check-in sore cukup tinggi sehingga memerlukan koordinasi cepat antara Concierge dan Housekeeping.',
+      specialNotes:
+        'Siswa disarankan memperdalam kosakata penanganan keluhan tamu VIP dalam Bahasa Inggris.',
+      adminInterviewSummary:
+        'Pihak HRD mengapresiasi kedisiplinan dan etika kerja siswa HITS. Siswa telah mengikuti SOP PMS Opera dan standar pelayanan hotel bintang 5 dengan baik.',
+      attachmentName: 'berita_acara_kunjungan_maya_sanur.pdf',
+      attachmentDataUrl: 'https://drive.google.com/file/d/demo-kunjungan-maya-sanur/view',
+      observations: [
+        {
+          studentId: 'stu-1',
+          studentName: 'Raka Pratama',
+          nis: '2401001',
+          className: 'XII Perhotelan HITS 1',
+          lastAttendancePosition: 'Front Office / Receptionist',
+          lastAttendanceDate: dMinus1,
+          lastAttendanceTime: '06:58',
+          disciplineScore: 4,
+          workAttitudeEthicsScore: 5,
+          initiativeLearningScore: 4,
+          competencyPerformanceScore: 4,
+          note: 'Cepat tanggap saat serah terima shift pagi.',
+        },
+        {
+          studentId: 'stu-2',
+          studentName: 'Nadia Kusuma',
+          nis: '2401002',
+          className: 'XII Perhotelan HITS 1',
+          lastAttendancePosition: 'Guest Relation Officer',
+          lastAttendanceDate: today,
+          lastAttendanceTime: '13:52',
+          disciplineScore: 5,
+          workAttitudeEthicsScore: 5,
+          initiativeLearningScore: 5,
+          competencyPerformanceScore: 5,
+          note: 'Komunikasi Bahasa Inggris sangat baik dengan tamu VIP.',
+        },
+      ],
+      createdAt: `${dMinus1}T15:10:00`,
+      updatedAt: `${dMinus1}T15:10:00`,
+    },
+  ];
+
   const settings: SystemSettings = {
     lateGraceMinutes: 10,
     defaultRadiusMeters: 150,
@@ -1248,6 +1315,7 @@ export function createSeedDatabase(): AppDatabaseState {
     leaveRequests,
     dailyJournals,
     journalReviews,
+    teacherVisits,
     warnings,
     activityLogs,
     loginLogs,

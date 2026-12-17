@@ -17,6 +17,7 @@ import {
   deleteJournalReviewDb,
   deleteLocationShiftDb,
   deletePracticeLocationDb,
+  deleteTeacherVisitDb,
   deleteUserBySuperAdminDb,
   deleteValidationScoreDb,
   importMonthlySchedulesDb,
@@ -35,6 +36,7 @@ import {
   saveLocationShiftDb,
   savePlacementDb,
   savePracticeLocationDb,
+  saveTeacherVisitDb,
   sendEmailNotificationDigestDb,
   setActiveArchiveViewDb,
   submitAttendanceCorrectionDb,
@@ -51,6 +53,7 @@ import {
   updateValidationScoreDb,
   updateWarningStatusDb,
   validateAttendanceAndEvaluateDb,
+  validateAttendanceByTeacherDb,
   validatePlacementByAdminDb,
   type MutationResult,
 } from './db/mutations.ts';
@@ -672,6 +675,56 @@ export function createApiApp(): express.Express {
     if (!actor) return;
     try {
       const result = await validateAttendanceAndEvaluateDb(actor, req.body);
+      return await sendMutationWithState(actor, res, result);
+    } catch (error: any) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+
+  app.post(
+    '/api/actions/validations/:id/teacher-validate',
+    requireAuth,
+    async (req: AuthRequest, res) => {
+      const actor = requireRole(req, res, ['guru', 'super_admin']);
+      if (!actor) return;
+      try {
+        const result = await validateAttendanceByTeacherDb(actor, {
+          validationId: String(req.params.id),
+          verdict:
+            req.body?.verdict === 'Ditolak'
+              ? 'Ditolak'
+              : req.body?.verdict === 'Perlu Pembinaan'
+              ? 'Perlu Pembinaan'
+              : 'Valid',
+          notes: req.body?.notes ? String(req.body.notes) : undefined,
+        });
+        return await sendMutationWithState(actor, res, result);
+      } catch (error: any) {
+        return res.status(500).json({ ok: false, message: error.message });
+      }
+    }
+  );
+
+  app.post('/api/actions/teacher-visits', requireAuth, async (req: AuthRequest, res) => {
+    const actor = requireRole(req, res, ['guru', 'super_admin']);
+    if (!actor) return;
+    try {
+      const result = await saveTeacherVisitDb(actor, req.body);
+      return await sendMutationWithState(actor, res, result);
+    } catch (error: any) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+
+  app.delete('/api/actions/teacher-visits/:id', requireAuth, async (req: AuthRequest, res) => {
+    const actor = requireRole(req, res, ['guru', 'super_admin']);
+    if (!actor) return;
+    try {
+      const result = await deleteTeacherVisitDb(
+        actor,
+        String(req.params.id),
+        String(req.body?.reason ?? '')
+      );
       return await sendMutationWithState(actor, res, result);
     } catch (error: any) {
       return res.status(500).json({ ok: false, message: error.message });

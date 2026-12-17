@@ -66,6 +66,7 @@ const EMPTY_DB: AppDatabaseState = {
   leaveRequests: [],
   dailyJournals: [],
   journalReviews: [],
+  teacherVisits: [],
   warnings: [],
   activityLogs: [],
   loginLogs: [],
@@ -197,6 +198,32 @@ interface AppContextValue {
     correctedTaskRole?: string;
     syncDivisionToPlacement?: boolean;
   }) => Promise<ActionResult>;
+  validateAttendanceByTeacher: (input: {
+    validationId: string;
+    verdict: 'Valid' | 'Perlu Pembinaan' | 'Ditolak';
+    notes?: string;
+  }) => Promise<ActionResult>;
+  saveTeacherVisit: (input: {
+    id?: string;
+    locationId: string;
+    visitDate?: string;
+    adminContactName: string;
+    activityDescription: string;
+    obstacles: string;
+    specialNotes: string;
+    adminInterviewSummary: string;
+    attachmentName?: string | null;
+    attachmentDataUrl?: string | null;
+    observations: Array<{
+      studentId: string;
+      disciplineScore: number;
+      workAttitudeEthicsScore: number;
+      initiativeLearningScore: number;
+      competencyPerformanceScore: number;
+      note?: string | null;
+    }>;
+  }) => Promise<ActionResult>;
+  deleteTeacherVisit: (visitId: string, reason?: string) => Promise<ActionResult>;
   reviewCorrectionRequest: (
     correctionId: string,
     decision: 'Approved' | 'Rejected',
@@ -853,6 +880,23 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
   const validateAttendanceAndEvaluate: AppContextValue['validateAttendanceAndEvaluate'] =
     (input) => apiAction('/api/actions/validations', 'POST', input);
 
+  const validateAttendanceByTeacher: AppContextValue['validateAttendanceByTeacher'] = (
+    input
+  ) =>
+    apiAction(
+      `/api/actions/validations/${input.validationId}/teacher-validate`,
+      'POST',
+      input
+    );
+
+  const saveTeacherVisit: AppContextValue['saveTeacherVisit'] = (input) =>
+    apiAction('/api/actions/teacher-visits', 'POST', input);
+
+  const deleteTeacherVisit: AppContextValue['deleteTeacherVisit'] = (
+    visitId,
+    reason
+  ) => apiAction(`/api/actions/teacher-visits/${visitId}`, 'DELETE', { reason });
+
   const reviewCorrectionRequest: AppContextValue['reviewCorrectionRequest'] = (
     correctionId,
     decision,
@@ -1144,6 +1188,9 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
         saveDailyJournal,
         reviewJournal,
         validateAttendanceAndEvaluate,
+        validateAttendanceByTeacher,
+        saveTeacherVisit,
+        deleteTeacherVisit,
         reviewCorrectionRequest,
         refreshLocationQr,
         updateWarningStatus,

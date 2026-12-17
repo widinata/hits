@@ -26,6 +26,7 @@ test('mutations barrel exposes all modular domain mutation functions cleanly', (
     'performCheckOutDb',
     'submitAttendanceCorrectionDb',
     'validateAttendanceAndEvaluateDb',
+    'validateAttendanceByTeacherDb',
     'reviewCorrectionRequestDb',
     'updateWarningStatusDb',
     'respondToWarningDb',
@@ -35,6 +36,9 @@ test('mutations barrel exposes all modular domain mutation functions cleanly', (
     'deleteAttendanceRecordDb',
     'updateValidationScoreDb',
     'deleteValidationScoreDb',
+    // Teacher visits
+    'saveTeacherVisitDb',
+    'deleteTeacherVisitDb',
     // Journals & reviews
     'saveDailyJournalDb',
     'reviewJournalDb',
@@ -251,12 +255,19 @@ test('isTransientConnectionError and withDbRetry recover cleanly from idle SQL d
   assert.equal(permAttempts, 1);
 });
 
-test('runtimeSchemaSync defines idempotent migrations for all v1.2 tables and columns', async () => {
+test('runtimeSchemaSync defines idempotent migrations for all v1.3 tables and columns', async () => {
   const { REQUIRED_TABLES, REQUIRED_COLUMNS } = await import('./runtimeSchemaSync.ts');
   const tableNames = new Set(REQUIRED_TABLES.map((t) => t.table));
   const colKeys = new Set(REQUIRED_COLUMNS.map((c) => `${c.table}.${c.column}`));
 
-  for (const tbl of ['users', 'location_shifts', 'session_archives', 'placements', 'system_settings']) {
+  for (const tbl of [
+    'users',
+    'location_shifts',
+    'session_archives',
+    'placements',
+    'system_settings',
+    'teacher_visits',
+  ]) {
     assert.ok(tableNames.has(tbl), `Missing required table spec: ${tbl}`);
   }
   for (const col of [
@@ -271,11 +282,19 @@ test('runtimeSchemaSync defines idempotent migrations for all v1.2 tables and co
     'attendance_records.overtime_confirmed',
     'attendance_records.overtime_minutes',
     'attendance_records.overtime_note',
+    'attendance_validations.teacher_validator_id',
+    'attendance_validations.teacher_validator_name',
+    'attendance_validations.teacher_verdict',
+    'attendance_validations.teacher_notes',
+    'attendance_validations.teacher_validated_at',
   ]) {
     assert.ok(colKeys.has(col), `Missing required column spec: ${col}`);
   }
 
   const siswa = makeActor('siswa');
+  const adminInd = makeActor('admin_industri');
+  const guru = makeActor('guru');
+
   const emptyRoleCheckIn = await mutations.performGpsCheckInDb(siswa, {
     studentId: 'stu-1',
     lat: -8.69,
@@ -284,4 +303,50 @@ test('runtimeSchemaSync defines idempotent migrations for all v1.2 tables and co
   });
   assert.equal(emptyRoleCheckIn.ok, false);
   assert.match(emptyRoleCheckIn.message, /wajib dipilih/i);
+
+  const guruPlaceForbidden = await mutations.validateAttendanceByTeacherDb(siswa, {
+    validationId: 'val-1',
+    verdict: 'Valid',
+    notes: 'Ok',
+  });
+  assert.equal(guruPlaceForbidden.ok, false);
+  assert.match(guruPlaceForbidden.message, /Guru Pembimbing|Super Admin/);
+
+  const adminVisitForbidden = await mutations.saveTeacherVisitDb(adminInd, {
+    locationId: 'loc-1',
+    visitDate: '2026-12-15',
+    adminContactName: 'Made',
+    activityDescription: 'Kunjungan pengawasan rutin lokasi praktik',
+    obstacles: '-',
+    specialNotes: '-',
+    adminInterviewSummary: 'Baik',
+    observations: [],
+  });
+  assert.equal(adminVisitForbidden.ok, false);
+
+  const badVisitFile = await mutations.saveTeacherVisitDb(guru, {
+    locationId: 'loc-1',
+    visitDate: '2026-12-15',
+    adminContactName: 'Made',
+    activityDescription: 'Kunjungan pengawasan rutin lokasi praktik',
+    obstacles: '-',
+    specialNotes: '-',
+    adminInterviewSummary: 'Wawancara baik dengan pihak admin industri.',
+    attachmentName: 'test.html',
+    attachmentDataUrl: 'data:text/html;base64,PGh0bWw+',
+    observations: [],
+  });
+  assert.equal(badVisitFile.ok, false);
+
+  const radiusRejected = await mutations.savePracticeLocationDb(adminInd, {
+    id: 'loc-1',
+    name: 'Hotel Maya',
+    industrySector: 'Hotel',
+    address: 'Sanur',
+    latitude: -8.69,
+    longitude: 115.26,
+    radiusMeters: 300,
+  });
+  assert.equal(radiusRejected.ok, false);
+  assert.match(radiusRejected.message, /250/);
 });

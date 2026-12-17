@@ -36,13 +36,20 @@ import {
   validateAvatarImageUrl,
   APP_VERSION,
   DEFAULT_TEMP_PASSWORD,
+  MAX_ATTENDANCE_RADIUS_METERS,
+  buildTeacherVisitObservationRoster,
   evaluatePasswordStrength,
+  evaluateStudentJournalAndLockoutState,
+  hasAdminValidatedJournal,
+  hasTeacherValidatedJournal,
   normalizeBulkDivisionAssignments,
   normalizeEditableTaskRole,
   normalizeUniqueIdSelection,
   resolveSuggestedTaskRole,
+  validatePracticeRadiusMeters,
   validateRegistrationFields,
   validateStrongPassword,
+  validateVisitAttachmentDataUrl,
 } from './rules';
 import type {
   AttendanceRecord,
@@ -731,7 +738,7 @@ test('buildRoleNotificationItems returns actionable browser/email alerts per rol
   });
 
   assert.ok(notifs.some((n) => n.id === 'notif-stu-checkin'));
-  assert.ok(notifs.some((n) => n.id === 'notif-stu-journal'));
+  assert.ok(notifs.some((n) => n.id === 'notif-stu-journal-next'));
 });
 
 test('validateAvatarImageUrl accepts compressed image data URLs and HTTPS URLs while blocking SVG/XSS', () => {
@@ -920,7 +927,8 @@ test('classifyShiftCategory and getMonthDateColumns categorize shifts and build 
   const decCols = getMonthDateColumns('2026-12');
   assert.equal(decCols.length, 31);
   assert.equal(decCols[30].date, '2026-12-31');
-  assert.equal(APP_VERSION, '1.2');
+  assert.equal(APP_VERSION, '1.3');
+  assert.equal(MAX_ATTENDANCE_RADIUS_METERS, 250);
 });
 
 test('normalizeBulkDivisionAssignments and normalizeUniqueIdSelection clean and deduplicate bulk submissions', () => {
@@ -1019,6 +1027,7 @@ test('buildRoleNotificationItems emits dueBadge deadline reminders for overdue i
       leaveRequests: [],
       dailyJournals: [],
       journalReviews: [],
+      teacherVisits: [],
       warnings: [],
       activityLogs: [],
       loginLogs: [],
@@ -1069,6 +1078,7 @@ test('buildRoleNotificationItems emits dueBadge deadline reminders for overdue i
         } as DailyJournal,
       ],
       journalReviews: [],
+      teacherVisits: [],
       warnings: [],
       activityLogs: [],
       loginLogs: [],
@@ -1076,7 +1086,7 @@ test('buildRoleNotificationItems emits dueBadge deadline reminders for overdue i
     },
   });
   assert.equal(indNotifs.find((n) => n.id === 'notif-ind-val')?.dueBadge, 'Terlewat 1 Entri');
-  assert.equal(indNotifs.find((n) => n.id === 'notif-ind-jrn')?.dueBadge, 'Tenggat ≥ 2 Hari');
+  assert.equal(indNotifs.find((n) => n.id === 'notif-ind-jrn')?.dueBadge, 'Tenggat > 3 Hari!');
 
   // Super Admin with pending user >= 2 days
   const saNotifs = buildRoleNotificationItems({
@@ -1111,6 +1121,7 @@ test('buildRoleNotificationItems emits dueBadge deadline reminders for overdue i
       leaveRequests: [],
       dailyJournals: [],
       journalReviews: [],
+      teacherVisits: [],
       warnings: [],
       activityLogs: [],
       loginLogs: [],
@@ -1301,5 +1312,228 @@ test('classifyMonthlyAttendanceDay classifies all 8 monthly attendance color sta
     'tugas_luar'
   );
 });
+
+test('v1.3 validatePracticeRadiusMeters and evaluateGpsCheckIn enforce max 250 meter attendance radius', () => {
+  assert.equal(validatePracticeRadiusMeters(150).valid, true);
+  assert.equal(validatePracticeRadiusMeters(250).valid, true);
+  assert.equal(validatePracticeRadiusMeters(251).valid, false);
+  assert.equal(validatePracticeRadiusMeters(9).valid, false);
+
+  // Even if placement stored 400m from older data, evaluateGpsCheckIn clamps radius to 250m (~330m offset is rejected)
+  const rejectedBeyond250 = evaluateGpsCheckIn({
+    studentLat: -8.69,
+    studentLng: 115.263,
+    locationLat: -8.69,
+    locationLng: 115.26,
+    radiusMeters: 400,
+    gpsAccuracyMeters: 10,
+    maxGpsAccuracyMeters: 80,
+    scheduledStartTime: '07:00',
+    checkInTime: '06:55',
+    lateGraceMinutes: 10,
+    hasActiveSchedule: true,
+    requireDynamicQr: false,
+  });
+  assert.equal(rejectedBeyond250.allowed, false);
+  assert.ok(rejectedBeyond250.distanceMeters > 250);
+});
+
+test('v1.3 evaluateStudentJournalAndLockoutState enforces 5-day cycles, 3-day admin grace, and >3 guru delay lockout', () => {
+  const mkAtt = (date: string, status: AttendanceRecord['attendanceStatus'] = 'Hadir'): AttendanceRecord =>
+    ({
+      id: `att-${date}`,
+      studentId: 'stu-1',
+      placementId: 'plc-1',
+      locationId: 'loc-1',
+      date,
+      shiftName: 'Morning',
+      taskRole: 'Front Office',
+      checkInTime: '07:00',
+      checkOutTime: '15:00',
+      checkInLat: -8.69,
+      checkInLng: 115.26,
+      checkInAccuracyMeters: 10,
+      distanceMeters: 10,
+      deviceInfo: 'Browser',
+      qrVerified: true,
+      attendanceStatus: status,
+      validationStatus: 'Valid',
+      incompleteWarning: false,
+    } as AttendanceRecord);
+
+  // 4 practice days -> not unlocked yet
+  const fourDays = evaluateStudentJournalAndLockoutState({
+    studentId: 'stu-1',
+    today: '2026-12-06',
+    attendanceRecords: [
+      mkAtt('2026-12-01'),
+      mkAtt('2026-12-02'),
+      mkAtt('2026-12-03', 'Terlambat'),
+      mkAtt('2026-12-04', 'Tugas Luar'),
+    ],
+    dailyJournals: [],
+    journalReviews: [],
+  });
+  assert.equal(fourDays.practiceDaysCount, 4);
+  assert.equal(fourDays.canCreateNewJournal, false);
+  assert.equal(fourDays.daysUntilNextCycle, 1);
+  assert.equal(fourDays.attendanceLocked, false);
+
+  // 5 practice days, missing journal <= 3 days -> unlocked, not locked
+  const fiveDays = [
+    mkAtt('2026-12-01'),
+    mkAtt('2026-12-02'),
+    mkAtt('2026-12-03'),
+    mkAtt('2026-12-04'),
+    mkAtt('2026-12-05'),
+  ];
+  const fiveWithinGrace = evaluateStudentJournalAndLockoutState({
+    studentId: 'stu-1',
+    today: '2026-12-08', // 3 days after 2026-12-05
+    attendanceRecords: fiveDays,
+    dailyJournals: [],
+    journalReviews: [],
+  });
+  assert.equal(fiveWithinGrace.unlockedCycles, 1);
+  assert.equal(fiveWithinGrace.canCreateNewJournal, true);
+  assert.equal(fiveWithinGrace.attendanceLocked, false);
+
+  // > 3 days missing journal -> attendance locked
+  const fiveOverdue = evaluateStudentJournalAndLockoutState({
+    studentId: 'stu-1',
+    today: '2026-12-09', // 4 days after 2026-12-05
+    attendanceRecords: fiveDays,
+    dailyJournals: [],
+    journalReviews: [],
+  });
+  assert.equal(fiveOverdue.overdueMissingJournal, true);
+  assert.equal(fiveOverdue.attendanceLocked, true);
+
+  // Submitted journal unvalidated by Admin > 3 days -> attendance locked
+  const unvalidatedOverdue = evaluateStudentJournalAndLockoutState({
+    studentId: 'stu-1',
+    today: '2026-12-10',
+    attendanceRecords: fiveDays,
+    dailyJournals: [
+      {
+        id: 'jrn-1',
+        studentId: 'stu-1',
+        placementId: 'plc-1',
+        locationId: 'loc-1',
+        date: '2026-12-05',
+        status: 'Submitted',
+      } as DailyJournal,
+    ],
+    journalReviews: [],
+  });
+  assert.equal(unvalidatedOverdue.overdueUnvalidatedByAdmin, true);
+  assert.equal(unvalidatedOverdue.attendanceLocked, true);
+
+  // 20 practice days with 4 Admin-validated journals awaiting Guru (> 3 delayed) -> locked
+  const manyAtts = Array.from({ length: 20 }, (_, i) =>
+    mkAtt(`2026-12-${String(i + 1).padStart(2, '0')}`)
+  );
+  const fourJournals: DailyJournal[] = [1, 2, 3, 4].map(
+    (n) =>
+      ({
+        id: `j-${n}`,
+        studentId: 'stu-1',
+        placementId: 'plc-1',
+        locationId: 'loc-1',
+        date: `2026-12-${String(n * 5).padStart(2, '0')}`,
+        status: 'Reviewed by Admin',
+      } as DailyJournal)
+  );
+  const fourReviews: JournalReview[] = [1, 2, 3, 4].map((n) => ({
+    id: `rev-${n}`,
+    journalId: `j-${n}`,
+    reviewerUserId: 'usr-ind-1',
+    reviewerName: 'Mentor',
+    reviewerRole: 'admin_industri',
+    comment: 'Ok',
+    starRating: 5,
+    verdict: 'Reviewed',
+    createdAt: '2026-12-20T10:00:00',
+  }));
+  const guruDelayLocked = evaluateStudentJournalAndLockoutState({
+    studentId: 'stu-1',
+    today: '2026-12-20',
+    attendanceRecords: manyAtts,
+    dailyJournals: fourJournals,
+    journalReviews: fourReviews,
+  });
+  assert.equal(guruDelayLocked.pendingTeacherJournalCount, 4);
+  assert.equal(guruDelayLocked.exceededTeacherValidationDelay, true);
+  assert.equal(guruDelayLocked.attendanceLocked, true);
+
+  assert.equal(hasAdminValidatedJournal(fourJournals[0], fourReviews), true);
+  assert.equal(hasTeacherValidatedJournal(fourJournals[0], fourReviews), false);
+});
+
+test('v1.3 buildTeacherVisitObservationRoster and validateVisitAttachmentDataUrl work cleanly', () => {
+  const roster = buildTeacherVisitObservationRoster({
+    locationId: 'loc-1',
+    students: [
+      { id: 'stu-1', userId: 'u1', nis: '101', name: 'Bima', className: 'XII A', major: 'HITS', teacherId: 't1' },
+      { id: 'stu-2', userId: 'u2', nis: '102', name: 'Ayu', className: 'XII A', major: 'HITS', teacherId: 't2' },
+    ],
+    placements: [
+      {
+        id: 'plc-1',
+        studentId: 'stu-1',
+        locationId: 'loc-1',
+        practiceAdminId: 'adm-1',
+        teacherId: 't1',
+        startDate: '2026-12-01',
+        endDate: '2027-02-28',
+        practiceDays: [1, 2, 3, 4, 5],
+        shiftName: 'Morning',
+        checkInStart: '07:00',
+        checkOutEnd: '15:00',
+        radiusMeters: 150,
+        assignedDivision: 'Kitchen',
+        status: 'Aktif',
+      },
+      {
+        id: 'plc-2',
+        studentId: 'stu-2',
+        locationId: 'loc-2',
+        practiceAdminId: 'adm-2',
+        teacherId: 't2',
+        startDate: '2026-12-01',
+        endDate: '2027-02-28',
+        practiceDays: [1, 2, 3, 4, 5],
+        shiftName: 'Morning',
+        checkInStart: '07:00',
+        checkOutEnd: '15:00',
+        radiusMeters: 150,
+        status: 'Aktif',
+      },
+    ],
+    attendanceRecords: [
+      {
+        id: 'att-1',
+        studentId: 'stu-1',
+        placementId: 'plc-1',
+        locationId: 'loc-1',
+        date: '2026-12-15',
+        taskRole: 'Pastry Commis',
+        checkInTime: '06:58',
+      } as AttendanceRecord,
+    ],
+  });
+
+  assert.equal(roster.length, 1);
+  assert.equal(roster[0].studentName, 'Bima');
+  assert.equal(roster[0].lastAttendancePosition, 'Pastry Commis');
+  assert.equal(roster[0].lastAttendanceDate, '2026-12-15');
+  assert.equal(roster[0].disciplineScore, 4);
+
+  assert.equal(validateVisitAttachmentDataUrl('data:image/png;base64,iVBORw0KGgo=').valid, true);
+  assert.equal(validateVisitAttachmentDataUrl('data:application/pdf;base64,JVBERi0xLjQ=').valid, true);
+  assert.equal(validateVisitAttachmentDataUrl('data:text/html;base64,PHNjcmlwdD4=').valid, false);
+  assert.equal(validateVisitAttachmentDataUrl('javascript:alert(1)').valid, false);
+});
+
 
 

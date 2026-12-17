@@ -1,10 +1,12 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { getTodayIsoDate } from '../../data/seedData.ts';
 import {
   canTransitionWarningStatus,
   detectAutomaticWarnings,
   evaluateGpsCheckIn,
   evaluateGpsCheckOut,
+  evaluateStudentJournalAndLockoutState,
+  MAX_ATTENDANCE_RADIUS_METERS,
   normalizeEditableTaskRole,
 } from '../../domain/rules.ts';
 import type {
@@ -13,6 +15,8 @@ import type {
   AttendanceStatus,
   AttendanceType,
   AttendanceValidation,
+  DailyJournal,
+  JournalReview,
   User,
   WarningItem,
   WarningPriority,
@@ -24,6 +28,8 @@ import {
   attendanceCorrections,
   attendanceRecords,
   attendanceValidations,
+  dailyJournals,
+  journalReviews,
   placements,
   practiceAdmins,
   practiceLocations,
@@ -117,13 +123,65 @@ export async function performGpsCheckInDb(
       return { ok: false, message: 'Check-in hari ini sudah tercatat.' };
     }
 
+    // Requirement 3 & 5: Check 5-day journal completion + 3-day validation grace + >3 delayed teacher journals lockout
+    const [stuAttRows, stuJournalRows] = await Promise.all([
+      db
+        .select()
+        .from(attendanceRecords)
+        .where(eq(attendanceRecords.studentId, input.studentId)),
+      db
+        .select()
+        .from(dailyJournals)
+        .where(eq(dailyJournals.studentId, input.studentId)),
+    ]);
+    const stuJournalIds = stuJournalRows.map((j) => j.id);
+    const stuReviewRows =
+      stuJournalIds.length > 0
+        ? await db
+            .select()
+            .from(journalReviews)
+            .where(inArray(journalReviews.journalId, stuJournalIds))
+        : [];
+    const lockoutState = evaluateStudentJournalAndLockoutState({
+      studentId: input.studentId,
+      today,
+      attendanceRecords: stuAttRows.map((a) => ({
+        ...a,
+        attendanceType: (a.attendanceType as AttendanceType) ?? 'praktek_ditempat',
+        checkOutStatus: (a.checkOutStatus as AttendanceRecord['checkOutStatus']) ?? null,
+        attendanceStatus: a.attendanceStatus as AttendanceStatus,
+        validationStatus: a.validationStatus as AttendanceRecord['validationStatus'],
+      })),
+      dailyJournals: stuJournalRows.map((j) => ({
+        ...j,
+        status: j.status as DailyJournal['status'],
+        studentRevisionNote: j.studentRevisionNote ?? undefined,
+      })),
+      journalReviews: stuReviewRows.map((r) => ({
+        ...r,
+        reviewerRole: r.reviewerRole as JournalReview['reviewerRole'],
+        followUpInstruction: r.followUpInstruction ?? undefined,
+        starNote: r.starNote ?? undefined,
+        verdict: r.verdict as JournalReview['verdict'],
+      })),
+    });
+    if (lockoutState.attendanceLocked) {
+      return {
+        ok: false,
+        message: `Akun absensi terkunci sementara (hanya pengisian jurnal yang dibuka): ${lockoutState.lockReasons.join(' ')}`,
+      };
+    }
+
     const [settingsRow] = await db
       .select()
       .from(systemSettings)
       .where(eq(systemSettings.id, 'default'))
       .limit(1);
 
-    const adminRadiusMeters = location.radiusMeters;
+    const adminRadiusMeters = Math.min(
+      MAX_ATTENDANCE_RADIUS_METERS,
+      Math.max(10, location.radiusMeters)
+    );
     const nowTime = input.customTime || nowHHmm();
     const hasShiftToday = Boolean(schedule ? !schedule.isHoliday : placement);
     const scheduledStart = schedule?.startTime ?? placement.checkInStart;
@@ -522,6 +580,112 @@ export async function validateAttendanceAndEvaluateDb(
   } catch (error) {
     console.error('validateAttendanceAndEvaluateDb failed:', error);
     throw new Error('Gagal menyimpan validasi absensi.', { cause: error });
+  }
+}
+
+export async function validateAttendanceByTeacherDb(
+  actor: User,
+  input: {
+    validationId: string;
+    verdict: 'Valid' | 'Perlu Pembinaan' | 'Ditolak';
+    notes?: string;
+  }
+): Promise<MutationResult> {
+  if (actor.role !== 'guru' && actor.role !== 'super_admin') {
+    return {
+      ok: false,
+      message: 'Hanya Guru Pembimbing atau Super Admin yang dapat melakukan validasi absensi tahap guru.',
+    };
+  }
+  try {
+    const [existingVal] = await db
+      .select()
+      .from(attendanceValidations)
+      .where(eq(attendanceValidations.id, input.validationId))
+      .limit(1);
+    if (!existingVal) {
+      return {
+        ok: false,
+        message:
+          'Absensi harus divalidasi oleh Admin Tempat Praktik terlebih dahulu sebelum divalidasi oleh Guru Pembimbing.',
+      };
+    }
+
+    const [att] = await db
+      .select()
+      .from(attendanceRecords)
+      .where(eq(attendanceRecords.id, existingVal.attendanceId))
+      .limit(1);
+    if (!att) {
+      return { ok: false, message: 'Data absensi induk tidak ditemukan.' };
+    }
+
+    const authCheck = await assertCanManageStudentRecord(actor, att.studentId, att.locationId);
+    if (!authCheck.ok) return authCheck;
+
+    const [tch] = await db
+      .select()
+      .from(teachers)
+      .where(eq(teachers.userId, actor.id))
+      .limit(1);
+
+    const cleanNotes = (input.notes ?? '').trim();
+    const verdict =
+      input.verdict === 'Ditolak'
+        ? 'Ditolak'
+        : input.verdict === 'Perlu Pembinaan'
+        ? 'Perlu Pembinaan'
+        : 'Valid';
+
+    await db
+      .update(attendanceValidations)
+      .set({
+        teacherValidatorId: tch?.id ?? actor.id,
+        teacherValidatorName: tch?.name ?? actor.name,
+        teacherVerdict: verdict,
+        teacherNotes: cleanNotes || null,
+        teacherValidatedAt: nowIso(),
+      })
+      .where(eq(attendanceValidations.id, existingVal.id));
+
+    const nextAttValStatus =
+      verdict === 'Ditolak'
+        ? 'Ditolak'
+        : verdict === 'Perlu Pembinaan'
+        ? 'Menunggu tindak lanjut guru'
+        : att.validationStatus === 'Menunggu tindak lanjut guru'
+        ? 'Valid'
+        : att.validationStatus;
+
+    if (nextAttValStatus !== att.validationStatus) {
+      await db
+        .update(attendanceRecords)
+        .set({ validationStatus: nextAttValStatus })
+        .where(eq(attendanceRecords.id, att.id));
+    }
+
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: `Validasi Absensi Guru (${verdict})`,
+        module: 'Guru',
+        recordId: att.id,
+        beforeData: `Validasi Industri: ${existingVal.checkInVerdict} · Guru: ${existingVal.teacherVerdict ?? 'Belum'}`,
+        afterData: `Validasi Guru: ${verdict}${cleanNotes ? ` · ${cleanNotes}` : ''}`,
+        reason: cleanNotes || 'Pengesahan absensi oleh Guru Pembimbing pasca validasi industri',
+        result: 'Berhasil',
+        approvalId: existingVal.id,
+        isFlagged: true,
+        flagLabel: 'Validasi Guru',
+      })
+    );
+
+    return {
+      ok: true,
+      message: `Validasi Guru (${verdict}) berhasil disimpan untuk absensi tanggal ${att.date}.`,
+    };
+  } catch (error) {
+    console.error('validateAttendanceByTeacherDb failed:', error);
+    throw new Error('Gagal menyimpan validasi absensi oleh Guru.', { cause: error });
   }
 }
 

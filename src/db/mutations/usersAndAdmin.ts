@@ -3,6 +3,7 @@ import { addDaysIso, getTodayIsoDate } from '../../data/seedData.ts';
 import {
   DEFAULT_TEMP_PASSWORD,
   evaluateLeaveOrSickRequest,
+  MAX_ATTENDANCE_RADIUS_METERS,
   parseBulkUsersCsv,
   validateAvatarImageUrl,
   validateStrongPassword,
@@ -23,6 +24,7 @@ import type {
   RoleCode,
   StudentPlacement,
   SystemSettings,
+  TeacherVisit,
   User,
   WarningItem,
 } from '../../domain/types.ts';
@@ -50,6 +52,7 @@ import {
   sessionArchives,
   students,
   systemSettings,
+  teacherVisits,
   teachers,
   users,
   warnings,
@@ -542,12 +545,20 @@ export async function updateSystemSettingsDb(
       .where(eq(systemSettings.id, 'default'))
       .limit(1);
 
+    const normalizedSettings: SystemSettings = {
+      ...next,
+      defaultRadiusMeters: Math.min(
+        MAX_ATTENDANCE_RADIUS_METERS,
+        Math.max(10, Math.round(Number(next.defaultRadiusMeters) || 150))
+      ),
+    };
+
     await db
       .insert(systemSettings)
-      .values({ id: 'default', ...next })
+      .values({ id: 'default', ...normalizedSettings })
       .onConflictDoUpdate({
         target: systemSettings.id,
-        set: next,
+        set: normalizedSettings,
       });
 
     await insertActivityLog(
@@ -1154,6 +1165,7 @@ export async function archiveSessionAndCleanDb(
     // while keeping users, students, teachers, locations, shifts, practiceAdmins, and systemSettings intact.
     await db.delete(journalReviews);
     await db.delete(dailyJournals);
+    await db.delete(teacherVisits);
     await db.delete(attendanceCorrections);
     await db.delete(attendanceValidations);
     await db.delete(attendanceRecords);
@@ -1215,6 +1227,7 @@ function normalizeUploadedBackupPayload(
       leaveRequests: (records.leaveRequests as LeaveOrSickRequest[]) ?? [],
       dailyJournals: (records.dailyJournals as DailyJournal[]) ?? [],
       journalReviews: (records.journalReviews as JournalReview[]) ?? [],
+      teacherVisits: (records.teacherVisits as TeacherVisit[]) ?? [],
       warnings: (records.warnings as WarningItem[]) ?? [],
       activityLogs: (records.activityLogs as ActivityLog[]) ?? [],
       loginLogs: (records.loginLogs as LoginLog[]) ?? [],
@@ -1293,6 +1306,7 @@ export async function restoreSessionBackupDb(
     // Overwrite active data cleanly (child tables -> parent tables)
     await db.delete(journalReviews);
     await db.delete(dailyJournals);
+    await db.delete(teacherVisits);
     await db.delete(attendanceCorrections);
     await db.delete(attendanceValidations);
     await db.delete(attendanceRecords);
@@ -1368,6 +1382,32 @@ export async function restoreSessionBackupDb(
     }
     if (snap.journalReviews.length > 0) {
       await db.insert(journalReviews).values(snap.journalReviews).onConflictDoNothing();
+    }
+    if (Array.isArray(snap.teacherVisits) && snap.teacherVisits.length > 0) {
+      await db
+        .insert(teacherVisits)
+        .values(
+          snap.teacherVisits.map((v) => ({
+            id: v.id,
+            teacherId: v.teacherId,
+            teacherUserId: v.teacherUserId,
+            teacherName: v.teacherName,
+            locationId: v.locationId,
+            locationName: v.locationName,
+            visitDate: v.visitDate,
+            adminContactName: v.adminContactName,
+            activityDescription: v.activityDescription,
+            obstacles: v.obstacles,
+            specialNotes: v.specialNotes,
+            adminInterviewSummary: v.adminInterviewSummary,
+            attachmentName: v.attachmentName ?? null,
+            attachmentDataUrl: v.attachmentDataUrl ?? null,
+            observationsJson: v.observations ?? [],
+            createdAt: v.createdAt,
+            updatedAt: v.updatedAt,
+          }))
+        )
+        .onConflictDoNothing();
     }
     if (snap.warnings.length > 0) {
       await db.insert(warnings).values(snap.warnings).onConflictDoNothing();
