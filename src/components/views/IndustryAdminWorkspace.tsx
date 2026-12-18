@@ -8,8 +8,10 @@ import {
   Download,
   Edit3,
   ExternalLink,
+  Eye,
   FileCheck,
   Home,
+  LockOpen,
   MapPin,
   Navigation,
   Printer,
@@ -20,10 +22,13 @@ import {
 import { useAppStore } from '../../context/AppStore';
 import { HOSPITALITY_TASK_ROLE_PRESETS } from '../../data/seedData';
 import {
+  addDaysIso,
   calculateAttendanceSummary,
   computeCompetencyAverages,
   deriveCheckOutStatusForRecord,
+  evaluateStudentJournalAndLockoutState,
   formatCsvExport,
+  getEffectiveAttendanceStatus,
   normalizeEditableTaskRole,
   sanitizeExternalHttpUrl,
 } from '../../domain/rules';
@@ -40,6 +45,11 @@ import { AttendanceJournalChartsPanel } from '../shared/AttendanceJournalChartsP
 import { ConfirmDialog, type ConfirmTone } from '../shared/ConfirmDialog';
 import { EmptyState } from '../shared/EmptyState';
 import { JournalRecapPanel } from '../shared/JournalRecapPanel';
+import {
+  buildShowcaseLocations,
+  LocationDetailModal,
+  LocationSlideshow,
+} from '../shared/LocationShowcaseAndDetail';
 import { Modal } from '../shared/Modal';
 import { MonthlyAttendanceCalendarPanel } from '../shared/MonthlyAttendanceCalendarPanel';
 import { NotificationAlertPanel } from '../shared/NotificationAlertPanel';
@@ -82,6 +92,7 @@ export const IndustryAdminWorkspace: React.FC = () => {
     savePracticeLocation,
     validatePlacementByAdmin,
     bulkUpdatePlacementDivisions,
+    unlockStudentJournalLock,
     deleteAttendanceRecord,
     deleteDailyJournalRecord,
     deleteValidationScore,
@@ -90,6 +101,24 @@ export const IndustryAdminWorkspace: React.FC = () => {
 
   const [activeTab, setActiveTab] = useState<string>('dashboard');
   const [feedback, setFeedback] = useState<FeedbackBanner | null>(null);
+  const [detailLocationId, setDetailLocationId] = useState<string | null>(null);
+
+  const showcaseLocations = useMemo(
+    () =>
+      buildShowcaseLocations({
+        practiceLocations: db.practiceLocations,
+        practiceAdmins: db.practiceAdmins,
+        placements: db.placements,
+        locationShifts: db.locationShifts,
+        users: db.users,
+      }),
+    [db.practiceLocations, db.practiceAdmins, db.placements, db.locationShifts, db.users]
+  );
+
+  const detailLocation = useMemo(
+    () => showcaseLocations.find((l) => l.id === detailLocationId) ?? null,
+    [showcaseLocations, detailLocationId]
+  );
 
   const practiceAdmin = useMemo(
     () =>
@@ -296,6 +325,21 @@ export const IndustryAdminWorkspace: React.FC = () => {
   const [locLat, setLocLat] = useState(String(location?.latitude ?? '-8.118000'));
   const [locLng, setLocLng] = useState(String(location?.longitude ?? '115.174000'));
   const [locRadius, setLocRadius] = useState(location?.radiusMeters ?? 150);
+  const [locGoogleViewUrl, setLocGoogleViewUrl] = useState(location?.googleViewUrl ?? '');
+  const [locGooglePhotoUrl, setLocGooglePhotoUrl] = useState(location?.googlePhotoUrl ?? '');
+  const [locGoogleRating, setLocGoogleRating] = useState(
+    location?.googleRating !== undefined && location?.googleRating !== null
+      ? String(location.googleRating)
+      : '4.8'
+  );
+  const [locGoogleReviewCount, setLocGoogleReviewCount] = useState(
+    location?.googleReviewCount !== undefined && location?.googleReviewCount !== null
+      ? String(location.googleReviewCount)
+      : ''
+  );
+  const [locGoogleReviewSummary, setLocGoogleReviewSummary] = useState(
+    location?.googleReviewSummary ?? ''
+  );
 
   useEffect(() => {
     setLocName(location?.name ?? '');
@@ -304,6 +348,19 @@ export const IndustryAdminWorkspace: React.FC = () => {
     setLocLat(String(location?.latitude ?? '-8.118000'));
     setLocLng(String(location?.longitude ?? '115.174000'));
     setLocRadius(location?.radiusMeters ?? 150);
+    setLocGoogleViewUrl(location?.googleViewUrl ?? '');
+    setLocGooglePhotoUrl(location?.googlePhotoUrl ?? '');
+    setLocGoogleRating(
+      location?.googleRating !== undefined && location?.googleRating !== null
+        ? String(location.googleRating)
+        : '4.8'
+    );
+    setLocGoogleReviewCount(
+      location?.googleReviewCount !== undefined && location?.googleReviewCount !== null
+        ? String(location.googleReviewCount)
+        : ''
+    );
+    setLocGoogleReviewSummary(location?.googleReviewSummary ?? '');
   }, [location]);
 
   const handleUseBrowserGpsForLocation = () => {
@@ -333,6 +390,19 @@ export const IndustryAdminWorkspace: React.FC = () => {
       });
       return;
     }
+    const viewCheck = sanitizeExternalHttpUrl(locGoogleViewUrl);
+    if (!viewCheck.valid) {
+      setFeedback({ ok: false, message: 'Link Google View harus berawalan https:// atau http://.' });
+      return;
+    }
+    const photoCheck = sanitizeExternalHttpUrl(locGooglePhotoUrl);
+    if (!photoCheck.valid) {
+      setFeedback({ ok: false, message: 'Link Foto Google View harus berawalan https:// atau http://.' });
+      return;
+    }
+    const parsedRating = locGoogleRating.trim() ? Number(locGoogleRating) : null;
+    const parsedCount = locGoogleReviewCount.trim() ? Math.round(Number(locGoogleReviewCount)) : null;
+
     const res = await savePracticeLocation({
       id: location?.id,
       name: locName,
@@ -341,6 +411,11 @@ export const IndustryAdminWorkspace: React.FC = () => {
       latitude: Number(locLat),
       longitude: Number(locLng),
       radiusMeters: locRadius,
+      googleViewUrl: viewCheck.normalized,
+      googlePhotoUrl: photoCheck.normalized,
+      googleRating: parsedRating !== null && Number.isFinite(parsedRating) ? parsedRating : null,
+      googleReviewCount: parsedCount !== null && Number.isFinite(parsedCount) ? parsedCount : null,
+      googleReviewSummary: locGoogleReviewSummary.trim() || null,
     });
     setFeedback({ ok: res.ok, message: res.message });
   };
@@ -355,6 +430,7 @@ export const IndustryAdminWorkspace: React.FC = () => {
       const sum = calculateAttendanceSummary(recs, {
         countLateAsPresent: db.settings.countLateAsPresent,
         excludeExcusedFromDenominator: db.settings.excludeExcusedFromDenominator,
+        referenceDate: today,
       });
       const attIds = new Set(recs.map((r) => r.id));
       const avg = computeCompetencyAverages(
@@ -615,6 +691,15 @@ export const IndustryAdminWorkspace: React.FC = () => {
                     (a) => a.studentId === stu.id && a.date === today
                   );
                   const plc = localPlacements.find((p) => p.studentId === stu.id);
+                  const lockState = evaluateStudentJournalAndLockoutState({
+                    studentId: stu.id,
+                    today,
+                    attendanceRecords: db.attendanceRecords,
+                    dailyJournals: db.dailyJournals,
+                    journalReviews: db.journalReviews,
+                    leaveRequests: db.leaveRequests,
+                    student: stu,
+                  });
                   return (
                     <div
                       key={stu.id}
@@ -643,6 +728,13 @@ export const IndustryAdminWorkspace: React.FC = () => {
                               </span>
                             </div>
                           )}
+                          {lockState.rawAttendanceLocked && (
+                            <div className="text-[11px] font-medium mt-1 text-red-700">
+                              {lockState.isUnlockedToday
+                                ? `Absen dibuka sementara (sisa kuota ${lockState.remainingUnlockChances}/3)`
+                                : `Absen terkunci (jurnal/validasi tertunda · sisa buka kunci ${lockState.remainingUnlockChances}/3)`}
+                            </div>
+                          )}
                         </div>
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
@@ -653,6 +745,26 @@ export const IndustryAdminWorkspace: React.FC = () => {
                               : 'Belum Absen'
                           }
                         />
+                        {lockState.rawAttendanceLocked && (
+                          <button
+                            type="button"
+                            disabled={
+                              isReadOnlyArchive ||
+                              lockState.isUnlockedToday ||
+                              lockState.remainingUnlockChances <= 0
+                            }
+                            onClick={async () => {
+                              const res = await unlockStudentJournalLock(stu.id);
+                              setFeedback({ ok: res.ok, message: res.message });
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-indigo-800 border border-indigo-300 bg-indigo-50 hover:bg-indigo-100 rounded-lg whitespace-nowrap disabled:opacity-50"
+                          >
+                            <LockOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                            {lockState.isUnlockedToday
+                              ? `Dibuka (${lockState.remainingUnlockChances}/3)`
+                              : `Buka Kunci Absen (${lockState.remainingUnlockChances}/3)`}
+                          </button>
+                        )}
                         {plc && (
                           <button
                             type="button"
@@ -729,6 +841,14 @@ export const IndustryAdminWorkspace: React.FC = () => {
               </button>
             </aside>
           </div>
+
+          <LocationSlideshow
+            variant="dashboard"
+            locations={showcaseLocations}
+            onInspectDetail={(id) => setDetailLocationId(id)}
+            canEditLocation={(loc) => loc.id === location?.id || currentUser?.role === 'super_admin'}
+            onEditLocation={() => setActiveTab('lokasi')}
+          />
         </div>
       )}
 
@@ -898,6 +1018,7 @@ export const IndustryAdminWorkspace: React.FC = () => {
                           plc.assignedDivision.trim() !== att.taskRole.trim()
                       );
                       const outStatus = deriveCheckOutStatusForRecord(att);
+                      const effectiveStatus = getEffectiveAttendanceStatus(att, today);
                       return (
                         <tr key={att.id} className="hover:bg-slate-50">
                           <td className="py-3 px-4 font-mono tabular-nums text-slate-900 whitespace-nowrap">
@@ -935,8 +1056,8 @@ export const IndustryAdminWorkspace: React.FC = () => {
                           </td>
                           <td className="py-3 px-4">
                             <div className="flex flex-wrap items-center gap-1">
-                              <StatusLabel value={att.attendanceStatus} />
-                              {outStatus && outStatus !== 'Tugas Luar' && (
+                              <StatusLabel value={effectiveStatus} />
+                              {outStatus && outStatus !== 'Tugas Luar' && effectiveStatus !== 'Alpa' && (
                                 <StatusLabel value={outStatus} />
                               )}
                             </div>
@@ -1255,7 +1376,7 @@ export const IndustryAdminWorkspace: React.FC = () => {
                         {stu?.name} · {j.competency}
                       </h2>
                       <p className="text-xs text-slate-600 font-mono tabular-nums mt-0.5">
-                        {j.date} · {j.startTime}–{j.endTime} · {j.shiftName}
+                        Periode 5 Hari: {j.periodStartDate || j.date} s.d. {j.periodEndDate || addDaysIso(j.periodStartDate || j.date, 4)} · {j.shiftName}
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -1571,14 +1692,26 @@ export const IndustryAdminWorkspace: React.FC = () => {
                   : 'Lengkapi data lokasi praktik agar guru dan siswa dapat terhubung dengan instansi Anda.'}
               </p>
             </div>
-            <button
-              type="button"
-              onClick={handleExportCsv}
-              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg self-start"
-            >
-              <Download className="w-3.5 h-3.5" aria-hidden="true" />
-              Unduh Rekap CSV
-            </button>
+            <div className="flex flex-wrap items-center gap-2 self-start">
+              {location && (
+                <button
+                  type="button"
+                  onClick={() => setDetailLocationId(location.id)}
+                  className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-slate-800 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg cursor-pointer"
+                >
+                  <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                  Detail Lengkap Lokasi
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleExportCsv}
+                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg"
+              >
+                <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                Unduh Rekap CSV
+              </button>
+            </div>
           </div>
 
           <section className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6">
@@ -1685,6 +1818,79 @@ export const IndustryAdminWorkspace: React.FC = () => {
                   />
                 </div>
               </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-100">
+                <div>
+                  <label htmlFor="adm-loc-gview" className="block text-xs font-semibold text-slate-700 mb-1">
+                    Link Google View / Maps Tempat Praktik
+                  </label>
+                  <input
+                    id="adm-loc-gview"
+                    type="url"
+                    value={locGoogleViewUrl}
+                    onChange={(e) => setLocGoogleViewUrl(e.target.value)}
+                    placeholder="https://maps.google.com/?q=..."
+                    className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="adm-loc-gphoto" className="block text-xs font-semibold text-slate-700 mb-1">
+                    Link Foto Google View (Opsional)
+                  </label>
+                  <input
+                    id="adm-loc-gphoto"
+                    type="url"
+                    value={locGooglePhotoUrl}
+                    onChange={(e) => setLocGooglePhotoUrl(e.target.value)}
+                    placeholder="https://lh3.googleusercontent.com/..."
+                    className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label htmlFor="adm-loc-grating" className="block text-xs font-semibold text-slate-700 mb-1">
+                    Rating Google (1.0–5.0)
+                  </label>
+                  <input
+                    id="adm-loc-grating"
+                    type="number"
+                    step="0.1"
+                    min="1"
+                    max="5"
+                    value={locGoogleRating}
+                    onChange={(e) => setLocGoogleRating(e.target.value)}
+                    placeholder="4.8"
+                    className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="adm-loc-gcount" className="block text-xs font-semibold text-slate-700 mb-1">
+                    Jumlah Ulasan Google
+                  </label>
+                  <input
+                    id="adm-loc-gcount"
+                    type="number"
+                    min="0"
+                    value={locGoogleReviewCount}
+                    onChange={(e) => setLocGoogleReviewCount(e.target.value)}
+                    placeholder="1250"
+                    className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="adm-loc-gsummary" className="block text-xs font-semibold text-slate-700 mb-1">
+                    Ringkasan Review Google
+                  </label>
+                  <input
+                    id="adm-loc-gsummary"
+                    type="text"
+                    value={locGoogleReviewSummary}
+                    onChange={(e) => setLocGoogleReviewSummary(e.target.value)}
+                    placeholder="Lingkungan kerja profesional, mentor ramah..."
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                  />
+                </div>
+              </div>
               <div className="pt-1 flex justify-end">
                 <button
                   type="submit"
@@ -1719,6 +1925,7 @@ export const IndustryAdminWorkspace: React.FC = () => {
                       countLateAsPresent: db.settings.countLateAsPresent,
                       excludeExcusedFromDenominator:
                         db.settings.excludeExcusedFromDenominator,
+                      referenceDate: today,
                     });
                     const attIds = new Set(recs.map((r) => r.id));
                     const avg = computeCompetencyAverages(
@@ -2128,6 +2335,17 @@ export const IndustryAdminWorkspace: React.FC = () => {
         }
         onClose={() => setEditingReview(null)}
         onFeedback={setFeedback}
+      />
+
+      <LocationDetailModal
+        location={detailLocation}
+        onClose={() => setDetailLocationId(null)}
+        canViewQr
+        canEdit={Boolean(
+          detailLocation &&
+            (detailLocation.id === location?.id || currentUser?.role === 'super_admin')
+        )}
+        onEdit={() => setActiveTab('lokasi')}
       />
     </LayoutShell>
   );

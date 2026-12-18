@@ -6,9 +6,11 @@ import {
   Compass,
   Download,
   Edit3,
+  Eye,
   History,
   Home,
   KeyRound,
+  LockOpen,
   MapPin,
   Plus,
   QrCode,
@@ -21,8 +23,12 @@ import {
 } from 'lucide-react';
 import { useAppStore } from '../../context/AppStore';
 import {
+  addDaysIso,
   DEFAULT_TEMP_PASSWORD,
   deriveCheckOutStatusForRecord,
+  evaluateStudentJournalAndLockoutState,
+  getEffectiveAttendanceStatus,
+  sanitizeExternalHttpUrl,
 } from '../../domain/rules';
 import type {
   AttendanceRecord,
@@ -58,6 +64,11 @@ import { StatusLabel } from '../shared/StatusLabel';
 import { StudentPortfolioRecapPanel } from '../shared/StudentPortfolioRecapPanel';
 import { ToastBanner, type FeedbackBanner } from '../shared/ToastBanner';
 import { UserAvatar } from '../shared/UserAvatar';
+import {
+  buildShowcaseLocations,
+  LocationDetailModal,
+  LocationSlideshow,
+} from '../shared/LocationShowcaseAndDetail';
 import { SuperAdminAuditTab } from './superadmin/SuperAdminAuditTab';
 
 export const SuperAdminWorkspace: React.FC = () => {
@@ -76,6 +87,7 @@ export const SuperAdminWorkspace: React.FC = () => {
     savePracticeLocation,
     deletePracticeLocation,
     refreshLocationQr,
+    unlockStudentJournalLock,
     updateSystemSettings,
     resetDemoDatabase,
     deleteAttendanceRecord,
@@ -88,6 +100,24 @@ export const SuperAdminWorkspace: React.FC = () => {
   const [activeTab, setActiveTab] = useState<string>('dashboard');
   const [feedback, setFeedback] = useState<FeedbackBanner | null>(null);
   const [downloadingUsers, setDownloadingUsers] = useState<'full' | 'credentials' | null>(null);
+  const [detailLocationId, setDetailLocationId] = useState<string | null>(null);
+
+  const showcaseLocations = useMemo(
+    () =>
+      buildShowcaseLocations({
+        practiceLocations: db.practiceLocations,
+        practiceAdmins: db.practiceAdmins,
+        placements: db.placements,
+        locationShifts: db.locationShifts,
+        users: db.users,
+      }),
+    [db.practiceLocations, db.practiceAdmins, db.placements, db.locationShifts, db.users]
+  );
+
+  const detailLocation = useMemo(
+    () => showcaseLocations.find((l) => l.id === detailLocationId) ?? null,
+    [showcaseLocations, detailLocationId]
+  );
 
   const pendingApprovals = useMemo(
     () => db.users.filter((u) => u.status === 'pending_approval'),
@@ -123,6 +153,11 @@ export const SuperAdminWorkspace: React.FC = () => {
   const [locLat, setLocLat] = useState('-8.694520');
   const [locLng, setLocLng] = useState('115.262310');
   const [locRadius, setLocRadius] = useState(150);
+  const [locGoogleViewUrl, setLocGoogleViewUrl] = useState('');
+  const [locGooglePhotoUrl, setLocGooglePhotoUrl] = useState('');
+  const [locGoogleRating, setLocGoogleRating] = useState('4.8');
+  const [locGoogleReviewCount, setLocGoogleReviewCount] = useState('');
+  const [locGoogleReviewSummary, setLocGoogleReviewSummary] = useState('');
 
   // Bulk register & Edit/Delete User state
   const [bulkModalOpen, setBulkModalOpen] = useState(false);
@@ -181,6 +216,11 @@ export const SuperAdminWorkspace: React.FC = () => {
     setLocLat('-8.112500');
     setLocLng('115.088200');
     setLocRadius(150);
+    setLocGoogleViewUrl('');
+    setLocGooglePhotoUrl('');
+    setLocGoogleRating('4.8');
+    setLocGoogleReviewCount('');
+    setLocGoogleReviewSummary('');
     setLocModalOpen(true);
   };
 
@@ -192,6 +232,17 @@ export const SuperAdminWorkspace: React.FC = () => {
     setLocLat(String(loc.latitude));
     setLocLng(String(loc.longitude));
     setLocRadius(loc.radiusMeters);
+    setLocGoogleViewUrl(loc.googleViewUrl ?? '');
+    setLocGooglePhotoUrl(loc.googlePhotoUrl ?? '');
+    setLocGoogleRating(
+      loc.googleRating !== null && loc.googleRating !== undefined ? String(loc.googleRating) : ''
+    );
+    setLocGoogleReviewCount(
+      loc.googleReviewCount !== null && loc.googleReviewCount !== undefined
+        ? String(loc.googleReviewCount)
+        : ''
+    );
+    setLocGoogleReviewSummary(loc.googleReviewSummary ?? '');
     setLocModalOpen(true);
   };
 
@@ -204,6 +255,25 @@ export const SuperAdminWorkspace: React.FC = () => {
       });
       return;
     }
+    const viewCheck = sanitizeExternalHttpUrl(locGoogleViewUrl);
+    if (!viewCheck.valid) {
+      setFeedback({ ok: false, message: viewCheck.error || 'Link Google View tidak valid.' });
+      return;
+    }
+    const photoCheck = sanitizeExternalHttpUrl(locGooglePhotoUrl);
+    if (!photoCheck.valid) {
+      setFeedback({ ok: false, message: photoCheck.error || 'Link foto Google View tidak valid.' });
+      return;
+    }
+    const parsedRating = locGoogleRating.trim() ? Number(locGoogleRating) : null;
+    if (parsedRating !== null && (!Number.isFinite(parsedRating) || parsedRating < 1 || parsedRating > 5)) {
+      setFeedback({ ok: false, message: 'Rating Google harus di antara 1.0 hingga 5.0.' });
+      return;
+    }
+    const parsedReviewCount = locGoogleReviewCount.trim()
+      ? Math.max(0, Math.round(Number(locGoogleReviewCount)))
+      : null;
+
     const res = await savePracticeLocation({
       id: editingLocation?.id,
       name: locName,
@@ -212,6 +282,11 @@ export const SuperAdminWorkspace: React.FC = () => {
       latitude: Number(locLat) || -8.1125,
       longitude: Number(locLng) || 115.0882,
       radiusMeters: locRadius,
+      googleViewUrl: viewCheck.normalized,
+      googlePhotoUrl: photoCheck.normalized,
+      googleRating: parsedRating,
+      googleReviewCount: parsedReviewCount,
+      googleReviewSummary: locGoogleReviewSummary.trim() || null,
     });
     setFeedback({ ok: res.ok, message: res.message });
     if (res.ok) {
@@ -220,6 +295,11 @@ export const SuperAdminWorkspace: React.FC = () => {
       setLocName('');
       setLocSector('');
       setLocAddress('');
+      setLocGoogleViewUrl('');
+      setLocGooglePhotoUrl('');
+      setLocGoogleRating('4.8');
+      setLocGoogleReviewCount('');
+      setLocGoogleReviewSummary('');
     }
   };
 
@@ -443,6 +523,17 @@ export const SuperAdminWorkspace: React.FC = () => {
               </div>
             ))}
           </div>
+
+          <LocationSlideshow
+            variant="dashboard"
+            locations={showcaseLocations}
+            onInspectDetail={(id) => setDetailLocationId(id)}
+            canEditLocation={() => !isReadOnlyArchive}
+            onEditLocation={(locId) => {
+              const target = db.practiceLocations.find((l) => l.id === locId);
+              if (target) openEditLocationModal(target);
+            }}
+          />
         </div>
       )}
 
@@ -874,7 +965,15 @@ export const SuperAdminWorkspace: React.FC = () => {
                         Perbarui QR
                       </button>
                     </div>
-                    <div className="flex items-center justify-end gap-2 pt-1">
+                    <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setDetailLocationId(loc.id)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-slate-700 border border-slate-300 bg-slate-50 hover:bg-slate-100 rounded-lg"
+                      >
+                        <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                        Detail
+                      </button>
                       <button
                         type="button"
                         disabled={isReadOnlyArchive}
@@ -1070,6 +1169,17 @@ export const SuperAdminWorkspace: React.FC = () => {
                     const loc = db.practiceLocations.find((l) => l.id === plc.locationId);
                     const adm = db.practiceAdmins.find((a) => a.id === plc.practiceAdminId);
                     const tch = db.teachers.find((t) => t.id === plc.teacherId);
+                    const lockState = stu
+                      ? evaluateStudentJournalAndLockoutState({
+                          studentId: stu.id,
+                          attendanceRecords: db.attendanceRecords,
+                          dailyJournals: db.dailyJournals,
+                          journalReviews: db.journalReviews,
+                          leaveRequests: db.leaveRequests,
+                          student: stu,
+                          today,
+                        })
+                      : null;
                     return (
                       <tr key={plc.id} className="hover:bg-slate-50">
                         <td className="py-3 px-4 font-semibold text-slate-900">
@@ -1088,14 +1198,36 @@ export const SuperAdminWorkspace: React.FC = () => {
                           <StatusLabel value={plc.status} />
                         </td>
                         <td className="py-3 px-4 text-right whitespace-nowrap">
-                          <button
-                            type="button"
-                            onClick={() => setEditingPlacement(plc)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-amber-800 border border-amber-300 bg-amber-50 hover:bg-amber-100 rounded-lg"
-                          >
-                            <Edit3 className="w-3.5 h-3.5" aria-hidden="true" />
-                            Ubah
-                          </button>
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            {stu && lockState?.rawAttendanceLocked && (
+                              <button
+                                type="button"
+                                disabled={
+                                  isReadOnlyArchive ||
+                                  lockState.remainingUnlockChances <= 0 ||
+                                  lockState.isUnlockedToday
+                                }
+                                onClick={async () => {
+                                  const res = await unlockStudentJournalLock(stu.id);
+                                  setFeedback({ ok: res.ok, message: res.message });
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 rounded-lg disabled:opacity-50"
+                              >
+                                <LockOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                                {lockState.isUnlockedToday
+                                  ? 'Terbuka'
+                                  : `Buka Kunci (${lockState.remainingUnlockChances}/3)`}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => setEditingPlacement(plc)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-amber-800 border border-amber-300 bg-amber-50 hover:bg-amber-100 rounded-lg"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" aria-hidden="true" />
+                              Ubah
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -1244,7 +1376,10 @@ export const SuperAdminWorkspace: React.FC = () => {
                           </h2>
                           <p className="text-xs text-slate-600">
                             {loc?.name ?? j.locationId} ·{' '}
-                            <span className="font-mono tabular-nums">{j.date}</span>
+                            <span className="font-mono tabular-nums">
+                              Periode 5 Hari: {j.periodStartDate || j.date} s.d.{' '}
+                              {j.periodEndDate || addDaysIso(j.periodStartDate || j.date, 4)}
+                            </span>
                           </p>
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5">
@@ -1375,6 +1510,7 @@ export const SuperAdminWorkspace: React.FC = () => {
                           (v) => v.attendanceId === att.id
                         );
                         const outStatus = deriveCheckOutStatusForRecord(att);
+                        const effectiveStatus = getEffectiveAttendanceStatus(att, today);
                         return (
                           <tr key={att.id} className="hover:bg-slate-50">
                             <td className="py-3 px-4 font-mono tabular-nums text-xs whitespace-nowrap">
@@ -1401,10 +1537,12 @@ export const SuperAdminWorkspace: React.FC = () => {
                             </td>
                             <td className="py-3 px-4">
                               <div className="flex flex-wrap items-center gap-1">
-                                <StatusLabel value={att.attendanceStatus} />
-                                {outStatus && outStatus !== 'Tugas Luar' && (
-                                  <StatusLabel value={outStatus} />
-                                )}
+                                <StatusLabel value={effectiveStatus} />
+                                {effectiveStatus !== 'Alpa' &&
+                                  outStatus &&
+                                  outStatus !== 'Tugas Luar' && (
+                                    <StatusLabel value={outStatus} />
+                                  )}
                               </div>
                             </td>
                             <td className="py-3 px-4">
@@ -1768,6 +1906,84 @@ export const SuperAdminWorkspace: React.FC = () => {
                   className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
                 />
               </div>
+            </div>
+          </div>
+          <div className="pt-2 border-t border-slate-100 space-y-3">
+            <p className="text-xs font-semibold text-slate-800">
+              Google View &amp; Review Tempat Praktik (Tampil di Slideshow &amp; Detail)
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="loc-gview" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Link Google View / Maps (Opsional)
+                </label>
+                <input
+                  id="loc-gview"
+                  type="url"
+                  value={locGoogleViewUrl}
+                  onChange={(e) => setLocGoogleViewUrl(e.target.value)}
+                  placeholder="https://maps.google.com/?q=..."
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                />
+              </div>
+              <div>
+                <label htmlFor="loc-gphoto" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Link Foto Google View Langsung (Opsional)
+                </label>
+                <input
+                  id="loc-gphoto"
+                  type="url"
+                  value={locGooglePhotoUrl}
+                  onChange={(e) => setLocGooglePhotoUrl(e.target.value)}
+                  placeholder="https://lh3.googleusercontent.com/..."
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="loc-grating" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Rating Google (1.0 – 5.0)
+                </label>
+                <input
+                  id="loc-grating"
+                  type="number"
+                  step="0.1"
+                  min={1}
+                  max={5}
+                  value={locGoogleRating}
+                  onChange={(e) => setLocGoogleRating(e.target.value)}
+                  placeholder="4.8"
+                  className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
+                />
+              </div>
+              <div>
+                <label htmlFor="loc-greview-count" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Jumlah Ulasan Google
+                </label>
+                <input
+                  id="loc-greview-count"
+                  type="number"
+                  min={0}
+                  value={locGoogleReviewCount}
+                  onChange={(e) => setLocGoogleReviewCount(e.target.value)}
+                  placeholder="1250"
+                  className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
+                />
+              </div>
+            </div>
+            <div>
+              <label htmlFor="loc-gsummary" className="block text-xs font-semibold text-slate-700 mb-1">
+                Ringkasan Review Google Tempat Praktik
+              </label>
+              <textarea
+                id="loc-gsummary"
+                rows={2}
+                value={locGoogleReviewSummary}
+                onChange={(e) => setLocGoogleReviewSummary(e.target.value)}
+                placeholder="Contoh: Resort tepi pantai berbintang 5 dengan ulasan unggul pada layanan F&B dan Front Office."
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+              />
             </div>
           </div>
           <div className="flex justify-end gap-2">
@@ -2453,6 +2669,17 @@ export const SuperAdminWorkspace: React.FC = () => {
         }
         onClose={() => setEditingReview(null)}
         onFeedback={setFeedback}
+      />
+      <LocationDetailModal
+        location={detailLocation}
+        onClose={() => setDetailLocationId(null)}
+        canViewQr
+        canEdit={!isReadOnlyArchive}
+        onEdit={() => {
+          if (!detailLocation) return;
+          const target = db.practiceLocations.find((l) => l.id === detailLocation.id);
+          if (target) openEditLocationModal(target);
+        }}
       />
     </LayoutShell>
   );

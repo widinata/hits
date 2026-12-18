@@ -9,8 +9,10 @@ import {
   Clock,
   Compass,
   ExternalLink,
+  Eye,
   FileText,
   Home,
+  LockOpen,
   MapPin,
   Navigation,
   Printer,
@@ -20,6 +22,7 @@ import {
 import { useAppStore } from '../../context/AppStore';
 import { HOSPITALITY_TASK_ROLE_PRESETS } from '../../data/seedData';
 import {
+  addDaysIso,
   calculateAttendanceSummary,
   calculateHaversineDistanceMeters,
   canStudentEditJournal,
@@ -27,6 +30,7 @@ import {
   deriveCheckOutStatusForRecord,
   evaluateStudentJournalAndLockoutState,
   formatMinutesToHHmm,
+  getEffectiveAttendanceStatus,
   MAX_ATTENDANCE_RADIUS_METERS,
   normalizeEditableTaskRole,
   resolveSuggestedTaskRole,
@@ -45,6 +49,11 @@ import { LayoutShell, type NavDestination } from '../LayoutShell';
 import { AttendanceRadiusMap } from '../shared/AttendanceRadiusMap';
 import { EmptyState } from '../shared/EmptyState';
 import { JournalRecapPanel } from '../shared/JournalRecapPanel';
+import {
+  buildShowcaseLocations,
+  LocationDetailModal,
+  LocationSlideshow,
+} from '../shared/LocationShowcaseAndDetail';
 import { Modal } from '../shared/Modal';
 import { MonthlyAttendanceCalendarPanel } from '../shared/MonthlyAttendanceCalendarPanel';
 import { NotificationAlertPanel } from '../shared/NotificationAlertPanel';
@@ -159,13 +168,33 @@ export const StudentWorkspace: React.FC = () => {
     (w) => w.status !== 'Resolved' && w.status !== 'Closed'
   ).length;
 
+  const [detailLocationId, setDetailLocationId] = useState<string | null>(null);
+
+  const showcaseLocations = useMemo(
+    () =>
+      buildShowcaseLocations({
+        practiceLocations: db.practiceLocations,
+        practiceAdmins: db.practiceAdmins,
+        placements: db.placements,
+        locationShifts: db.locationShifts,
+        users: db.users,
+      }),
+    [db.practiceLocations, db.practiceAdmins, db.placements, db.locationShifts, db.users]
+  );
+
+  const detailLocation = useMemo(
+    () => showcaseLocations.find((l) => l.id === detailLocationId) ?? null,
+    [showcaseLocations, detailLocationId]
+  );
+
   const summary = useMemo(
     () =>
       calculateAttendanceSummary(studentAttendance, {
         countLateAsPresent: db.settings.countLateAsPresent,
         excludeExcusedFromDenominator: db.settings.excludeExcusedFromDenominator,
+        referenceDate: today,
       }),
-    [studentAttendance, db.settings]
+    [studentAttendance, db.settings, today]
   );
 
   const studentValidations = useMemo(() => {
@@ -187,9 +216,11 @@ export const StudentWorkspace: React.FC = () => {
             attendanceRecords: studentAttendance,
             dailyJournals: studentJournals,
             journalReviews: db.journalReviews,
+            leaveRequests: studentRequests,
+            student,
           })
         : null,
-    [student, today, studentAttendance, studentJournals, db.journalReviews]
+    [student, today, studentAttendance, studentJournals, db.journalReviews, studentRequests]
   );
 
   // Real-time Digital Clock above Tanggal Aktif
@@ -553,12 +584,10 @@ export const StudentWorkspace: React.FC = () => {
     if (res.ok) setCorrTarget(null);
   };
 
-  // Journal form state
+  // Journal form state (5-day period, no startTime/endTime inputs)
   const [journalSubView, setJournalSubView] = useState<'form' | 'recap' | 'portfolio'>('form');
   const [editingJournal, setEditingJournal] = useState<DailyJournal | null>(null);
   const [jDate, setJDate] = useState(today);
-  const [jStart, setJStart] = useState(placement?.checkInStart ?? '08:00');
-  const [jEnd, setJEnd] = useState(placement?.checkOutEnd ?? '16:00');
   const [jComp, setJComp] = useState('');
   const [jAct, setJAct] = useState('');
   const [jOut, setJOut] = useState('');
@@ -570,9 +599,7 @@ export const StudentWorkspace: React.FC = () => {
 
   const startEditJournal = (j: DailyJournal) => {
     setEditingJournal(j);
-    setJDate(j.date);
-    setJStart(j.startTime);
-    setJEnd(j.endTime);
+    setJDate(j.periodStartDate || j.date);
     setJComp(j.competency);
     setJAct(j.activities);
     setJOut(j.outcomes);
@@ -587,12 +614,14 @@ export const StudentWorkspace: React.FC = () => {
 
   const handleSaveJournal = async (submit: boolean) => {
     if (!student) return;
+    const periodStart = jDate;
+    const periodEnd = addDaysIso(periodStart, 4);
     const res = await saveDailyJournal({
       id: editingJournal?.id,
       studentId: student.id,
-      date: jDate,
-      startTime: jStart,
-      endTime: jEnd,
+      date: periodStart,
+      periodStartDate: periodStart,
+      periodEndDate: periodEnd,
       competency: jComp,
       activities: jAct,
       outcomes: jOut,
@@ -604,7 +633,11 @@ export const StudentWorkspace: React.FC = () => {
       submit,
       revisionNote: editingJournal ? 'Revisi jurnal oleh siswa' : undefined,
     });
-    setFeedback({ ok: res.ok, message: res.message });
+    setFeedback({
+      ok: res.ok,
+      message: res.message,
+      contactReminder: res.contactReminder,
+    });
     if (res.ok && submit) {
       setEditingJournal(null);
       setJComp('');
@@ -640,7 +673,11 @@ export const StudentWorkspace: React.FC = () => {
       letterType: reqLetterType,
       attachmentName: reqAttachment,
     });
-    setFeedback({ ok: res.ok, message: res.message });
+    setFeedback({
+      ok: res.ok,
+      message: res.message,
+      contactReminder: res.contactReminder,
+    });
     if (res.ok) {
       setReqReason('');
       setReqAttachment('');
@@ -798,20 +835,37 @@ export const StudentWorkspace: React.FC = () => {
                             </span>
                           </div>
                           <p className="text-[11px] text-blue-800">
-                            Masuk dibuka maks. 1 jam sebelum shift ({formatMinutesToHHmm(sM - 60)}). Pulang dimulai maks. 2 jam sebelum jam pulang ({formatMinutesToHHmm(adjEnd - 120)}, tercatat Pulang Mendahului) s.d. 1 jam setelah jam pulang ({formatMinutesToHHmm(adjEnd + 60)}); lewat itu dikonfirmasi Lembur.
+                            Absen harian dibuka pukul <strong>06:00–24:00</strong>. Masuk dibuka maks. 1 jam sebelum shift ({formatMinutesToHHmm(sM - 60)}). Pulang dimulai maks. 2 jam sebelum jam pulang ({formatMinutesToHHmm(adjEnd - 120)}, tercatat Pulang Mendahului) s.d. 1 jam setelah jam pulang ({formatMinutesToHHmm(adjEnd + 60)}); lewat itu dikonfirmasi Lembur. Jika check-in tanpa absen pulang hingga pergantian hari, status otomatis dianggap <strong>Alpa</strong>.
                           </p>
                         </div>
                       );
                     })()}
                   </div>
                 ) : (
-                  <p className="mt-4 text-sm text-amber-700">
-                    {todaySchedule?.isHoliday
-                      ? 'Hari ini dijadwalkan Libur / Off Duty (Jika ada Tugas Luar tanpa shift, pilih mode Tugas Luar di bawah).'
-                      : placement
-                      ? `Pedoman shift aktif: ${placement.shiftName} (${placement.checkInStart} – ${placement.checkOutEnd})${placement.assignedDivision ? ` · Bagian: ${placement.assignedDivision}` : ''}.`
-                      : 'Tidak ada jadwal praktik aktif hari ini.'}
-                  </p>
+                  <div className="mt-4 space-y-1.5">
+                    <p className="text-sm text-amber-700">
+                      {todaySchedule?.isHoliday
+                        ? 'Hari ini dijadwalkan Libur / Off Duty (Jika ada Tugas Luar tanpa shift, pilih mode Tugas Luar di bawah).'
+                        : placement
+                        ? `Pedoman shift aktif: ${placement.shiftName} (${placement.checkInStart} – ${placement.checkOutEnd})${placement.assignedDivision ? ` · Bagian: ${placement.assignedDivision}` : ''}.`
+                        : 'Tidak ada jadwal praktik aktif hari ini.'}
+                    </p>
+                    <p className="text-[11px] text-slate-600">
+                      Jam operasional absensi harian: <strong>06:00–24:00</strong>. Check-in tanpa absen pulang hingga akhir hari otomatis dianggap <strong>Alpa</strong>.
+                    </p>
+                  </div>
+                )}
+
+                {journalLockState?.isUnlockedToday && (
+                  <div className="mt-3 bg-indigo-50 border border-indigo-200 rounded-xl px-3.5 py-2.5 text-xs text-indigo-950 flex items-start gap-2">
+                    <LockOpen className="w-4 h-4 text-indigo-700 shrink-0 mt-0.5" aria-hidden="true" />
+                    <div>
+                      <span className="font-semibold">
+                        Akses Absensi Dibuka Sementara oleh {journalLockState.lastJournalUnlockBy ?? 'Admin / Guru Pembimbing'}
+                      </span>{' '}
+                      · Sisa kuota pembukaan kunci: <strong>{journalLockState.remainingUnlockChances}/3</strong>. Harap segera lengkapi &amp; validasikan jurnal periode 5 hari Anda.
+                    </div>
+                  </div>
                 )}
 
                 {/* Two Rounded Cards (Jam Absen Datang & Jam Absen Pulang) */}
@@ -1347,6 +1401,12 @@ export const StudentWorkspace: React.FC = () => {
               </div>
             </section>
           )}
+
+          <LocationSlideshow
+            variant="dashboard"
+            locations={showcaseLocations}
+            onInspectDetail={(id) => setDetailLocationId(id)}
+          />
         </div>
       )}
 
@@ -1380,6 +1440,9 @@ export const StudentWorkspace: React.FC = () => {
                 <tbody className="divide-y divide-slate-100 text-sm">
                   {studentAttendance.map((att) => {
                     const outStatus = deriveCheckOutStatusForRecord(att);
+                    const effectiveStatus = getEffectiveAttendanceStatus(att, today);
+                    const autoAlpaNoOut =
+                      effectiveStatus === 'Alpa' && Boolean(att.checkInTime) && !att.checkOutTime;
                     const valObj = db.attendanceValidations.find(
                       (v) => v.attendanceId === att.id
                     );
@@ -1414,11 +1477,16 @@ export const StudentWorkspace: React.FC = () => {
                         </td>
                         <td className="py-3 px-4">
                           <div className="flex flex-wrap items-center gap-1">
-                            <StatusLabel value={att.attendanceStatus} />
-                            {outStatus && outStatus !== 'Tugas Luar' && (
+                            <StatusLabel value={effectiveStatus} />
+                            {outStatus && outStatus !== 'Tugas Luar' && effectiveStatus !== 'Alpa' && (
                               <StatusLabel value={outStatus} />
                             )}
                           </div>
+                          {autoAlpaNoOut && (
+                            <span className="block text-[11px] text-red-700 mt-0.5">
+                              Tidak absen pulang hingga akhir hari
+                            </span>
+                          )}
                         </td>
                         <td className="py-3 px-4">
                           <div className="space-y-1">
@@ -1602,16 +1670,19 @@ export const StudentWorkspace: React.FC = () => {
                     </div>
                     {journalLockState.attendanceLocked ? (
                       <p className="font-semibold">
-                        {journalLockState.lockReasons.join(' ')}
+                        {journalLockState.lockReasons.join(' ')}{' '}
+                        {journalLockState.remainingUnlockChances > 0
+                          ? `Admin Tempat Praktik (${mentor?.name ?? 'Admin'}) atau Guru Pembimbing (${teacher?.name ?? 'Guru'}) dapat membuka kunci absensi sementara (sisa kuota: ${journalLockState.remainingUnlockChances}/3).`
+                          : 'Kuota buka kunci absensi sementara (3/3) sudah habis. Wajib selesaikan & validasikan jurnal.'}
                       </p>
                     ) : journalLockState.canCreateNewJournal ? (
                       <p>
-                        Siklus jurnal ke-{journalLockState.submittedJournalCount + 1} sudah terbuka! Segera kirim jurnal dan pastikan divalidasi Admin Tempat Praktik maksimal 3 hari.
+                        Siklus jurnal ke-{journalLockState.submittedJournalCount + 1} sudah terbuka (siklus ke-1 langsung wajib setelah absensi pulang / tugas luar / izin-sakit pertama kali, lalu setiap 5 hari praktik). Segera kirim jurnal dan konfirmasi ke <strong>{mentor?.name ?? 'Admin Tempat Praktik'}</strong> &amp; <strong>{teacher?.name ?? 'Guru Pembimbing'}</strong> agar divalidasi maks. 3 hari.
                       </p>
                     ) : (
                       <p>
-                        Jurnal baru hanya dapat diisi setiap 5 hari praktik. Tersisa{' '}
-                        <strong>{journalLockState.daysUntilNextCycle} hari praktik</strong> lagi untuk membuka siklus jurnal berikutnya.
+                        Jurnal ke-1 wajib diisi setelah absensi pertama kali (pulang/tugas luar/izin/sakit), dan jurnal berikutnya setiap 5 hari praktik. Tersisa{' '}
+                        <strong>{journalLockState.daysUntilNextCycle} hari praktik</strong> lagi untuk membuka siklus berikutnya.
                         {journalLockState.pendingTeacherJournalCount > 0 && (
                           <span>
                             {' '}
@@ -1626,10 +1697,10 @@ export const StudentWorkspace: React.FC = () => {
                 <div className="flex items-center justify-between gap-2 mb-4">
                   <div>
                     <h2 className="text-lg font-bold text-slate-900">
-                      {editingJournal ? 'Revisi Jurnal Harian' : 'Tulis Jurnal Periode 5 Hari Praktik'}
+                      {editingJournal ? 'Revisi Jurnal Periode 5 Hari' : 'Tulis Jurnal Periode 5 Hari Praktik'}
                     </h2>
                     <p className="text-xs text-slate-600">
-                      Dokumentasikan kompetensi, hasil kerja, kendala, solusi, dan link bukti foto kegiatan.
+                      Tanpa jam mulai/selesai — cukup pilih tanggal mulai dan jurnal otomatis tercatat untuk kegiatan selama 5 hari praktik.
                     </p>
                   </div>
                   {editingJournal && (
@@ -1644,10 +1715,10 @@ export const StudentWorkspace: React.FC = () => {
                 </div>
 
                 <div className="space-y-4">
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label htmlFor="j-date" className="block text-xs font-semibold text-slate-700 mb-1">
-                        Tanggal
+                        Tanggal Mulai Periode (5 Hari)
                       </label>
                       <input
                         id="j-date"
@@ -1657,29 +1728,16 @@ export const StudentWorkspace: React.FC = () => {
                         className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
                       />
                     </div>
-                    <div>
-                      <label htmlFor="j-start" className="block text-xs font-semibold text-slate-700 mb-1">
-                        Jam Mulai
-                      </label>
-                      <input
-                        id="j-start"
-                        type="time"
-                        value={jStart}
-                        onChange={(e) => setJStart(e.target.value)}
-                        className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
-                      />
-                    </div>
-                    <div>
-                      <label htmlFor="j-end" className="block text-xs font-semibold text-slate-700 mb-1">
-                        Jam Selesai
-                      </label>
-                      <input
-                        id="j-end"
-                        type="time"
-                        value={jEnd}
-                        onChange={(e) => setJEnd(e.target.value)}
-                        className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
-                      />
+                    <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 flex flex-col justify-center">
+                      <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide">
+                        Periode Tercatat (5 Hari Praktik)
+                      </span>
+                      <span
+                        data-testid="journal-period-span"
+                        className="text-xs font-mono font-bold text-slate-900 mt-0.5 tabular-nums"
+                      >
+                        {jDate} s.d. {addDaysIso(jDate, 4)}
+                      </span>
                     </div>
                   </div>
 
@@ -1848,7 +1906,7 @@ export const StudentWorkspace: React.FC = () => {
                               {j.competency}
                             </h3>
                             <p className="text-xs text-slate-600 mt-0.5 tabular-nums">
-                              {j.date} · {j.startTime}–{j.endTime} · {j.shiftName}
+                              Periode 5 Hari: {j.periodStartDate || j.date} s.d. {j.periodEndDate || addDaysIso(j.periodStartDate || j.date, 4)} · {j.shiftName}
                             </p>
                           </div>
                           <StatusLabel value={j.status} />
@@ -2254,6 +2312,17 @@ export const StudentWorkspace: React.FC = () => {
                   gpsLocked={gpsLocked}
                   countdownSeconds={gpsCountdown}
                 />
+
+                <div className="pt-1 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setDetailLocationId(location.id)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 cursor-pointer"
+                  >
+                    <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                    Lihat Detail Lengkap Tempat Praktik
+                  </button>
+                </div>
               </>
             )}
           </section>
@@ -2546,6 +2615,13 @@ export const StudentWorkspace: React.FC = () => {
           </div>
         )}
       </Modal>
+
+      <LocationDetailModal
+        location={detailLocation}
+        onClose={() => setDetailLocationId(null)}
+        canViewQr={false}
+        canEdit={false}
+      />
     </LayoutShell>
   );
 };

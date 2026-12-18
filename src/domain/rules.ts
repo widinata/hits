@@ -129,6 +129,61 @@ export interface GpsCheckInEvaluation {
   rejectionReason: string | null;
 }
 
+export const DAILY_ATTENDANCE_MIN_MINUTES = 6 * 60; // 06:00
+export const DAILY_ATTENDANCE_MAX_MINUTES = 24 * 60; // 24:00
+export const MAX_JOURNAL_UNLOCK_COUNT = 3;
+
+export function evaluateDailyAttendanceTimeWindow(hhmm: string): {
+  valid: boolean;
+  minutes: number;
+  error: string | null;
+} {
+  const match = /^(\d{2}):(\d{2})$/.exec((hhmm ?? '').trim());
+  if (!match) {
+    return {
+      valid: false,
+      minutes: 0,
+      error: 'Format jam absen tidak valid (gunakan HH:mm).',
+    };
+  }
+  const hours = Number(match[1]);
+  const mins = Number(match[2]);
+  if (hours > 24 || mins > 59 || (hours === 24 && mins > 0)) {
+    return {
+      valid: false,
+      minutes: 0,
+      error: 'Jam absen tidak valid (batas maksimal 24:00).',
+    };
+  }
+  const total = hours * 60 + mins;
+  if (total < DAILY_ATTENDANCE_MIN_MINUTES || total > DAILY_ATTENDANCE_MAX_MINUTES) {
+    return {
+      valid: false,
+      minutes: total,
+      error: 'Absen harian hanya dibuka pukul 06:00–24:00.',
+    };
+  }
+  return { valid: true, minutes: total, error: null };
+}
+
+export function getEffectiveAttendanceStatus(
+  record: AttendanceRecord,
+  referenceDate?: string
+): AttendanceStatus {
+  if (
+    referenceDate &&
+    record.date < referenceDate &&
+    record.checkInTime &&
+    !record.checkOutTime &&
+    (record.attendanceStatus === 'Hadir' ||
+      record.attendanceStatus === 'Terlambat' ||
+      record.attendanceStatus === 'Tugas Luar')
+  ) {
+    return 'Alpa';
+  }
+  return record.attendanceStatus;
+}
+
 export function evaluateGpsCheckIn(input: GpsCheckInInput): GpsCheckInEvaluation {
   const distanceMeters = calculateHaversineDistanceMeters(
     input.studentLat,
@@ -143,8 +198,21 @@ export function evaluateGpsCheckIn(input: GpsCheckInInput): GpsCheckInEvaluation
   const withinRadius = distanceMeters <= effectiveRadiusMeters;
   const gpsAccurateEnough = input.gpsAccuracyMeters <= input.maxGpsAccuracyMeters;
   const attendanceType: AttendanceType = input.attendanceType ?? 'praktek_ditempat';
+  const dailyWindow = evaluateDailyAttendanceTimeWindow(input.checkInTime);
 
   if (attendanceType === 'tugas_luar') {
+    if (!dailyWindow.valid) {
+      return {
+        allowed: false,
+        distanceMeters,
+        withinRadius,
+        gpsAccurateEnough,
+        qrMatched: true,
+        attendanceStatus: 'Belum Absen',
+        warnings: [],
+        rejectionReason: dailyWindow.error,
+      };
+    }
     const cleanDetail = (input.externalTaskDetail ?? '').trim();
     if (cleanDetail.length < 5) {
       return {
@@ -198,6 +266,23 @@ export function evaluateGpsCheckIn(input: GpsCheckInInput): GpsCheckInEvaluation
     actualMins -= 1440;
   }
   const earliestAllowedMins = startMins - 60;
+  if (!dailyWindow.valid) {
+    const windowReason =
+      actualMins < earliestAllowedMins
+        ? `Absen harian dibuka pukul 06:00–24:00 dan maksimal 1 jam sebelum jadwal masuk (${formatMinutesToHHmm(earliestAllowedMins)}).`
+        : dailyWindow.error;
+    return {
+      allowed: false,
+      distanceMeters,
+      withinRadius,
+      gpsAccurateEnough,
+      qrMatched,
+      attendanceStatus: 'Belum Absen',
+      warnings,
+      rejectionReason: windowReason,
+    };
+  }
+
   if (actualMins < earliestAllowedMins) {
     return {
       allowed: false,
@@ -276,6 +361,20 @@ export function evaluateGpsCheckOut(params: {
   attendanceType?: AttendanceType;
   confirmOvertime?: boolean;
 }): GpsCheckOutEvaluation {
+  const dailyWindow = evaluateDailyAttendanceTimeWindow(params.checkOutTime);
+  if (!dailyWindow.valid) {
+    const reason = dailyWindow.error || 'Absen pulang hanya dibuka pukul 06:00–24:00.';
+    return {
+      allowed: false,
+      requiresOvertimeConfirmation: false,
+      checkOutStatus: null,
+      verdict: 'Belum Boleh Pulang',
+      overtimeMinutes: 0,
+      note: reason,
+      rejectionReason: reason,
+    };
+  }
+
   if (params.attendanceType === 'tugas_luar') {
     return {
       allowed: true,
@@ -532,7 +631,11 @@ export interface AttendanceSummaryMetrics {
 
 export function calculateAttendanceSummary(
   records: AttendanceRecord[],
-  options: { countLateAsPresent: boolean; excludeExcusedFromDenominator: boolean }
+  options: {
+    countLateAsPresent: boolean;
+    excludeExcusedFromDenominator: boolean;
+    referenceDate?: string;
+  }
 ): AttendanceSummaryMetrics {
   let hadir = 0;
   let terlambat = 0;
@@ -542,12 +645,13 @@ export function calculateAttendanceSummary(
   let alpa = 0;
 
   for (const rec of records) {
-    if (rec.attendanceStatus === 'Hadir') hadir++;
-    else if (rec.attendanceStatus === 'Terlambat') terlambat++;
-    else if (rec.attendanceStatus === 'Tugas Luar') tugasLuar++;
-    else if (rec.attendanceStatus === 'Izin') izin++;
-    else if (rec.attendanceStatus === 'Sakit') sakit++;
-    else if (rec.attendanceStatus === 'Alpa') alpa++;
+    const status = getEffectiveAttendanceStatus(rec, options.referenceDate);
+    if (status === 'Hadir') hadir++;
+    else if (status === 'Terlambat') terlambat++;
+    else if (status === 'Tugas Luar') tugasLuar++;
+    else if (status === 'Izin') izin++;
+    else if (status === 'Sakit') sakit++;
+    else if (status === 'Alpa') alpa++;
   }
 
   const totalScheduled = hadir + terlambat + tugasLuar + izin + sakit + alpa;
@@ -684,8 +788,10 @@ export function detectAutomaticWarnings(params: {
       .filter((a) => a.studentId === student.id)
       .sort((a, b) => a.date.localeCompare(b.date));
 
-    // 1. Late >= threshold
-    const lateCount = studentAtt.filter((a) => a.attendanceStatus === 'Terlambat').length;
+    // 1. Late >= threshold (un-checked-out past dates become Alpa)
+    const lateCount = studentAtt.filter(
+      (a) => getEffectiveAttendanceStatus(a, params.referenceDate) === 'Terlambat'
+    ).length;
     if (
       lateCount >= params.settings.lateRepeatThreshold &&
       !hasOpenCategory(student.id, 'Keterlambatan berulang')
@@ -705,11 +811,11 @@ export function detectAutomaticWarnings(params: {
       });
     }
 
-    // 2. Consecutive Alpa >= threshold
+    // 2. Consecutive Alpa >= threshold (including past dates without check-out)
     let maxConsecutiveAlpa = 0;
     let streak = 0;
     for (const a of studentAtt) {
-      if (a.attendanceStatus === 'Alpa') {
+      if (getEffectiveAttendanceStatus(a, params.referenceDate) === 'Alpa') {
         streak++;
         if (streak > maxConsecutiveAlpa) maxConsecutiveAlpa = streak;
       } else {
@@ -727,7 +833,7 @@ export function detectAutomaticWarnings(params: {
         priority: 'Critical',
         category: 'Risiko kedisiplinan',
         title: `Alpa ${maxConsecutiveAlpa} hari berturut-turut`,
-        description: `${student.name} tidak hadir tanpa keterangan (Alpa) ${maxConsecutiveAlpa} hari berturut-turut.`,
+        description: `${student.name} tidak hadir tanpa keterangan / tidak absen pulang (Alpa) ${maxConsecutiveAlpa} hari berturut-turut.`,
         source: 'Otomatis',
         status: 'New',
         followUpNotes: '',
@@ -735,7 +841,7 @@ export function detectAutomaticWarnings(params: {
       });
     }
 
-    // 3. Check-in without check-out on past dates
+    // 3. Check-in without check-out on past dates -> converted to Alpa
     const incompletePast = studentAtt.filter(
       (a) => a.date < params.referenceDate && a.checkInTime && !a.checkOutTime
     );
@@ -1547,6 +1653,8 @@ export function buildRoleNotificationItems(params: {
       attendanceRecords: data.attendanceRecords,
       dailyJournals: data.dailyJournals,
       journalReviews: data.journalReviews,
+      leaveRequests: data.leaveRequests,
+      student: stu,
     });
 
     if (lockState.attendanceLocked) {
@@ -1558,12 +1666,22 @@ export function buildRoleNotificationItems(params: {
         targetTab: 'jurnal',
         dueBadge: 'Wajib Selesaikan Jurnal',
       });
-    } else if (todaySchedule && !todaySchedule.isHoliday && !todayAtt) {
+    } else if (lockState.rawAttendanceLocked && lockState.isUnlockedToday) {
+      items.push({
+        id: 'notif-stu-att-bypass',
+        severity: 'info',
+        title: `Pembatasan Absen Dibuka Sementara (${lockState.journalUnlockCount}/${MAX_JOURNAL_UNLOCK_COUNT}x)`,
+        detail: `Admin/Guru Pembimbing membuka akses absensi hari ini (${lockState.lastJournalUnlockBy || 'Pembimbing'}). Sisa kuota buka kunci: ${lockState.remainingUnlockChances}x. Segera lengkapi jurnal 5 hari Anda.`,
+        targetTab: 'jurnal',
+        dueBadge: `Sisa ${lockState.remainingUnlockChances}/3`,
+      });
+    }
+    if (!lockState.attendanceLocked && todaySchedule && !todaySchedule.isHoliday && !todayAtt) {
       items.push({
         id: 'notif-stu-checkin',
         severity: 'high',
         title: 'Belum Check-In Hari Ini',
-        detail: `Shift ${todaySchedule.shiftName} (${todaySchedule.startTime}–${todaySchedule.endTime}) belum tercatat absen masuk.`,
+        detail: `Shift ${todaySchedule.shiftName} (${todaySchedule.startTime}–${todaySchedule.endTime}) belum tercatat absen masuk. Jam absen harian 06:00–24:00.`,
         targetTab: 'dashboard',
         dueBadge: `Shift ${todaySchedule.startTime}`,
       });
@@ -1572,27 +1690,32 @@ export function buildRoleNotificationItems(params: {
       items.push({
         id: 'notif-stu-checkout',
         severity: 'medium',
-        title: 'Jangan Lupa Check-Out',
-        detail: `Anda sudah check-in pukul ${todayAtt.checkInTime}. Lakukan check-out sesuai jam pulang shift.`,
+        title: 'Jangan Lupa Check-Out Sebelum 24:00',
+        detail: `Anda sudah check-in pukul ${todayAtt.checkInTime}. Jika tidak absen pulang hingga pergantian hari, status otomatis dianggap Alpa.`,
         targetTab: 'dashboard',
-        dueBadge: 'Tenggat Hari Ini',
+        dueBadge: 'Tenggat 24:00',
       });
     }
     if (lockState.canCreateNewJournal) {
+      const isFirstCycle = lockState.submittedJournalCount === 0;
       items.push({
         id: 'notif-stu-journal-cycle',
         severity: lockState.overdueMissingJournal ? 'high' : 'medium',
-        title: `Jurnal Siklus ke-${lockState.submittedJournalCount + 1} (Per 5 Hari Praktik) Siap Diisi`,
-        detail: `Anda telah mencapai ${lockState.practiceDaysCount} hari praktik. Segera isi dan ajukan jurnal sebelum lewat 3 hari agar absensi tidak terkunci.`,
+        title: isFirstCycle
+          ? 'Jurnal Siklus ke-1 Wajib Diisi Setelah Absensi Pertama'
+          : `Jurnal Siklus ke-${lockState.submittedJournalCount + 1} (Per 5 Hari Praktik) Siap Diisi`,
+        detail: isFirstCycle
+          ? 'Anda telah melakukan absensi/kegiatan praktik pertama. Segera isi jurnal periode 5 hari tanpa jam mulai dalam batas 3 hari agar absensi tidak terkunci.'
+          : `Anda telah mencapai ${lockState.practiceDaysCount} hari kegiatan (pulang/tugas luar/izin). Segera isi dan ajukan jurnal periode 5 hari sebelum lewat 3 hari.`,
         targetTab: 'jurnal',
-        dueBadge: 'Siklus 5 Hari',
+        dueBadge: isFirstCycle ? 'Wajib Pertama' : 'Periode 5 Hari',
       });
     } else if (lockState.daysUntilNextCycle > 0) {
       items.push({
         id: 'notif-stu-journal-next',
         severity: 'info',
         title: `Siklus Jurnal Berikutnya dalam ${lockState.daysUntilNextCycle} Hari Praktik`,
-        detail: `Jurnal diisi setiap 5 hari praktik (${lockState.practiceDaysCount}/${lockState.nextCycleTargetDays} hari terpenuhi).`,
+        detail: `Jurnal berikutnya terbuka pada hari ke-${lockState.nextCycleTargetDays} (${lockState.practiceDaysCount}/${lockState.nextCycleTargetDays} hari terpenuhi).`,
         targetTab: 'jurnal',
         dueBadge: `${lockState.practiceDaysCount}/${lockState.nextCycleTargetDays} Hari`,
       });
@@ -1747,6 +1870,8 @@ export function buildRoleNotificationItems(params: {
         attendanceRecords: data.attendanceRecords,
         dailyJournals: data.dailyJournals,
         journalReviews: data.journalReviews,
+        leaveRequests: data.leaveRequests,
+        student: s,
       });
       return st.pendingTeacherJournalCount >= 3;
     }).length;
@@ -1905,11 +2030,35 @@ export interface PublicMonthlySummary {
   topStudents: PublicMonthlyTopStudent[];
 }
 
+export interface PublicLocationAdminHighlight {
+  id: string;
+  name: string;
+  position: string;
+}
+
+export interface PublicLocationHighlight {
+  id: string;
+  name: string;
+  industrySector: string;
+  address: string;
+  latitude: number;
+  longitude: number;
+  radiusMeters: number;
+  googleViewUrl: string | null;
+  googlePhotoUrl: string | null;
+  googleRating: number | null;
+  googleReviewCount: number | null;
+  googleReviewSummary: string | null;
+  admins: PublicLocationAdminHighlight[];
+  activeStudentsCount: number;
+}
+
 export interface PublicHighlightsData {
   totalStudents: number;
   totalLocations: number;
   totalActivePlacements: number;
   monthlyTop: PublicMonthlySummary[];
+  locations: PublicLocationHighlight[];
 }
 
 const INDONESIAN_MONTHS = [
@@ -1936,11 +2085,12 @@ function formatMonthLabelId(monthKey: string): string {
 
 /**
  * Computes privacy-safe aggregate counts and monthly top students ranked by
- * journal stars and mentor evaluation scores.
+ * journal stars and mentor evaluation scores, plus practice location highlights.
  */
 export function computePublicMonthlyHighlights(input: {
   students: Student[];
   locations: PracticeLocation[];
+  practiceAdmins?: PracticeAdmin[];
   placements: StudentPlacement[];
   journals: DailyJournal[];
   journalReviews: JournalReview[];
@@ -2057,11 +2207,46 @@ export function computePublicMonthlyHighlights(input: {
     };
   });
 
+  const adminsByLocation = new Map<string, PublicLocationAdminHighlight[]>();
+  for (const adm of input.practiceAdmins ?? []) {
+    const arr = adminsByLocation.get(adm.locationId) ?? [];
+    arr.push({ id: adm.id, name: adm.name, position: adm.position });
+    adminsByLocation.set(adm.locationId, arr);
+  }
+
+  const activeCountByLocation = new Map<string, number>();
+  for (const plc of input.placements) {
+    if (plc.status === 'Aktif') {
+      activeCountByLocation.set(
+        plc.locationId,
+        (activeCountByLocation.get(plc.locationId) ?? 0) + 1
+      );
+    }
+  }
+
+  const locations: PublicLocationHighlight[] = input.locations.map((loc) => ({
+    id: loc.id,
+    name: loc.name,
+    industrySector: loc.industrySector,
+    address: loc.address,
+    latitude: loc.latitude,
+    longitude: loc.longitude,
+    radiusMeters: loc.radiusMeters,
+    googleViewUrl: loc.googleViewUrl ?? null,
+    googlePhotoUrl: loc.googlePhotoUrl ?? null,
+    googleRating: loc.googleRating ?? null,
+    googleReviewCount: loc.googleReviewCount ?? null,
+    googleReviewSummary: loc.googleReviewSummary ?? null,
+    admins: adminsByLocation.get(loc.id) ?? [],
+    activeStudentsCount: activeCountByLocation.get(loc.id) ?? 0,
+  }));
+
   return {
     totalStudents: input.students.length,
     totalLocations: input.locations.length,
     totalActivePlacements: input.placements.filter((p) => p.status === 'Aktif').length,
     monthlyTop,
+    locations,
   };
 }
 
@@ -2587,16 +2772,34 @@ export function classifyMonthlyAttendanceDay(params: {
   attendance?: AttendanceRecord | null;
   schedule?: PracticeSchedule | null;
   leaveRequest?: LeaveOrSickRequest | null;
+  referenceDate?: string;
 }): MonthlyCalendarDayCell {
-  const { date, attendance, schedule, leaveRequest } = params;
+  const { date, attendance, schedule, leaveRequest, referenceDate } = params;
 
   if (attendance) {
+    const effectiveStatus = getEffectiveAttendanceStatus(attendance, referenceDate);
     const outStatus = deriveCheckOutStatusForRecord(attendance, schedule);
     const secondaryFlags: MonthlyCalendarCategory[] = [];
 
+    if (effectiveStatus === 'Alpa') {
+      return {
+        date,
+        category: 'alpa',
+        label: 'Alpa',
+        secondaryFlags,
+        checkInTime: null,
+        checkOutTime: null,
+        taskRole: attendance.taskRole,
+        note:
+          attendance.checkInTime && !attendance.checkOutTime
+            ? 'Tidak melakukan absen pulang — otomatis dianggap Alpa'
+            : null,
+      };
+    }
+
     if (
       attendance.attendanceType === 'tugas_luar' ||
-      attendance.attendanceStatus === 'Tugas Luar'
+      effectiveStatus === 'Tugas Luar'
     ) {
       return {
         date,
@@ -2610,7 +2813,7 @@ export function classifyMonthlyAttendanceDay(params: {
       };
     }
 
-    if (attendance.attendanceStatus === 'Izin') {
+    if (effectiveStatus === 'Izin') {
       return {
         date,
         category: 'izin',
@@ -2623,7 +2826,7 @@ export function classifyMonthlyAttendanceDay(params: {
       };
     }
 
-    if (attendance.attendanceStatus === 'Sakit') {
+    if (effectiveStatus === 'Sakit') {
       return {
         date,
         category: 'sakit',
@@ -2636,20 +2839,7 @@ export function classifyMonthlyAttendanceDay(params: {
       };
     }
 
-    if (attendance.attendanceStatus === 'Alpa') {
-      return {
-        date,
-        category: 'alpa',
-        label: 'Alpa',
-        secondaryFlags,
-        checkInTime: null,
-        checkOutTime: null,
-        taskRole: attendance.taskRole,
-        note: null,
-      };
-    }
-
-    if (attendance.attendanceStatus === 'Terlambat') {
+    if (effectiveStatus === 'Terlambat') {
       if (outStatus === 'Pulang Mendahului') secondaryFlags.push('mendahului');
       if (outStatus === 'Lembur') secondaryFlags.push('lembur');
       return {
@@ -2664,7 +2854,7 @@ export function classifyMonthlyAttendanceDay(params: {
       };
     }
 
-    if (attendance.attendanceStatus === 'Hadir') {
+    if (effectiveStatus === 'Hadir') {
       if (outStatus === 'Pulang Mendahului') {
         return {
           date,
@@ -2781,6 +2971,11 @@ export interface StudentJournalCycleAndLockoutState {
   overdueUnvalidatedJournalDays: number;
   pendingTeacherJournalCount: number;
   exceededTeacherValidationDelay: boolean;
+  rawAttendanceLocked: boolean;
+  isUnlockedToday: boolean;
+  journalUnlockCount: number;
+  remainingUnlockChances: number;
+  lastJournalUnlockBy: string | null;
   attendanceLocked: boolean;
   lockReasons: string[];
 }
@@ -2791,25 +2986,48 @@ export function evaluateStudentJournalAndLockoutState(params: {
   attendanceRecords: AttendanceRecord[];
   dailyJournals: DailyJournal[];
   journalReviews: JournalReview[];
+  leaveRequests?: LeaveOrSickRequest[];
+  student?: Pick<
+    Student,
+    'journalUnlockCount' | 'journalLockBypassDate' | 'lastJournalUnlockBy'
+  > | null;
 }): StudentJournalCycleAndLockoutState {
-  const { studentId, today, attendanceRecords, dailyJournals, journalReviews } = params;
+  const {
+    studentId,
+    today,
+    attendanceRecords,
+    dailyJournals,
+    journalReviews,
+    leaveRequests = [],
+    student,
+  } = params;
 
-  const practiceDates = Array.from(
-    new Set(
-      attendanceRecords
-        .filter(
-          (a) =>
-            a.studentId === studentId &&
-            (a.attendanceStatus === 'Hadir' ||
-              a.attendanceStatus === 'Terlambat' ||
-              a.attendanceStatus === 'Tugas Luar')
-        )
-        .map((a) => a.date)
-    )
-  ).sort((a, b) => a.localeCompare(b));
+  const qualifyingDates = new Set<string>();
+  for (const a of attendanceRecords) {
+    if (a.studentId !== studentId) continue;
+    const effective = getEffectiveAttendanceStatus(a, today);
+    const hasCompletedCheckOut =
+      (effective === 'Hadir' || effective === 'Terlambat') && Boolean(a.checkOutTime);
+    const isTugasLuar = effective === 'Tugas Luar';
+    const isExcused = effective === 'Izin' || effective === 'Sakit';
+    if (hasCompletedCheckOut || isTugasLuar || isExcused) {
+      qualifyingDates.add(a.date);
+    }
+  }
+  for (const req of leaveRequests) {
+    if (req.studentId !== studentId) continue;
+    if (req.status !== 'Rejected' && req.status !== 'Draft' && req.targetDate) {
+      qualifyingDates.add(req.targetDate);
+    }
+  }
+
+  const practiceDates = Array.from(qualifyingDates).sort((a, b) => a.localeCompare(b));
 
   const practiceDaysCount = practiceDates.length;
-  const unlockedCycles = Math.floor(practiceDaysCount / 5);
+  // Siklus ke-1 terbuka langsung setelah absensi/kegiatan praktik pertama kali,
+  // lalu siklus berikutnya setiap kelipatan 5 hari (hari ke-6, ke-11, dst).
+  const unlockedCycles =
+    practiceDaysCount === 0 ? 0 : 1 + Math.floor((practiceDaysCount - 1) / 5);
 
   const studentJournals = dailyJournals
     .filter((j) => j.studentId === studentId)
@@ -2818,7 +3036,8 @@ export function evaluateStudentJournalAndLockoutState(params: {
   const submittedJournalCount = nonDraftJournals.length;
 
   const canCreateNewJournal = unlockedCycles > submittedJournalCount;
-  const nextCycleTargetDays = (submittedJournalCount + 1) * 5;
+  const nextCycleTargetDays =
+    submittedJournalCount === 0 ? 1 : submittedJournalCount * 5 + 1;
   const daysUntilNextCycle = Math.max(0, nextCycleTargetDays - practiceDaysCount);
 
   let overdueMissingJournal = false;
@@ -2827,7 +3046,9 @@ export function evaluateStudentJournalAndLockoutState(params: {
 
   for (let cycle = 1; cycle <= unlockedCycles; cycle += 1) {
     if (!nonDraftJournals[cycle - 1]) {
-      const milestoneDate = practiceDates[cycle * 5 - 1];
+      const milestoneIdx = cycle === 1 ? 0 : (cycle - 1) * 5;
+      const milestoneDate = practiceDates[milestoneIdx];
+      if (!milestoneDate) continue;
       const elapsed = daysBetweenIsoDates(milestoneDate, today);
       if (elapsed > 3) {
         overdueMissingJournal = true;
@@ -2866,12 +3087,12 @@ export function evaluateStudentJournalAndLockoutState(params: {
   const lockReasons: string[] = [];
   if (overdueMissingJournal && overdueMissingJournalDueDate) {
     lockReasons.push(
-      `Jurnal siklus 5 hari praktik (jatuh tempo ${overdueMissingJournalDueDate}) belum dibuat dan telah melewati batas 3 hari (${overdueMissingJournalDays} hari).`
+      `Jurnal periode 5 hari praktik (jatuh tempo ${overdueMissingJournalDueDate}) belum dibuat dan telah melewati batas 3 hari (${overdueMissingJournalDays} hari).`
     );
   }
   if (overdueUnvalidatedByAdmin && overdueUnvalidatedJournalDate) {
     lockReasons.push(
-      `Jurnal tanggal ${overdueUnvalidatedJournalDate} belum divalidasi Admin Tempat Praktik lebih dari 3 hari (${overdueUnvalidatedJournalDays} hari).`
+      `Jurnal periode ${overdueUnvalidatedJournalDate} belum divalidasi Admin Tempat Praktik lebih dari 3 hari (${overdueUnvalidatedJournalDays} hari).`
     );
   }
   if (exceededTeacherValidationDelay) {
@@ -2880,8 +3101,19 @@ export function evaluateStudentJournalAndLockoutState(params: {
     );
   }
 
-  const attendanceLocked =
+  const rawAttendanceLocked =
     overdueMissingJournal || overdueUnvalidatedByAdmin || exceededTeacherValidationDelay;
+  const journalUnlockCount = Math.max(
+    0,
+    Math.round(Number(student?.journalUnlockCount ?? 0))
+  );
+  const remainingUnlockChances = Math.max(0, MAX_JOURNAL_UNLOCK_COUNT - journalUnlockCount);
+  const isUnlockedToday = Boolean(
+    student?.journalLockBypassDate &&
+      student.journalLockBypassDate >= today &&
+      journalUnlockCount > 0
+  );
+  const attendanceLocked = rawAttendanceLocked && !isUnlockedToday;
 
   return {
     practiceDaysCount,
@@ -2898,8 +3130,40 @@ export function evaluateStudentJournalAndLockoutState(params: {
     overdueUnvalidatedJournalDays,
     pendingTeacherJournalCount,
     exceededTeacherValidationDelay,
+    rawAttendanceLocked,
+    isUnlockedToday,
+    journalUnlockCount,
+    remainingUnlockChances,
+    lastJournalUnlockBy: student?.lastJournalUnlockBy ?? null,
     attendanceLocked,
     lockReasons,
+  };
+}
+
+export interface NamedSupervisorReminder {
+  actionLabel: string;
+  studentName: string;
+  adminName: string;
+  teacherName: string;
+  message: string;
+}
+
+export function buildNamedSupervisorReminder(params: {
+  actionLabel: string;
+  studentName?: string | null;
+  adminName?: string | null;
+  teacherName?: string | null;
+}): NamedSupervisorReminder {
+  const adminName = (params.adminName ?? '').trim() || 'Admin Tempat Praktik';
+  const teacherName = (params.teacherName ?? '').trim() || 'Guru Pembimbing';
+  const studentName = (params.studentName ?? '').trim() || 'Siswa';
+  const message = `Peringatan: Setelah ${params.actionLabel}, segera hubungi Admin Tempat Praktik (${adminName}) dan Guru Pembimbing (${teacherName}) untuk konfirmasi dan validasi.`;
+  return {
+    actionLabel: params.actionLabel,
+    studentName,
+    adminName,
+    teacherName,
+    message,
   };
 }
 
@@ -2981,4 +3245,10 @@ export function validateVisitAttachmentDataUrl(rawUrl: string | null | undefined
   return sanitizeExternalHttpUrl(trimmed);
 }
 
+export function addDaysIso(baseIso: string, offsetDays: number): string {
+  const date = new Date(`${baseIso}T12:00:00Z`);
+  if (Number.isNaN(date.getTime())) return baseIso;
+  date.setUTCDate(date.getUTCDate() + offsetDays);
+  return date.toISOString().slice(0, 10);
+}
 

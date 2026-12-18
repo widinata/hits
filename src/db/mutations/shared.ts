@@ -1,4 +1,5 @@
 import { eq } from 'drizzle-orm';
+import type { NamedSupervisorReminder } from '../../domain/rules.ts';
 import type { ActivityLog, User } from '../../domain/types.ts';
 import { db } from '../index.ts';
 import { placements, practiceAdmins, students, teachers } from '../schema.ts';
@@ -9,6 +10,7 @@ export interface MutationResult {
   count?: number;
   requiresOvertimeConfirmation?: boolean;
   overtimeMinutes?: number;
+  contactReminder?: NamedSupervisorReminder;
 }
 
 export function nowHHmm(): string {
@@ -110,4 +112,56 @@ export async function assertCanManageStudentRecord(
     return { ok: true, message: 'OK' };
   }
   return { ok: false, message: 'Hak akses tidak mencukupi untuk mengubah data ini.' };
+}
+
+export async function resolveStudentSupervisorsForReminder(
+  studentId: string,
+  placementHint?: {
+    locationId?: string | null;
+    practiceAdminId?: string | null;
+    teacherId?: string | null;
+  } | null
+): Promise<{
+  studentName: string;
+  adminName: string;
+  teacherName: string;
+}> {
+  const [stu] = await db
+    .select()
+    .from(students)
+    .where(eq(students.id, studentId))
+    .limit(1);
+
+  const stuPlacements = await db
+    .select()
+    .from(placements)
+    .where(eq(placements.studentId, studentId));
+  const activePlacement =
+    stuPlacements.find((p) => p.status === 'Aktif') ??
+    stuPlacements.find((p) => p.status === 'Menunggu Validasi Admin') ??
+    stuPlacements[0];
+
+  const resolvedTeacherId =
+    placementHint?.teacherId ?? activePlacement?.teacherId ?? stu?.teacherId ?? '';
+  const resolvedAdminId =
+    placementHint?.practiceAdminId ?? activePlacement?.practiceAdminId ?? '';
+  const resolvedLocationId =
+    placementHint?.locationId ?? activePlacement?.locationId ?? '';
+
+  const [teacherRows, adminRows] = await Promise.all([
+    resolvedTeacherId
+      ? db.select().from(teachers).where(eq(teachers.id, resolvedTeacherId)).limit(1)
+      : Promise.resolve([]),
+    db.select().from(practiceAdmins),
+  ]);
+
+  const matchedAdmin =
+    adminRows.find((a) => a.id === resolvedAdminId) ??
+    adminRows.find((a) => a.locationId === resolvedLocationId);
+
+  return {
+    studentName: stu?.name ?? 'Siswa',
+    adminName: matchedAdmin?.name ?? 'Admin Tempat Praktik',
+    teacherName: teacherRows[0]?.name ?? 'Guru Pembimbing',
+  };
 }

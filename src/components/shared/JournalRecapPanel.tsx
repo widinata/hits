@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Download, ExternalLink, FileSpreadsheet, Printer, Star } from 'lucide-react';
 import {
+  addDaysIso,
   computeJournalStarSummary,
   filterJournalsByPeriod,
   formatCsvExport,
@@ -85,7 +86,7 @@ export const JournalRecapPanel: React.FC<{
       'Siswa',
       'Tempat Praktik',
       'Shift',
-      'Jam',
+      'Periode (5 Hari)',
       'Kompetensi',
       'Kegiatan',
       'Link Bukti Foto',
@@ -100,12 +101,14 @@ export const JournalRecapPanel: React.FC<{
       const loc = locations.find((l) => l.id === j.locationId);
       const jRevs = reviews.filter((r) => r.journalId === j.id);
       const stars = computeJournalStarSummary(jRevs);
+      const pStart = j.periodStartDate || j.date;
+      const pEnd = j.periodEndDate || addDaysIso(pStart, 4);
       return [
         j.date,
         stu?.name ?? j.studentId,
         loc?.name ?? j.locationId,
         j.shiftName,
-        `${j.startTime}-${j.endTime}`,
+        `${pStart} s.d. ${pEnd}`,
         j.competency,
         j.activities,
         j.evidenceUrl ?? '-',
@@ -136,7 +139,7 @@ export const JournalRecapPanel: React.FC<{
       'Siswa',
       'Tempat Praktik',
       'Shift',
-      'Jam',
+      'Periode (5 Hari)',
       'Kompetensi',
       'Kegiatan',
       'Link Bukti Foto',
@@ -149,12 +152,14 @@ export const JournalRecapPanel: React.FC<{
       const loc = locations.find((l) => l.id === j.locationId);
       const jRevs = reviews.filter((r) => r.journalId === j.id);
       const stars = computeJournalStarSummary(jRevs);
+      const pStart = j.periodStartDate || j.date;
+      const pEnd = j.periodEndDate || addDaysIso(pStart, 4);
       return [
         j.date,
         stu?.name ?? j.studentId,
         loc?.name ?? j.locationId,
         j.shiftName,
-        `${j.startTime}-${j.endTime}`,
+        `${pStart} s.d. ${pEnd}`,
         j.competency,
         j.activities,
         j.evidenceUrl ?? '-',
@@ -424,7 +429,8 @@ export const JournalRecapPanel: React.FC<{
                         </div>
                         <div className="text-slate-600 mt-0.5">{j.shiftName}</div>
                         <div className="font-mono text-slate-500 tabular-nums">
-                          {j.startTime}–{j.endTime}
+                          Periode 5 Hari: {j.periodStartDate || j.date} s.d.{' '}
+                          {j.periodEndDate || addDaysIso(j.periodStartDate || j.date, 4)}
                         </div>
                       </td>
                       <td className="py-3 px-4">

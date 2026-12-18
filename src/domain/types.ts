@@ -24,6 +24,9 @@ export interface Student {
   className: string;
   major: string;
   teacherId: string;
+  journalUnlockCount?: number;
+  journalLockBypassDate?: string | null;
+  lastJournalUnlockBy?: string | null;
 }
 
 export interface Teacher {
@@ -44,6 +47,11 @@ export interface PracticeLocation {
   radiusMeters: number;
   dynamicQrCode: string;
   qrUpdatedAt: string;
+  googleViewUrl?: string | null;
+  googlePhotoUrl?: string | null;
+  googleRating?: number | null;
+  googleReviewCount?: number | null;
+  googleReviewSummary?: string | null;
 }
 
 export interface LocationShift {
@@ -246,7 +254,9 @@ export interface DailyJournal {
   studentId: string;
   placementId: string;
   locationId: string;
-  date: string; // YYYY-MM-DD
+  date: string; // YYYY-MM-DD (also periodStartDate)
+  periodStartDate?: string | null;
+  periodEndDate?: string | null;
   shiftName: string;
   startTime: string;
   endTime: string;

@@ -1,6 +1,7 @@
 import { and, eq, inArray } from 'drizzle-orm';
-import { getTodayIsoDate } from '../../data/seedData.ts';
+import { addDaysIso, getTodayIsoDate } from '../../data/seedData.ts';
 import {
+  buildNamedSupervisorReminder,
   canStudentEditJournal,
   evaluateStudentJournalAndLockoutState,
   hasAdminValidatedJournal,
@@ -10,6 +11,7 @@ import type {
   AttendanceRecord,
   DailyJournal,
   JournalReview,
+  LeaveOrSickRequest,
   User,
 } from '../../domain/types.ts';
 import { db } from '../index.ts';
@@ -18,6 +20,7 @@ import {
   attendanceRecords,
   dailyJournals,
   journalReviews,
+  leaveRequests,
   placements,
 } from '../schema.ts';
 import {
@@ -25,6 +28,7 @@ import {
   buildAuditEntry,
   nowIso,
   resolveActorStudent,
+  resolveStudentSupervisorsForReminder,
   type MutationResult,
 } from './shared.ts';
 
@@ -34,8 +38,10 @@ export async function saveDailyJournalDb(
     id?: string;
     studentId: string;
     date: string;
-    startTime: string;
-    endTime: string;
+    periodStartDate?: string;
+    periodEndDate?: string;
+    startTime?: string;
+    endTime?: string;
     competency: string;
     activities: string;
     outcomes: string;
@@ -68,6 +74,9 @@ export async function saveDailyJournalDb(
     if (stuCheck === 'FORBIDDEN') {
       return { ok: false, message: 'Tidak diizinkan mengubah jurnal siswa lain.' };
     }
+    if (!stuCheck) {
+      return { ok: false, message: 'Data siswa tidak ditemukan.' };
+    }
 
     const [placement] = await db
       .select()
@@ -76,21 +85,23 @@ export async function saveDailyJournalDb(
       .limit(1);
     if (!placement) return { ok: false, message: 'Penempatan aktif tidak ditemukan.' };
 
+    const periodStartDate = (input.periodStartDate || input.date || getTodayIsoDate()).trim();
+    const periodEndDate = (input.periodEndDate || addDaysIso(periodStartDate, 4)).trim();
+
     const [matchingAtt] = await db
       .select()
       .from(attendanceRecords)
       .where(
         and(
           eq(attendanceRecords.studentId, input.studentId),
-          eq(attendanceRecords.date, input.date)
+          eq(attendanceRecords.date, periodStartDate)
         )
       )
       .limit(1);
 
-    const attendanceMismatch =
-      !matchingAtt ||
-      matchingAtt.validationStatus !== 'Valid' ||
-      matchingAtt.incompleteWarning;
+    const attendanceMismatch = matchingAtt
+      ? matchingAtt.validationStatus !== 'Valid' || Boolean(matchingAtt.incompleteWarning)
+      : false;
 
     const journalId = input.id || `jrn-${Date.now()}`;
     const [existing] = await db
@@ -113,8 +124,8 @@ export async function saveDailyJournalDb(
         };
       }
     } else if (actor.role === 'siswa') {
-      // Requirement 3: New journal can only be created once per every 5 practice days
-      const [stuAttRows, stuJournalRows] = await Promise.all([
+      // Siklus ke-1 terbuka langsung setelah absensi pertama (absen pulang / tugas luar / izin / sakit), lalu tiap 5 hari.
+      const [stuAttRows, stuJournalRows, stuLeaveRows] = await Promise.all([
         db
           .select()
           .from(attendanceRecords)
@@ -123,6 +134,10 @@ export async function saveDailyJournalDb(
           .select()
           .from(dailyJournals)
           .where(eq(dailyJournals.studentId, input.studentId)),
+        db
+          .select()
+          .from(leaveRequests)
+          .where(eq(leaveRequests.studentId, input.studentId)),
       ]);
       const stuJournalIds = stuJournalRows.map((j) => j.id);
       const stuReviewRows =
@@ -137,13 +152,16 @@ export async function saveDailyJournalDb(
         today: getTodayIsoDate(),
         attendanceRecords: stuAttRows.map((a) => ({
           ...a,
-          attendanceType: (a.attendanceType as AttendanceRecord['attendanceType']) ?? 'praktek_ditempat',
+          attendanceType:
+            (a.attendanceType as AttendanceRecord['attendanceType']) ?? 'praktek_ditempat',
           checkOutStatus: (a.checkOutStatus as AttendanceRecord['checkOutStatus']) ?? null,
           attendanceStatus: a.attendanceStatus as AttendanceRecord['attendanceStatus'],
           validationStatus: a.validationStatus as AttendanceRecord['validationStatus'],
         })),
         dailyJournals: stuJournalRows.map((j) => ({
           ...j,
+          periodStartDate: j.periodStartDate ?? j.date,
+          periodEndDate: j.periodEndDate ?? undefined,
           status: j.status as DailyJournal['status'],
           studentRevisionNote: j.studentRevisionNote ?? undefined,
         })),
@@ -154,11 +172,25 @@ export async function saveDailyJournalDb(
           starNote: r.starNote ?? undefined,
           verdict: r.verdict as JournalReview['verdict'],
         })),
+        leaveRequests: stuLeaveRows.map((l) => ({
+          ...l,
+          kind: l.kind as LeaveOrSickRequest['kind'],
+          letterType: l.letterType as LeaveOrSickRequest['letterType'],
+          status: l.status as LeaveOrSickRequest['status'],
+        })),
+        student: {
+          journalUnlockCount: stuCheck.journalUnlockCount ?? 0,
+          journalLockBypassDate: stuCheck.journalLockBypassDate ?? null,
+          lastJournalUnlockBy: stuCheck.lastJournalUnlockBy ?? null,
+        },
       });
       if (!cycleState.canCreateNewJournal) {
         return {
           ok: false,
-          message: `Jurnal hanya dapat diisi per setiap 5 hari praktik. Saat ini tercatat ${cycleState.practiceDaysCount} hari praktik — dibutuhkan ${cycleState.daysUntilNextCycle} hari praktik lagi untuk membuka siklus jurnal berikutnya.`,
+          message:
+            cycleState.practiceDaysCount === 0
+              ? 'Jurnal wajib diisi mulai setelah absensi pertama (absen pulang, tugas luar, atau izin/sakit) tercatat di tempat praktik.'
+              : `Jurnal berikutnya hanya dapat diisi per setiap 5 hari praktik. Saat ini tercatat ${cycleState.practiceDaysCount} hari kegiatan — dibutuhkan ${cycleState.daysUntilNextCycle} hari lagi untuk siklus jurnal berikutnya.`,
         };
       }
     }
@@ -169,10 +201,12 @@ export async function saveDailyJournalDb(
       studentId: input.studentId,
       placementId: placement.id,
       locationId: placement.locationId,
-      date: input.date,
+      date: periodStartDate,
+      periodStartDate,
+      periodEndDate,
       shiftName: placement.shiftName,
-      startTime: input.startTime,
-      endTime: input.endTime,
+      startTime: '-',
+      endTime: '5 Hari',
       competency: input.competency.trim(),
       activities: input.activities.trim(),
       outcomes: input.outcomes.trim(),
@@ -198,21 +232,34 @@ export async function saveDailyJournalDb(
 
     await insertActivityLog(
       buildAuditEntry(actor, {
-        action: input.submit ? 'Kirim Jurnal Harian' : 'Simpan Draft Jurnal',
+        action: input.submit ? 'Kirim Jurnal Periode 5 Hari' : 'Simpan Draft Jurnal 5 Hari',
         module: 'Jurnal',
         recordId: journalId,
         beforeData: existing ? `Status: ${existing.status}` : null,
-        afterData: `Tanggal: ${input.date} · Status: ${nextStatus}${urlCheck.normalized ? ' · Link Bukti Terlampir' : ''}`,
-        reason: input.revisionNote || 'Dokumentasi kegiatan praktik harian',
+        afterData: `Periode: ${periodStartDate} s.d. ${periodEndDate} · Status: ${nextStatus}${urlCheck.normalized ? ' · Link Bukti Terlampir' : ''}`,
+        reason: input.revisionNote || 'Dokumentasi kegiatan praktik periode 5 hari',
         result: 'Berhasil',
       })
     );
 
+    if (input.submit) {
+      const sup = await resolveStudentSupervisorsForReminder(input.studentId, placement);
+      const contactReminder = buildNamedSupervisorReminder({
+        actionLabel: `mengirim jurnal periode 5 hari (${periodStartDate} s.d. ${periodEndDate})`,
+        studentName: sup.studentName,
+        adminName: sup.adminName,
+        teacherName: sup.teacherName,
+      });
+      return {
+        ok: true,
+        contactReminder,
+        message: `Jurnal periode ${periodStartDate} s.d. ${periodEndDate} berhasil dikirim. ${contactReminder.message}`,
+      };
+    }
+
     return {
       ok: true,
-      message: input.submit
-        ? 'Jurnal harian berhasil dikirim ke mentor industri & guru.'
-        : 'Draft jurnal berhasil disimpan.',
+      message: `Draft jurnal periode ${periodStartDate} s.d. ${periodEndDate} berhasil disimpan.`,
     };
   } catch (error) {
     console.error('saveDailyJournalDb failed:', error);

@@ -64,7 +64,10 @@ export const REQUIRED_TABLES: readonly TableMigrationSpec[] = [
       name text NOT NULL,
       class_name text NOT NULL,
       major text NOT NULL,
-      teacher_id text NOT NULL
+      teacher_id text NOT NULL,
+      journal_unlock_count integer NOT NULL DEFAULT 0,
+      journal_lock_bypass_date text,
+      last_journal_unlock_by text
     )`,
   },
   {
@@ -78,7 +81,12 @@ export const REQUIRED_TABLES: readonly TableMigrationSpec[] = [
       longitude double precision NOT NULL,
       radius_meters integer NOT NULL,
       dynamic_qr_code text NOT NULL,
-      qr_updated_at text NOT NULL
+      qr_updated_at text NOT NULL,
+      google_view_url text,
+      google_photo_url text,
+      google_rating double precision,
+      google_review_count integer,
+      google_review_summary text
     )`,
   },
   {
@@ -232,6 +240,8 @@ export const REQUIRED_TABLES: readonly TableMigrationSpec[] = [
       placement_id text NOT NULL,
       location_id text NOT NULL,
       date text NOT NULL,
+      period_start_date text,
+      period_end_date text,
       shift_name text NOT NULL,
       start_time text NOT NULL,
       end_time text NOT NULL,
@@ -564,6 +574,56 @@ export const REQUIRED_COLUMNS: readonly ColumnMigrationSpec[] = [
     table: 'attendance_validations',
     column: 'teacher_validated_at',
     ddl: `ALTER TABLE attendance_validations ADD COLUMN IF NOT EXISTS teacher_validated_at text`,
+  },
+  {
+    table: 'students',
+    column: 'journal_unlock_count',
+    ddl: `ALTER TABLE students ADD COLUMN IF NOT EXISTS journal_unlock_count integer NOT NULL DEFAULT 0`,
+  },
+  {
+    table: 'students',
+    column: 'journal_lock_bypass_date',
+    ddl: `ALTER TABLE students ADD COLUMN IF NOT EXISTS journal_lock_bypass_date text`,
+  },
+  {
+    table: 'students',
+    column: 'last_journal_unlock_by',
+    ddl: `ALTER TABLE students ADD COLUMN IF NOT EXISTS last_journal_unlock_by text`,
+  },
+  {
+    table: 'practice_locations',
+    column: 'google_view_url',
+    ddl: `ALTER TABLE practice_locations ADD COLUMN IF NOT EXISTS google_view_url text`,
+  },
+  {
+    table: 'practice_locations',
+    column: 'google_photo_url',
+    ddl: `ALTER TABLE practice_locations ADD COLUMN IF NOT EXISTS google_photo_url text`,
+  },
+  {
+    table: 'practice_locations',
+    column: 'google_rating',
+    ddl: `ALTER TABLE practice_locations ADD COLUMN IF NOT EXISTS google_rating double precision`,
+  },
+  {
+    table: 'practice_locations',
+    column: 'google_review_count',
+    ddl: `ALTER TABLE practice_locations ADD COLUMN IF NOT EXISTS google_review_count integer`,
+  },
+  {
+    table: 'practice_locations',
+    column: 'google_review_summary',
+    ddl: `ALTER TABLE practice_locations ADD COLUMN IF NOT EXISTS google_review_summary text`,
+  },
+  {
+    table: 'daily_journals',
+    column: 'period_start_date',
+    ddl: `ALTER TABLE daily_journals ADD COLUMN IF NOT EXISTS period_start_date text`,
+  },
+  {
+    table: 'daily_journals',
+    column: 'period_end_date',
+    ddl: `ALTER TABLE daily_journals ADD COLUMN IF NOT EXISTS period_end_date text`,
   },
 ];
 

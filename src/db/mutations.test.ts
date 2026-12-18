@@ -61,6 +61,7 @@ test('mutations barrel exposes all modular domain mutation functions cleanly', (
     'bulkSavePlacementsDb',
     'bulkUpdatePlacementDivisionsDb',
     'validatePlacementByAdminDb',
+    'unlockStudentJournalAttendanceDb',
     // Leave, users, backups, settings
     'submitLeaveOrSickRequestDb',
     'reviewLeaveOrSickRequestDb',
@@ -287,6 +288,16 @@ test('runtimeSchemaSync defines idempotent migrations for all v1.3 tables and co
     'attendance_validations.teacher_verdict',
     'attendance_validations.teacher_notes',
     'attendance_validations.teacher_validated_at',
+    'daily_journals.period_start_date',
+    'daily_journals.period_end_date',
+    'practice_locations.google_view_url',
+    'practice_locations.google_photo_url',
+    'practice_locations.google_rating',
+    'practice_locations.google_review_count',
+    'practice_locations.google_review_summary',
+    'students.journal_unlock_count',
+    'students.journal_lock_bypass_date',
+    'students.last_journal_unlock_by',
   ]) {
     assert.ok(colKeys.has(col), `Missing required column spec: ${col}`);
   }
@@ -349,4 +360,24 @@ test('runtimeSchemaSync defines idempotent migrations for all v1.3 tables and co
   });
   assert.equal(radiusRejected.ok, false);
   assert.match(radiusRejected.message, /250/);
+
+  const unlockForbidden = await mutations.unlockStudentJournalAttendanceDb(siswa, {
+    studentId: 'stu-1',
+    reason: 'Coba buka sendiri',
+  });
+  assert.equal(unlockForbidden.ok, false);
+  assert.match(unlockForbidden.message, /Admin|Guru|Super Admin/i);
+
+  const badGoogleViewUrl = await mutations.savePracticeLocationDb(adminInd, {
+    id: 'loc-1',
+    name: 'Hotel Maya',
+    industrySector: 'Hotel',
+    address: 'Sanur',
+    latitude: -8.69,
+    longitude: 115.26,
+    radiusMeters: 150,
+    googleViewUrl: 'javascript:alert(1)',
+  });
+  assert.equal(badGoogleViewUrl.ok, false);
 });
+

@@ -42,6 +42,7 @@ import {
   submitAttendanceCorrectionDb,
   submitLeaveOrSickRequestDb,
   swapDailyShiftsDb,
+  unlockStudentJournalAttendanceDb,
   updateAttendanceRecordDb,
   updateDailyJournalRecordDb,
   updateDailyScheduleDb,
@@ -1074,6 +1075,24 @@ export function createApiApp(): express.Express {
         const result = await assignStudentTeacherDb(actor, {
           studentId: String(req.params.id),
           teacherId: req.body?.teacherId ? String(req.body.teacherId) : undefined,
+        });
+        return await sendMutationWithState(actor, res, result);
+      } catch (error: any) {
+        return res.status(500).json({ ok: false, message: error.message });
+      }
+    }
+  );
+
+  app.post(
+    '/api/actions/students/:id/unlock-journal-lock',
+    requireAuth,
+    async (req: AuthRequest, res) => {
+      const actor = requireRole(req, res, ['admin_industri', 'guru', 'super_admin']);
+      if (!actor) return;
+      try {
+        const result = await unlockStudentJournalAttendanceDb(actor, {
+          studentId: String(req.params.id),
+          reason: req.body?.reason ? String(req.body.reason) : undefined,
         });
         return await sendMutationWithState(actor, res, result);
       } catch (error: any) {

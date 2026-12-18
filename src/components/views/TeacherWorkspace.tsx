@@ -10,8 +10,10 @@ import {
   Compass,
   Download,
   Edit3,
+  Eye,
   ExternalLink,
   Home,
+  LockOpen,
   Plus,
   Printer,
   RefreshCw,
@@ -20,11 +22,13 @@ import {
 } from 'lucide-react';
 import { useAppStore } from '../../context/AppStore';
 import {
+  addDaysIso,
   calculateAttendanceSummary,
   computeCompetencyAverages,
   deriveCheckOutStatusForRecord,
   evaluateStudentJournalAndLockoutState,
   formatCsvExport,
+  getEffectiveAttendanceStatus,
   hasAdminValidatedJournal,
   hasTeacherValidatedJournal,
   sanitizeExternalHttpUrl,
@@ -61,6 +65,11 @@ import { PriorityLabel, StatusLabel } from '../shared/StatusLabel';
 import { StudentPortfolioRecapPanel } from '../shared/StudentPortfolioRecapPanel';
 import { ToastBanner, type FeedbackBanner } from '../shared/ToastBanner';
 import { UserAvatar } from '../shared/UserAvatar';
+import {
+  buildShowcaseLocations,
+  LocationDetailModal,
+  LocationSlideshow,
+} from '../shared/LocationShowcaseAndDetail';
 import { BulkGuidanceCard } from './teacher/BulkGuidanceCard';
 import { TeacherVisitPanel } from './teacher/TeacherVisitPanel';
 
@@ -80,6 +89,7 @@ export const TeacherWorkspace: React.FC = () => {
     reviewCorrectionRequest,
     reviewLeaveOrSickRequest,
     bulkAssignStudentTeacher,
+    unlockStudentJournalLock,
     deleteAttendanceRecord,
     deleteDailyJournalRecord,
     deleteValidationScore,
@@ -88,6 +98,24 @@ export const TeacherWorkspace: React.FC = () => {
 
   const [activeTab, setActiveTab] = useState<string>('dashboard');
   const [feedback, setFeedback] = useState<FeedbackBanner | null>(null);
+  const [detailLocationId, setDetailLocationId] = useState<string | null>(null);
+
+  const showcaseLocations = useMemo(
+    () =>
+      buildShowcaseLocations({
+        practiceLocations: db.practiceLocations,
+        practiceAdmins: db.practiceAdmins,
+        placements: db.placements,
+        locationShifts: db.locationShifts,
+        users: db.users,
+      }),
+    [db.practiceLocations, db.practiceAdmins, db.placements, db.locationShifts, db.users]
+  );
+
+  const detailLocation = useMemo(
+    () => showcaseLocations.find((l) => l.id === detailLocationId) ?? null,
+    [showcaseLocations, detailLocationId]
+  );
 
   const teacher = useMemo(
     () =>
@@ -149,8 +177,9 @@ export const TeacherWorkspace: React.FC = () => {
       calculateAttendanceSummary(myAttendance, {
         countLateAsPresent: db.settings.countLateAsPresent,
         excludeExcusedFromDenominator: db.settings.excludeExcusedFromDenominator,
+        referenceDate: today,
       }),
-    [myAttendance, db.settings]
+    [myAttendance, db.settings, today]
   );
 
   const aggregateCompetency = useMemo(
@@ -191,6 +220,8 @@ export const TeacherWorkspace: React.FC = () => {
             attendanceRecords: db.attendanceRecords,
             dailyJournals: db.dailyJournals,
             journalReviews: db.journalReviews,
+            leaveRequests: db.leaveRequests,
+            student: stu,
             today,
           }),
         }))
@@ -199,7 +230,7 @@ export const TeacherWorkspace: React.FC = () => {
             item.state.pendingTeacherJournalCount >= 3 ||
             item.state.exceededTeacherValidationDelay
         ),
-    [myStudents, db.attendanceRecords, db.dailyJournals, db.journalReviews, today]
+    [myStudents, db.attendanceRecords, db.dailyJournals, db.journalReviews, db.leaveRequests, today]
   );
 
   // Drill-down selected student (sync automatically when switching between the 3 teachers)
@@ -327,7 +358,7 @@ export const TeacherWorkspace: React.FC = () => {
         att.taskRole,
         att.checkInTime ?? '-',
         att.checkOutTime ?? '-',
-        att.attendanceStatus,
+        getEffectiveAttendanceStatus(att, today),
         att.validationStatus,
       ];
     });
@@ -514,6 +545,15 @@ export const TeacherWorkspace: React.FC = () => {
                   const attToday = myAttendance.find(
                     (a) => a.studentId === stu.id && a.date === today
                   );
+                  const lockState = evaluateStudentJournalAndLockoutState({
+                    studentId: stu.id,
+                    attendanceRecords: db.attendanceRecords,
+                    dailyJournals: db.dailyJournals,
+                    journalReviews: db.journalReviews,
+                    leaveRequests: db.leaveRequests,
+                    student: stu,
+                    today,
+                  });
                   return (
                     <div
                       key={stu.id}
@@ -536,9 +576,16 @@ export const TeacherWorkspace: React.FC = () => {
                             {loc?.name ?? 'Belum ditempatkan'} · {plc?.shiftName}
                             {attToday ? ` · Tugas: ${attToday.taskRole}` : ''}
                           </div>
+                          {lockState.rawAttendanceLocked && (
+                            <p className="text-[11px] font-medium text-amber-800 mt-0.5">
+                              {lockState.isUnlockedToday
+                                ? `Kunci absen dibuka sementara (sisa kesempatan ${lockState.remainingUnlockChances}/3)`
+                                : `Absen terkunci (${lockState.lockReasons[0] ?? 'jurnal'}) · sisa buka kunci ${lockState.remainingUnlockChances}/3`}
+                            </p>
+                          )}
                         </div>
                       </div>
-                      <div className="flex flex-wrap items-center gap-2.5">
+                      <div className="flex flex-wrap items-center gap-2">
                         <StatusLabel
                           value={
                             attToday
@@ -546,6 +593,26 @@ export const TeacherWorkspace: React.FC = () => {
                               : 'Belum Absen'
                           }
                         />
+                        {lockState.rawAttendanceLocked && (
+                          <button
+                            type="button"
+                            disabled={
+                              isReadOnlyArchive ||
+                              lockState.remainingUnlockChances <= 0 ||
+                              lockState.isUnlockedToday
+                            }
+                            onClick={async () => {
+                              const res = await unlockStudentJournalLock(stu.id);
+                              setFeedback({ ok: res.ok, message: res.message });
+                            }}
+                            className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-800 border border-emerald-300 bg-emerald-50 px-2.5 py-1 rounded-lg hover:bg-emerald-100 disabled:opacity-50"
+                          >
+                            <LockOpen className="w-3 h-3" aria-hidden="true" />
+                            {lockState.isUnlockedToday
+                              ? 'Sudah Dibuka'
+                              : `Buka Kunci Absen (${lockState.remainingUnlockChances}/3)`}
+                          </button>
+                        )}
                         {plc && (
                           <button
                             type="button"
@@ -632,6 +699,13 @@ export const TeacherWorkspace: React.FC = () => {
               </div>
             </section>
           </div>
+
+          <LocationSlideshow
+            variant="dashboard"
+            locations={showcaseLocations}
+            onInspectDetail={(id) => setDetailLocationId(id)}
+            canEditLocation={() => currentUser?.role === 'super_admin'}
+          />
         </div>
       )}
 
@@ -695,12 +769,22 @@ export const TeacherWorkspace: React.FC = () => {
             const sum = calculateAttendanceSummary(recs, {
               countLateAsPresent: db.settings.countLateAsPresent,
               excludeExcusedFromDenominator: db.settings.excludeExcusedFromDenominator,
+              referenceDate: today,
             });
             const attIds = new Set(recs.map((r) => r.id));
             const vals = db.attendanceValidations.filter((v) =>
               attIds.has(v.attendanceId)
             );
             const avg = computeCompetencyAverages(vals);
+            const lockState = evaluateStudentJournalAndLockoutState({
+              studentId: stu.id,
+              attendanceRecords: db.attendanceRecords,
+              dailyJournals: db.dailyJournals,
+              journalReviews: db.journalReviews,
+              leaveRequests: db.leaveRequests,
+              student: stu,
+              today,
+            });
 
             return (
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -717,16 +801,48 @@ export const TeacherWorkspace: React.FC = () => {
                         <p className="text-xs text-slate-600">
                           {stu.className} · {stu.major} · {loc?.name ?? 'Belum ditempatkan'}
                         </p>
-                        {plc && (
-                          <button
-                            type="button"
-                            onClick={() => setEditingPlacement(plc)}
-                            className="mt-2 inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-amber-800 border border-amber-300 bg-amber-50 hover:bg-amber-100 rounded-lg"
-                          >
-                            <Edit3 className="w-3 h-3" aria-hidden="true" />
-                            Ubah Tempat / Shift ({plc.shiftName})
-                          </button>
-                        )}
+                        <div className="mt-2 flex flex-wrap items-center gap-2">
+                          {plc && (
+                            <button
+                              type="button"
+                              onClick={() => setEditingPlacement(plc)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-amber-800 border border-amber-300 bg-amber-50 hover:bg-amber-100 rounded-lg"
+                            >
+                              <Edit3 className="w-3 h-3" aria-hidden="true" />
+                              Ubah Tempat / Shift ({plc.shiftName})
+                            </button>
+                          )}
+                          {loc && (
+                            <button
+                              type="button"
+                              onClick={() => setDetailLocationId(loc.id)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-slate-700 border border-slate-300 bg-slate-50 hover:bg-slate-100 rounded-lg"
+                            >
+                              <Eye className="w-3 h-3" aria-hidden="true" />
+                              Detail Lokasi
+                            </button>
+                          )}
+                          {lockState.rawAttendanceLocked && (
+                            <button
+                              type="button"
+                              disabled={
+                                isReadOnlyArchive ||
+                                lockState.remainingUnlockChances <= 0 ||
+                                lockState.isUnlockedToday
+                              }
+                              onClick={async () => {
+                                const res = await unlockStudentJournalLock(stu.id);
+                                setFeedback({ ok: res.ok, message: res.message });
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-emerald-800 border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 rounded-lg disabled:opacity-50"
+                            >
+                              <LockOpen className="w-3 h-3" aria-hidden="true" />
+                              {lockState.isUnlockedToday
+                                ? 'Kunci Absen Terbuka Hari Ini'
+                                : `Buka Kunci Absen (${lockState.remainingUnlockChances}/3)`}
+                            </button>
+                          )}
+                        </div>
                       </div>
                     </div>
                     <span className="font-mono tabular-nums text-lg font-bold text-blue-700">
@@ -1156,7 +1272,11 @@ export const TeacherWorkspace: React.FC = () => {
                         {stu?.name} · {j.competency}
                       </h2>
                       <p className="text-xs text-slate-600 mt-0.5">
-                        {loc?.name} · <span className="font-mono tabular-nums">{j.date}</span>
+                        {loc?.name} ·{' '}
+                        <span className="font-mono tabular-nums">
+                          Periode 5 Hari: {j.periodStartDate || j.date} s.d.{' '}
+                          {j.periodEndDate || addDaysIso(j.periodStartDate || j.date, 4)}
+                        </span>
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -1662,6 +1782,7 @@ export const TeacherWorkspace: React.FC = () => {
                       (v) => v.attendanceId === att.id
                     );
                     const outStatus = deriveCheckOutStatusForRecord(att);
+                    const effectiveStatus = getEffectiveAttendanceStatus(att, today);
                     return (
                       <tr key={att.id} className="hover:bg-slate-50">
                         <td className="py-3 px-4 font-mono tabular-nums whitespace-nowrap">
@@ -1691,10 +1812,12 @@ export const TeacherWorkspace: React.FC = () => {
                         </td>
                         <td className="py-3 px-4">
                           <div className="flex flex-wrap items-center gap-1">
-                            <StatusLabel value={att.attendanceStatus} />
-                            {outStatus && outStatus !== 'Tugas Luar' && (
-                              <StatusLabel value={outStatus} />
-                            )}
+                            <StatusLabel value={effectiveStatus} />
+                            {effectiveStatus !== 'Alpa' &&
+                              outStatus &&
+                              outStatus !== 'Tugas Luar' && (
+                                <StatusLabel value={outStatus} />
+                              )}
                           </div>
                         </td>
                         <td className="py-3 px-4">
@@ -2250,6 +2373,12 @@ export const TeacherWorkspace: React.FC = () => {
           </form>
         )}
       </Modal>
+      <LocationDetailModal
+        location={detailLocation}
+        onClose={() => setDetailLocationId(null)}
+        canViewQr={false}
+        canEdit={currentUser?.role === 'super_admin'}
+      />
     </LayoutShell>
   );
 };

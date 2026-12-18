@@ -35,11 +35,18 @@ import {
   swapScheduleShifts,
   validateAvatarImageUrl,
   APP_VERSION,
+  DAILY_ATTENDANCE_MAX_MINUTES,
+  DAILY_ATTENDANCE_MIN_MINUTES,
   DEFAULT_TEMP_PASSWORD,
   MAX_ATTENDANCE_RADIUS_METERS,
+  MAX_JOURNAL_UNLOCK_COUNT,
+  addDaysIso,
+  buildNamedSupervisorReminder,
   buildTeacherVisitObservationRoster,
+  evaluateDailyAttendanceTimeWindow,
   evaluatePasswordStrength,
   evaluateStudentJournalAndLockoutState,
+  getEffectiveAttendanceStatus,
   hasAdminValidatedJournal,
   hasTeacherValidatedJournal,
   normalizeBulkDivisionAssignments,
@@ -1338,7 +1345,7 @@ test('v1.3 validatePracticeRadiusMeters and evaluateGpsCheckIn enforce max 250 m
   assert.ok(rejectedBeyond250.distanceMeters > 250);
 });
 
-test('v1.3 evaluateStudentJournalAndLockoutState enforces 5-day cycles, 3-day admin grace, and >3 guru delay lockout', () => {
+test('v1.3 evaluateStudentJournalAndLockoutState unlocks Cycle 1 after 1st practice day, cycles every 5 days, and supports 3x bypass unlock', () => {
   const mkAtt = (date: string, status: AttendanceRecord['attendanceStatus'] = 'Hadir'): AttendanceRecord =>
     ({
       id: `att-${date}`,
@@ -1361,55 +1368,104 @@ test('v1.3 evaluateStudentJournalAndLockoutState enforces 5-day cycles, 3-day ad
       incompleteWarning: false,
     } as AttendanceRecord);
 
-  // 4 practice days -> not unlocked yet
-  const fourDays = evaluateStudentJournalAndLockoutState({
+  // 0 practice days -> Cycle 1 not unlocked yet
+  const zeroDays = evaluateStudentJournalAndLockoutState({
     studentId: 'stu-1',
-    today: '2026-12-06',
+    today: '2026-12-01',
+    attendanceRecords: [],
+    dailyJournals: [],
+    journalReviews: [],
+  });
+  assert.equal(zeroDays.practiceDaysCount, 0);
+  assert.equal(zeroDays.unlockedCycles, 0);
+  assert.equal(zeroDays.canCreateNewJournal, false);
+  assert.equal(zeroDays.nextCycleTargetDays, 1);
+
+  // 1st qualifying attendance -> Cycle 1 unlocks immediately!
+  const firstDay = evaluateStudentJournalAndLockoutState({
+    studentId: 'stu-1',
+    today: '2026-12-01',
+    attendanceRecords: [mkAtt('2026-12-01')],
+    dailyJournals: [],
+    journalReviews: [],
+  });
+  assert.equal(firstDay.practiceDaysCount, 1);
+  assert.equal(firstDay.unlockedCycles, 1);
+  assert.equal(firstDay.canCreateNewJournal, true);
+  assert.equal(firstDay.attendanceLocked, false);
+
+  // Submitted Cycle 1 + 4 practice days -> waiting until day 6 for Cycle 2
+  const fourDaysWithOneJournal = evaluateStudentJournalAndLockoutState({
+    studentId: 'stu-1',
+    today: '2026-12-04',
     attendanceRecords: [
       mkAtt('2026-12-01'),
       mkAtt('2026-12-02'),
       mkAtt('2026-12-03', 'Terlambat'),
       mkAtt('2026-12-04', 'Tugas Luar'),
     ],
-    dailyJournals: [],
-    journalReviews: [],
+    dailyJournals: [
+      {
+        id: 'jrn-c1',
+        studentId: 'stu-1',
+        placementId: 'plc-1',
+        locationId: 'loc-1',
+        date: '2026-12-01',
+        periodStartDate: '2026-12-01',
+        periodEndDate: '2026-12-05',
+        status: 'Reviewed by Admin',
+      } as DailyJournal,
+    ],
+    journalReviews: [
+      {
+        id: 'rev-c1',
+        journalId: 'jrn-c1',
+        reviewerUserId: 'usr-ind',
+        reviewerName: 'Mentor',
+        reviewerRole: 'admin_industri',
+        comment: 'Ok',
+        starRating: 5,
+        verdict: 'Reviewed',
+        createdAt: '2026-12-02T10:00:00',
+      },
+    ],
   });
-  assert.equal(fourDays.practiceDaysCount, 4);
-  assert.equal(fourDays.canCreateNewJournal, false);
-  assert.equal(fourDays.daysUntilNextCycle, 1);
-  assert.equal(fourDays.attendanceLocked, false);
+  assert.equal(fourDaysWithOneJournal.unlockedCycles, 1);
+  assert.equal(fourDaysWithOneJournal.canCreateNewJournal, false);
+  assert.equal(fourDaysWithOneJournal.daysUntilNextCycle, 2);
 
-  // 5 practice days, missing journal <= 3 days -> unlocked, not locked
-  const fiveDays = [
-    mkAtt('2026-12-01'),
-    mkAtt('2026-12-02'),
-    mkAtt('2026-12-03'),
-    mkAtt('2026-12-04'),
-    mkAtt('2026-12-05'),
-  ];
-  const fiveWithinGrace = evaluateStudentJournalAndLockoutState({
+  // > 3 days missing Cycle 1 journal -> attendance locked, unless unlocked by Admin/Guru (max 3x)
+  const firstOverdue = evaluateStudentJournalAndLockoutState({
     studentId: 'stu-1',
-    today: '2026-12-08', // 3 days after 2026-12-05
-    attendanceRecords: fiveDays,
+    today: '2026-12-05', // 4 days after 2026-12-01
+    attendanceRecords: [mkAtt('2026-12-01')],
     dailyJournals: [],
     journalReviews: [],
   });
-  assert.equal(fiveWithinGrace.unlockedCycles, 1);
-  assert.equal(fiveWithinGrace.canCreateNewJournal, true);
-  assert.equal(fiveWithinGrace.attendanceLocked, false);
+  assert.equal(firstOverdue.overdueMissingJournal, true);
+  assert.equal(firstOverdue.rawAttendanceLocked, true);
+  assert.equal(firstOverdue.attendanceLocked, true);
+  assert.equal(firstOverdue.remainingUnlockChances, MAX_JOURNAL_UNLOCK_COUNT);
 
-  // > 3 days missing journal -> attendance locked
-  const fiveOverdue = evaluateStudentJournalAndLockoutState({
+  const unlockedToday = evaluateStudentJournalAndLockoutState({
     studentId: 'stu-1',
-    today: '2026-12-09', // 4 days after 2026-12-05
-    attendanceRecords: fiveDays,
+    today: '2026-12-05',
+    attendanceRecords: [mkAtt('2026-12-01')],
     dailyJournals: [],
     journalReviews: [],
+    student: {
+      journalUnlockCount: 2,
+      journalLockBypassDate: '2026-12-05',
+      lastJournalUnlockBy: 'Pak Budi (Admin)',
+    },
   });
-  assert.equal(fiveOverdue.overdueMissingJournal, true);
-  assert.equal(fiveOverdue.attendanceLocked, true);
+  assert.equal(unlockedToday.rawAttendanceLocked, true);
+  assert.equal(unlockedToday.isUnlockedToday, true);
+  assert.equal(unlockedToday.attendanceLocked, false);
+  assert.equal(unlockedToday.remainingUnlockChances, 1);
 
   // Submitted journal unvalidated by Admin > 3 days -> attendance locked
+  const fiveDays = [1, 2, 3, 4, 5].map((d) => mkAtt(`2026-12-0${d}`));
   const unvalidatedOverdue = evaluateStudentJournalAndLockoutState({
     studentId: 'stu-1',
     today: '2026-12-10',
@@ -1534,6 +1590,113 @@ test('v1.3 buildTeacherVisitObservationRoster and validateVisitAttachmentDataUrl
   assert.equal(validateVisitAttachmentDataUrl('data:text/html;base64,PHNjcmlwdD4=').valid, false);
   assert.equal(validateVisitAttachmentDataUrl('javascript:alert(1)').valid, false);
 });
+
+test('Batch A/B enforces 06:00-24:00 daily window and past missing check-out auto-Alpa status', () => {
+  assert.equal(DAILY_ATTENDANCE_MIN_MINUTES, 360);
+  assert.equal(DAILY_ATTENDANCE_MAX_MINUTES, 1440);
+  assert.equal(evaluateDailyAttendanceTimeWindow('05:59').valid, false);
+  assert.equal(evaluateDailyAttendanceTimeWindow('06:00').valid, true);
+  assert.equal(evaluateDailyAttendanceTimeWindow('24:00').valid, true);
+  assert.equal(evaluateDailyAttendanceTimeWindow('01:00').valid, false);
+
+  const tugasLuarBefore6 = evaluateGpsCheckIn({
+    studentLat: -8.69,
+    studentLng: 115.26,
+    locationLat: -8.69,
+    locationLng: 115.26,
+    radiusMeters: 100,
+    gpsAccuracyMeters: 10,
+    maxGpsAccuracyMeters: 80,
+    scheduledStartTime: '07:00',
+    checkInTime: '05:30',
+    lateGraceMinutes: 10,
+    hasActiveSchedule: false,
+    requireDynamicQr: false,
+    attendanceType: 'tugas_luar',
+    externalTaskDetail: 'Banquet setup luar kota',
+  });
+  assert.equal(tugasLuarBefore6.allowed, false);
+  assert.match(tugasLuarBefore6.rejectionReason ?? '', /06:00/);
+
+  const pastNoCheckout = {
+    id: 'att-miss',
+    studentId: 'stu-1',
+    placementId: 'plc-1',
+    locationId: 'loc-1',
+    date: '2026-12-10',
+    shiftName: 'Morning',
+    taskRole: 'Front Office',
+    checkInTime: '06:55',
+    checkOutTime: null,
+    attendanceStatus: 'Hadir',
+    validationStatus: 'Menunggu validasi',
+    incompleteWarning: true,
+  } as AttendanceRecord;
+
+  assert.equal(getEffectiveAttendanceStatus(pastNoCheckout, '2026-12-10'), 'Hadir');
+  assert.equal(getEffectiveAttendanceStatus(pastNoCheckout, '2026-12-11'), 'Alpa');
+
+  const summary = calculateAttendanceSummary([pastNoCheckout], {
+    countLateAsPresent: true,
+    excludeExcusedFromDenominator: false,
+    referenceDate: '2026-12-11',
+  });
+  assert.equal(summary.alpa, 1);
+  assert.equal(summary.hadir, 0);
+
+  const calDay = classifyMonthlyAttendanceDay({
+    date: '2026-12-10',
+    attendance: pastNoCheckout,
+    referenceDate: '2026-12-11',
+  });
+  assert.equal(calDay.category, 'alpa');
+});
+
+test('Batch A/B builds named supervisor reminders, 5-day date bounds, and public location showcase items', () => {
+  assert.equal(addDaysIso('2026-12-01', 4), '2026-12-05');
+
+  const rem = buildNamedSupervisorReminder({
+    actionLabel: 'mengisi jurnal periode 5 hari',
+    studentName: 'Raka Pratama',
+    adminName: 'Budi Santoso',
+    teacherName: 'I Wayan Sumarta',
+  });
+  assert.match(rem.message, /Budi Santoso/);
+  assert.match(rem.message, /I Wayan Sumarta/);
+
+  const highlights = computePublicMonthlyHighlights({
+    students: [],
+    locations: [
+      {
+        id: 'loc-1',
+        name: 'Hotel Maya Sanur',
+        industrySector: 'Resort',
+        address: 'Jl. Danau Tamblingan',
+        latitude: -8.69,
+        longitude: 115.26,
+        radiusMeters: 150,
+        dynamicQrCode: 'QR-1',
+        qrUpdatedAt: '2026-12-01',
+        googleViewUrl: 'https://maps.google.com/?q=Maya+Sanur',
+        googleRating: 4.9,
+        googleReviewCount: 2100,
+        googleReviewSummary: 'Pelayanan prima.',
+      },
+    ],
+    practiceAdmins: [
+      { id: 'adm-1', userId: 'u-adm', locationId: 'loc-1', name: 'Budi Santoso', position: 'HR Manager' },
+    ],
+    placements: [],
+    journals: [],
+    journalReviews: [],
+    attendance: [],
+    validations: [],
+  });
+  assert.equal(highlights.locations.length, 1);
+  assert.equal(highlights.locations[0].googleRating, 4.9);
+  assert.equal(highlights.locations[0].admins[0].name, 'Budi Santoso');
+});
+
 
 
 

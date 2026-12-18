@@ -11,6 +11,7 @@ import {
   Star,
 } from 'lucide-react';
 import {
+  addDaysIso,
   calculateAttendanceSummary,
   computeCompetencyAverages,
   computeJournalStarSummary,
@@ -216,13 +217,15 @@ export const StudentPortfolioRecapPanel: React.FC<StudentPortfolioRecapPanelProp
       const stars = computeJournalStarSummary(
         journalReviews.filter((r) => r.journalId === j.id)
       );
+      const pStart = j.periodStartDate || j.date;
+      const pEnd = j.periodEndDate || addDaysIso(pStart, 4);
       return [
         activeStudent.nis,
         activeStudent.name,
         activeStudent.className,
         j.date,
         loc?.name ?? j.locationId,
-        `${j.shiftName} (${j.startTime}-${j.endTime})`,
+        `${j.shiftName} (Periode ${pStart} s.d. ${pEnd})`,
         j.competency,
         j.activities,
         j.outcomes,
@@ -285,13 +288,15 @@ export const StudentPortfolioRecapPanel: React.FC<StudentPortfolioRecapPanelProp
       const stars = computeJournalStarSummary(
         journalReviews.filter((r) => r.journalId === j.id)
       );
+      const pStart = j.periodStartDate || j.date;
+      const pEnd = j.periodEndDate || addDaysIso(pStart, 4);
       return [
         activeStudent.nis,
         activeStudent.name,
         activeStudent.className,
         j.date,
         loc?.name ?? j.locationId,
-        `${j.shiftName} (${j.startTime}-${j.endTime})`,
+        `${j.shiftName} (Periode ${pStart} s.d. ${pEnd})`,
         j.competency,
         j.activities,
         j.outcomes,
@@ -754,7 +759,8 @@ export const StudentPortfolioRecapPanel: React.FC<StudentPortfolioRecapPanelProp
                               </div>
                               <div className="text-[11px] text-slate-600">{loc?.name}</div>
                               <div className="text-[11px] font-mono text-slate-500">
-                                {j.shiftName} ({j.startTime}–{j.endTime})
+                                {j.shiftName} · {j.periodStartDate || j.date} s.d.{' '}
+                                {j.periodEndDate || addDaysIso(j.periodStartDate || j.date, 4)}
                               </div>
                             </td>
                             <td className="py-2.5 px-3 max-w-md space-y-0.5">

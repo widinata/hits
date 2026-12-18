@@ -93,7 +93,10 @@ var init_schema = __esm({
       name: text("name").notNull(),
       className: text("class_name").notNull(),
       major: text("major").notNull(),
-      teacherId: text("teacher_id").notNull()
+      teacherId: text("teacher_id").notNull(),
+      journalUnlockCount: integer("journal_unlock_count").notNull().default(0),
+      journalLockBypassDate: text("journal_lock_bypass_date"),
+      lastJournalUnlockBy: text("last_journal_unlock_by")
     });
     practiceLocations = pgTable("practice_locations", {
       id: text("id").primaryKey(),
@@ -104,7 +107,12 @@ var init_schema = __esm({
       longitude: doublePrecision("longitude").notNull(),
       radiusMeters: integer("radius_meters").notNull(),
       dynamicQrCode: text("dynamic_qr_code").notNull(),
-      qrUpdatedAt: text("qr_updated_at").notNull()
+      qrUpdatedAt: text("qr_updated_at").notNull(),
+      googleViewUrl: text("google_view_url"),
+      googlePhotoUrl: text("google_photo_url"),
+      googleRating: doublePrecision("google_rating"),
+      googleReviewCount: integer("google_review_count"),
+      googleReviewSummary: text("google_review_summary")
     });
     locationShifts = pgTable("location_shifts", {
       id: text("id").primaryKey(),
@@ -231,6 +239,8 @@ var init_schema = __esm({
       placementId: text("placement_id").notNull(),
       locationId: text("location_id").notNull(),
       date: text("date").notNull(),
+      periodStartDate: text("period_start_date"),
+      periodEndDate: text("period_end_date"),
       shiftName: text("shift_name").notNull(),
       startTime: text("start_time").notNull(),
       endTime: text("end_time").notNull(),
@@ -834,7 +844,12 @@ function createSeedDatabase() {
       longitude: 115.26231,
       radiusMeters: 150,
       dynamicQrCode: "MAYA-SNR-8421",
-      qrUpdatedAt: `${today}T06:30:00`
+      qrUpdatedAt: `${today}T06:30:00`,
+      googleViewUrl: "https://www.google.com/maps/search/?api=1&query=Maya+Sanur+Resort+%26+Spa+Bali",
+      googlePhotoUrl: null,
+      googleRating: 4.8,
+      googleReviewCount: 1840,
+      googleReviewSummary: "Tamu memuji standar layanan Front Office yang hangat, kamar tepi pantai yang bersih, serta pelatihan staf hospitality yang profesional."
     },
     {
       id: "loc-2",
@@ -845,7 +860,12 @@ function createSeedDatabase() {
       longitude: 115.22185,
       radiusMeters: 200,
       dynamicQrCode: "MULIA-ND-3910",
-      qrUpdatedAt: `${today}T06:30:00`
+      qrUpdatedAt: `${today}T06:30:00`,
+      googleViewUrl: "https://www.google.com/maps/search/?api=1&query=The+Mulia+Nusa+Dua+Bali",
+      googlePhotoUrl: null,
+      googleRating: 4.9,
+      googleReviewCount: 3250,
+      googleReviewSummary: "Resor bintang 5 dengan standar Housekeeping & F&B Service kelas dunia, area lobi ikonik, serta keramahan staf yang sangat konsisten."
     },
     {
       id: "loc-3",
@@ -856,7 +876,12 @@ function createSeedDatabase() {
       longitude: 115.16642,
       radiusMeters: 150,
       dynamicQrCode: "PADMA-LG-5520",
-      qrUpdatedAt: `${today}T06:30:00`
+      qrUpdatedAt: `${today}T06:30:00`,
+      googleViewUrl: "https://www.google.com/maps/search/?api=1&query=Padma+Resort+Legian+Bali",
+      googlePhotoUrl: null,
+      googleRating: 4.7,
+      googleReviewCount: 2910,
+      googleReviewSummary: "Unggul pada Guest Experience, layanan restoran dan kolam renang berstandar internasional, serta bimbingan praktik yang terstruktur."
     }
   ];
   const locationShifts2 = [
@@ -948,7 +973,10 @@ function createSeedDatabase() {
       name: "Raka Pratama",
       className: "XII Perhotelan HITS 1",
       major: "Perhotelan (Program HITS)",
-      teacherId: "tch-1"
+      teacherId: "tch-1",
+      journalUnlockCount: 0,
+      journalLockBypassDate: null,
+      lastJournalUnlockBy: null
     },
     {
       id: "stu-2",
@@ -957,7 +985,10 @@ function createSeedDatabase() {
       name: "Nadia Kusuma",
       className: "XII Perhotelan HITS 1",
       major: "Perhotelan (Program HITS)",
-      teacherId: "tch-2"
+      teacherId: "tch-2",
+      journalUnlockCount: 0,
+      journalLockBypassDate: null,
+      lastJournalUnlockBy: null
     },
     {
       id: "stu-3",
@@ -966,7 +997,10 @@ function createSeedDatabase() {
       name: "Bagus Setiawan",
       className: "XII Perhotelan HITS 2",
       major: "Perhotelan (Program HITS)",
-      teacherId: "tch-3"
+      teacherId: "tch-3",
+      journalUnlockCount: 0,
+      journalLockBypassDate: null,
+      lastJournalUnlockBy: null
     },
     {
       id: "stu-4",
@@ -975,7 +1009,10 @@ function createSeedDatabase() {
       name: "Alya Putri Maharani",
       className: "XII Perhotelan HITS 2",
       major: "Perhotelan (Program HITS)",
-      teacherId: "tch-1"
+      teacherId: "tch-1",
+      journalUnlockCount: 0,
+      journalLockBypassDate: null,
+      lastJournalUnlockBy: null
     }
   ];
   const placements2 = [
@@ -1482,10 +1519,12 @@ function createSeedDatabase() {
       studentId: "stu-1",
       placementId: "plc-1",
       locationId: "loc-1",
-      date: dMinus2,
+      date: dMinus4,
+      periodStartDate: dMinus4,
+      periodEndDate: today,
       shiftName: "Shift 1 (Morning)",
-      startTime: "07:00",
-      endTime: "15:00",
+      startTime: "-",
+      endTime: "5 Hari",
       competency: "Prosedur Check-in Tamu & Pengoperasian Property Management System (PMS)",
       activities: "Menyambut 18 tamu rombongan check-in, memverifikasi kode booking dan paspor, serta menerbitkan keycard kamar melalui sistem PMS Front Office.",
       outcomes: "Seluruh proses check-in rombongan selesai dalam 25 menit tanpa kesalahan penomoran kamar.",
@@ -1504,9 +1543,11 @@ function createSeedDatabase() {
       placementId: "plc-1",
       locationId: "loc-1",
       date: dMinus1,
+      periodStartDate: dMinus1,
+      periodEndDate: addDaysIso(dMinus1, 4),
       shiftName: "Shift 1 (Morning)",
-      startTime: "07:00",
-      endTime: "15:00",
+      startTime: "-",
+      endTime: "5 Hari",
       competency: "Penanganan Check-out & Audit Tagihan Tamu (Guest Folio)",
       activities: "Membantu memproses billing minibar dan spa tamu yang melakukan check-out serta menyusun laporan serah terima shift pagi ke shift siang.",
       outcomes: "14 guest folio terverifikasi dan diselesaikan tanpa selisih transaksi kas.",
@@ -1525,9 +1566,11 @@ function createSeedDatabase() {
       placementId: "plc-2",
       locationId: "loc-1",
       date: dMinus1,
+      periodStartDate: dMinus1,
+      periodEndDate: addDaysIso(dMinus1, 4),
       shiftName: "Shift 2 (Afternoon)",
-      startTime: "14:00",
-      endTime: "22:00",
+      startTime: "-",
+      endTime: "5 Hari",
       competency: "Guest Relation & Courtesy Call Berbahasa Inggris",
       activities: "Melakukan courtesy call kepada tamu honeymoon & VIP menggunakan Bahasa Inggris serta menyiapkan welcome amenity di kamar.",
       outcomes: "8 tamu VIP memberikan tanggapan positif atas kesiapan kamar dan layanan concierge.",
@@ -1546,9 +1589,11 @@ function createSeedDatabase() {
       placementId: "plc-4",
       locationId: "loc-3",
       date: dMinus2,
+      periodStartDate: dMinus2,
+      periodEndDate: addDaysIso(dMinus2, 4),
       shiftName: "Shift 2 (Afternoon)",
-      startTime: "14:00",
-      endTime: "22:00",
+      startTime: "-",
+      endTime: "5 Hari",
       competency: "Table Setting & Taking Order Ala Carte Dinner Service",
       activities: "Menyiapkan set-up meja makan malam untuk 20 meja di restoran utama serta melakukan taking order menu pembuka dan utama.",
       outcomes: "Pesanan tersaji tepat waktu sesuai urutan course tanpa keluhan tamu.",
@@ -1906,6 +1951,40 @@ function formatMinutesToHHmm(totalMinutes) {
   const m = String(norm % 60).padStart(2, "0");
   return `${h}:${m}`;
 }
+function evaluateDailyAttendanceTimeWindow(hhmm) {
+  const match = /^(\d{2}):(\d{2})$/.exec((hhmm ?? "").trim());
+  if (!match) {
+    return {
+      valid: false,
+      minutes: 0,
+      error: "Format jam absen tidak valid (gunakan HH:mm)."
+    };
+  }
+  const hours = Number(match[1]);
+  const mins = Number(match[2]);
+  if (hours > 24 || mins > 59 || hours === 24 && mins > 0) {
+    return {
+      valid: false,
+      minutes: 0,
+      error: "Jam absen tidak valid (batas maksimal 24:00)."
+    };
+  }
+  const total = hours * 60 + mins;
+  if (total < DAILY_ATTENDANCE_MIN_MINUTES || total > DAILY_ATTENDANCE_MAX_MINUTES) {
+    return {
+      valid: false,
+      minutes: total,
+      error: "Absen harian hanya dibuka pukul 06:00\u201324:00."
+    };
+  }
+  return { valid: true, minutes: total, error: null };
+}
+function getEffectiveAttendanceStatus(record, referenceDate) {
+  if (referenceDate && record.date < referenceDate && record.checkInTime && !record.checkOutTime && (record.attendanceStatus === "Hadir" || record.attendanceStatus === "Terlambat" || record.attendanceStatus === "Tugas Luar")) {
+    return "Alpa";
+  }
+  return record.attendanceStatus;
+}
 function evaluateGpsCheckIn(input) {
   const distanceMeters = calculateHaversineDistanceMeters(
     input.studentLat,
@@ -1920,7 +1999,20 @@ function evaluateGpsCheckIn(input) {
   const withinRadius = distanceMeters <= effectiveRadiusMeters;
   const gpsAccurateEnough = input.gpsAccuracyMeters <= input.maxGpsAccuracyMeters;
   const attendanceType = input.attendanceType ?? "praktek_ditempat";
+  const dailyWindow = evaluateDailyAttendanceTimeWindow(input.checkInTime);
   if (attendanceType === "tugas_luar") {
+    if (!dailyWindow.valid) {
+      return {
+        allowed: false,
+        distanceMeters,
+        withinRadius,
+        gpsAccurateEnough,
+        qrMatched: true,
+        attendanceStatus: "Belum Absen",
+        warnings: [],
+        rejectionReason: dailyWindow.error
+      };
+    }
     const cleanDetail = (input.externalTaskDetail ?? "").trim();
     if (cleanDetail.length < 5) {
       return {
@@ -1965,6 +2057,19 @@ function evaluateGpsCheckIn(input) {
     actualMins -= 1440;
   }
   const earliestAllowedMins = startMins - 60;
+  if (!dailyWindow.valid) {
+    const windowReason = actualMins < earliestAllowedMins ? `Absen harian dibuka pukul 06:00\u201324:00 dan maksimal 1 jam sebelum jadwal masuk (${formatMinutesToHHmm(earliestAllowedMins)}).` : dailyWindow.error;
+    return {
+      allowed: false,
+      distanceMeters,
+      withinRadius,
+      gpsAccurateEnough,
+      qrMatched,
+      attendanceStatus: "Belum Absen",
+      warnings: warnings2,
+      rejectionReason: windowReason
+    };
+  }
   if (actualMins < earliestAllowedMins) {
     return {
       allowed: false,
@@ -2014,6 +2119,19 @@ function evaluateGpsCheckIn(input) {
   };
 }
 function evaluateGpsCheckOut(params) {
+  const dailyWindow = evaluateDailyAttendanceTimeWindow(params.checkOutTime);
+  if (!dailyWindow.valid) {
+    const reason = dailyWindow.error || "Absen pulang hanya dibuka pukul 06:00\u201324:00.";
+    return {
+      allowed: false,
+      requiresOvertimeConfirmation: false,
+      checkOutStatus: null,
+      verdict: "Belum Boleh Pulang",
+      overtimeMinutes: 0,
+      note: reason,
+      rejectionReason: reason
+    };
+  }
   if (params.attendanceType === "tugas_luar") {
     return {
       allowed: true,
@@ -2260,7 +2378,9 @@ function detectAutomaticWarnings(params) {
     );
     if (!placement) continue;
     const studentAtt = params.attendance.filter((a) => a.studentId === student.id).sort((a, b) => a.date.localeCompare(b.date));
-    const lateCount = studentAtt.filter((a) => a.attendanceStatus === "Terlambat").length;
+    const lateCount = studentAtt.filter(
+      (a) => getEffectiveAttendanceStatus(a, params.referenceDate) === "Terlambat"
+    ).length;
     if (lateCount >= params.settings.lateRepeatThreshold && !hasOpenCategory(student.id, "Keterlambatan berulang")) {
       newWarnings.push({
         studentId: student.id,
@@ -2279,7 +2399,7 @@ function detectAutomaticWarnings(params) {
     let maxConsecutiveAlpa = 0;
     let streak = 0;
     for (const a of studentAtt) {
-      if (a.attendanceStatus === "Alpa") {
+      if (getEffectiveAttendanceStatus(a, params.referenceDate) === "Alpa") {
         streak++;
         if (streak > maxConsecutiveAlpa) maxConsecutiveAlpa = streak;
       } else {
@@ -2294,7 +2414,7 @@ function detectAutomaticWarnings(params) {
         priority: "Critical",
         category: "Risiko kedisiplinan",
         title: `Alpa ${maxConsecutiveAlpa} hari berturut-turut`,
-        description: `${student.name} tidak hadir tanpa keterangan (Alpa) ${maxConsecutiveAlpa} hari berturut-turut.`,
+        description: `${student.name} tidak hadir tanpa keterangan / tidak absen pulang (Alpa) ${maxConsecutiveAlpa} hari berturut-turut.`,
         source: "Otomatis",
         status: "New",
         followUpNotes: "",
@@ -2551,11 +2671,43 @@ function computePublicMonthlyHighlights(input) {
       topStudents: ranked
     };
   });
+  const adminsByLocation = /* @__PURE__ */ new Map();
+  for (const adm of input.practiceAdmins ?? []) {
+    const arr = adminsByLocation.get(adm.locationId) ?? [];
+    arr.push({ id: adm.id, name: adm.name, position: adm.position });
+    adminsByLocation.set(adm.locationId, arr);
+  }
+  const activeCountByLocation = /* @__PURE__ */ new Map();
+  for (const plc of input.placements) {
+    if (plc.status === "Aktif") {
+      activeCountByLocation.set(
+        plc.locationId,
+        (activeCountByLocation.get(plc.locationId) ?? 0) + 1
+      );
+    }
+  }
+  const locations = input.locations.map((loc) => ({
+    id: loc.id,
+    name: loc.name,
+    industrySector: loc.industrySector,
+    address: loc.address,
+    latitude: loc.latitude,
+    longitude: loc.longitude,
+    radiusMeters: loc.radiusMeters,
+    googleViewUrl: loc.googleViewUrl ?? null,
+    googlePhotoUrl: loc.googlePhotoUrl ?? null,
+    googleRating: loc.googleRating ?? null,
+    googleReviewCount: loc.googleReviewCount ?? null,
+    googleReviewSummary: loc.googleReviewSummary ?? null,
+    admins: adminsByLocation.get(loc.id) ?? [],
+    activeStudentsCount: activeCountByLocation.get(loc.id) ?? 0
+  }));
   return {
     totalStudents: input.students.length,
     totalLocations: input.locations.length,
     totalActivePlacements: input.placements.filter((p) => p.status === "Aktif").length,
-    monthlyTop
+    monthlyTop,
+    locations
   };
 }
 function canStudentEditJournal(status) {
@@ -2740,28 +2892,49 @@ function hasTeacherValidatedJournal(journal, reviews) {
   return journal.status === "Reviewed by Teacher" || journal.status === "Completed" || reviews.some((r) => r.journalId === journal.id && r.reviewerRole === "guru");
 }
 function evaluateStudentJournalAndLockoutState(params) {
-  const { studentId, today, attendanceRecords: attendanceRecords2, dailyJournals: dailyJournals2, journalReviews: journalReviews2 } = params;
-  const practiceDates = Array.from(
-    new Set(
-      attendanceRecords2.filter(
-        (a) => a.studentId === studentId && (a.attendanceStatus === "Hadir" || a.attendanceStatus === "Terlambat" || a.attendanceStatus === "Tugas Luar")
-      ).map((a) => a.date)
-    )
-  ).sort((a, b) => a.localeCompare(b));
+  const {
+    studentId,
+    today,
+    attendanceRecords: attendanceRecords2,
+    dailyJournals: dailyJournals2,
+    journalReviews: journalReviews2,
+    leaveRequests: leaveRequests2 = [],
+    student
+  } = params;
+  const qualifyingDates = /* @__PURE__ */ new Set();
+  for (const a of attendanceRecords2) {
+    if (a.studentId !== studentId) continue;
+    const effective = getEffectiveAttendanceStatus(a, today);
+    const hasCompletedCheckOut = (effective === "Hadir" || effective === "Terlambat") && Boolean(a.checkOutTime);
+    const isTugasLuar = effective === "Tugas Luar";
+    const isExcused = effective === "Izin" || effective === "Sakit";
+    if (hasCompletedCheckOut || isTugasLuar || isExcused) {
+      qualifyingDates.add(a.date);
+    }
+  }
+  for (const req of leaveRequests2) {
+    if (req.studentId !== studentId) continue;
+    if (req.status !== "Rejected" && req.status !== "Draft" && req.targetDate) {
+      qualifyingDates.add(req.targetDate);
+    }
+  }
+  const practiceDates = Array.from(qualifyingDates).sort((a, b) => a.localeCompare(b));
   const practiceDaysCount = practiceDates.length;
-  const unlockedCycles = Math.floor(practiceDaysCount / 5);
+  const unlockedCycles = practiceDaysCount === 0 ? 0 : 1 + Math.floor((practiceDaysCount - 1) / 5);
   const studentJournals = dailyJournals2.filter((j) => j.studentId === studentId).sort((a, b) => a.date.localeCompare(b.date));
   const nonDraftJournals = studentJournals.filter((j) => j.status !== "Draft");
   const submittedJournalCount = nonDraftJournals.length;
   const canCreateNewJournal = unlockedCycles > submittedJournalCount;
-  const nextCycleTargetDays = (submittedJournalCount + 1) * 5;
+  const nextCycleTargetDays = submittedJournalCount === 0 ? 1 : submittedJournalCount * 5 + 1;
   const daysUntilNextCycle = Math.max(0, nextCycleTargetDays - practiceDaysCount);
   let overdueMissingJournal = false;
   let overdueMissingJournalDueDate = null;
   let overdueMissingJournalDays = 0;
   for (let cycle = 1; cycle <= unlockedCycles; cycle += 1) {
     if (!nonDraftJournals[cycle - 1]) {
-      const milestoneDate = practiceDates[cycle * 5 - 1];
+      const milestoneIdx = cycle === 1 ? 0 : (cycle - 1) * 5;
+      const milestoneDate = practiceDates[milestoneIdx];
+      if (!milestoneDate) continue;
       const elapsed = daysBetweenIsoDates(milestoneDate, today);
       if (elapsed > 3) {
         overdueMissingJournal = true;
@@ -2792,12 +2965,12 @@ function evaluateStudentJournalAndLockoutState(params) {
   const lockReasons = [];
   if (overdueMissingJournal && overdueMissingJournalDueDate) {
     lockReasons.push(
-      `Jurnal siklus 5 hari praktik (jatuh tempo ${overdueMissingJournalDueDate}) belum dibuat dan telah melewati batas 3 hari (${overdueMissingJournalDays} hari).`
+      `Jurnal periode 5 hari praktik (jatuh tempo ${overdueMissingJournalDueDate}) belum dibuat dan telah melewati batas 3 hari (${overdueMissingJournalDays} hari).`
     );
   }
   if (overdueUnvalidatedByAdmin && overdueUnvalidatedJournalDate) {
     lockReasons.push(
-      `Jurnal tanggal ${overdueUnvalidatedJournalDate} belum divalidasi Admin Tempat Praktik lebih dari 3 hari (${overdueUnvalidatedJournalDays} hari).`
+      `Jurnal periode ${overdueUnvalidatedJournalDate} belum divalidasi Admin Tempat Praktik lebih dari 3 hari (${overdueUnvalidatedJournalDays} hari).`
     );
   }
   if (exceededTeacherValidationDelay) {
@@ -2805,7 +2978,16 @@ function evaluateStudentJournalAndLockoutState(params) {
       `Validasi Guru Pembimbing tertunda pada ${pendingTeacherJournalCount} jurnal (melebihi batas maksimal 3 kali jurnal).`
     );
   }
-  const attendanceLocked = overdueMissingJournal || overdueUnvalidatedByAdmin || exceededTeacherValidationDelay;
+  const rawAttendanceLocked = overdueMissingJournal || overdueUnvalidatedByAdmin || exceededTeacherValidationDelay;
+  const journalUnlockCount = Math.max(
+    0,
+    Math.round(Number(student?.journalUnlockCount ?? 0))
+  );
+  const remainingUnlockChances = Math.max(0, MAX_JOURNAL_UNLOCK_COUNT - journalUnlockCount);
+  const isUnlockedToday = Boolean(
+    student?.journalLockBypassDate && student.journalLockBypassDate >= today && journalUnlockCount > 0
+  );
+  const attendanceLocked = rawAttendanceLocked && !isUnlockedToday;
   return {
     practiceDaysCount,
     unlockedCycles,
@@ -2821,8 +3003,26 @@ function evaluateStudentJournalAndLockoutState(params) {
     overdueUnvalidatedJournalDays,
     pendingTeacherJournalCount,
     exceededTeacherValidationDelay,
+    rawAttendanceLocked,
+    isUnlockedToday,
+    journalUnlockCount,
+    remainingUnlockChances,
+    lastJournalUnlockBy: student?.lastJournalUnlockBy ?? null,
     attendanceLocked,
     lockReasons
+  };
+}
+function buildNamedSupervisorReminder(params) {
+  const adminName = (params.adminName ?? "").trim() || "Admin Tempat Praktik";
+  const teacherName = (params.teacherName ?? "").trim() || "Guru Pembimbing";
+  const studentName = (params.studentName ?? "").trim() || "Siswa";
+  const message = `Peringatan: Setelah ${params.actionLabel}, segera hubungi Admin Tempat Praktik (${adminName}) dan Guru Pembimbing (${teacherName}) untuk konfirmasi dan validasi.`;
+  return {
+    actionLabel: params.actionLabel,
+    studentName,
+    adminName,
+    teacherName,
+    message
   };
 }
 function buildTeacherVisitObservationRoster(params) {
@@ -2880,10 +3080,13 @@ function validateVisitAttachmentDataUrl(rawUrl) {
   }
   return sanitizeExternalHttpUrl(trimmed);
 }
-var MAX_ATTENDANCE_RADIUS_METERS, WARNING_TRANSITIONS, APP_VERSION, DEFAULT_TEMP_PASSWORD, INDONESIAN_MONTHS;
+var MAX_ATTENDANCE_RADIUS_METERS, DAILY_ATTENDANCE_MIN_MINUTES, DAILY_ATTENDANCE_MAX_MINUTES, MAX_JOURNAL_UNLOCK_COUNT, WARNING_TRANSITIONS, APP_VERSION, DEFAULT_TEMP_PASSWORD, INDONESIAN_MONTHS;
 var init_rules = __esm({
   "src/domain/rules.ts"() {
     MAX_ATTENDANCE_RADIUS_METERS = 250;
+    DAILY_ATTENDANCE_MIN_MINUTES = 6 * 60;
+    DAILY_ATTENDANCE_MAX_MINUTES = 24 * 60;
+    MAX_JOURNAL_UNLOCK_COUNT = 3;
     WARNING_TRANSITIONS = {
       New: ["Assigned", "In Progress", "Resolved", "Closed"],
       Assigned: ["In Progress", "Waiting Response", "Resolved", "Closed"],
@@ -3098,7 +3301,10 @@ var init_runtimeSchemaSync = __esm({
       name text NOT NULL,
       class_name text NOT NULL,
       major text NOT NULL,
-      teacher_id text NOT NULL
+      teacher_id text NOT NULL,
+      journal_unlock_count integer NOT NULL DEFAULT 0,
+      journal_lock_bypass_date text,
+      last_journal_unlock_by text
     )`
       },
       {
@@ -3112,7 +3318,12 @@ var init_runtimeSchemaSync = __esm({
       longitude double precision NOT NULL,
       radius_meters integer NOT NULL,
       dynamic_qr_code text NOT NULL,
-      qr_updated_at text NOT NULL
+      qr_updated_at text NOT NULL,
+      google_view_url text,
+      google_photo_url text,
+      google_rating double precision,
+      google_review_count integer,
+      google_review_summary text
     )`
       },
       {
@@ -3266,6 +3477,8 @@ var init_runtimeSchemaSync = __esm({
       placement_id text NOT NULL,
       location_id text NOT NULL,
       date text NOT NULL,
+      period_start_date text,
+      period_end_date text,
       shift_name text NOT NULL,
       start_time text NOT NULL,
       end_time text NOT NULL,
@@ -3597,6 +3810,56 @@ var init_runtimeSchemaSync = __esm({
         table: "attendance_validations",
         column: "teacher_validated_at",
         ddl: `ALTER TABLE attendance_validations ADD COLUMN IF NOT EXISTS teacher_validated_at text`
+      },
+      {
+        table: "students",
+        column: "journal_unlock_count",
+        ddl: `ALTER TABLE students ADD COLUMN IF NOT EXISTS journal_unlock_count integer NOT NULL DEFAULT 0`
+      },
+      {
+        table: "students",
+        column: "journal_lock_bypass_date",
+        ddl: `ALTER TABLE students ADD COLUMN IF NOT EXISTS journal_lock_bypass_date text`
+      },
+      {
+        table: "students",
+        column: "last_journal_unlock_by",
+        ddl: `ALTER TABLE students ADD COLUMN IF NOT EXISTS last_journal_unlock_by text`
+      },
+      {
+        table: "practice_locations",
+        column: "google_view_url",
+        ddl: `ALTER TABLE practice_locations ADD COLUMN IF NOT EXISTS google_view_url text`
+      },
+      {
+        table: "practice_locations",
+        column: "google_photo_url",
+        ddl: `ALTER TABLE practice_locations ADD COLUMN IF NOT EXISTS google_photo_url text`
+      },
+      {
+        table: "practice_locations",
+        column: "google_rating",
+        ddl: `ALTER TABLE practice_locations ADD COLUMN IF NOT EXISTS google_rating double precision`
+      },
+      {
+        table: "practice_locations",
+        column: "google_review_count",
+        ddl: `ALTER TABLE practice_locations ADD COLUMN IF NOT EXISTS google_review_count integer`
+      },
+      {
+        table: "practice_locations",
+        column: "google_review_summary",
+        ddl: `ALTER TABLE practice_locations ADD COLUMN IF NOT EXISTS google_review_summary text`
+      },
+      {
+        table: "daily_journals",
+        column: "period_start_date",
+        ddl: `ALTER TABLE daily_journals ADD COLUMN IF NOT EXISTS period_start_date text`
+      },
+      {
+        table: "daily_journals",
+        column: "period_end_date",
+        ddl: `ALTER TABLE daily_journals ADD COLUMN IF NOT EXISTS period_end_date text`
       }
     ];
     schemaSyncPromise = null;
@@ -3947,9 +4210,21 @@ async function captureFullDatabaseSnapshot() {
   } : createSeedDatabase().settings;
   const snapshot = {
     users: userRows,
-    students: studentRows,
+    students: studentRows.map((s) => ({
+      ...s,
+      journalUnlockCount: Number(s.journalUnlockCount ?? 0),
+      journalLockBypassDate: s.journalLockBypassDate ?? null,
+      lastJournalUnlockBy: s.lastJournalUnlockBy ?? null
+    })),
     teachers: teacherRows,
-    practiceLocations: locationRows,
+    practiceLocations: locationRows.map((l) => ({
+      ...l,
+      googleViewUrl: l.googleViewUrl ?? null,
+      googlePhotoUrl: l.googlePhotoUrl ?? null,
+      googleRating: l.googleRating ?? null,
+      googleReviewCount: l.googleReviewCount ?? null,
+      googleReviewSummary: l.googleReviewSummary ?? null
+    })),
     locationShifts: locationShiftRows,
     practiceAdmins: adminRows,
     placements: placementRows.map((p) => ({
@@ -4012,6 +4287,8 @@ async function captureFullDatabaseSnapshot() {
     })),
     dailyJournals: journalRows.map((j) => ({
       ...j,
+      periodStartDate: j.periodStartDate ?? j.date,
+      periodEndDate: j.periodEndDate ?? void 0,
       evidenceUrl: j.evidenceUrl ?? null,
       status: j.status,
       studentRevisionNote: j.studentRevisionNote ?? void 0
@@ -4088,6 +4365,7 @@ async function getPublicHighlights() {
           return computePublicMonthlyHighlights({
             students: snap.students ?? [],
             locations: snap.practiceLocations ?? [],
+            practiceAdmins: snap.practiceAdmins ?? [],
             placements: snap.placements ?? [],
             journals: snap.dailyJournals ?? [],
             journalReviews: snap.journalReviews ?? [],
@@ -4099,6 +4377,7 @@ async function getPublicHighlights() {
       const [
         allStudents,
         allLocations,
+        allAdmins,
         allPlacements,
         allJournals,
         allReviews,
@@ -4107,6 +4386,7 @@ async function getPublicHighlights() {
       ] = await Promise.all([
         db.select().from(students),
         db.select().from(practiceLocations),
+        db.select().from(practiceAdmins),
         db.select().from(placements),
         db.select().from(dailyJournals),
         db.select().from(journalReviews),
@@ -4116,6 +4396,7 @@ async function getPublicHighlights() {
       return computePublicMonthlyHighlights({
         students: allStudents,
         locations: allLocations,
+        practiceAdmins: allAdmins,
         placements: allPlacements,
         journals: allJournals,
         journalReviews: allReviews,
@@ -4590,6 +4871,24 @@ async function assertCanManageStudentRecord(actor, studentId, locationIdHint) {
   }
   return { ok: false, message: "Hak akses tidak mencukupi untuk mengubah data ini." };
 }
+async function resolveStudentSupervisorsForReminder(studentId, placementHint) {
+  const [stu] = await db.select().from(students).where(eq2(students.id, studentId)).limit(1);
+  const stuPlacements = await db.select().from(placements).where(eq2(placements.studentId, studentId));
+  const activePlacement = stuPlacements.find((p) => p.status === "Aktif") ?? stuPlacements.find((p) => p.status === "Menunggu Validasi Admin") ?? stuPlacements[0];
+  const resolvedTeacherId = placementHint?.teacherId ?? activePlacement?.teacherId ?? stu?.teacherId ?? "";
+  const resolvedAdminId = placementHint?.practiceAdminId ?? activePlacement?.practiceAdminId ?? "";
+  const resolvedLocationId = placementHint?.locationId ?? activePlacement?.locationId ?? "";
+  const [teacherRows, adminRows] = await Promise.all([
+    resolvedTeacherId ? db.select().from(teachers).where(eq2(teachers.id, resolvedTeacherId)).limit(1) : Promise.resolve([]),
+    db.select().from(practiceAdmins)
+  ]);
+  const matchedAdmin = adminRows.find((a) => a.id === resolvedAdminId) ?? adminRows.find((a) => a.locationId === resolvedLocationId);
+  return {
+    studentName: stu?.name ?? "Siswa",
+    adminName: matchedAdmin?.name ?? "Admin Tempat Praktik",
+    teacherName: teacherRows[0]?.name ?? "Guru Pembimbing"
+  };
+}
 var init_shared = __esm({
   "src/db/mutations/shared.ts"() {
     init_db();
@@ -4636,9 +4935,10 @@ async function performGpsCheckInDb(actor, input) {
     if (existingToday && existingToday.checkInTime) {
       return { ok: false, message: "Check-in hari ini sudah tercatat." };
     }
-    const [stuAttRows, stuJournalRows] = await Promise.all([
+    const [stuAttRows, stuJournalRows, stuLeaveRows] = await Promise.all([
       db.select().from(attendanceRecords).where(eq3(attendanceRecords.studentId, input.studentId)),
-      db.select().from(dailyJournals).where(eq3(dailyJournals.studentId, input.studentId))
+      db.select().from(dailyJournals).where(eq3(dailyJournals.studentId, input.studentId)),
+      db.select().from(leaveRequests).where(eq3(leaveRequests.studentId, input.studentId))
     ]);
     const stuJournalIds = stuJournalRows.map((j) => j.id);
     const stuReviewRows = stuJournalIds.length > 0 ? await db.select().from(journalReviews).where(inArray2(journalReviews.journalId, stuJournalIds)) : [];
@@ -4654,6 +4954,8 @@ async function performGpsCheckInDb(actor, input) {
       })),
       dailyJournals: stuJournalRows.map((j) => ({
         ...j,
+        periodStartDate: j.periodStartDate ?? j.date,
+        periodEndDate: j.periodEndDate ?? void 0,
         status: j.status,
         studentRevisionNote: j.studentRevisionNote ?? void 0
       })),
@@ -4663,7 +4965,18 @@ async function performGpsCheckInDb(actor, input) {
         followUpInstruction: r.followUpInstruction ?? void 0,
         starNote: r.starNote ?? void 0,
         verdict: r.verdict
-      }))
+      })),
+      leaveRequests: stuLeaveRows.map((l) => ({
+        ...l,
+        kind: l.kind,
+        letterType: l.letterType,
+        status: l.status
+      })),
+      student: {
+        journalUnlockCount: stuCheck.journalUnlockCount ?? 0,
+        journalLockBypassDate: stuCheck.journalLockBypassDate ?? null,
+        lastJournalUnlockBy: stuCheck.lastJournalUnlockBy ?? null
+      }
     });
     if (lockoutState.attendanceLocked) {
       return {
@@ -5143,6 +5456,66 @@ async function createManualWarningDb(actor, input) {
     throw new Error("Gagal membuat warning manual.", { cause: error });
   }
 }
+async function unlockStudentJournalAttendanceDb(actor, input) {
+  if (!["admin_industri", "guru", "super_admin"].includes(actor.role)) {
+    return {
+      ok: false,
+      message: "Hanya Admin Tempat Praktik, Guru Pembimbing, atau Super Admin yang dapat membuka kunci absensi siswa."
+    };
+  }
+  try {
+    const authCheck = await assertCanManageStudentRecord(actor, input.studentId);
+    if (!authCheck.ok) return authCheck;
+    const [stu] = await db.select().from(students).where(eq3(students.id, input.studentId)).limit(1);
+    if (!stu) {
+      return { ok: false, message: "Data siswa tidak ditemukan." };
+    }
+    const usedCount = Math.max(0, Math.round(Number(stu.journalUnlockCount ?? 0)));
+    if (usedCount >= MAX_JOURNAL_UNLOCK_COUNT) {
+      return {
+        ok: false,
+        message: `Batas pembukaan kunci absensi untuk ${stu.name} sudah habis (maksimal ${MAX_JOURNAL_UNLOCK_COUNT}x terpakai). Siswa wajib melengkapi dan memvalidasi jurnal terlebih dahulu.`
+      };
+    }
+    const today = getTodayIsoDate();
+    if (stu.journalLockBypassDate && stu.journalLockBypassDate >= today && usedCount > 0) {
+      return {
+        ok: false,
+        message: `Akses absensi ${stu.name} hari ini (${today}) sudah dibuka (${usedCount}/${MAX_JOURNAL_UNLOCK_COUNT}x).`
+      };
+    }
+    const nextCount = usedCount + 1;
+    const roleLabel = actor.role === "guru" ? "Guru Pembimbing" : actor.role === "admin_industri" ? "Admin Tempat Praktik" : "Super Admin";
+    const unlockedByLabel = `${actor.name} (${roleLabel})`;
+    await db.update(students).set({
+      journalUnlockCount: nextCount,
+      journalLockBypassDate: today,
+      lastJournalUnlockBy: unlockedByLabel
+    }).where(eq3(students.id, stu.id));
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: `Buka Kunci Absensi Jurnal (${nextCount}/${MAX_JOURNAL_UNLOCK_COUNT}x)`,
+        module: "Absensi",
+        recordId: stu.id,
+        beforeData: `Kuota terpakai: ${usedCount}/${MAX_JOURNAL_UNLOCK_COUNT} \xB7 Bypass tanggal: ${stu.journalLockBypassDate ?? "-"}`,
+        afterData: `Kuota terpakai: ${nextCount}/${MAX_JOURNAL_UNLOCK_COUNT} \xB7 Dibuka untuk tanggal ${today} oleh ${unlockedByLabel}`,
+        reason: input.reason?.trim() || "Pembukaan sementara kunci absensi akibat keterlambatan jurnal/validasi",
+        result: "Berhasil",
+        isFlagged: true,
+        flagLabel: `Buka Kunci Absen (${nextCount}/${MAX_JOURNAL_UNLOCK_COUNT})`
+      })
+    );
+    const remaining = MAX_JOURNAL_UNLOCK_COUNT - nextCount;
+    return {
+      ok: true,
+      count: remaining,
+      message: `Kunci absensi ${stu.name} dibuka untuk hari ini (${today}). Pemakaian ke-${nextCount} dari maksimal ${MAX_JOURNAL_UNLOCK_COUNT}x (sisa ${remaining}x).`
+    };
+  } catch (error) {
+    console.error("unlockStudentJournalAttendanceDb failed:", error);
+    throw new Error("Gagal membuka kunci absensi siswa.", { cause: error });
+  }
+}
 async function runAutoWarningScanDb(actor) {
   try {
     const fullState = await loadScopedDatabaseState({
@@ -5150,18 +5523,47 @@ async function runAutoWarningScanDb(actor) {
       role: "super_admin"
     });
     const today = getTodayIsoDate();
+    const approvedCorrectionAttIds = new Set(
+      fullState.attendanceCorrections.filter((c) => c.status === "Approved").map((c) => c.attendanceId)
+    );
+    const missingCheckoutRows = fullState.attendanceRecords.filter(
+      (a) => a.date < today && Boolean(a.checkInTime) && !a.checkOutTime && !approvedCorrectionAttIds.has(a.id) && (a.attendanceStatus === "Hadir" || a.attendanceStatus === "Terlambat" || a.attendanceStatus === "Tugas Luar")
+    );
+    if (missingCheckoutRows.length > 0) {
+      const targetIds = missingCheckoutRows.map((a) => a.id);
+      await db.update(attendanceRecords).set({
+        attendanceStatus: "Alpa",
+        incompleteWarning: true
+      }).where(inArray2(attendanceRecords.id, targetIds));
+      await insertActivityLog(
+        buildAuditEntry(null, {
+          action: `Otomatis Set Alpa Tanpa Absen Pulang (${targetIds.length} entri)`,
+          module: "Absensi",
+          recordId: targetIds.slice(0, 5).join(","),
+          beforeData: missingCheckoutRows.slice(0, 5).map((a) => `${a.date} (${a.attendanceStatus})`).join("; "),
+          afterData: `${targetIds.length} entri diubah menjadi Alpa`,
+          reason: "Siswa tidak melakukan absen pulang hingga melewati batas hari (24:00)",
+          result: "Berhasil",
+          isFlagged: true,
+          flagLabel: "Alpa Tidak Check-Out"
+        })
+      );
+    }
+    const updatedAttendance = fullState.attendanceRecords.map(
+      (a) => missingCheckoutRows.some((m) => m.id === a.id) ? { ...a, attendanceStatus: "Alpa", incompleteWarning: true } : a
+    );
     const detected = detectAutomaticWarnings({
       students: fullState.students,
       placements: fullState.placements,
       schedules: fullState.schedules,
-      attendance: fullState.attendanceRecords,
+      attendance: updatedAttendance,
       journals: fullState.dailyJournals,
       validations: fullState.attendanceValidations,
       existingWarnings: fullState.warnings,
       settings: fullState.settings,
       referenceDate: today
     });
-    if (detected.length === 0) {
+    if (detected.length === 0 && missingCheckoutRows.length === 0) {
       return { ok: true, count: 0, message: "Tidak ada peringatan baru yang terdeteksi." };
     }
     const nowTs = nowIso();
@@ -5171,22 +5573,24 @@ async function runAutoWarningScanDb(actor) {
       createdAt: nowTs,
       updatedAt: nowTs
     }));
-    await db.insert(warnings).values(created);
-    await insertActivityLog(
-      buildAuditEntry(null, {
-        action: "Pemindaian Warning Otomatis",
-        module: "Warning",
-        recordId: created.map((c) => c.id).join(","),
-        beforeData: null,
-        afterData: `${created.length} peringatan baru terdeteksi`,
-        reason: "Evaluasi aturan kedisiplinan & kelengkapan absensi",
-        result: "Berhasil"
-      })
-    );
+    if (created.length > 0) {
+      await db.insert(warnings).values(created);
+      await insertActivityLog(
+        buildAuditEntry(null, {
+          action: "Pemindaian Warning Otomatis",
+          module: "Warning",
+          recordId: created.map((c) => c.id).join(","),
+          beforeData: null,
+          afterData: `${created.length} peringatan baru terdeteksi`,
+          reason: "Evaluasi aturan kedisiplinan & kelengkapan absensi",
+          result: "Berhasil"
+        })
+      );
+    }
     return {
       ok: true,
       count: created.length,
-      message: `${created.length} peringatan otomatis baru ditambahkan.`
+      message: `${created.length} peringatan otomatis baru ditambahkan${missingCheckoutRows.length > 0 ? ` dan ${missingCheckoutRows.length} absen tanpa check-out ditetapkan sebagai Alpa` : ""}.`
     };
   } catch (error) {
     console.error("runAutoWarningScanDb failed:", error);
@@ -5386,15 +5790,20 @@ async function saveDailyJournalDb(actor, input) {
     if (stuCheck === "FORBIDDEN") {
       return { ok: false, message: "Tidak diizinkan mengubah jurnal siswa lain." };
     }
+    if (!stuCheck) {
+      return { ok: false, message: "Data siswa tidak ditemukan." };
+    }
     const [placement] = await db.select().from(placements).where(and2(eq4(placements.studentId, input.studentId), eq4(placements.status, "Aktif"))).limit(1);
     if (!placement) return { ok: false, message: "Penempatan aktif tidak ditemukan." };
+    const periodStartDate = (input.periodStartDate || input.date || getTodayIsoDate()).trim();
+    const periodEndDate = (input.periodEndDate || addDaysIso(periodStartDate, 4)).trim();
     const [matchingAtt] = await db.select().from(attendanceRecords).where(
       and2(
         eq4(attendanceRecords.studentId, input.studentId),
-        eq4(attendanceRecords.date, input.date)
+        eq4(attendanceRecords.date, periodStartDate)
       )
     ).limit(1);
-    const attendanceMismatch = !matchingAtt || matchingAtt.validationStatus !== "Valid" || matchingAtt.incompleteWarning;
+    const attendanceMismatch = matchingAtt ? matchingAtt.validationStatus !== "Valid" || Boolean(matchingAtt.incompleteWarning) : false;
     const journalId = input.id || `jrn-${Date.now()}`;
     const [existing] = await db.select().from(dailyJournals).where(eq4(dailyJournals.id, journalId)).limit(1);
     if (existing) {
@@ -5408,9 +5817,10 @@ async function saveDailyJournalDb(actor, input) {
         };
       }
     } else if (actor.role === "siswa") {
-      const [stuAttRows, stuJournalRows] = await Promise.all([
+      const [stuAttRows, stuJournalRows, stuLeaveRows] = await Promise.all([
         db.select().from(attendanceRecords).where(eq4(attendanceRecords.studentId, input.studentId)),
-        db.select().from(dailyJournals).where(eq4(dailyJournals.studentId, input.studentId))
+        db.select().from(dailyJournals).where(eq4(dailyJournals.studentId, input.studentId)),
+        db.select().from(leaveRequests).where(eq4(leaveRequests.studentId, input.studentId))
       ]);
       const stuJournalIds = stuJournalRows.map((j) => j.id);
       const stuReviewRows = stuJournalIds.length > 0 ? await db.select().from(journalReviews).where(inArray3(journalReviews.journalId, stuJournalIds)) : [];
@@ -5426,6 +5836,8 @@ async function saveDailyJournalDb(actor, input) {
         })),
         dailyJournals: stuJournalRows.map((j) => ({
           ...j,
+          periodStartDate: j.periodStartDate ?? j.date,
+          periodEndDate: j.periodEndDate ?? void 0,
           status: j.status,
           studentRevisionNote: j.studentRevisionNote ?? void 0
         })),
@@ -5435,12 +5847,23 @@ async function saveDailyJournalDb(actor, input) {
           followUpInstruction: r.followUpInstruction ?? void 0,
           starNote: r.starNote ?? void 0,
           verdict: r.verdict
-        }))
+        })),
+        leaveRequests: stuLeaveRows.map((l) => ({
+          ...l,
+          kind: l.kind,
+          letterType: l.letterType,
+          status: l.status
+        })),
+        student: {
+          journalUnlockCount: stuCheck.journalUnlockCount ?? 0,
+          journalLockBypassDate: stuCheck.journalLockBypassDate ?? null,
+          lastJournalUnlockBy: stuCheck.lastJournalUnlockBy ?? null
+        }
       });
       if (!cycleState.canCreateNewJournal) {
         return {
           ok: false,
-          message: `Jurnal hanya dapat diisi per setiap 5 hari praktik. Saat ini tercatat ${cycleState.practiceDaysCount} hari praktik \u2014 dibutuhkan ${cycleState.daysUntilNextCycle} hari praktik lagi untuk membuka siklus jurnal berikutnya.`
+          message: cycleState.practiceDaysCount === 0 ? "Jurnal wajib diisi mulai setelah absensi pertama (absen pulang, tugas luar, atau izin/sakit) tercatat di tempat praktik." : `Jurnal berikutnya hanya dapat diisi per setiap 5 hari praktik. Saat ini tercatat ${cycleState.practiceDaysCount} hari kegiatan \u2014 dibutuhkan ${cycleState.daysUntilNextCycle} hari lagi untuk siklus jurnal berikutnya.`
         };
       }
     }
@@ -5450,10 +5873,12 @@ async function saveDailyJournalDb(actor, input) {
       studentId: input.studentId,
       placementId: placement.id,
       locationId: placement.locationId,
-      date: input.date,
+      date: periodStartDate,
+      periodStartDate,
+      periodEndDate,
       shiftName: placement.shiftName,
-      startTime: input.startTime,
-      endTime: input.endTime,
+      startTime: "-",
+      endTime: "5 Hari",
       competency: input.competency.trim(),
       activities: input.activities.trim(),
       outcomes: input.outcomes.trim(),
@@ -5474,18 +5899,32 @@ async function saveDailyJournalDb(actor, input) {
     }
     await insertActivityLog(
       buildAuditEntry(actor, {
-        action: input.submit ? "Kirim Jurnal Harian" : "Simpan Draft Jurnal",
+        action: input.submit ? "Kirim Jurnal Periode 5 Hari" : "Simpan Draft Jurnal 5 Hari",
         module: "Jurnal",
         recordId: journalId,
         beforeData: existing ? `Status: ${existing.status}` : null,
-        afterData: `Tanggal: ${input.date} \xB7 Status: ${nextStatus}${urlCheck.normalized ? " \xB7 Link Bukti Terlampir" : ""}`,
-        reason: input.revisionNote || "Dokumentasi kegiatan praktik harian",
+        afterData: `Periode: ${periodStartDate} s.d. ${periodEndDate} \xB7 Status: ${nextStatus}${urlCheck.normalized ? " \xB7 Link Bukti Terlampir" : ""}`,
+        reason: input.revisionNote || "Dokumentasi kegiatan praktik periode 5 hari",
         result: "Berhasil"
       })
     );
+    if (input.submit) {
+      const sup = await resolveStudentSupervisorsForReminder(input.studentId, placement);
+      const contactReminder = buildNamedSupervisorReminder({
+        actionLabel: `mengirim jurnal periode 5 hari (${periodStartDate} s.d. ${periodEndDate})`,
+        studentName: sup.studentName,
+        adminName: sup.adminName,
+        teacherName: sup.teacherName
+      });
+      return {
+        ok: true,
+        contactReminder,
+        message: `Jurnal periode ${periodStartDate} s.d. ${periodEndDate} berhasil dikirim. ${contactReminder.message}`
+      };
+    }
     return {
       ok: true,
-      message: input.submit ? "Jurnal harian berhasil dikirim ke mentor industri & guru." : "Draft jurnal berhasil disimpan."
+      message: `Draft jurnal periode ${periodStartDate} s.d. ${periodEndDate} berhasil disimpan.`
     };
   } catch (error) {
     console.error("saveDailyJournalDb failed:", error);
@@ -5881,6 +6320,25 @@ async function savePracticeLocationDb(actor, input) {
         message: radCheck.error || `Radius maksimal ${MAX_ATTENDANCE_RADIUS_METERS} meter.`
       };
     }
+    const viewUrlCheck = sanitizeExternalHttpUrl(input.googleViewUrl ?? null);
+    if (!viewUrlCheck.valid) {
+      return {
+        ok: false,
+        message: viewUrlCheck.error || "Link Google View tempat praktik tidak valid."
+      };
+    }
+    const photoUrlCheck = sanitizeExternalHttpUrl(input.googlePhotoUrl ?? null);
+    if (!photoUrlCheck.valid) {
+      return {
+        ok: false,
+        message: photoUrlCheck.error || "Link foto Google View tempat praktik tidak valid."
+      };
+    }
+    const rawRating = input.googleRating !== null && input.googleRating !== void 0 && String(input.googleRating).trim() !== "" ? Number(input.googleRating) : null;
+    const normalizedRating = rawRating !== null && Number.isFinite(rawRating) ? Math.round(Math.min(5, Math.max(1, rawRating)) * 10) / 10 : existing?.googleRating ?? null;
+    const rawReviewCount = input.googleReviewCount !== null && input.googleReviewCount !== void 0 && String(input.googleReviewCount).trim() !== "" ? Number(input.googleReviewCount) : null;
+    const normalizedReviewCount = rawReviewCount !== null && Number.isFinite(rawReviewCount) ? Math.max(0, Math.round(rawReviewCount)) : existing?.googleReviewCount ?? null;
+    const normalizedReviewSummary = input.googleReviewSummary !== void 0 ? (input.googleReviewSummary ?? "").trim().slice(0, 400) || null : existing?.googleReviewSummary ?? null;
     const payload = {
       id: locId,
       name: input.name.trim(),
@@ -5890,7 +6348,12 @@ async function savePracticeLocationDb(actor, input) {
       longitude: lng,
       radiusMeters: radCheck.normalized,
       dynamicQrCode: existing?.dynamicQrCode ?? `PRK-${Math.floor(1e3 + Math.random() * 9e3)}`,
-      qrUpdatedAt: existing?.qrUpdatedAt ?? nowIso()
+      qrUpdatedAt: existing?.qrUpdatedAt ?? nowIso(),
+      googleViewUrl: input.googleViewUrl !== void 0 ? viewUrlCheck.normalized : existing?.googleViewUrl ?? null,
+      googlePhotoUrl: input.googlePhotoUrl !== void 0 ? photoUrlCheck.normalized : existing?.googlePhotoUrl ?? null,
+      googleRating: normalizedRating,
+      googleReviewCount: normalizedReviewCount,
+      googleReviewSummary: normalizedReviewSummary
     };
     if (existing) {
       await db.update(practiceLocations).set(payload).where(eq5(practiceLocations.id, locId));
@@ -6165,9 +6628,21 @@ async function savePlacementDb(actor, input) {
       })
     );
     const pullNotice = pulledLocationsSummary.length > 0 ? ` Siswa berhasil ditarik dari ${pulledLocationsSummary.join(", ")}.` : "";
+    const sup = await resolveStudentSupervisorsForReminder(input.studentId, {
+      locationId: input.locationId,
+      practiceAdminId: resolvedAdminId,
+      teacherId: payload.teacherId
+    });
+    const contactReminder = buildNamedSupervisorReminder({
+      actionLabel: locationChanged ? `pindah tempat praktik ke ${nextLocName}` : existing ? `memperbarui data praktik di ${nextLocName}` : `pendaftaran praktik di ${nextLocName}`,
+      studentName: sup.studentName,
+      adminName: sup.adminName,
+      teacherName: sup.teacherName
+    });
     return {
       ok: true,
-      message: effectiveStatus === "Menunggu Validasi Admin" ? `Penempatan ${stu.name} di ${nextLocName} tersimpan dan menunggu validasi Admin Tempat Praktik.${pullNotice}` : `Data praktik ${stu.name} berhasil diperbarui (${effectiveStatus}).${pullNotice}`
+      contactReminder,
+      message: (effectiveStatus === "Menunggu Validasi Admin" ? `Penempatan ${stu.name} di ${nextLocName} tersimpan dan menunggu validasi Admin Tempat Praktik.${pullNotice}` : `Data praktik ${stu.name} berhasil diperbarui (${effectiveStatus}).${pullNotice}`) + ` ${contactReminder.message}`
     };
   } catch (error) {
     console.error("savePlacementDb failed:", error);
@@ -6566,10 +7041,23 @@ async function bulkSavePlacementsDb(actor, input) {
       );
     }
     const failNote = failures.length > 0 ? ` (${failures.length} dilewati: ${failures[0]})` : "";
+    const firstStuId = cleanIds[0];
+    const sup = await resolveStudentSupervisorsForReminder(firstStuId, {
+      locationId: input.locationId,
+      practiceAdminId: input.practiceAdminId,
+      teacherId: resolvedActorTeacherId
+    });
+    const contactReminder = buildNamedSupervisorReminder({
+      actionLabel: `penempatan / pindah praktik (${successCount} siswa)`,
+      studentName: successCount === 1 ? sup.studentName : `${successCount} siswa terpilih`,
+      adminName: sup.adminName,
+      teacherName: sup.teacherName
+    });
     return {
       ok: true,
       count: successCount,
-      message: actor.role === "guru" ? `${successCount} siswa berhasil diajukan penempatannya (Menunggu Validasi Admin Tempat Praktik).${failNote}` : `${successCount} siswa berhasil ditempatkan ke lokasi praktik.${failNote}`
+      contactReminder,
+      message: (actor.role === "guru" ? `${successCount} siswa berhasil diajukan penempatannya (Menunggu Validasi Admin Tempat Praktik).${failNote}` : `${successCount} siswa berhasil ditempatkan ke lokasi praktik.${failNote}`) + ` ${contactReminder.message}`
     };
   } catch (error) {
     console.error("bulkSavePlacementsDb failed:", error);
@@ -6804,9 +7292,17 @@ async function submitLeaveOrSickRequestDb(actor, input) {
         result: "Berhasil"
       })
     );
+    const sup = await resolveStudentSupervisorsForReminder(input.studentId, placement);
+    const contactReminder = buildNamedSupervisorReminder({
+      actionLabel: input.kind === "izin" ? `mengajukan izin (${input.targetDate})` : `mengajukan sakit (${input.targetDate})`,
+      studentName: sup.studentName,
+      adminName: sup.adminName,
+      teacherName: sup.teacherName
+    });
     return {
       ok: true,
-      message: evalRes.isLateRequest ? "Pengajuan terkirim sebagai Late Submission (< H-1) dan memerlukan persetujuan khusus." : "Pengajuan berhasil dikirim untuk verifikasi."
+      contactReminder,
+      message: (evalRes.isLateRequest ? "Pengajuan terkirim sebagai Late Submission (< H-1) dan memerlukan persetujuan khusus." : "Pengajuan berhasil dikirim untuk verifikasi.") + ` ${contactReminder.message}`
     };
   } catch (error) {
     console.error("submitLeaveOrSickRequestDb failed:", error);
@@ -7548,6 +8044,11 @@ async function archiveSessionAndCleanDb(actor, input) {
     await db.delete(schedules);
     await db.delete(placements);
     await db.delete(warnings);
+    await db.update(students).set({
+      journalUnlockCount: 0,
+      journalLockBypassDate: null,
+      lastJournalUnlockBy: null
+    });
     await db.update(systemSettings).set({ activeArchiveId: null }).where(eq6(systemSettings.id, "default"));
     await insertActivityLog(
       buildAuditEntry(actor, {
@@ -7668,9 +8169,27 @@ async function restoreSessionBackupDb(actor, input) {
     await db.delete(users);
     await db.insert(users).values(restoredUsers).onConflictDoNothing();
     if (snap.teachers.length > 0) await db.insert(teachers).values(snap.teachers).onConflictDoNothing();
-    if (snap.students.length > 0) await db.insert(students).values(snap.students).onConflictDoNothing();
+    if (snap.students.length > 0) {
+      await db.insert(students).values(
+        snap.students.map((s) => ({
+          ...s,
+          journalUnlockCount: Number(s.journalUnlockCount ?? 0),
+          journalLockBypassDate: s.journalLockBypassDate ?? null,
+          lastJournalUnlockBy: s.lastJournalUnlockBy ?? null
+        }))
+      ).onConflictDoNothing();
+    }
     if (snap.practiceLocations.length > 0) {
-      await db.insert(practiceLocations).values(snap.practiceLocations).onConflictDoNothing();
+      await db.insert(practiceLocations).values(
+        snap.practiceLocations.map((l) => ({
+          ...l,
+          googleViewUrl: l.googleViewUrl ?? null,
+          googlePhotoUrl: l.googlePhotoUrl ?? null,
+          googleRating: l.googleRating ?? null,
+          googleReviewCount: l.googleReviewCount ?? null,
+          googleReviewSummary: l.googleReviewSummary ?? null
+        }))
+      ).onConflictDoNothing();
     }
     if (snap.locationShifts.length > 0) {
       await db.insert(locationShifts).values(snap.locationShifts).onConflictDoNothing();
@@ -7714,7 +8233,13 @@ async function restoreSessionBackupDb(actor, input) {
       await db.insert(leaveRequests).values(snap.leaveRequests).onConflictDoNothing();
     }
     if (snap.dailyJournals.length > 0) {
-      await db.insert(dailyJournals).values(snap.dailyJournals).onConflictDoNothing();
+      await db.insert(dailyJournals).values(
+        snap.dailyJournals.map((j) => ({
+          ...j,
+          periodStartDate: j.periodStartDate ?? j.date,
+          periodEndDate: j.periodEndDate ?? addDaysIso(j.date, 4)
+        }))
+      ).onConflictDoNothing();
     }
     if (snap.journalReviews.length > 0) {
       await db.insert(journalReviews).values(snap.journalReviews).onConflictDoNothing();
@@ -9037,6 +9562,23 @@ function createApiApp() {
         const result = await assignStudentTeacherDb(actor, {
           studentId: String(req.params.id),
           teacherId: req.body?.teacherId ? String(req.body.teacherId) : void 0
+        });
+        return await sendMutationWithState(actor, res, result);
+      } catch (error) {
+        return res.status(500).json({ ok: false, message: error.message });
+      }
+    }
+  );
+  app.post(
+    "/api/actions/students/:id/unlock-journal-lock",
+    requireAuth,
+    async (req, res) => {
+      const actor = requireRole(req, res, ["admin_industri", "guru", "super_admin"]);
+      if (!actor) return;
+      try {
+        const result = await unlockStudentJournalAttendanceDb(actor, {
+          studentId: String(req.params.id),
+          reason: req.body?.reason ? String(req.body.reason) : void 0
         });
         return await sendMutationWithState(actor, res, result);
       } catch (error) {

@@ -59,6 +59,9 @@ export const students = pgTable('students', {
   className: text('class_name').notNull(),
   major: text('major').notNull(),
   teacherId: text('teacher_id').notNull(),
+  journalUnlockCount: integer('journal_unlock_count').notNull().default(0),
+  journalLockBypassDate: text('journal_lock_bypass_date'),
+  lastJournalUnlockBy: text('last_journal_unlock_by'),
 });
 
 export const practiceLocations = pgTable('practice_locations', {
@@ -71,6 +74,11 @@ export const practiceLocations = pgTable('practice_locations', {
   radiusMeters: integer('radius_meters').notNull(),
   dynamicQrCode: text('dynamic_qr_code').notNull(),
   qrUpdatedAt: text('qr_updated_at').notNull(),
+  googleViewUrl: text('google_view_url'),
+  googlePhotoUrl: text('google_photo_url'),
+  googleRating: doublePrecision('google_rating'),
+  googleReviewCount: integer('google_review_count'),
+  googleReviewSummary: text('google_review_summary'),
 });
 
 export const locationShifts = pgTable('location_shifts', {
@@ -249,6 +257,8 @@ export const dailyJournals = pgTable('daily_journals', {
   placementId: text('placement_id').notNull(),
   locationId: text('location_id').notNull(),
   date: text('date').notNull(),
+  periodStartDate: text('period_start_date'),
+  periodEndDate: text('period_end_date'),
   shiftName: text('shift_name').notNull(),
   startTime: text('start_time').notNull(),
   endTime: text('end_time').notNull(),

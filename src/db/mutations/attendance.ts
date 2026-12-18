@@ -7,6 +7,7 @@ import {
   evaluateGpsCheckOut,
   evaluateStudentJournalAndLockoutState,
   MAX_ATTENDANCE_RADIUS_METERS,
+  MAX_JOURNAL_UNLOCK_COUNT,
   normalizeEditableTaskRole,
 } from '../../domain/rules.ts';
 import type {
@@ -17,6 +18,7 @@ import type {
   AttendanceValidation,
   DailyJournal,
   JournalReview,
+  LeaveOrSickRequest,
   User,
   WarningItem,
   WarningPriority,
@@ -30,6 +32,7 @@ import {
   attendanceValidations,
   dailyJournals,
   journalReviews,
+  leaveRequests,
   placements,
   practiceAdmins,
   practiceLocations,
@@ -123,8 +126,8 @@ export async function performGpsCheckInDb(
       return { ok: false, message: 'Check-in hari ini sudah tercatat.' };
     }
 
-    // Requirement 3 & 5: Check 5-day journal completion + 3-day validation grace + >3 delayed teacher journals lockout
-    const [stuAttRows, stuJournalRows] = await Promise.all([
+    // Requirement 3 & 5: Check 5-day journal completion (Cycle 1 after 1st attendance) + 3-day validation grace + max 3x unlock bypass
+    const [stuAttRows, stuJournalRows, stuLeaveRows] = await Promise.all([
       db
         .select()
         .from(attendanceRecords)
@@ -133,6 +136,10 @@ export async function performGpsCheckInDb(
         .select()
         .from(dailyJournals)
         .where(eq(dailyJournals.studentId, input.studentId)),
+      db
+        .select()
+        .from(leaveRequests)
+        .where(eq(leaveRequests.studentId, input.studentId)),
     ]);
     const stuJournalIds = stuJournalRows.map((j) => j.id);
     const stuReviewRows =
@@ -154,6 +161,8 @@ export async function performGpsCheckInDb(
       })),
       dailyJournals: stuJournalRows.map((j) => ({
         ...j,
+        periodStartDate: j.periodStartDate ?? j.date,
+        periodEndDate: j.periodEndDate ?? undefined,
         status: j.status as DailyJournal['status'],
         studentRevisionNote: j.studentRevisionNote ?? undefined,
       })),
@@ -164,6 +173,17 @@ export async function performGpsCheckInDb(
         starNote: r.starNote ?? undefined,
         verdict: r.verdict as JournalReview['verdict'],
       })),
+      leaveRequests: stuLeaveRows.map((l) => ({
+        ...l,
+        kind: l.kind as LeaveOrSickRequest['kind'],
+        letterType: l.letterType as LeaveOrSickRequest['letterType'],
+        status: l.status as LeaveOrSickRequest['status'],
+      })),
+      student: {
+        journalUnlockCount: stuCheck.journalUnlockCount ?? 0,
+        journalLockBypassDate: stuCheck.journalLockBypassDate ?? null,
+        lastJournalUnlockBy: stuCheck.lastJournalUnlockBy ?? null,
+      },
     });
     if (lockoutState.attendanceLocked) {
       return {
@@ -932,6 +952,92 @@ export async function createManualWarningDb(
   }
 }
 
+export async function unlockStudentJournalAttendanceDb(
+  actor: User,
+  input: { studentId: string; reason?: string }
+): Promise<MutationResult> {
+  if (!['admin_industri', 'guru', 'super_admin'].includes(actor.role)) {
+    return {
+      ok: false,
+      message:
+        'Hanya Admin Tempat Praktik, Guru Pembimbing, atau Super Admin yang dapat membuka kunci absensi siswa.',
+    };
+  }
+  try {
+    const authCheck = await assertCanManageStudentRecord(actor, input.studentId);
+    if (!authCheck.ok) return authCheck;
+
+    const [stu] = await db
+      .select()
+      .from(students)
+      .where(eq(students.id, input.studentId))
+      .limit(1);
+    if (!stu) {
+      return { ok: false, message: 'Data siswa tidak ditemukan.' };
+    }
+
+    const usedCount = Math.max(0, Math.round(Number(stu.journalUnlockCount ?? 0)));
+    if (usedCount >= MAX_JOURNAL_UNLOCK_COUNT) {
+      return {
+        ok: false,
+        message: `Batas pembukaan kunci absensi untuk ${stu.name} sudah habis (maksimal ${MAX_JOURNAL_UNLOCK_COUNT}x terpakai). Siswa wajib melengkapi dan memvalidasi jurnal terlebih dahulu.`,
+      };
+    }
+
+    const today = getTodayIsoDate();
+    if (stu.journalLockBypassDate && stu.journalLockBypassDate >= today && usedCount > 0) {
+      return {
+        ok: false,
+        message: `Akses absensi ${stu.name} hari ini (${today}) sudah dibuka (${usedCount}/${MAX_JOURNAL_UNLOCK_COUNT}x).`,
+      };
+    }
+
+    const nextCount = usedCount + 1;
+    const roleLabel =
+      actor.role === 'guru'
+        ? 'Guru Pembimbing'
+        : actor.role === 'admin_industri'
+        ? 'Admin Tempat Praktik'
+        : 'Super Admin';
+    const unlockedByLabel = `${actor.name} (${roleLabel})`;
+
+    await db
+      .update(students)
+      .set({
+        journalUnlockCount: nextCount,
+        journalLockBypassDate: today,
+        lastJournalUnlockBy: unlockedByLabel,
+      })
+      .where(eq(students.id, stu.id));
+
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: `Buka Kunci Absensi Jurnal (${nextCount}/${MAX_JOURNAL_UNLOCK_COUNT}x)`,
+        module: 'Absensi',
+        recordId: stu.id,
+        beforeData: `Kuota terpakai: ${usedCount}/${MAX_JOURNAL_UNLOCK_COUNT} · Bypass tanggal: ${stu.journalLockBypassDate ?? '-'}`,
+        afterData: `Kuota terpakai: ${nextCount}/${MAX_JOURNAL_UNLOCK_COUNT} · Dibuka untuk tanggal ${today} oleh ${unlockedByLabel}`,
+        reason:
+          input.reason?.trim() ||
+          'Pembukaan sementara kunci absensi akibat keterlambatan jurnal/validasi',
+        result: 'Berhasil',
+        isFlagged: true,
+        flagLabel: `Buka Kunci Absen (${nextCount}/${MAX_JOURNAL_UNLOCK_COUNT})`,
+      })
+    );
+
+    const remaining = MAX_JOURNAL_UNLOCK_COUNT - nextCount;
+    return {
+      ok: true,
+      count: remaining,
+      message: `Kunci absensi ${stu.name} dibuka untuk hari ini (${today}). Pemakaian ke-${nextCount} dari maksimal ${MAX_JOURNAL_UNLOCK_COUNT}x (sisa ${remaining}x).`,
+    };
+  } catch (error) {
+    console.error('unlockStudentJournalAttendanceDb failed:', error);
+    throw new Error('Gagal membuka kunci absensi siswa.', { cause: error });
+  }
+}
+
 export async function runAutoWarningScanDb(actor: User): Promise<MutationResult> {
   try {
     const fullState = await loadScopedDatabaseState({
@@ -939,18 +1045,69 @@ export async function runAutoWarningScanDb(actor: User): Promise<MutationResult>
       role: 'super_admin',
     });
     const today = getTodayIsoDate();
+
+    const approvedCorrectionAttIds = new Set(
+      fullState.attendanceCorrections
+        .filter((c) => c.status === 'Approved')
+        .map((c) => c.attendanceId)
+    );
+    const missingCheckoutRows = fullState.attendanceRecords.filter(
+      (a) =>
+        a.date < today &&
+        Boolean(a.checkInTime) &&
+        !a.checkOutTime &&
+        !approvedCorrectionAttIds.has(a.id) &&
+        (a.attendanceStatus === 'Hadir' ||
+          a.attendanceStatus === 'Terlambat' ||
+          a.attendanceStatus === 'Tugas Luar')
+    );
+
+    if (missingCheckoutRows.length > 0) {
+      const targetIds = missingCheckoutRows.map((a) => a.id);
+      await db
+        .update(attendanceRecords)
+        .set({
+          attendanceStatus: 'Alpa',
+          incompleteWarning: true,
+        })
+        .where(inArray(attendanceRecords.id, targetIds));
+
+      await insertActivityLog(
+        buildAuditEntry(null, {
+          action: `Otomatis Set Alpa Tanpa Absen Pulang (${targetIds.length} entri)`,
+          module: 'Absensi',
+          recordId: targetIds.slice(0, 5).join(','),
+          beforeData: missingCheckoutRows
+            .slice(0, 5)
+            .map((a) => `${a.date} (${a.attendanceStatus})`)
+            .join('; '),
+          afterData: `${targetIds.length} entri diubah menjadi Alpa`,
+          reason: 'Siswa tidak melakukan absen pulang hingga melewati batas hari (24:00)',
+          result: 'Berhasil',
+          isFlagged: true,
+          flagLabel: 'Alpa Tidak Check-Out',
+        })
+      );
+    }
+
+    const updatedAttendance = fullState.attendanceRecords.map((a) =>
+      missingCheckoutRows.some((m) => m.id === a.id)
+        ? { ...a, attendanceStatus: 'Alpa' as AttendanceStatus, incompleteWarning: true }
+        : a
+    );
+
     const detected = detectAutomaticWarnings({
       students: fullState.students,
       placements: fullState.placements,
       schedules: fullState.schedules,
-      attendance: fullState.attendanceRecords,
+      attendance: updatedAttendance,
       journals: fullState.dailyJournals,
       validations: fullState.attendanceValidations,
       existingWarnings: fullState.warnings,
       settings: fullState.settings,
       referenceDate: today,
     });
-    if (detected.length === 0) {
+    if (detected.length === 0 && missingCheckoutRows.length === 0) {
       return { ok: true, count: 0, message: 'Tidak ada peringatan baru yang terdeteksi.' };
     }
 
@@ -962,23 +1119,29 @@ export async function runAutoWarningScanDb(actor: User): Promise<MutationResult>
       updatedAt: nowTs,
     }));
 
-    await db.insert(warnings).values(created);
-    await insertActivityLog(
-      buildAuditEntry(null, {
-        action: 'Pemindaian Warning Otomatis',
-        module: 'Warning',
-        recordId: created.map((c) => c.id).join(','),
-        beforeData: null,
-        afterData: `${created.length} peringatan baru terdeteksi`,
-        reason: 'Evaluasi aturan kedisiplinan & kelengkapan absensi',
-        result: 'Berhasil',
-      })
-    );
+    if (created.length > 0) {
+      await db.insert(warnings).values(created);
+      await insertActivityLog(
+        buildAuditEntry(null, {
+          action: 'Pemindaian Warning Otomatis',
+          module: 'Warning',
+          recordId: created.map((c) => c.id).join(','),
+          beforeData: null,
+          afterData: `${created.length} peringatan baru terdeteksi`,
+          reason: 'Evaluasi aturan kedisiplinan & kelengkapan absensi',
+          result: 'Berhasil',
+        })
+      );
+    }
 
     return {
       ok: true,
       count: created.length,
-      message: `${created.length} peringatan otomatis baru ditambahkan.`,
+      message: `${created.length} peringatan otomatis baru ditambahkan${
+        missingCheckoutRows.length > 0
+          ? ` dan ${missingCheckoutRows.length} absen tanpa check-out ditetapkan sebagai Alpa`
+          : ''
+      }.`,
     };
   } catch (error) {
     console.error('runAutoWarningScanDb failed:', error);

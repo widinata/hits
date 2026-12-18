@@ -387,31 +387,31 @@ export const RoleTutorialAndMindMapPage: React.FC<{
       {/* SECTION 3: TRIANGLE INTEGRATION OVERVIEW */}
       <section className="bg-[#112238] text-slate-100 rounded-2xl p-5 sm:p-6 border border-[#1E3554]">
         <h2 className="text-sm font-bold text-[#F2D58B]">
-          Siklus Integrasi Program HITS (Triangle System)
+          Siklus Integrasi Program HITS v1.3 (Triangle System)
         </h2>
         <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
           <div className="rounded-xl bg-[#182E4B] border border-[#274368] p-3.5">
             <div className="font-bold text-white">1. Siswa Praktik</div>
             <p className="text-slate-300 mt-1 leading-relaxed">
-              Check-in GPS &amp; QR sesuai jadwal shift lokasi, lalu menulis jurnal + link bukti foto.
+              Check-in/out GPS &amp; QR (06:00–24:00, maks. 250 m), jurnal periode 5 hari sejak absen pertama, dan koordinasi pembimbing.
             </p>
           </div>
           <div className="rounded-xl bg-[#182E4B] border border-[#274368] p-3.5">
             <div className="font-bold text-white">2. Admin Tempat Praktik</div>
             <p className="text-slate-300 mt-1 leading-relaxed">
-              Memvalidasi kehadiran &amp; jarak, memberi nilai kompetensi 1–5, serta bintang mentor pada jurnal.
+              Kelola profil lokasi &amp; Google View, validasi absensi/jurnal tahap 1, nilai kompetensi 1–5, dan buka kunci absen (maks. 3x).
             </p>
           </div>
           <div className="rounded-xl bg-[#182E4B] border border-[#274368] p-3.5">
             <div className="font-bold text-white">3. Guru Pembimbing</div>
             <p className="text-slate-300 mt-1 leading-relaxed">
-              Memantau tren grafik, memberi evaluasi akhir &amp; bintang guru, menangani warning, dan mencetak rekap.
+              Tempatkan siswa bimbingan, isi jurnal kunjungan &amp; observasi 1–5, validasi pasca-industri, tangani warning, dan buka kunci 3x.
             </p>
           </div>
           <div className="rounded-xl bg-[#182E4B] border border-[#274368] p-3.5">
             <div className="font-bold text-white">4. Super Admin Sekolah</div>
             <p className="text-slate-300 mt-1 leading-relaxed">
-              Mengelola akun &amp; penempatan, mengaudit seluruh perubahan data, menguji peran uji coba, dan backup tahunan.
+              Kelola akun, master lokasi &amp; Google View, audit seluruh perubahan data, simulasi peran uji coba, dan backup tahunan.
             </p>
           </div>
         </div>

@@ -214,7 +214,11 @@ export const PlacementEditModal: React.FC<{
       reason: reason.trim(),
       pullFromPrevious,
     });
-    onFeedback({ ok: res.ok, message: res.message });
+    onFeedback({
+      ok: res.ok,
+      message: res.message,
+      contactReminder: res.contactReminder,
+    });
     if (res.ok) onClose();
   };
 

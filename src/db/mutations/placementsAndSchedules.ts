@@ -1,10 +1,12 @@
 import { and, eq, inArray } from 'drizzle-orm';
 import { addDaysIso, getTodayIsoDate } from '../../data/seedData.ts';
 import {
+  buildNamedSupervisorReminder,
   detectPlacementAndShiftConflict,
   MAX_ATTENDANCE_RADIUS_METERS,
   normalizeBulkDivisionAssignments,
   normalizeUniqueIdSelection,
+  sanitizeExternalHttpUrl,
   swapScheduleShifts,
   validatePracticeRadiusMeters,
   type ParsedMonthlyScheduleRow,
@@ -30,6 +32,7 @@ import {
 import {
   buildAuditEntry,
   nowIso,
+  resolveStudentSupervisorsForReminder,
   type MutationResult,
 } from './shared.ts';
 
@@ -266,6 +269,48 @@ export async function savePracticeLocationDb(
       };
     }
 
+    const viewUrlCheck = sanitizeExternalHttpUrl(input.googleViewUrl ?? null);
+    if (!viewUrlCheck.valid) {
+      return {
+        ok: false,
+        message: viewUrlCheck.error || 'Link Google View tempat praktik tidak valid.',
+      };
+    }
+    const photoUrlCheck = sanitizeExternalHttpUrl(input.googlePhotoUrl ?? null);
+    if (!photoUrlCheck.valid) {
+      return {
+        ok: false,
+        message: photoUrlCheck.error || 'Link foto Google View tempat praktik tidak valid.',
+      };
+    }
+
+    const rawRating =
+      input.googleRating !== null &&
+      input.googleRating !== undefined &&
+      String(input.googleRating).trim() !== ''
+        ? Number(input.googleRating)
+        : null;
+    const normalizedRating =
+      rawRating !== null && Number.isFinite(rawRating)
+        ? Math.round(Math.min(5, Math.max(1, rawRating)) * 10) / 10
+        : existing?.googleRating ?? null;
+
+    const rawReviewCount =
+      input.googleReviewCount !== null &&
+      input.googleReviewCount !== undefined &&
+      String(input.googleReviewCount).trim() !== ''
+        ? Number(input.googleReviewCount)
+        : null;
+    const normalizedReviewCount =
+      rawReviewCount !== null && Number.isFinite(rawReviewCount)
+        ? Math.max(0, Math.round(rawReviewCount))
+        : existing?.googleReviewCount ?? null;
+
+    const normalizedReviewSummary =
+      input.googleReviewSummary !== undefined
+        ? (input.googleReviewSummary ?? '').trim().slice(0, 400) || null
+        : existing?.googleReviewSummary ?? null;
+
     const payload = {
       id: locId,
       name: input.name.trim(),
@@ -277,6 +322,17 @@ export async function savePracticeLocationDb(
       dynamicQrCode:
         existing?.dynamicQrCode ?? `PRK-${Math.floor(1000 + Math.random() * 9000)}`,
       qrUpdatedAt: existing?.qrUpdatedAt ?? nowIso(),
+      googleViewUrl:
+        input.googleViewUrl !== undefined
+          ? viewUrlCheck.normalized
+          : existing?.googleViewUrl ?? null,
+      googlePhotoUrl:
+        input.googlePhotoUrl !== undefined
+          ? photoUrlCheck.normalized
+          : existing?.googlePhotoUrl ?? null,
+      googleRating: normalizedRating,
+      googleReviewCount: normalizedReviewCount,
+      googleReviewSummary: normalizedReviewSummary,
     };
 
     if (existing) {
@@ -721,12 +777,30 @@ export async function savePlacementDb(
         ? ` Siswa berhasil ditarik dari ${pulledLocationsSummary.join(', ')}.`
         : '';
 
+    const sup = await resolveStudentSupervisorsForReminder(input.studentId, {
+      locationId: input.locationId,
+      practiceAdminId: resolvedAdminId,
+      teacherId: payload.teacherId,
+    });
+    const contactReminder = buildNamedSupervisorReminder({
+      actionLabel: locationChanged
+        ? `pindah tempat praktik ke ${nextLocName}`
+        : existing
+        ? `memperbarui data praktik di ${nextLocName}`
+        : `pendaftaran praktik di ${nextLocName}`,
+      studentName: sup.studentName,
+      adminName: sup.adminName,
+      teacherName: sup.teacherName,
+    });
+
     return {
       ok: true,
+      contactReminder,
       message:
-        effectiveStatus === 'Menunggu Validasi Admin'
+        (effectiveStatus === 'Menunggu Validasi Admin'
           ? `Penempatan ${stu.name} di ${nextLocName} tersimpan dan menunggu validasi Admin Tempat Praktik.${pullNotice}`
-          : `Data praktik ${stu.name} berhasil diperbarui (${effectiveStatus}).${pullNotice}`,
+          : `Data praktik ${stu.name} berhasil diperbarui (${effectiveStatus}).${pullNotice}`) +
+        ` ${contactReminder.message}`,
     };
   } catch (error) {
     console.error('savePlacementDb failed:', error);
@@ -1301,13 +1375,27 @@ export async function bulkSavePlacementsDb(
 
     const failNote =
       failures.length > 0 ? ` (${failures.length} dilewati: ${failures[0]})` : '';
+    const firstStuId = cleanIds[0];
+    const sup = await resolveStudentSupervisorsForReminder(firstStuId, {
+      locationId: input.locationId,
+      practiceAdminId: input.practiceAdminId,
+      teacherId: resolvedActorTeacherId,
+    });
+    const contactReminder = buildNamedSupervisorReminder({
+      actionLabel: `penempatan / pindah praktik (${successCount} siswa)`,
+      studentName: successCount === 1 ? sup.studentName : `${successCount} siswa terpilih`,
+      adminName: sup.adminName,
+      teacherName: sup.teacherName,
+    });
     return {
       ok: true,
       count: successCount,
+      contactReminder,
       message:
-        actor.role === 'guru'
+        (actor.role === 'guru'
           ? `${successCount} siswa berhasil diajukan penempatannya (Menunggu Validasi Admin Tempat Praktik).${failNote}`
-          : `${successCount} siswa berhasil ditempatkan ke lokasi praktik.${failNote}`,
+          : `${successCount} siswa berhasil ditempatkan ke lokasi praktik.${failNote}`) +
+        ` ${contactReminder.message}`,
     };
   } catch (error) {
     console.error('bulkSavePlacementsDb failed:', error);

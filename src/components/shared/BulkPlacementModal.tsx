@@ -126,7 +126,11 @@ export const BulkPlacementModal: React.FC<{
       pullFromPrevious,
     });
     setBusy(false);
-    onFeedback({ ok: res.ok, message: res.message });
+    onFeedback({
+      ok: res.ok,
+      message: res.message,
+      contactReminder: res.contactReminder,
+    });
     if (res.ok) {
       onSuccess?.();
       onClose();

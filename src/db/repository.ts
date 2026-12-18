@@ -544,9 +544,21 @@ export async function captureFullDatabaseSnapshot(): Promise<{
 
   const snapshot: ArchiveSnapshotPayload = {
     users: userRows,
-    students: studentRows,
+    students: studentRows.map((s) => ({
+      ...s,
+      journalUnlockCount: Number(s.journalUnlockCount ?? 0),
+      journalLockBypassDate: s.journalLockBypassDate ?? null,
+      lastJournalUnlockBy: s.lastJournalUnlockBy ?? null,
+    })),
     teachers: teacherRows,
-    practiceLocations: locationRows,
+    practiceLocations: locationRows.map((l) => ({
+      ...l,
+      googleViewUrl: l.googleViewUrl ?? null,
+      googlePhotoUrl: l.googlePhotoUrl ?? null,
+      googleRating: l.googleRating ?? null,
+      googleReviewCount: l.googleReviewCount ?? null,
+      googleReviewSummary: l.googleReviewSummary ?? null,
+    })),
     locationShifts: locationShiftRows,
     practiceAdmins: adminRows,
     placements: placementRows.map((p) => ({
@@ -615,6 +627,8 @@ export async function captureFullDatabaseSnapshot(): Promise<{
     })),
     dailyJournals: journalRows.map((j) => ({
       ...j,
+      periodStartDate: j.periodStartDate ?? j.date,
+      periodEndDate: j.periodEndDate ?? undefined,
       evidenceUrl: j.evidenceUrl ?? null,
       status: j.status as DailyJournal['status'],
       studentRevisionNote: j.studentRevisionNote ?? undefined,
@@ -703,6 +717,7 @@ export async function getPublicHighlights(): Promise<PublicHighlightsData> {
           return computePublicMonthlyHighlights({
             students: snap.students ?? [],
             locations: snap.practiceLocations ?? [],
+            practiceAdmins: snap.practiceAdmins ?? [],
             placements: snap.placements ?? [],
             journals: snap.dailyJournals ?? [],
             journalReviews: snap.journalReviews ?? [],
@@ -715,6 +730,7 @@ export async function getPublicHighlights(): Promise<PublicHighlightsData> {
       const [
         allStudents,
         allLocations,
+        allAdmins,
         allPlacements,
         allJournals,
         allReviews,
@@ -723,6 +739,7 @@ export async function getPublicHighlights(): Promise<PublicHighlightsData> {
       ] = await Promise.all([
         db.select().from(students),
         db.select().from(practiceLocations),
+        db.select().from(practiceAdmins),
         db.select().from(placements),
         db.select().from(dailyJournals),
         db.select().from(journalReviews),
@@ -733,6 +750,7 @@ export async function getPublicHighlights(): Promise<PublicHighlightsData> {
       return computePublicMonthlyHighlights({
         students: allStudents as Student[],
         locations: allLocations as PracticeLocation[],
+        practiceAdmins: allAdmins as PracticeAdmin[],
         placements: allPlacements as StudentPlacement[],
         journals: allJournals as DailyJournal[],
         journalReviews: allReviews as JournalReview[],

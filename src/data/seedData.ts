@@ -272,6 +272,13 @@ export function createSeedDatabase(): AppDatabaseState {
       radiusMeters: 150,
       dynamicQrCode: 'MAYA-SNR-8421',
       qrUpdatedAt: `${today}T06:30:00`,
+      googleViewUrl:
+        'https://www.google.com/maps/search/?api=1&query=Maya+Sanur+Resort+%26+Spa+Bali',
+      googlePhotoUrl: null,
+      googleRating: 4.8,
+      googleReviewCount: 1840,
+      googleReviewSummary:
+        'Tamu memuji standar layanan Front Office yang hangat, kamar tepi pantai yang bersih, serta pelatihan staf hospitality yang profesional.',
     },
     {
       id: 'loc-2',
@@ -283,6 +290,13 @@ export function createSeedDatabase(): AppDatabaseState {
       radiusMeters: 200,
       dynamicQrCode: 'MULIA-ND-3910',
       qrUpdatedAt: `${today}T06:30:00`,
+      googleViewUrl:
+        'https://www.google.com/maps/search/?api=1&query=The+Mulia+Nusa+Dua+Bali',
+      googlePhotoUrl: null,
+      googleRating: 4.9,
+      googleReviewCount: 3250,
+      googleReviewSummary:
+        'Resor bintang 5 dengan standar Housekeeping & F&B Service kelas dunia, area lobi ikonik, serta keramahan staf yang sangat konsisten.',
     },
     {
       id: 'loc-3',
@@ -294,6 +308,13 @@ export function createSeedDatabase(): AppDatabaseState {
       radiusMeters: 150,
       dynamicQrCode: 'PADMA-LG-5520',
       qrUpdatedAt: `${today}T06:30:00`,
+      googleViewUrl:
+        'https://www.google.com/maps/search/?api=1&query=Padma+Resort+Legian+Bali',
+      googlePhotoUrl: null,
+      googleRating: 4.7,
+      googleReviewCount: 2910,
+      googleReviewSummary:
+        'Unggul pada Guest Experience, layanan restoran dan kolam renang berstandar internasional, serta bimbingan praktik yang terstruktur.',
     },
   ];
 
@@ -389,6 +410,9 @@ export function createSeedDatabase(): AppDatabaseState {
       className: 'XII Perhotelan HITS 1',
       major: 'Perhotelan (Program HITS)',
       teacherId: 'tch-1',
+      journalUnlockCount: 0,
+      journalLockBypassDate: null,
+      lastJournalUnlockBy: null,
     },
     {
       id: 'stu-2',
@@ -398,6 +422,9 @@ export function createSeedDatabase(): AppDatabaseState {
       className: 'XII Perhotelan HITS 1',
       major: 'Perhotelan (Program HITS)',
       teacherId: 'tch-2',
+      journalUnlockCount: 0,
+      journalLockBypassDate: null,
+      lastJournalUnlockBy: null,
     },
     {
       id: 'stu-3',
@@ -407,6 +434,9 @@ export function createSeedDatabase(): AppDatabaseState {
       className: 'XII Perhotelan HITS 2',
       major: 'Perhotelan (Program HITS)',
       teacherId: 'tch-3',
+      journalUnlockCount: 0,
+      journalLockBypassDate: null,
+      lastJournalUnlockBy: null,
     },
     {
       id: 'stu-4',
@@ -416,6 +446,9 @@ export function createSeedDatabase(): AppDatabaseState {
       className: 'XII Perhotelan HITS 2',
       major: 'Perhotelan (Program HITS)',
       teacherId: 'tch-1',
+      journalUnlockCount: 0,
+      journalLockBypassDate: null,
+      lastJournalUnlockBy: null,
     },
   ];
 
@@ -934,10 +967,12 @@ export function createSeedDatabase(): AppDatabaseState {
       studentId: 'stu-1',
       placementId: 'plc-1',
       locationId: 'loc-1',
-      date: dMinus2,
+      date: dMinus4,
+      periodStartDate: dMinus4,
+      periodEndDate: today,
       shiftName: 'Shift 1 (Morning)',
-      startTime: '07:00',
-      endTime: '15:00',
+      startTime: '-',
+      endTime: '5 Hari',
       competency: 'Prosedur Check-in Tamu & Pengoperasian Property Management System (PMS)',
       activities:
         'Menyambut 18 tamu rombongan check-in, memverifikasi kode booking dan paspor, serta menerbitkan keycard kamar melalui sistem PMS Front Office.',
@@ -957,9 +992,11 @@ export function createSeedDatabase(): AppDatabaseState {
       placementId: 'plc-1',
       locationId: 'loc-1',
       date: dMinus1,
+      periodStartDate: dMinus1,
+      periodEndDate: addDaysIso(dMinus1, 4),
       shiftName: 'Shift 1 (Morning)',
-      startTime: '07:00',
-      endTime: '15:00',
+      startTime: '-',
+      endTime: '5 Hari',
       competency: 'Penanganan Check-out & Audit Tagihan Tamu (Guest Folio)',
       activities:
         'Membantu memproses billing minibar dan spa tamu yang melakukan check-out serta menyusun laporan serah terima shift pagi ke shift siang.',
@@ -979,9 +1016,11 @@ export function createSeedDatabase(): AppDatabaseState {
       placementId: 'plc-2',
       locationId: 'loc-1',
       date: dMinus1,
+      periodStartDate: dMinus1,
+      periodEndDate: addDaysIso(dMinus1, 4),
       shiftName: 'Shift 2 (Afternoon)',
-      startTime: '14:00',
-      endTime: '22:00',
+      startTime: '-',
+      endTime: '5 Hari',
       competency: 'Guest Relation & Courtesy Call Berbahasa Inggris',
       activities:
         'Melakukan courtesy call kepada tamu honeymoon & VIP menggunakan Bahasa Inggris serta menyiapkan welcome amenity di kamar.',
@@ -1001,9 +1040,11 @@ export function createSeedDatabase(): AppDatabaseState {
       placementId: 'plc-4',
       locationId: 'loc-3',
       date: dMinus2,
+      periodStartDate: dMinus2,
+      periodEndDate: addDaysIso(dMinus2, 4),
       shiftName: 'Shift 2 (Afternoon)',
-      startTime: '14:00',
-      endTime: '22:00',
+      startTime: '-',
+      endTime: '5 Hari',
       competency: 'Table Setting & Taking Order Ala Carte Dinner Service',
       activities:
         'Menyiapkan set-up meja makan malam untuk 20 meja di restoran utama serta melakukan taking order menu pembuka dan utama.',

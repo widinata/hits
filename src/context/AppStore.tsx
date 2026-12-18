@@ -12,7 +12,10 @@ import {
   getTodayIsoDate,
   type AppDatabaseState,
 } from '../data/seedData';
-import type { ParsedMonthlyScheduleRow } from '../domain/rules';
+import type {
+  NamedSupervisorReminder,
+  ParsedMonthlyScheduleRow,
+} from '../domain/rules';
 import type {
   AccountStatus,
   AttendanceCorrection,
@@ -40,6 +43,7 @@ export interface ActionResult {
   deliveredViaApi?: boolean;
   requiresOvertimeConfirmation?: boolean;
   overtimeMinutes?: number;
+  contactReminder?: NamedSupervisorReminder;
 }
 
 export interface DemoDirectoryUser {
@@ -163,8 +167,10 @@ interface AppContextValue {
     id?: string;
     studentId: string;
     date: string;
-    startTime: string;
-    endTime: string;
+    periodStartDate?: string;
+    periodEndDate?: string;
+    startTime?: string;
+    endTime?: string;
     competency: string;
     activities: string;
     outcomes: string;
@@ -369,6 +375,7 @@ interface AppContextValue {
   // Role Workflow & CRUD Extensions
   assignStudentTeacher: (studentId: string, teacherId?: string) => Promise<ActionResult>;
   bulkAssignStudentTeacher: (studentIds: string[], teacherId?: string) => Promise<ActionResult>;
+  unlockStudentJournalLock: (studentId: string, reason?: string) => Promise<ActionResult>;
   validatePlacementByAdmin: (
     placementId: string,
     decision: 'Aktif' | 'Ditolak',
@@ -643,6 +650,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
           requiresOvertimeConfirmation: Boolean(data?.requiresOvertimeConfirmation),
           overtimeMinutes:
             typeof data?.overtimeMinutes === 'number' ? data.overtimeMinutes : undefined,
+          contactReminder: data?.contactReminder ?? undefined,
         };
       } catch {
         return {
@@ -1036,6 +1044,11 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
     teacherId
   ) => apiAction('/api/actions/students/bulk-assign-teacher', 'POST', { studentIds, teacherId });
 
+  const unlockStudentJournalLock: AppContextValue['unlockStudentJournalLock'] = (
+    studentId,
+    reason
+  ) => apiAction(`/api/actions/students/${studentId}/unlock-journal-lock`, 'POST', { reason });
+
   const validatePlacementByAdmin: AppContextValue['validatePlacementByAdmin'] = (
     placementId,
     decision,
@@ -1219,6 +1232,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
         resetDemoDatabase,
         assignStudentTeacher,
         bulkAssignStudentTeacher,
+        unlockStudentJournalLock,
         validatePlacementByAdmin,
         updateAttendanceRecord,
         deleteAttendanceRecord,

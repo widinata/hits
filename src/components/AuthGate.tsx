@@ -18,6 +18,11 @@ import {
 } from './shared/BalineseBrandLockup';
 import { apiUrl } from '../lib/api';
 import { PasswordStrengthMeter } from './shared/PasswordStrengthMeter';
+import {
+  LocationDetailModal,
+  LocationSlideshow,
+  mapPublicLocationsToShowcase,
+} from './shared/LocationShowcaseAndDetail';
 import { ThemeSwitcher } from './shared/ThemeSwitcher';
 import { ToastBanner, type FeedbackBanner } from './shared/ToastBanner';
 
@@ -31,6 +36,7 @@ export const AuthGate: React.FC = () => {
   const [highlights, setHighlights] = useState<PublicHighlightsData | null>(null);
   const [highlightsLoading, setHighlightsLoading] = useState(true);
   const [selectedMonthKey, setSelectedMonthKey] = useState<string>('');
+  const [detailLocationId, setDetailLocationId] = useState<string | null>(null);
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [feedback, setFeedback] = useState<FeedbackBanner | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -117,9 +123,14 @@ export const AuthGate: React.FC = () => {
     highlights?.monthlyTop[0] ??
     null;
 
+  const showcaseLocations = mapPublicLocationsToShowcase(highlights?.locations ?? []);
+  const detailLocation =
+    showcaseLocations.find((loc) => loc.id === detailLocationId) ?? null;
+
   return (
     <div className="min-h-screen bg-[#FAF8F4] flex flex-col justify-center py-8 px-4 sm:px-6 lg:px-8">
-      <div className="max-w-5xl w-full mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-stretch">
+      <div className="max-w-5xl w-full mx-auto space-y-6">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-stretch">
         {/* Left: Balinese Navy Institutional Showcase & Live Monthly Summary Dashboard */}
         <section className="lg:col-span-6 bg-[#112238] text-slate-100 rounded-2xl p-6 sm:p-8 flex flex-col justify-between border border-[#1E3554] shadow-sm">
           <div className="space-y-5">
@@ -576,7 +587,24 @@ export const AuthGate: React.FC = () => {
             SimaPraktik HITS · Versi {APP_VERSION}
           </div>
         </section>
+        </div>
+
+        {showcaseLocations.length > 0 && (
+          <LocationSlideshow
+            locations={showcaseLocations}
+            onInspectDetail={(locId) => setDetailLocationId(locId)}
+            variant="hero"
+            heading="Etalase Mitra Tempat Praktik & Review Google View"
+          />
+        )}
       </div>
+
+      <LocationDetailModal
+        location={detailLocation}
+        onClose={() => setDetailLocationId(null)}
+        canViewQr={false}
+        canEdit={false}
+      />
     </div>
   );
 };

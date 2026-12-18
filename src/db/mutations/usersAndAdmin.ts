@@ -1,6 +1,7 @@
 import { and, eq } from 'drizzle-orm';
 import { addDaysIso, getTodayIsoDate } from '../../data/seedData.ts';
 import {
+  buildNamedSupervisorReminder,
   DEFAULT_TEMP_PASSWORD,
   evaluateLeaveOrSickRequest,
   MAX_ATTENDANCE_RADIUS_METERS,
@@ -61,6 +62,7 @@ import {
   buildAuditEntry,
   nowIso,
   resolveActorStudent,
+  resolveStudentSupervisorsForReminder,
   type MutationResult,
 } from './shared.ts';
 
@@ -133,11 +135,24 @@ export async function submitLeaveOrSickRequestDb(
       })
     );
 
+    const sup = await resolveStudentSupervisorsForReminder(input.studentId, placement);
+    const contactReminder = buildNamedSupervisorReminder({
+      actionLabel:
+        input.kind === 'izin'
+          ? `mengajukan izin (${input.targetDate})`
+          : `mengajukan sakit (${input.targetDate})`,
+      studentName: sup.studentName,
+      adminName: sup.adminName,
+      teacherName: sup.teacherName,
+    });
+
     return {
       ok: true,
-      message: evalRes.isLateRequest
-        ? 'Pengajuan terkirim sebagai Late Submission (< H-1) dan memerlukan persetujuan khusus.'
-        : 'Pengajuan berhasil dikirim untuk verifikasi.',
+      contactReminder,
+      message:
+        (evalRes.isLateRequest
+          ? 'Pengajuan terkirim sebagai Late Submission (< H-1) dan memerlukan persetujuan khusus.'
+          : 'Pengajuan berhasil dikirim untuk verifikasi.') + ` ${contactReminder.message}`,
     };
   } catch (error) {
     console.error('submitLeaveOrSickRequestDb failed:', error);
@@ -1173,6 +1188,11 @@ export async function archiveSessionAndCleanDb(
     await db.delete(schedules);
     await db.delete(placements);
     await db.delete(warnings);
+    await db.update(students).set({
+      journalUnlockCount: 0,
+      journalLockBypassDate: null,
+      lastJournalUnlockBy: null,
+    });
 
     await db
       .update(systemSettings)
@@ -1326,9 +1346,33 @@ export async function restoreSessionBackupDb(
     // Re-insert parent -> child
     await db.insert(users).values(restoredUsers).onConflictDoNothing();
     if (snap.teachers.length > 0) await db.insert(teachers).values(snap.teachers).onConflictDoNothing();
-    if (snap.students.length > 0) await db.insert(students).values(snap.students).onConflictDoNothing();
+    if (snap.students.length > 0) {
+      await db
+        .insert(students)
+        .values(
+          snap.students.map((s) => ({
+            ...s,
+            journalUnlockCount: Number(s.journalUnlockCount ?? 0),
+            journalLockBypassDate: s.journalLockBypassDate ?? null,
+            lastJournalUnlockBy: s.lastJournalUnlockBy ?? null,
+          }))
+        )
+        .onConflictDoNothing();
+    }
     if (snap.practiceLocations.length > 0) {
-      await db.insert(practiceLocations).values(snap.practiceLocations).onConflictDoNothing();
+      await db
+        .insert(practiceLocations)
+        .values(
+          snap.practiceLocations.map((l) => ({
+            ...l,
+            googleViewUrl: l.googleViewUrl ?? null,
+            googlePhotoUrl: l.googlePhotoUrl ?? null,
+            googleRating: l.googleRating ?? null,
+            googleReviewCount: l.googleReviewCount ?? null,
+            googleReviewSummary: l.googleReviewSummary ?? null,
+          }))
+        )
+        .onConflictDoNothing();
     }
     if (snap.locationShifts.length > 0) {
       await db.insert(locationShifts).values(snap.locationShifts).onConflictDoNothing();
@@ -1378,7 +1422,16 @@ export async function restoreSessionBackupDb(
       await db.insert(leaveRequests).values(snap.leaveRequests).onConflictDoNothing();
     }
     if (snap.dailyJournals.length > 0) {
-      await db.insert(dailyJournals).values(snap.dailyJournals).onConflictDoNothing();
+      await db
+        .insert(dailyJournals)
+        .values(
+          snap.dailyJournals.map((j) => ({
+            ...j,
+            periodStartDate: j.periodStartDate ?? j.date,
+            periodEndDate: j.periodEndDate ?? addDaysIso(j.date, 4),
+          }))
+        )
+        .onConflictDoNothing();
     }
     if (snap.journalReviews.length > 0) {
       await db.insert(journalReviews).values(snap.journalReviews).onConflictDoNothing();
