@@ -6,22 +6,28 @@ import {
   jsonb,
   pgTable,
   text,
+  uniqueIndex,
 } from 'drizzle-orm/pg-core';
 
-export const users = pgTable('users', {
-  id: text('id').primaryKey(),
-  uid: text('uid').unique(),
-  name: text('name').notNull(),
-  email: text('email').notNull().unique(),
-  phone: text('phone').notNull(),
-  passwordHash: text('password_hash').notNull(),
-  role: text('role').notNull(), // super_admin | guru | admin_industri | siswa
-  status: text('status').notNull(), // pending_approval | active | locked
-  identityNumber: text('identity_number').notNull(),
-  otpVerified: boolean('otp_verified').notNull().default(false),
-  avatarUrl: text('avatar_url'),
-  createdAt: text('created_at').notNull(),
-});
+export const users = pgTable(
+  'users',
+  {
+    id: text('id').primaryKey(),
+    uid: text('uid').unique(),
+    name: text('name').notNull(),
+    email: text('email').notNull().unique(),
+    phone: text('phone').notNull(),
+    passwordHash: text('password_hash').notNull(),
+    role: text('role').notNull(), // super_admin | guru | admin_industri | siswa
+    status: text('status').notNull(), // pending_approval | active | locked
+    identityNumber: text('identity_number').notNull(),
+    nik: text('nik'),
+    otpVerified: boolean('otp_verified').notNull().default(false),
+    avatarUrl: text('avatar_url'),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [uniqueIndex('users_nik_unique').on(table.nik)]
+);
 
 export const otpVerifications = pgTable('otp_verifications', {
   id: text('id').primaryKey(),
@@ -49,20 +55,28 @@ export const teachers = pgTable('teachers', {
   department: text('department').notNull(),
 });
 
-export const students = pgTable('students', {
-  id: text('id').primaryKey(),
-  userId: text('user_id')
-    .notNull()
-    .references(() => users.id, { onDelete: 'cascade' }),
-  nis: text('nis').notNull(),
-  name: text('name').notNull(),
-  className: text('class_name').notNull(),
-  major: text('major').notNull(),
-  teacherId: text('teacher_id').notNull(),
-  journalUnlockCount: integer('journal_unlock_count').notNull().default(0),
-  journalLockBypassDate: text('journal_lock_bypass_date'),
-  lastJournalUnlockBy: text('last_journal_unlock_by'),
-});
+export const students = pgTable(
+  'students',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    nis: text('nis').notNull(),
+    nik: text('nik'),
+    name: text('name').notNull(),
+    className: text('class_name').notNull(),
+    major: text('major').notNull(),
+    teacherId: text('teacher_id').notNull(),
+    journalUnlockCount: integer('journal_unlock_count').notNull().default(0),
+    journalLockBypassDate: text('journal_lock_bypass_date'),
+    lastJournalUnlockBy: text('last_journal_unlock_by'),
+  },
+  (table) => [
+    uniqueIndex('students_nis_unique').on(table.nis),
+    uniqueIndex('students_nik_unique').on(table.nik),
+  ]
+);
 
 export const practiceLocations = pgTable('practice_locations', {
   id: text('id').primaryKey(),
@@ -79,6 +93,20 @@ export const practiceLocations = pgTable('practice_locations', {
   googleRating: doublePrecision('google_rating'),
   googleReviewCount: integer('google_review_count'),
   googleReviewSummary: text('google_review_summary'),
+  googlePlaceId: text('google_place_id'),
+  googlePhotosJson: jsonb('google_photos_json').$type<
+    Array<{ url: string; authorName?: string | null; authorUri?: string | null }> | null
+  >(),
+  googleReviewsJson: jsonb('google_reviews_json').$type<
+    Array<{
+      authorName: string;
+      authorUri?: string | null;
+      rating: number;
+      relativeTime?: string | null;
+      text: string;
+    }> | null
+  >(),
+  googleSyncedAt: text('google_synced_at'),
 });
 
 export const locationShifts = pgTable('location_shifts', {
@@ -242,6 +270,7 @@ export const leaveRequests = pgTable('leave_requests', {
   reason: text('reason').notNull(),
   letterType: text('letter_type').notNull(),
   attachmentName: text('attachment_name').notNull(),
+  attachmentUrl: text('attachment_url'),
   isLateRequest: boolean('is_late_request').notNull().default(false),
   status: text('status').notNull(),
   submittedAt: text('submitted_at').notNull(),

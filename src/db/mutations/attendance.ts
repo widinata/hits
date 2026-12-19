@@ -1,6 +1,7 @@
 import { and, eq, inArray } from 'drizzle-orm';
 import { getTodayIsoDate } from '../../data/seedData.ts';
 import {
+  addDaysIso,
   canTransitionWarningStatus,
   detectAutomaticWarnings,
   evaluateGpsCheckIn,
@@ -25,7 +26,11 @@ import type {
   WarningStatus,
 } from '../../domain/types.ts';
 import { db } from '../index.ts';
-import { insertActivityLog, loadScopedDatabaseState } from '../repository.ts';
+import {
+  ensureSeededIfEmpty,
+  insertActivityLog,
+  loadScopedDatabaseState,
+} from '../repository.ts';
 import {
   attendanceCorrections,
   attendanceRecords,
@@ -63,6 +68,9 @@ export async function performGpsCheckInDb(
     attendanceType?: AttendanceType;
     externalTaskDetail?: string | null;
     customTime?: string;
+    isOfflineSync?: boolean;
+    offlineRecordedDate?: string;
+    offlineRecordedTime?: string;
   }
 ): Promise<MutationResult> {
   try {
@@ -86,7 +94,15 @@ export async function performGpsCheckInDb(
       return { ok: false, message: 'Data siswa tidak ditemukan.' };
     }
 
-    const today = getTodayIsoDate();
+    const serverToday = getTodayIsoDate();
+    const minOfflineDate = addDaysIso(serverToday, -3);
+    const requestedOfflineDate = (input.offlineRecordedDate ?? '').trim();
+    const useOfflineDate =
+      Boolean(input.isOfflineSync) &&
+      /^\d{4}-\d{2}-\d{2}$/.test(requestedOfflineDate) &&
+      requestedOfflineDate >= minOfflineDate &&
+      requestedOfflineDate <= serverToday;
+    const today = useOfflineDate ? requestedOfflineDate : serverToday;
     const [placement] = await db
       .select()
       .from(placements)
@@ -202,7 +218,12 @@ export async function performGpsCheckInDb(
       MAX_ATTENDANCE_RADIUS_METERS,
       Math.max(10, location.radiusMeters)
     );
-    const nowTime = input.customTime || nowHHmm();
+    const requestedOfflineTime = (input.offlineRecordedTime ?? '').trim();
+    const hasValidOfflineTime =
+      Boolean(input.isOfflineSync) && /^\d{2}:\d{2}$/.test(requestedOfflineTime);
+    const nowTime = hasValidOfflineTime
+      ? requestedOfflineTime
+      : input.customTime || nowHHmm();
     const hasShiftToday = Boolean(schedule ? !schedule.isHoliday : placement);
     const scheduledStart = schedule?.startTime ?? placement.checkInStart;
     const evalRes = evaluateGpsCheckIn({
@@ -281,9 +302,12 @@ export async function performGpsCheckInDb(
             ? `Status: Tugas Luar · Peran: ${cleanTaskRole} · Jam: ${nowTime} · Kegiatan: ${cleanExternalDetail}`
             : `Status: ${evalRes.attendanceStatus} · Peran Tugas: ${cleanTaskRole} · Jam: ${nowTime} · Jarak: ${evalRes.distanceMeters}m (batas ${adminRadiusMeters}m)`,
         reason:
-          attendanceType === 'tugas_luar'
+          (attendanceType === 'tugas_luar'
             ? 'Absensi Tugas Luar tanpa shift'
-            : 'Absensi masuk sesuai jadwal praktik HITS',
+            : 'Absensi masuk sesuai jadwal praktik HITS') +
+          (hasValidOfflineTime
+            ? ` (Disinkronkan dari antrean offline, waktu perangkat ${nowTime})`
+            : ''),
         result: 'Berhasil',
       })
     );
@@ -308,6 +332,8 @@ export async function performCheckOutDb(
   options?: {
     confirmOvertime?: boolean;
     overtimeNote?: string;
+    isOfflineSync?: boolean;
+    offlineRecordedTime?: string;
   }
 ): Promise<MutationResult> {
   try {
@@ -326,7 +352,10 @@ export async function performCheckOutDb(
     if (rec.checkOutTime) {
       return { ok: false, message: 'Check-out sudah tercatat sebelumnya.' };
     }
-    const outTime = customTime || nowHHmm();
+    const reqOfflineOut = (options?.offlineRecordedTime ?? '').trim();
+    const usedOfflineOut =
+      Boolean(options?.isOfflineSync) && /^\d{2}:\d{2}$/.test(reqOfflineOut);
+    const outTime = usedOfflineOut ? reqOfflineOut : customTime || nowHHmm();
     const [schedule] = await db
       .select()
       .from(schedules)
@@ -1147,6 +1176,31 @@ export async function runAutoWarningScanDb(actor: User): Promise<MutationResult>
     console.error('runAutoWarningScanDb failed:', error);
     throw new Error('Gagal menjalankan pemindaian warning otomatis.', { cause: error });
   }
+}
+
+export async function executeDailyCronSweepDb(
+  triggerSource: 'vercel-cron' | 'node-scheduler' | 'manual'
+): Promise<MutationResult & { ranAtIso: string; triggerSource: string }> {
+  await ensureSeededIfEmpty();
+  const systemActor: User = {
+    id: 'usr-super',
+    name: `Penjadwalan Otomatis (${triggerSource})`,
+    email: 'cron@smkhits.sch.id',
+    phone: '-',
+    passwordHash: '',
+    role: 'super_admin',
+    status: 'active',
+    identityNumber: 'CRON-SYSTEM',
+    otpVerified: true,
+    createdAt: getTodayIsoDate(),
+  };
+  const res = await runAutoWarningScanDb(systemActor);
+  const ranAtIso = nowIso();
+  return {
+    ...res,
+    ranAtIso,
+    triggerSource,
+  };
 }
 
 

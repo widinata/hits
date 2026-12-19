@@ -24,6 +24,7 @@ export const REQUIRED_TABLES: readonly TableMigrationSpec[] = [
       role text NOT NULL,
       status text NOT NULL,
       identity_number text NOT NULL DEFAULT '',
+      nik text UNIQUE,
       otp_verified boolean NOT NULL DEFAULT false,
       avatar_url text,
       created_at text NOT NULL DEFAULT ''
@@ -60,7 +61,8 @@ export const REQUIRED_TABLES: readonly TableMigrationSpec[] = [
     ddl: `CREATE TABLE IF NOT EXISTS students (
       id text PRIMARY KEY,
       user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      nis text NOT NULL,
+      nis text NOT NULL UNIQUE,
+      nik text UNIQUE,
       name text NOT NULL,
       class_name text NOT NULL,
       major text NOT NULL,
@@ -86,7 +88,11 @@ export const REQUIRED_TABLES: readonly TableMigrationSpec[] = [
       google_photo_url text,
       google_rating double precision,
       google_review_count integer,
-      google_review_summary text
+      google_review_summary text,
+      google_place_id text,
+      google_photos_json jsonb,
+      google_reviews_json jsonb,
+      google_synced_at text
     )`,
   },
   {
@@ -225,6 +231,7 @@ export const REQUIRED_TABLES: readonly TableMigrationSpec[] = [
       reason text NOT NULL,
       letter_type text NOT NULL,
       attachment_name text NOT NULL,
+      attachment_url text,
       is_late_request boolean NOT NULL DEFAULT false,
       status text NOT NULL,
       submitted_at text NOT NULL,
@@ -416,6 +423,16 @@ export const REQUIRED_COLUMNS: readonly ColumnMigrationSpec[] = [
     ddl: `ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_url text`,
   },
   {
+    table: 'users',
+    column: 'nik',
+    ddl: `ALTER TABLE users ADD COLUMN IF NOT EXISTS nik text`,
+  },
+  {
+    table: 'students',
+    column: 'nik',
+    ddl: `ALTER TABLE students ADD COLUMN IF NOT EXISTS nik text`,
+  },
+  {
     table: 'location_shifts',
     column: 'description',
     ddl: `ALTER TABLE location_shifts ADD COLUMN IF NOT EXISTS description text NOT NULL DEFAULT ''`,
@@ -494,6 +511,11 @@ export const REQUIRED_COLUMNS: readonly ColumnMigrationSpec[] = [
     table: 'leave_requests',
     column: 'is_late_request',
     ddl: `ALTER TABLE leave_requests ADD COLUMN IF NOT EXISTS is_late_request boolean NOT NULL DEFAULT false`,
+  },
+  {
+    table: 'leave_requests',
+    column: 'attachment_url',
+    ddl: `ALTER TABLE leave_requests ADD COLUMN IF NOT EXISTS attachment_url text`,
   },
   {
     table: 'daily_journals',
@@ -616,6 +638,26 @@ export const REQUIRED_COLUMNS: readonly ColumnMigrationSpec[] = [
     ddl: `ALTER TABLE practice_locations ADD COLUMN IF NOT EXISTS google_review_summary text`,
   },
   {
+    table: 'practice_locations',
+    column: 'google_place_id',
+    ddl: `ALTER TABLE practice_locations ADD COLUMN IF NOT EXISTS google_place_id text`,
+  },
+  {
+    table: 'practice_locations',
+    column: 'google_photos_json',
+    ddl: `ALTER TABLE practice_locations ADD COLUMN IF NOT EXISTS google_photos_json jsonb`,
+  },
+  {
+    table: 'practice_locations',
+    column: 'google_reviews_json',
+    ddl: `ALTER TABLE practice_locations ADD COLUMN IF NOT EXISTS google_reviews_json jsonb`,
+  },
+  {
+    table: 'practice_locations',
+    column: 'google_synced_at',
+    ddl: `ALTER TABLE practice_locations ADD COLUMN IF NOT EXISTS google_synced_at text`,
+  },
+  {
     table: 'daily_journals',
     column: 'period_start_date',
     ddl: `ALTER TABLE daily_journals ADD COLUMN IF NOT EXISTS period_start_date text`,
@@ -667,15 +709,27 @@ export async function ensureRuntimeSchemaSynced(): Promise<void> {
         }
       }
 
-      if (pendingDdl.length === 0) {
-        return;
-      }
-
       try {
-        await pool.query(`${pendingDdl.join(';\n')};`);
+        if (pendingDdl.length > 0) {
+          await pool.query(`${pendingDdl.join(';\n')};`);
+        }
       } catch {
         for (const ddl of pendingDdl) {
           await pool.query(ddl);
+        }
+      }
+
+      // Ensure unique indexes for student anti-duplication keys (idempotent)
+      const uniqueIndexDdls = [
+        `CREATE UNIQUE INDEX IF NOT EXISTS users_nik_unique ON users (nik) WHERE nik IS NOT NULL`,
+        `CREATE UNIQUE INDEX IF NOT EXISTS students_nik_unique ON students (nik) WHERE nik IS NOT NULL`,
+        `CREATE UNIQUE INDEX IF NOT EXISTS students_nis_unique ON students (nis)`,
+      ];
+      for (const idxDdl of uniqueIndexDdls) {
+        try {
+          await pool.query(idxDdl);
+        } catch {
+          // Ignore if role lacks DDL permissions or legacy duplicate exists
         }
       }
     } catch (error) {

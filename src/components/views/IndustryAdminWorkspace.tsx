@@ -17,6 +17,7 @@ import {
   Printer,
   QrCode,
   RefreshCw,
+  Search,
   Trash2,
 } from 'lucide-react';
 import { useAppStore } from '../../context/AppStore';
@@ -32,14 +33,21 @@ import {
   normalizeEditableTaskRole,
   sanitizeExternalHttpUrl,
 } from '../../domain/rules';
+import { sanitizeStoredPhotoUrl } from '../../lib/googleMapsUrl';
 import type {
   AttendanceRecord,
   AttendanceStatus,
   AttendanceValidation,
   DailyJournal,
+  GooglePlacePhoto,
+  GooglePlaceReview,
   JournalReview,
   StudentPlacement,
 } from '../../domain/types';
+import {
+  GoogleMapsLinkImporter,
+  type ResolvedGoogleMapsData,
+} from '../shared/GoogleMapsLinkImporter';
 import { LayoutShell, type NavDestination } from '../LayoutShell';
 import { AttendanceJournalChartsPanel } from '../shared/AttendanceJournalChartsPanel';
 import { ConfirmDialog, type ConfirmTone } from '../shared/ConfirmDialog';
@@ -66,6 +74,7 @@ import { ScheduleManagerPanel } from '../shared/ScheduleManagerPanel';
 import { JournalStarSummaryStrip, StarRatingPicker } from '../shared/StarRatingControl';
 import { StatusLabel } from '../shared/StatusLabel';
 import { StudentPortfolioRecapPanel } from '../shared/StudentPortfolioRecapPanel';
+import { StudentSearchDetailPanel } from '../shared/StudentSearchDetailPanel';
 import { ToastBanner, type FeedbackBanner } from '../shared/ToastBanner';
 import { UserAvatar } from '../shared/UserAvatar';
 import { OverallDivisionTableCard } from './industry/OverallDivisionTableCard';
@@ -90,6 +99,7 @@ export const IndustryAdminWorkspace: React.FC = () => {
     reviewLeaveOrSickRequest,
     refreshLocationQr,
     savePracticeLocation,
+    resolveGoogleMapsLink,
     validatePlacementByAdmin,
     bulkUpdatePlacementDivisions,
     unlockStudentJournalLock,
@@ -340,6 +350,18 @@ export const IndustryAdminWorkspace: React.FC = () => {
   const [locGoogleReviewSummary, setLocGoogleReviewSummary] = useState(
     location?.googleReviewSummary ?? ''
   );
+  const [locGooglePlaceId, setLocGooglePlaceId] = useState<string | null>(
+    location?.googlePlaceId ?? null
+  );
+  const [locGooglePhotos, setLocGooglePhotos] = useState<GooglePlacePhoto[] | null>(
+    Array.isArray(location?.googlePhotos) ? location.googlePhotos : null
+  );
+  const [locGoogleReviews, setLocGoogleReviews] = useState<GooglePlaceReview[] | null>(
+    Array.isArray(location?.googleReviews) ? location.googleReviews : null
+  );
+  const [locGoogleSyncedAt, setLocGoogleSyncedAt] = useState<string | null>(
+    location?.googleSyncedAt ?? null
+  );
 
   useEffect(() => {
     setLocName(location?.name ?? '');
@@ -353,7 +375,7 @@ export const IndustryAdminWorkspace: React.FC = () => {
     setLocGoogleRating(
       location?.googleRating !== undefined && location?.googleRating !== null
         ? String(location.googleRating)
-        : '4.8'
+        : ''
     );
     setLocGoogleReviewCount(
       location?.googleReviewCount !== undefined && location?.googleReviewCount !== null
@@ -361,7 +383,29 @@ export const IndustryAdminWorkspace: React.FC = () => {
         : ''
     );
     setLocGoogleReviewSummary(location?.googleReviewSummary ?? '');
+    setLocGooglePlaceId(location?.googlePlaceId ?? null);
+    setLocGooglePhotos(Array.isArray(location?.googlePhotos) ? location.googlePhotos : null);
+    setLocGoogleReviews(Array.isArray(location?.googleReviews) ? location.googleReviews : null);
+    setLocGoogleSyncedAt(location?.googleSyncedAt ?? null);
   }, [location]);
+
+  const applyGoogleMapsData = (data: ResolvedGoogleMapsData) => {
+    if (data.name) setLocName(data.name);
+    if (data.address) setLocAddress(data.address);
+    if (data.latitude !== null) setLocLat(String(data.latitude));
+    if (data.longitude !== null) setLocLng(String(data.longitude));
+    if (data.googleViewUrl) setLocGoogleViewUrl(data.googleViewUrl);
+    if (data.googlePhotos.length > 0) {
+      setLocGooglePhotos(data.googlePhotos);
+      setLocGooglePhotoUrl(data.googlePhotos[0].url);
+    }
+    if (data.googleRating !== null) setLocGoogleRating(String(data.googleRating));
+    if (data.googleReviewCount !== null) setLocGoogleReviewCount(String(data.googleReviewCount));
+    if (data.googleReviewSummary) setLocGoogleReviewSummary(data.googleReviewSummary);
+    if (data.googleReviews.length > 0) setLocGoogleReviews(data.googleReviews);
+    if (data.googlePlaceId) setLocGooglePlaceId(data.googlePlaceId);
+    if (data.googleSyncedAt) setLocGoogleSyncedAt(data.googleSyncedAt);
+  };
 
   const handleUseBrowserGpsForLocation = () => {
     if (!navigator.geolocation) {
@@ -395,9 +439,11 @@ export const IndustryAdminWorkspace: React.FC = () => {
       setFeedback({ ok: false, message: 'Link Google View harus berawalan https:// atau http://.' });
       return;
     }
-    const photoCheck = sanitizeExternalHttpUrl(locGooglePhotoUrl);
-    if (!photoCheck.valid) {
-      setFeedback({ ok: false, message: 'Link Foto Google View harus berawalan https:// atau http://.' });
+    const normalizedPhoto = locGooglePhotoUrl.trim()
+      ? sanitizeStoredPhotoUrl(locGooglePhotoUrl)
+      : null;
+    if (locGooglePhotoUrl.trim() && !normalizedPhoto) {
+      setFeedback({ ok: false, message: 'Link Foto Google View tidak valid.' });
       return;
     }
     const parsedRating = locGoogleRating.trim() ? Number(locGoogleRating) : null;
@@ -412,10 +458,14 @@ export const IndustryAdminWorkspace: React.FC = () => {
       longitude: Number(locLng),
       radiusMeters: locRadius,
       googleViewUrl: viewCheck.normalized,
-      googlePhotoUrl: photoCheck.normalized,
+      googlePhotoUrl: normalizedPhoto,
       googleRating: parsedRating !== null && Number.isFinite(parsedRating) ? parsedRating : null,
       googleReviewCount: parsedCount !== null && Number.isFinite(parsedCount) ? parsedCount : null,
       googleReviewSummary: locGoogleReviewSummary.trim() || null,
+      googlePlaceId: locGooglePlaceId,
+      googlePhotos: locGooglePhotos,
+      googleReviews: locGoogleReviews,
+      googleSyncedAt: locGoogleSyncedAt,
     });
     setFeedback({ ok: res.ok, message: res.message });
   };
@@ -461,6 +511,7 @@ export const IndustryAdminWorkspace: React.FC = () => {
 
   const destinations: NavDestination[] = [
     { id: 'dashboard', label: 'Dashboard Tempat Praktik', shortLabel: 'Beranda', icon: Home },
+    { id: 'cari_siswa', label: 'Cari Siswa', shortLabel: 'Cari', icon: Search },
     {
       id: 'validasi',
       label: 'Validasi & Evaluasi',
@@ -1607,8 +1658,21 @@ export const IndustryAdminWorkspace: React.FC = () => {
                           {stu?.name} · {req.kind === 'izin' ? 'Izin' : 'Sakit'} ({req.targetDate},{' '}
                           {req.durationDays} hari)
                         </div>
-                        <div className="text-xs text-slate-600">
-                          {req.letterType} · Lampiran: {req.attachmentName}
+                        <div className="text-xs text-slate-600 flex flex-wrap items-center gap-x-2 gap-y-1">
+                          <span>
+                            {req.letterType} · Lampiran: {req.attachmentName}
+                          </span>
+                          {req.attachmentUrl && sanitizeExternalHttpUrl(req.attachmentUrl).normalized && (
+                            <a
+                              href={sanitizeExternalHttpUrl(req.attachmentUrl).normalized!}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-blue-700 font-semibold hover:underline"
+                            >
+                              <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                              Buka Lampiran (Drive/Sosmed)
+                            </a>
+                          )}
                         </div>
                       </div>
                       <StatusLabel value={req.status} />
@@ -1732,6 +1796,15 @@ export const IndustryAdminWorkspace: React.FC = () => {
               </button>
             </div>
             <form onSubmit={handleSaveLocationIdentity} className="space-y-3">
+              <GoogleMapsLinkImporter
+                key={location?.id ?? 'adm-new-loc'}
+                initialUrl={locGoogleViewUrl}
+                existingPhotos={locGooglePhotos}
+                existingSyncedAt={locGoogleSyncedAt}
+                onResolveUrl={resolveGoogleMapsLink}
+                onApply={(data) => applyGoogleMapsData(data)}
+                disabled={isReadOnlyArchive}
+              />
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label htmlFor="adm-loc-name" className="block text-xs font-semibold text-slate-700 mb-1">
@@ -1761,50 +1834,24 @@ export const IndustryAdminWorkspace: React.FC = () => {
                   />
                 </div>
               </div>
-              <div>
-                <label htmlFor="adm-loc-addr" className="block text-xs font-semibold text-slate-700 mb-1">
-                  Alamat Lengkap Tempat Praktik
-                </label>
-                <input
-                  id="adm-loc-addr"
-                  type="text"
-                  required
-                  value={locAddress}
-                  onChange={(e) => setLocAddress(e.target.value)}
-                  placeholder="Jl. Raya Kalibukbuk, Buleleng, Bali"
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
-                />
-              </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label htmlFor="adm-loc-lat" className="block text-xs font-semibold text-slate-700 mb-1">
-                    Latitude GPS
+                <div className="sm:col-span-2">
+                  <label htmlFor="adm-loc-addr" className="block text-xs font-semibold text-slate-700 mb-1">
+                    Alamat Lengkap Tempat Praktik
                   </label>
                   <input
-                    id="adm-loc-lat"
+                    id="adm-loc-addr"
                     type="text"
                     required
-                    value={locLat}
-                    onChange={(e) => setLocLat(e.target.value)}
-                    className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="adm-loc-lng" className="block text-xs font-semibold text-slate-700 mb-1">
-                    Longitude GPS
-                  </label>
-                  <input
-                    id="adm-loc-lng"
-                    type="text"
-                    required
-                    value={locLng}
-                    onChange={(e) => setLocLng(e.target.value)}
-                    className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
+                    value={locAddress}
+                    onChange={(e) => setLocAddress(e.target.value)}
+                    placeholder="Jl. Raya Kalibukbuk, Buleleng, Bali"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
                   />
                 </div>
                 <div>
                   <label htmlFor="adm-loc-rad" className="block text-xs font-semibold text-slate-700 mb-1">
-                    Radius Toleransi Presensi (Maks. 250 Meter)
+                    Radius Presensi (Maks. 250 m)
                   </label>
                   <input
                     id="adm-loc-rad"
@@ -1814,88 +1861,123 @@ export const IndustryAdminWorkspace: React.FC = () => {
                     required
                     value={locRadius}
                     onChange={(e) => setLocRadius(Number(e.target.value))}
-                    className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
+                    className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg"
                   />
                 </div>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-100">
-                <div>
-                  <label htmlFor="adm-loc-gview" className="block text-xs font-semibold text-slate-700 mb-1">
-                    Link Google View / Maps Tempat Praktik
-                  </label>
-                  <input
-                    id="adm-loc-gview"
-                    type="url"
-                    value={locGoogleViewUrl}
-                    onChange={(e) => setLocGoogleViewUrl(e.target.value)}
-                    placeholder="https://maps.google.com/?q=..."
-                    className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
-                  />
+              <details className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-3">
+                <summary className="text-xs font-semibold text-slate-700 cursor-pointer select-none">
+                  Koreksi Data Manual (Koordinat, Rating, Foto &amp; Ringkasan — Opsional)
+                </summary>
+                <div className="space-y-3 pt-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label htmlFor="adm-loc-lat" className="block text-xs font-semibold text-slate-700 mb-1">
+                        Latitude GPS
+                      </label>
+                      <input
+                        id="adm-loc-lat"
+                        type="text"
+                        required
+                        value={locLat}
+                        onChange={(e) => setLocLat(e.target.value)}
+                        className="w-full px-3 py-2 text-xs font-mono bg-white border border-slate-300 rounded-lg"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="adm-loc-lng" className="block text-xs font-semibold text-slate-700 mb-1">
+                        Longitude GPS
+                      </label>
+                      <input
+                        id="adm-loc-lng"
+                        type="text"
+                        required
+                        value={locLng}
+                        onChange={(e) => setLocLng(e.target.value)}
+                        className="w-full px-3 py-2 text-xs font-mono bg-white border border-slate-300 rounded-lg"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label htmlFor="adm-loc-gview" className="block text-xs font-semibold text-slate-700 mb-1">
+                        Link Google View / Maps
+                      </label>
+                      <input
+                        id="adm-loc-gview"
+                        type="url"
+                        value={locGoogleViewUrl}
+                        onChange={(e) => setLocGoogleViewUrl(e.target.value)}
+                        placeholder="https://maps.google.com/?q=..."
+                        className="w-full px-3 py-2 text-xs font-mono bg-white border border-slate-300 rounded-lg"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="adm-loc-gphoto" className="block text-xs font-semibold text-slate-700 mb-1">
+                        Foto Utama (URL / Proxy)
+                      </label>
+                      <input
+                        id="adm-loc-gphoto"
+                        type="text"
+                        value={locGooglePhotoUrl}
+                        onChange={(e) => setLocGooglePhotoUrl(e.target.value)}
+                        placeholder="Otomatis terisi dari link Google Maps"
+                        className="w-full px-3 py-2 text-xs font-mono bg-white border border-slate-300 rounded-lg"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label htmlFor="adm-loc-grating" className="block text-xs font-semibold text-slate-700 mb-1">
+                        Rating Google (1.0–5.0)
+                      </label>
+                      <input
+                        id="adm-loc-grating"
+                        type="number"
+                        step="0.1"
+                        min="1"
+                        max="5"
+                        value={locGoogleRating}
+                        onChange={(e) => setLocGoogleRating(e.target.value)}
+                        placeholder="4.8"
+                        className="w-full px-3 py-2 text-xs font-mono bg-white border border-slate-300 rounded-lg"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="adm-loc-gcount" className="block text-xs font-semibold text-slate-700 mb-1">
+                        Jumlah Ulasan Google
+                      </label>
+                      <input
+                        id="adm-loc-gcount"
+                        type="number"
+                        min="0"
+                        value={locGoogleReviewCount}
+                        onChange={(e) => setLocGoogleReviewCount(e.target.value)}
+                        placeholder="1250"
+                        className="w-full px-3 py-2 text-xs font-mono bg-white border border-slate-300 rounded-lg"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="adm-loc-gsummary" className="block text-xs font-semibold text-slate-700 mb-1">
+                        Ringkasan Review Google
+                      </label>
+                      <input
+                        id="adm-loc-gsummary"
+                        type="text"
+                        value={locGoogleReviewSummary}
+                        onChange={(e) => setLocGoogleReviewSummary(e.target.value)}
+                        placeholder="Otomatis terisi dari link Google Maps"
+                        className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
+                      />
+                    </div>
+                  </div>
                 </div>
-                <div>
-                  <label htmlFor="adm-loc-gphoto" className="block text-xs font-semibold text-slate-700 mb-1">
-                    Link Foto Google View (Opsional)
-                  </label>
-                  <input
-                    id="adm-loc-gphoto"
-                    type="url"
-                    value={locGooglePhotoUrl}
-                    onChange={(e) => setLocGooglePhotoUrl(e.target.value)}
-                    placeholder="https://lh3.googleusercontent.com/..."
-                    className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
-                  />
-                </div>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label htmlFor="adm-loc-grating" className="block text-xs font-semibold text-slate-700 mb-1">
-                    Rating Google (1.0–5.0)
-                  </label>
-                  <input
-                    id="adm-loc-grating"
-                    type="number"
-                    step="0.1"
-                    min="1"
-                    max="5"
-                    value={locGoogleRating}
-                    onChange={(e) => setLocGoogleRating(e.target.value)}
-                    placeholder="4.8"
-                    className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="adm-loc-gcount" className="block text-xs font-semibold text-slate-700 mb-1">
-                    Jumlah Ulasan Google
-                  </label>
-                  <input
-                    id="adm-loc-gcount"
-                    type="number"
-                    min="0"
-                    value={locGoogleReviewCount}
-                    onChange={(e) => setLocGoogleReviewCount(e.target.value)}
-                    placeholder="1250"
-                    className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="adm-loc-gsummary" className="block text-xs font-semibold text-slate-700 mb-1">
-                    Ringkasan Review Google
-                  </label>
-                  <input
-                    id="adm-loc-gsummary"
-                    type="text"
-                    value={locGoogleReviewSummary}
-                    onChange={(e) => setLocGoogleReviewSummary(e.target.value)}
-                    placeholder="Lingkungan kerja profesional, mentor ramah..."
-                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
-                  />
-                </div>
-              </div>
+              </details>
               <div className="pt-1 flex justify-end">
                 <button
                   type="submit"
                   disabled={isReadOnlyArchive}
-                  className="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-50"
+                  className="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-50 cursor-pointer"
                 >
                   {location ? 'Simpan Perubahan Lokasi' : 'Daftarkan Lokasi Praktik'}
                 </button>
@@ -1965,6 +2047,24 @@ export const IndustryAdminWorkspace: React.FC = () => {
             </div>
           </div>
         </div>
+      )}
+
+      {activeTab === 'cari_siswa' && (
+        <StudentSearchDetailPanel
+          db={db}
+          students={localStudents}
+          today={today}
+          heading="Pencarian & Detail Lengkap Siswa di Lokasi Ini"
+          subheading="Cari siswa aktif di tempat praktik ini berdasarkan Nama, NIK (16 digit), NIS, Kelas, atau Guru Pembimbing."
+          canUnlockJournal
+          onUnlockJournal={async (studentId) => {
+            const res = await unlockStudentJournalLock(studentId);
+            setFeedback({ ok: res.ok, message: res.message });
+          }}
+          canInspectLocation
+          onInspectLocation={(id) => setDetailLocationId(id)}
+          isReadOnlyArchive={isReadOnlyArchive}
+        />
       )}
 
       {activeTab === 'panduan' && (

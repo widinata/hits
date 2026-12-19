@@ -11,7 +11,10 @@ import {
   validatePracticeRadiusMeters,
   type ParsedMonthlyScheduleRow,
 } from '../../domain/rules.ts';
+import { sanitizeStoredPhotoUrl } from '../../lib/googleMapsUrl.ts';
 import type {
+  GooglePlacePhoto,
+  GooglePlaceReview,
   PlacementStatus,
   PracticeLocation,
   PracticeSchedule,
@@ -276,13 +279,66 @@ export async function savePracticeLocationDb(
         message: viewUrlCheck.error || 'Link Google View tempat praktik tidak valid.',
       };
     }
-    const photoUrlCheck = sanitizeExternalHttpUrl(input.googlePhotoUrl ?? null);
-    if (!photoUrlCheck.valid) {
-      return {
-        ok: false,
-        message: photoUrlCheck.error || 'Link foto Google View tempat praktik tidak valid.',
-      };
+    const rawPhotoUrl = (input.googlePhotoUrl ?? '').trim();
+    let normalizedPhotoUrl: string | null = existing?.googlePhotoUrl ?? null;
+    if (input.googlePhotoUrl !== undefined) {
+      if (!rawPhotoUrl) {
+        normalizedPhotoUrl = null;
+      } else {
+        const storedPhoto = sanitizeStoredPhotoUrl(rawPhotoUrl);
+        if (!storedPhoto) {
+          return {
+            ok: false,
+            message: 'Link foto Google View tempat praktik tidak valid.',
+          };
+        }
+        normalizedPhotoUrl = storedPhoto;
+      }
     }
+
+    const sanitizedPhotos: GooglePlacePhoto[] | null =
+      input.googlePhotos !== undefined
+        ? Array.isArray(input.googlePhotos)
+          ? input.googlePhotos
+              .slice(0, 8)
+              .map((p) => {
+                const safeUrl = sanitizeStoredPhotoUrl(String(p?.url ?? ''));
+                if (!safeUrl) return null;
+                const safeAuthorUri = sanitizeExternalHttpUrl(p?.authorUri ?? null);
+                return {
+                  url: safeUrl,
+                  authorName: p?.authorName ? String(p.authorName).trim().slice(0, 120) : null,
+                  authorUri: safeAuthorUri.valid ? safeAuthorUri.normalized : null,
+                };
+              })
+              .filter((item): item is NonNullable<typeof item> => item !== null)
+          : null
+        : existing?.googlePhotosJson ?? null;
+
+    const sanitizedReviews: GooglePlaceReview[] | null =
+      input.googleReviews !== undefined
+        ? Array.isArray(input.googleReviews)
+          ? input.googleReviews
+              .slice(0, 5)
+              .map((r) => {
+                const text = String(r?.text ?? '').trim().slice(0, 800);
+                const authorName = String(r?.authorName ?? 'Pengguna Google').trim().slice(0, 120);
+                if (!text && !authorName) return null;
+                const safeAuthorUri = sanitizeExternalHttpUrl(r?.authorUri ?? null);
+                const ratingNum = Number(r?.rating);
+                return {
+                  authorName,
+                  authorUri: safeAuthorUri.valid ? safeAuthorUri.normalized : null,
+                  rating: Number.isFinite(ratingNum)
+                    ? Math.round(Math.min(5, Math.max(1, ratingNum)) * 10) / 10
+                    : 5,
+                  relativeTime: r?.relativeTime ? String(r.relativeTime).trim().slice(0, 80) : null,
+                  text,
+                };
+              })
+              .filter((item): item is NonNullable<typeof item> => item !== null)
+          : null
+        : existing?.googleReviewsJson ?? null;
 
     const rawRating =
       input.googleRating !== null &&
@@ -308,8 +364,18 @@ export async function savePracticeLocationDb(
 
     const normalizedReviewSummary =
       input.googleReviewSummary !== undefined
-        ? (input.googleReviewSummary ?? '').trim().slice(0, 400) || null
+        ? (input.googleReviewSummary ?? '').trim().slice(0, 600) || null
         : existing?.googleReviewSummary ?? null;
+
+    const normalizedPlaceId =
+      input.googlePlaceId !== undefined
+        ? String(input.googlePlaceId ?? '').trim().slice(0, 200) || null
+        : existing?.googlePlaceId ?? null;
+
+    const normalizedSyncedAt =
+      input.googleSyncedAt !== undefined
+        ? String(input.googleSyncedAt ?? '').trim().slice(0, 80) || null
+        : existing?.googleSyncedAt ?? null;
 
     const payload = {
       id: locId,
@@ -326,13 +392,14 @@ export async function savePracticeLocationDb(
         input.googleViewUrl !== undefined
           ? viewUrlCheck.normalized
           : existing?.googleViewUrl ?? null,
-      googlePhotoUrl:
-        input.googlePhotoUrl !== undefined
-          ? photoUrlCheck.normalized
-          : existing?.googlePhotoUrl ?? null,
+      googlePhotoUrl: normalizedPhotoUrl,
       googleRating: normalizedRating,
       googleReviewCount: normalizedReviewCount,
       googleReviewSummary: normalizedReviewSummary,
+      googlePlaceId: normalizedPlaceId,
+      googlePhotosJson: sanitizedPhotos && sanitizedPhotos.length > 0 ? sanitizedPhotos : null,
+      googleReviewsJson: sanitizedReviews && sanitizedReviews.length > 0 ? sanitizedReviews : null,
+      googleSyncedAt: normalizedSyncedAt,
     };
 
     if (existing) {

@@ -20,6 +20,7 @@ import {
   deleteTeacherVisitDb,
   deleteUserBySuperAdminDb,
   deleteValidationScoreDb,
+  executeDailyCronSweepDb,
   importMonthlySchedulesDb,
   performCheckOutDb,
   performGpsCheckInDb,
@@ -59,6 +60,7 @@ import {
   type MutationResult,
 } from './db/mutations.ts';
 import {
+  countRecentFailedLogins,
   ensureSeededIfEmpty,
   exportUsersCsvForSuperAdmin,
   findUserRecordByEmail,
@@ -71,13 +73,33 @@ import {
   loadScopedDatabaseState,
   resetAllToSeedData,
 } from './db/repository.ts';
-import { users } from './db/schema.ts';
+import { students, users } from './db/schema.ts';
 import {
   APP_VERSION,
+  normalizeIdentityKey,
   validateRegistrationFields,
+  validateStudentNik,
 } from './domain/rules.ts';
 import type { RoleCode, User } from './domain/types.ts';
-import { hashPassword, signSessionToken, verifyPassword } from './lib/security.ts';
+import { verifyCronRequestAuthorization } from './lib/cronScheduler.ts';
+import {
+  extractClientIp,
+  formatRetryWaitIndonesian,
+  SlidingWindowRateLimiter,
+} from './lib/rateLimit.ts';
+import {
+  buildProxyPhotoUrl,
+  formatPlaceReviewsSummary,
+  isValidPlacesPhotoName,
+  parseGoogleMapsUrlMetadata,
+  validateGoogleMapsUrl,
+} from './lib/googleMapsUrl.ts';
+import {
+  hashPassword,
+  signSessionToken,
+  verifyPassword,
+  verifySessionToken,
+} from './lib/security.ts';
 import { requireAuth, type AuthRequest } from './middleware/auth.ts';
 
 function requireRole(
@@ -114,7 +136,25 @@ async function sendMutationWithState(
 
 export function createApiApp(): express.Express {
   const app = express();
+  app.set('trust proxy', 1);
   app.use(express.json({ limit: '15mb' }));
+
+  const loginIpBurstLimiter = new SlidingWindowRateLimiter({
+    maxAttempts: 20,
+    windowMs: 10 * 60 * 1000,
+  });
+  const loginFailedAccountLimiter = new SlidingWindowRateLimiter({
+    maxAttempts: 6,
+    windowMs: 15 * 60 * 1000,
+  });
+  const registerIpLimiter = new SlidingWindowRateLimiter({
+    maxAttempts: 5,
+    windowMs: 15 * 60 * 1000,
+  });
+  const passwordChangeLimiter = new SlidingWindowRateLimiter({
+    maxAttempts: 8,
+    windowMs: 15 * 60 * 1000,
+  });
   const allowedOrigins = (process.env.CORS_ORIGIN || '')
     .split(',')
     .map((s) => s.trim().replace(/\/+$/, ''))
@@ -158,6 +198,53 @@ export function createApiApp(): express.Express {
     const dbHealth = await checkDatabaseHealth();
     res.json({ ok: true, version: APP_VERSION, db: dbHealth });
   });
+
+  const handleDailyCronSweep = async (req: AuthRequest, res: Response) => {
+    try {
+      let isAuthenticatedSuperAdmin = false;
+      const authHeader = req.headers.authorization;
+      if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
+        const token = authHeader.slice('Bearer '.length).trim();
+        const session = token ? verifySessionToken(token) : null;
+        if (session) {
+          const userRow = await findUserRecordById(session.userId);
+          if (userRow && userRow.status === 'active' && userRow.role === 'super_admin') {
+            isAuthenticatedSuperAdmin = true;
+          }
+        }
+      }
+
+      const authRes = verifyCronRequestAuthorization({
+        authorizationHeader: req.headers.authorization,
+        cronSecret: process.env.CRON_SECRET,
+        isAuthenticatedSuperAdmin,
+        isDevMode:
+          process.env.NODE_ENV !== 'production' && !process.env.VERCEL,
+      });
+      if (!authRes.authorized) {
+        return res.status(401).json({
+          ok: false,
+          message: authRes.reason || 'Akses cron endpoint ditolak.',
+        });
+      }
+
+      const triggerSource =
+        req.headers['x-vercel-cron'] || !isAuthenticatedSuperAdmin
+          ? 'vercel-cron'
+          : 'manual';
+      const result = await executeDailyCronSweepDb(triggerSource);
+      return res.json(result);
+    } catch (error: any) {
+      console.error('Cron daily sweep failed:', error);
+      return res.status(500).json({
+        ok: false,
+        message: error?.message || 'Gagal menjalankan pemindaian cron harian.',
+      });
+    }
+  };
+
+  app.get('/api/cron/daily-sweep', handleDailyCronSweep);
+  app.post('/api/cron/daily-sweep', handleDailyCronSweep);
 
   app.use('/api/actions', async (req, res, next) => {
     if (
@@ -212,6 +299,18 @@ export function createApiApp(): express.Express {
 
   app.post('/api/auth/login', async (req, res) => {
     try {
+      const clientIp = extractClientIp(req);
+      const ipBurst = loginIpBurstLimiter.consume(`ip:${clientIp}`);
+      if (!ipBurst.allowed) {
+        res.setHeader('Retry-After', String(ipBurst.retryAfterSeconds));
+        return res.status(429).json({
+          ok: false,
+          message: `Terlalu banyak percobaan login dari jaringan ini. Silakan tunggu ${formatRetryWaitIndonesian(
+            ipBurst.retryAfterSeconds
+          )} sebelum mencoba lagi.`,
+        });
+      }
+
       await ensureSeededIfEmpty();
       const email = String(req.body?.email ?? '').trim().toLowerCase();
       const password = String(req.body?.password ?? '');
@@ -223,10 +322,39 @@ export function createApiApp(): express.Express {
         });
       }
 
+      const accountKey = `acct:${clientIp}:${email}`;
+      const memStatus = loginFailedAccountLimiter.peek(accountKey);
+      if (!memStatus.allowed) {
+        res.setHeader('Retry-After', String(memStatus.retryAfterSeconds));
+        return res.status(429).json({
+          ok: false,
+          message: `Akun dibatasi sementara karena beberapa kali gagal login. Coba lagi dalam ${formatRetryWaitIndonesian(
+            memStatus.retryAfterSeconds
+          )}.`,
+        });
+      }
+
+      // Serverless-safe check against persistent login_logs failures in the last 15 minutes
+      const sinceIso = new Date(Date.now() - 15 * 60 * 1000).toISOString().slice(0, 19);
+      const recentFails = await countRecentFailedLogins({
+        email,
+        ipAddress: clientIp,
+        sinceIso,
+      });
+      if (recentFails.byEmail >= 8 || recentFails.byIp >= 20) {
+        res.setHeader('Retry-After', '900');
+        return res.status(429).json({
+          ok: false,
+          message:
+            'Terlalu banyak percobaan kata sandi yang salah dalam 15 menit terakhir. Silakan tunggu 15 menit.',
+        });
+      }
+
       const userRow = await findUserRecordByEmail(email);
       const ts = new Date().toISOString().slice(0, 19);
 
       if (!userRow) {
+        loginFailedAccountLimiter.consume(accountKey);
         await insertLoginLog({
           id: `lin-${Date.now()}`,
           timestamp: ts,
@@ -234,7 +362,7 @@ export function createApiApp(): express.Express {
           userName: 'Tidak Dikenal',
           role: 'unknown',
           status: 'Failed',
-          ipAddress: req.ip || 'web-client',
+          ipAddress: clientIp,
           device: 'Web Browser',
           note: 'Email tidak terdaftar',
         });
@@ -244,6 +372,7 @@ export function createApiApp(): express.Express {
       }
 
       if (!verifyPassword(password, userRow.passwordHash)) {
+        const failRes = loginFailedAccountLimiter.consume(accountKey);
         await insertLoginLog({
           id: `lin-${Date.now()}`,
           timestamp: ts,
@@ -251,12 +380,23 @@ export function createApiApp(): express.Express {
           userName: userRow.name,
           role: userRow.role as RoleCode,
           status: 'Failed',
-          ipAddress: req.ip || 'web-client',
+          ipAddress: clientIp,
           device: 'Web Browser',
           note: 'Kata sandi tidak sesuai',
         });
+        if (!failRes.allowed) {
+          res.setHeader('Retry-After', String(failRes.retryAfterSeconds));
+          return res.status(429).json({
+            ok: false,
+            message: `Terlalu banyak percobaan kata sandi salah. Silakan tunggu ${formatRetryWaitIndonesian(
+              failRes.retryAfterSeconds
+            )}.`,
+          });
+        }
         return res.status(401).json({ ok: false, message: 'Kata sandi salah.' });
       }
+
+      loginFailedAccountLimiter.reset(accountKey);
 
       if (userRow.status === 'locked') {
         return res.status(403).json({
@@ -341,6 +481,18 @@ export function createApiApp(): express.Express {
 
   app.post('/api/auth/register', async (req, res) => {
     try {
+      const clientIp = extractClientIp(req);
+      const regLimit = registerIpLimiter.consume(`reg:${clientIp}`);
+      if (!regLimit.allowed) {
+        res.setHeader('Retry-After', String(regLimit.retryAfterSeconds));
+        return res.status(429).json({
+          ok: false,
+          message: `Terlalu banyak percobaan pendaftaran akun dari jaringan ini. Silakan tunggu ${formatRetryWaitIndonesian(
+            regLimit.retryAfterSeconds
+          )}.`,
+        });
+      }
+
       await ensureSeededIfEmpty();
       const rawRole = String(req.body?.role ?? 'siswa');
       if (rawRole !== 'siswa' && rawRole !== 'guru' && rawRole !== 'admin_industri') {
@@ -350,12 +502,14 @@ export function createApiApp(): express.Express {
         });
       }
 
+      const rawNik = String(req.body?.nik ?? '').trim();
       const input = {
         name: String(req.body?.name ?? ''),
         email: String(req.body?.email ?? ''),
         phone: String(req.body?.phone ?? ''),
         password: String(req.body?.password ?? ''),
         identityNumber: String(req.body?.identityNumber ?? ''),
+        nik: rawNik,
         role: rawRole as RoleCode,
       };
 
@@ -364,12 +518,48 @@ export function createApiApp(): express.Express {
         return res.status(400).json({ ok: false, message: validationErr });
       }
 
+      let normalizedNik: string | null = null;
+      if (input.role === 'siswa') {
+        const nikCheck = validateStudentNik(rawNik, { required: Boolean(rawNik) });
+        if (!nikCheck.valid) {
+          return res.status(400).json({ ok: false, message: nikCheck.error });
+        }
+        normalizedNik = nikCheck.normalized;
+      }
+
       const cleanEmail = input.email.trim().toLowerCase();
-      const existing = await findUserRecordByEmail(cleanEmail);
+      const [existing, allUsers, allStudents] = await Promise.all([
+        findUserRecordByEmail(cleanEmail),
+        input.role === 'siswa' ? db.select().from(users) : Promise.resolve([]),
+        input.role === 'siswa' ? db.select().from(students) : Promise.resolve([]),
+      ]);
       if (existing) {
         return res
           .status(400)
           .json({ ok: false, message: 'Email sudah terdaftar di sistem.' });
+      }
+      if (input.role === 'siswa') {
+        const nisKey = normalizeIdentityKey(input.identityNumber);
+        const dupStuNis = allStudents.find((s) => normalizeIdentityKey(s.nis) === nisKey);
+        const dupUserNis = allUsers.find(
+          (u) => u.role === 'siswa' && normalizeIdentityKey(u.identityNumber) === nisKey
+        );
+        if (dupStuNis || dupUserNis) {
+          return res.status(409).json({
+            ok: false,
+            message: `NIS siswa "${input.identityNumber.trim()}" sudah terdaftar di sistem. Satu siswa tidak boleh memiliki akun ganda.`,
+          });
+        }
+        if (normalizedNik) {
+          const dupStuNik = allStudents.find((s) => s.nik === normalizedNik);
+          const dupUserNik = allUsers.find((u) => u.nik === normalizedNik);
+          if (dupStuNik || dupUserNik) {
+            return res.status(409).json({
+              ok: false,
+              message: `NIK siswa "${normalizedNik}" sudah terdaftar di sistem. Satu NIK hanya dapat digunakan untuk satu akun siswa.`,
+            });
+          }
+        }
       }
 
       const ts = new Date().toISOString().slice(0, 19);
@@ -385,6 +575,7 @@ export function createApiApp(): express.Express {
         role: input.role,
         status: 'pending_approval',
         identityNumber: input.identityNumber.trim(),
+        nik: normalizedNik,
         otpVerified: true,
         createdAt: ts,
       });
@@ -399,7 +590,7 @@ export function createApiApp(): express.Express {
         module: 'Akun',
         recordId: targetUserId,
         beforeData: null,
-        afterData: `Role diminta: ${input.role} · Status: pending_approval`,
+        afterData: `Role diminta: ${input.role} · NIK: ${normalizedNik ?? '-'} · Status: pending_approval`,
         reason: 'Pendaftaran mandiri pengguna menunggu persetujuan Super Admin',
         ipAddress: req.ip || 'web-client',
         device: 'Web Browser',
@@ -1112,6 +1303,491 @@ export function createApiApp(): express.Express {
     }
   });
 
+  app.post(
+    '/api/locations/resolve-google-maps',
+    requireAuth,
+    async (req: AuthRequest, res) => {
+      const actor = requireRole(req, res, ['admin_industri', 'super_admin']);
+      if (!actor) return;
+
+      const rawInputUrl = String(req.body?.url ?? '').trim();
+      const validation = validateGoogleMapsUrl(rawInputUrl);
+      if (!validation.ok) {
+        return res.status(400).json({ ok: false, message: validation.error });
+      }
+
+      const warnings: string[] = [];
+      let currentUrl = validation.url.toString();
+
+      // Safely resolve short Google Maps redirects while strictly re-validating every hop (SSRF defense).
+      const MAX_HOPS = 5;
+      for (let hop = 0; hop < MAX_HOPS; hop++) {
+        let host = '';
+        try {
+          host = new URL(currentUrl).hostname.toLowerCase();
+        } catch {
+          break;
+        }
+        const isShortLink =
+          host === 'maps.app.goo.gl' || host === 'goo.gl';
+        if (!isShortLink && /!3d-?\d|@-?\d/.test(currentUrl)) {
+          break;
+        }
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 8000);
+        try {
+          const hopResp = await fetch(currentUrl, {
+            method: 'GET',
+            redirect: 'manual',
+            signal: controller.signal,
+            headers: {
+              'User-Agent': 'SimaPraktik-HITS/1.3 (LocationResolver)',
+              Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.1',
+            },
+          });
+          clearTimeout(timeout);
+
+          if (hopResp.status >= 300 && hopResp.status < 400) {
+            const locHeader = hopResp.headers.get('location');
+            if (!locHeader) break;
+            const nextCandidate = new URL(locHeader, currentUrl).toString();
+            const nextCheck = validateGoogleMapsUrl(nextCandidate);
+            if (!nextCheck.ok) {
+              return res.status(400).json({
+                ok: false,
+                message: 'Tujuan redirect tautan bukan domain resmi Google Maps.',
+              });
+            }
+            currentUrl = nextCheck.url.toString();
+            continue;
+          }
+          break;
+        } catch {
+          clearTimeout(timeout);
+          warnings.push(
+            'Tautan pendek tidak dapat diurai penuh oleh server saat ini; menggunakan metadata URL yang tersedia.'
+          );
+          break;
+        }
+      }
+
+      const parsedMeta = parseGoogleMapsUrlMetadata(currentUrl);
+      const mapsApiKey = (
+        process.env.VITE_GOOGLE_MAPS_API_KEY ||
+        process.env.GOOGLE_MAPS_API_KEY ||
+        ''
+      ).trim();
+
+      const buildFallbackPayload = () => ({
+        googlePlaceId: parsedMeta.placeId,
+        googleViewUrl: currentUrl,
+        name: parsedMeta.placeName,
+        address: null as string | null,
+        latitude: parsedMeta.latitude,
+        longitude: parsedMeta.longitude,
+        googleRating: null as number | null,
+        googleReviewCount: null as number | null,
+        googleReviewSummary: null as string | null,
+        googlePhotos: [] as Array<{
+          url: string;
+          authorName?: string | null;
+          authorUri?: string | null;
+        }>,
+        googleReviews: [] as Array<{
+          authorName: string;
+          authorUri?: string | null;
+          rating: number;
+          relativeTime?: string | null;
+          text: string;
+        }>,
+        googleSyncedAt: new Date().toISOString(),
+      });
+
+      if (!mapsApiKey) {
+        if (parsedMeta.latitude === null || parsedMeta.longitude === null) {
+          return res.status(400).json({
+            ok: false,
+            source: 'url_only',
+            message:
+              'Koordinat tidak ditemukan dari tautan tersebut. Pastikan menyalin link penuh tempat dari Google Maps (atau aktifkan API Key Google Maps di server).',
+          });
+        }
+        warnings.push(
+          'Koordinat dan nama tempat berhasil diambil langsung dari link Google Maps. Untuk menarik foto, rating, ulasan, dan ringkasan review otomatis, pastikan secret Google Maps API Key sudah aktif di server.'
+        );
+        return res.json({
+          ok: true,
+          source: 'url_only',
+          warnings,
+          message:
+            'Data koordinat berhasil diambil dari tautan Google Maps. Foto & ulasan akan otomatis tertarik setelah Google Maps Places API aktif.',
+          data: buildFallbackPayload(),
+        });
+      }
+
+      const FULL_FIELD_MASK =
+        'id,displayName,formattedAddress,location,rating,userRatingCount,reviews,reviewSummary,photos,googleMapsUri';
+      const BASIC_FIELD_MASK =
+        'id,displayName,formattedAddress,location,rating,userRatingCount,googleMapsUri';
+
+      const isQuotaError = (status: number, bodyText: string) =>
+        status === 429 ||
+        bodyText.includes('RESOURCE_EXHAUSTED') ||
+        bodyText.includes('OVER_QUERY_LIMIT') ||
+        bodyText.toLowerCase().includes('quota exceeded');
+
+      const fetchPlace = async (fieldMask: string) => {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 9000);
+        try {
+          // Prefer exact Place Details when a ChIJ placeId is extracted.
+          if (parsedMeta.placeId && parsedMeta.placeId.startsWith('ChIJ')) {
+            const url = `https://places.googleapis.com/v1/places/${encodeURIComponent(
+              parsedMeta.placeId
+            )}?languageCode=id`;
+            const resp = await fetch(url, {
+              method: 'GET',
+              headers: {
+                'X-Goog-Api-Key': mapsApiKey,
+                'X-Goog-FieldMask': fieldMask,
+              },
+              signal: controller.signal,
+            });
+            const text = await resp.text();
+            return { resp, text, isSearch: false };
+          }
+
+          const queryText =
+            parsedMeta.placeName ||
+            (parsedMeta.latitude !== null && parsedMeta.longitude !== null
+              ? `${parsedMeta.latitude},${parsedMeta.longitude}`
+              : '');
+          if (!queryText) {
+            return null;
+          }
+
+          const body: Record<string, unknown> = {
+            textQuery: queryText,
+            languageCode: 'id',
+            pageSize: 1,
+          };
+          if (parsedMeta.latitude !== null && parsedMeta.longitude !== null) {
+            body.locationBias = {
+              circle: {
+                center: {
+                  latitude: parsedMeta.latitude,
+                  longitude: parsedMeta.longitude,
+                },
+                radius: 250.0,
+              },
+            };
+          }
+
+          const searchMask = fieldMask
+            .split(',')
+            .map((f) => `places.${f}`)
+            .join(',');
+
+          const resp = await fetch(
+            'https://places.googleapis.com/v1/places:searchText',
+            {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'X-Goog-Api-Key': mapsApiKey,
+                'X-Goog-FieldMask': searchMask,
+              },
+              body: JSON.stringify(body),
+              signal: controller.signal,
+            }
+          );
+          const text = await resp.text();
+          return { resp, text, isSearch: true };
+        } finally {
+          clearTimeout(timeout);
+        }
+      };
+
+      try {
+        let source: 'places_api' | 'places_api_basic' = 'places_api';
+        let attempt = await fetchPlace(FULL_FIELD_MASK);
+
+        if (!attempt) {
+          if (parsedMeta.latitude !== null && parsedMeta.longitude !== null) {
+            warnings.push(
+              'Nama tempat tidak terbaca dari link; koordinat tetap diambil langsung dari tautan.'
+            );
+            return res.json({
+              ok: true,
+              source: 'url_only',
+              warnings,
+              message: 'Koordinat berhasil diambil dari tautan Google Maps.',
+              data: buildFallbackPayload(),
+            });
+          }
+          return res.status(400).json({
+            ok: false,
+            message: 'Tautan Google Maps tidak memuat nama tempat atau koordinat yang cukup.',
+          });
+        }
+
+        if (isQuotaError(attempt.resp.status, attempt.text)) {
+          return res.status(429).json({
+            ok: false,
+            quotaExceeded: true,
+            message:
+              'Kuota Google Maps API sedang mencapai batas sementara. Coba lagi nanti atau periksa pengaturan penagihan Google Cloud.',
+          });
+        }
+
+        // Demo key excludes photos/reviews/reviewSummary on HTTP 400/403; retry once with basic supported mask.
+        if (
+          !attempt.resp.ok &&
+          (attempt.resp.status === 400 || attempt.resp.status === 403)
+        ) {
+          const basicAttempt = await fetchPlace(BASIC_FIELD_MASK);
+          if (basicAttempt && isQuotaError(basicAttempt.resp.status, basicAttempt.text)) {
+            return res.status(429).json({
+              ok: false,
+              quotaExceeded: true,
+              message:
+                'Kuota Google Maps API sedang mencapai batas sementara. Coba lagi nanti atau periksa pengaturan penagihan Google Cloud.',
+            });
+          }
+          if (basicAttempt && basicAttempt.resp.ok) {
+            attempt = basicAttempt;
+            source = 'places_api_basic';
+            warnings.push(
+              'Key Google Maps aktif saat ini mendukung nama, alamat, koordinat, dan rating dasar. Foto & ulasan individual memerlukan Google Places API (New) penuh.'
+            );
+          }
+        }
+
+        if (!attempt.resp.ok) {
+          if (parsedMeta.latitude !== null && parsedMeta.longitude !== null) {
+            warnings.push(
+              'Detail penuh Google Places tidak tersedia saat ini; koordinat dan nama tempat tetap diambil dari link Google Maps.'
+            );
+            return res.json({
+              ok: true,
+              source: 'url_only',
+              warnings,
+              message:
+                'Koordinat berhasil diambil dari tautan Google Maps (data Places tambahan tidak tersedia).',
+              data: buildFallbackPayload(),
+            });
+          }
+          return res.status(502).json({
+            ok: false,
+            message:
+              'Gagal membaca detail tempat dari Google Maps API. Pastikan tautan mengarah ke lokasi bisnis yang valid.',
+          });
+        }
+
+        const rawJson = JSON.parse(attempt.text) as Record<string, any>;
+        const place: Record<string, any> | null = attempt.isSearch
+          ? Array.isArray(rawJson?.places) && rawJson.places.length > 0
+            ? rawJson.places[0]
+            : null
+          : rawJson;
+
+        if (!place) {
+          if (parsedMeta.latitude !== null && parsedMeta.longitude !== null) {
+            warnings.push(
+              'Tempat belum cocok di indeks Places; koordinat tetap diambil langsung dari tautan.'
+            );
+            return res.json({
+              ok: true,
+              source: 'url_only',
+              warnings,
+              message: 'Koordinat berhasil diambil dari tautan Google Maps.',
+              data: buildFallbackPayload(),
+            });
+          }
+          return res.status(404).json({
+            ok: false,
+            message: 'Lokasi tidak ditemukan di Google Maps Places.',
+          });
+        }
+
+        const photos = Array.isArray(place.photos)
+          ? place.photos
+              .slice(0, 8)
+              .map((ph: any) => {
+                const name = String(ph?.name ?? '');
+                if (!isValidPlacesPhotoName(name)) return null;
+                const firstAttr = Array.isArray(ph?.authorAttributions)
+                  ? ph.authorAttributions[0]
+                  : null;
+                return {
+                  url: buildProxyPhotoUrl(name, 1200),
+                  authorName: firstAttr?.displayName
+                    ? String(firstAttr.displayName).trim().slice(0, 120)
+                    : null,
+                  authorUri: firstAttr?.uri
+                    ? String(firstAttr.uri).trim().slice(0, 500)
+                    : null,
+                };
+              })
+              .filter(Boolean)
+          : [];
+
+        const reviews = Array.isArray(place.reviews)
+          ? place.reviews
+              .slice(0, 5)
+              .map((rv: any) => {
+                const attr = rv?.authorAttribution ?? {};
+                const text = String(rv?.text?.text ?? rv?.originalText?.text ?? '').trim();
+                const rating = Number(rv?.rating);
+                return {
+                  authorName: attr?.displayName
+                    ? String(attr.displayName).trim().slice(0, 120)
+                    : 'Pengguna Google',
+                  authorUri: attr?.uri
+                    ? String(attr.uri).trim().slice(0, 500)
+                    : null,
+                  rating: Number.isFinite(rating) ? Math.min(5, Math.max(1, rating)) : 5,
+                  relativeTime: rv?.relativePublishTimeDescription
+                    ? String(rv.relativePublishTimeDescription).trim().slice(0, 80)
+                    : null,
+                  text: text.slice(0, 800),
+                };
+              })
+          : [];
+
+        const rating =
+          typeof place.rating === 'number' && Number.isFinite(place.rating)
+            ? Math.round(place.rating * 10) / 10
+            : null;
+        const reviewCount =
+          typeof place.userRatingCount === 'number' && Number.isFinite(place.userRatingCount)
+            ? Math.round(place.userRatingCount)
+            : null;
+        const directSummary =
+          place?.reviewSummary?.text?.text ||
+          place?.editorialSummary?.text ||
+          null;
+        const summaryText = formatPlaceReviewsSummary({
+          editorialOrAiSummary: directSummary,
+          rating,
+          reviewCount,
+          reviewsCountReturned: reviews.length,
+        });
+
+        const lat =
+          typeof place?.location?.latitude === 'number'
+            ? Math.round(place.location.latitude * 1_000_000) / 1_000_000
+            : parsedMeta.latitude;
+        const lng =
+          typeof place?.location?.longitude === 'number'
+            ? Math.round(place.location.longitude * 1_000_000) / 1_000_000
+            : parsedMeta.longitude;
+
+        return res.json({
+          ok: true,
+          source,
+          warnings,
+          message:
+            source === 'places_api'
+              ? `Data lengkap berhasil diambil dari Google Maps (${photos.length} foto, ${reviews.length} ulasan).`
+              : 'Data dasar tempat berhasil diambil dari Google Maps.',
+          data: {
+            googlePlaceId: place.id ? String(place.id) : parsedMeta.placeId,
+            googleViewUrl: place.googleMapsUri
+              ? String(place.googleMapsUri)
+              : currentUrl,
+            name: place?.displayName?.text
+              ? String(place.displayName.text)
+              : parsedMeta.placeName,
+            address: place.formattedAddress ? String(place.formattedAddress) : null,
+            latitude: lat,
+            longitude: lng,
+            googleRating: rating,
+            googleReviewCount: reviewCount,
+            googleReviewSummary: summaryText,
+            googlePhotos: photos,
+            googleReviews: reviews,
+            googleSyncedAt: new Date().toISOString(),
+          },
+        });
+      } catch (err: any) {
+        console.error('resolve-google-maps failed:', err);
+        if (parsedMeta.latitude !== null && parsedMeta.longitude !== null) {
+          warnings.push(
+            'Terjadi kendala saat menghubungi Places API; koordinat tetap diambil dari tautan Google Maps.'
+          );
+          return res.json({
+            ok: true,
+            source: 'url_only',
+            warnings,
+            message: 'Koordinat berhasil diambil dari tautan Google Maps.',
+            data: buildFallbackPayload(),
+          });
+        }
+        return res.status(500).json({
+          ok: false,
+          message: err?.message || 'Gagal memproses tautan Google Maps.',
+        });
+      }
+    }
+  );
+
+  app.get('/api/locations/google-photo', async (req, res) => {
+    const rawName = String(req.query.name ?? '').trim();
+    if (!isValidPlacesPhotoName(rawName)) {
+      return res.status(400).json({ ok: false, message: 'Referensi foto tidak valid.' });
+    }
+    const maxWidthPx = Math.min(
+      1600,
+      Math.max(200, Math.round(Number(req.query.maxWidthPx) || 1200))
+    );
+    const mapsApiKey = (
+      process.env.VITE_GOOGLE_MAPS_API_KEY ||
+      process.env.GOOGLE_MAPS_API_KEY ||
+      ''
+    ).trim();
+    if (!mapsApiKey) {
+      return res.status(503).json({
+        ok: false,
+        message: 'Google Maps API Key belum tersedia di server untuk memuat foto Places.',
+      });
+    }
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 9000);
+    try {
+      const upstreamUrl = `https://places.googleapis.com/v1/${rawName}/media?maxWidthPx=${maxWidthPx}`;
+      const upstream = await fetch(upstreamUrl, {
+        method: 'GET',
+        headers: { 'X-Goog-Api-Key': mapsApiKey },
+        signal: controller.signal,
+      });
+      clearTimeout(timeout);
+
+      if (upstream.status === 429) {
+        return res.status(429).json({
+          ok: false,
+          quotaExceeded: true,
+          message: 'Kuota Google Maps API tercapai.',
+        });
+      }
+      if (!upstream.ok) {
+        return res.status(upstream.status).end();
+      }
+      const contentType = upstream.headers.get('content-type') || 'image/jpeg';
+      if (!contentType.toLowerCase().startsWith('image/')) {
+        return res.status(502).end();
+      }
+      const buf = Buffer.from(await upstream.arrayBuffer());
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      return res.status(200).send(buf);
+    } catch {
+      clearTimeout(timeout);
+      return res.status(502).end();
+    }
+  });
+
   app.delete('/api/actions/locations/:id', requireAuth, async (req: AuthRequest, res) => {
     const actor = requireRole(req, res, ['super_admin']);
     if (!actor) return;
@@ -1427,6 +2103,16 @@ export function createApiApp(): express.Express {
       return res.status(403).json({
         ok: false,
         message: 'Tidak dapat mengubah kata sandi akun saat mode uji coba peran aktif.',
+      });
+    }
+    const pwLimit = passwordChangeLimiter.consume(`pw:${actor.id}`);
+    if (!pwLimit.allowed) {
+      res.setHeader('Retry-After', String(pwLimit.retryAfterSeconds));
+      return res.status(429).json({
+        ok: false,
+        message: `Terlalu banyak percobaan ubah kata sandi. Silakan tunggu ${formatRetryWaitIndonesian(
+          pwLimit.retryAfterSeconds
+        )}.`,
       });
     }
     try {

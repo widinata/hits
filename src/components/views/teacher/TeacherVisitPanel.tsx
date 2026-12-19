@@ -4,13 +4,18 @@ import {
   Building2,
   CheckCircle2,
   Edit3,
+  ExternalLink,
   FileText,
+  Link2,
   Printer,
   Trash2,
-  Upload,
 } from 'lucide-react';
 import type { ActionResult } from '../../../context/AppStore';
-import { buildTeacherVisitObservationRoster } from '../../../domain/rules';
+import {
+  buildTeacherVisitObservationRoster,
+  sanitizeExternalHttpUrl,
+  validatePublicAttachmentLink,
+} from '../../../domain/rules';
 import type {
   AttendanceRecord,
   PracticeLocation,
@@ -200,40 +205,6 @@ export const TeacherVisitPanel: React.FC<TeacherVisitPanelProps> = ({
     setScoresByStudent(map);
   };
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const allowedTypes = [
-      'image/jpeg',
-      'image/jpg',
-      'image/png',
-      'image/webp',
-      'application/pdf',
-    ];
-    if (!allowedTypes.includes(file.type)) {
-      onFeedback({
-        ok: false,
-        message: 'Format file kunjungan harus JPG, PNG, WEBP, atau PDF.',
-      });
-      return;
-    }
-    if (file.size > 2_500_000) {
-      onFeedback({
-        ok: false,
-        message: 'Ukuran file foto/dokumen maksimal 2,5 MB.',
-      });
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setAttachmentName(file.name);
-        setAttachmentDataUrl(reader.result);
-      }
-    };
-    reader.readAsDataURL(file);
-  };
-
   const updateStudentScore = (
     studentId: string,
     patch: Partial<DraftObservationScore>
@@ -241,13 +212,11 @@ export const TeacherVisitPanel: React.FC<TeacherVisitPanelProps> = ({
     setScoresByStudent((prev) => ({
       ...prev,
       [studentId]: {
-        ...(prev[studentId] ?? {
-          disciplineScore: 4,
-          workAttitudeEthicsScore: 4,
-          initiativeLearningScore: 4,
-          competencyPerformanceScore: 4,
-          note: '',
-        }),
+        disciplineScore: prev[studentId]?.disciplineScore ?? 4,
+        workAttitudeEthicsScore: prev[studentId]?.workAttitudeEthicsScore ?? 4,
+        initiativeLearningScore: prev[studentId]?.initiativeLearningScore ?? 4,
+        competencyPerformanceScore: prev[studentId]?.competencyPerformanceScore ?? 4,
+        note: prev[studentId]?.note ?? '',
         ...patch,
       },
     }));
@@ -259,12 +228,23 @@ export const TeacherVisitPanel: React.FC<TeacherVisitPanelProps> = ({
       onFeedback({ ok: false, message: 'Pilih tempat praktik tujuan kunjungan terlebih dahulu.' });
       return;
     }
-    if (!attachmentDataUrl && !attachmentName.trim()) {
-      onFeedback({
-        ok: false,
-        message: 'Unggah foto atau dokumen bukti kunjungan tempat praktik terlebih dahulu.',
+
+    const trimmedUrl = (attachmentDataUrl ?? '').trim();
+    const isLegacyDataUrl = trimmedUrl.startsWith('data:');
+    if (!isLegacyDataUrl) {
+      const linkCheck = validatePublicAttachmentLink(trimmedUrl, {
+        required: true,
+        label: 'Link bukti foto/dokumen kunjungan (Google Drive / Media Sosial)',
       });
-      return;
+      if (!linkCheck.valid) {
+        onFeedback({
+          ok: false,
+          message:
+            linkCheck.error ||
+            'Masukkan link Google Drive (akses publik) atau link media sosial bukti kunjungan.',
+        });
+        return;
+      }
     }
 
     setSubmitting(true);
@@ -280,6 +260,18 @@ export const TeacherVisitPanel: React.FC<TeacherVisitPanelProps> = ({
       };
     });
 
+    const safeAttachmentLink =
+      attachmentDataUrl && !attachmentDataUrl.startsWith('data:')
+        ? sanitizeExternalHttpUrl(attachmentDataUrl).normalized
+        : attachmentDataUrl;
+    const derivedName =
+      attachmentName.trim() ||
+      (safeAttachmentLink?.includes('drive.google.com')
+        ? 'Bukti Kunjungan (Google Drive)'
+        : safeAttachmentLink
+        ? 'Bukti Kunjungan (Tautan Publik)'
+        : null);
+
     const res = await onSaveVisit({
       id: editingVisit?.id,
       locationId,
@@ -289,8 +281,8 @@ export const TeacherVisitPanel: React.FC<TeacherVisitPanelProps> = ({
       obstacles,
       specialNotes,
       adminInterviewSummary,
-      attachmentName: attachmentName.trim() || null,
-      attachmentDataUrl,
+      attachmentName: derivedName,
+      attachmentDataUrl: safeAttachmentLink,
       observations,
     });
     setSubmitting(false);
@@ -414,28 +406,55 @@ export const TeacherVisitPanel: React.FC<TeacherVisitPanelProps> = ({
             </div>
           </div>
 
-          <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-4 space-y-2.5">
-            <label htmlFor="vis-file" className="block text-xs font-bold text-slate-900">
-              Upload Foto atau Dokumen Bukti Kunjungan (JPG / PNG / WEBP / PDF, maks. 2,5 MB)
-            </label>
-            <div className="flex flex-col sm:flex-row sm:items-center gap-3">
-              <label className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg cursor-pointer w-fit">
-                <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-                Pilih Foto / Dokumen
-                <input
-                  id="vis-file"
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp,application/pdf"
-                  onChange={handleFileUpload}
-                  className="sr-only"
-                />
-              </label>
-              <span className="text-xs text-slate-600">
-                {attachmentName
-                  ? `Terlampir: ${attachmentName}`
-                  : 'Belum ada file dipilih'}
-              </span>
+          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
+            <div className="flex items-center gap-2">
+              <Link2 className="w-4 h-4 text-blue-700 shrink-0" aria-hidden="true" />
+              <div>
+                <label htmlFor="vis-link" className="block text-xs font-bold text-slate-900">
+                  Link Google Drive (Akses Publik) / Link Media Sosial Bukti Kunjungan (Wajib)
+                </label>
+                <p className="text-[11px] text-slate-600">
+                  Simpan foto atau berita acara kunjungan di Google Drive (<em>Siapa saja yang memiliki link</em>) atau media sosial publik, lalu tempel tautannya di bawah agar database tetap ringan.
+                </p>
+              </div>
             </div>
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+              <div className="sm:col-span-8">
+                <input
+                  id="vis-link"
+                  type="url"
+                  required={!attachmentDataUrl?.startsWith('data:')}
+                  value={attachmentDataUrl?.startsWith('data:') ? '' : attachmentDataUrl ?? ''}
+                  onChange={(e) => setAttachmentDataUrl(e.target.value)}
+                  placeholder="https://drive.google.com/file/d/.../view?usp=sharing atau link Sosmed"
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                />
+              </div>
+              <div className="sm:col-span-4">
+                <input
+                  id="vis-link-name"
+                  type="text"
+                  aria-label="Label nama bukti kunjungan"
+                  value={attachmentName}
+                  onChange={(e) => setAttachmentName(e.target.value)}
+                  placeholder="Label singkat (mis. Foto Kunjungan Maya Sanur)"
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                />
+              </div>
+            </div>
+            {attachmentDataUrl &&
+              !attachmentDataUrl.startsWith('data:') &&
+              sanitizeExternalHttpUrl(attachmentDataUrl).normalized && (
+                <a
+                  href={sanitizeExternalHttpUrl(attachmentDataUrl).normalized!}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-700 hover:underline"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                  Uji Buka Tautan Bukti Kunjungan
+                </a>
+              )}
             {attachmentDataUrl && attachmentDataUrl.startsWith('data:image/') && (
               <img
                 src={attachmentDataUrl}
@@ -446,7 +465,7 @@ export const TeacherVisitPanel: React.FC<TeacherVisitPanelProps> = ({
             {attachmentDataUrl && attachmentDataUrl.startsWith('data:application/pdf') && (
               <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-800 bg-blue-50 border border-blue-200 px-3 py-1.5 rounded-lg">
                 <FileText className="w-4 h-4" aria-hidden="true" />
-                Dokumen PDF siap disimpan ({attachmentName})
+                Dokumen PDF lama tersimpan ({attachmentName})
               </div>
             )}
           </div>
@@ -751,6 +770,19 @@ export const TeacherVisitPanel: React.FC<TeacherVisitPanelProps> = ({
                     <strong className="text-blue-950">Wawancara Umum Admin Industri:</strong>{' '}
                     {v.adminInterviewSummary}
                   </p>
+                  {v.attachmentDataUrl &&
+                    !v.attachmentDataUrl.startsWith('data:') &&
+                    sanitizeExternalHttpUrl(v.attachmentDataUrl).normalized && (
+                      <a
+                        href={sanitizeExternalHttpUrl(v.attachmentDataUrl).normalized!}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-blue-200 text-xs font-semibold text-blue-700 hover:bg-blue-50"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                        Buka Bukti Kunjungan ({v.attachmentName || 'Google Drive / Sosmed'})
+                      </a>
+                    )}
                   {v.attachmentDataUrl && v.attachmentDataUrl.startsWith('data:image/') && (
                     <img
                       src={v.attachmentDataUrl}

@@ -23,6 +23,10 @@ import {
   LocationSlideshow,
   mapPublicLocationsToShowcase,
 } from './shared/LocationShowcaseAndDetail';
+import {
+  OfflineConnectivityBanner,
+  PWAInstallButton,
+} from './shared/PwaConnectivityControls';
 import { ThemeSwitcher } from './shared/ThemeSwitcher';
 import { ToastBanner, type FeedbackBanner } from './shared/ToastBanner';
 
@@ -50,6 +54,7 @@ export const AuthGate: React.FC = () => {
   const [regEmail, setRegEmail] = useState('');
   const [regPhone, setRegPhone] = useState('');
   const [regIdentity, setRegIdentity] = useState('');
+  const [regNik, setRegNik] = useState('');
   const [regRole, setRegRole] = useState<'siswa' | 'guru' | 'admin_industri'>('siswa');
   const [regPassword, setRegPassword] = useState('');
 
@@ -104,6 +109,7 @@ export const AuthGate: React.FC = () => {
       phone: regPhone,
       password: regPassword,
       identityNumber: regIdentity,
+      nik: regRole === 'siswa' ? regNik : undefined,
       role: regRole,
     });
     setSubmitting(false);
@@ -113,6 +119,7 @@ export const AuthGate: React.FC = () => {
       setRegEmail('');
       setRegPhone('');
       setRegIdentity('');
+      setRegNik('');
       setRegPassword('');
       setMode('login');
     }
@@ -284,9 +291,11 @@ export const AuthGate: React.FC = () => {
 
         {/* Right: Login / Registration Form */}
         <section className="lg:col-span-6 bg-white border border-[#E7E0D3] rounded-2xl p-6 sm:p-8 shadow-sm flex flex-col justify-center">
-          <div className="mb-3 flex justify-end">
+          <div className="mb-3 flex flex-wrap items-center justify-end gap-2">
+            <PWAInstallButton variant="compact" />
             <ThemeSwitcher variant="compact" />
           </div>
+          <OfflineConnectivityBanner />
           <div className="mb-5">
             <h2 className="text-lg font-bold text-[#112238]">
               {mode === 'login' ? 'Masuk ke Portal Praktik' : 'Pendaftaran Akun Baru'}
@@ -517,6 +526,30 @@ export const AuthGate: React.FC = () => {
                   />
                 </div>
               </div>
+              {regRole === 'siswa' && (
+                <div>
+                  <label
+                    htmlFor="reg-nik"
+                    className="block text-xs font-semibold text-slate-700 mb-1.5"
+                  >
+                    NIK Siswa (16 Digit — Kunci Unik Anti-Duplikat)
+                  </label>
+                  <input
+                    id="reg-nik"
+                    type="text"
+                    inputMode="numeric"
+                    required
+                    maxLength={16}
+                    value={regNik}
+                    onChange={(e) => setRegNik(e.target.value.replace(/\D/g, '').slice(0, 16))}
+                    placeholder="Contoh: 5108010101080001"
+                    className="w-full px-3.5 py-2.5 text-sm font-mono border border-[#D8CEBC] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#B6862C]"
+                  />
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    1 NIK hanya dapat digunakan oleh 1 akun siswa agar tidak terjadi data ganda.
+                  </p>
+                </div>
+              )}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label

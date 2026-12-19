@@ -659,11 +659,22 @@ export const StudentWorkspace: React.FC = () => {
     'Surat Keterangan Resmi'
   );
   const [reqAttachment, setReqAttachment] = useState('');
+  const [reqAttachmentUrl, setReqAttachmentUrl] = useState('');
   const [reqReason, setReqReason] = useState('');
 
   const handleLeaveSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!student) return;
+    const urlCheck = sanitizeExternalHttpUrl(reqAttachmentUrl);
+    if (!reqAttachmentUrl.trim() || !urlCheck.valid || !urlCheck.normalized) {
+      setFeedback({
+        ok: false,
+        message:
+          urlCheck.error ||
+          'Link Google Drive (akses publik) atau link media sosial surat izin/sakit wajib diisi (https://...).',
+      });
+      return;
+    }
     const res = await submitLeaveOrSickRequest({
       kind: reqKind,
       studentId: student.id,
@@ -671,7 +682,12 @@ export const StudentWorkspace: React.FC = () => {
       durationDays: reqDays,
       reason: reqReason,
       letterType: reqLetterType,
-      attachmentName: reqAttachment,
+      attachmentName:
+        reqAttachment.trim() ||
+        (urlCheck.normalized.includes('drive.google.com')
+          ? `${reqLetterType} (Google Drive)`
+          : `${reqLetterType} (Tautan Publik)`),
+      attachmentUrl: urlCheck.normalized,
     });
     setFeedback({
       ok: res.ok,
@@ -681,6 +697,7 @@ export const StudentWorkspace: React.FC = () => {
     if (res.ok) {
       setReqReason('');
       setReqAttachment('');
+      setReqAttachmentUrl('');
     }
   };
 
@@ -2074,18 +2091,37 @@ export const StudentWorkspace: React.FC = () => {
                 </select>
               </div>
 
-              <div>
-                <label htmlFor="req-file" className="block text-xs font-semibold text-slate-700 mb-1">
-                  Lampiran Surat (PDF / Foto) — Wajib
-                </label>
-                <input
-                  id="req-file"
-                  type="text"
-                  value={reqAttachment}
-                  onChange={(e) => setReqAttachment(e.target.value)}
-                  placeholder="Contoh: surat_izin_orangtua.pdf"
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
-                />
+              <div className="space-y-2">
+                <div>
+                  <label htmlFor="req-file-url" className="block text-xs font-semibold text-slate-700 mb-1">
+                    Link Google Drive (Akses Publik) / Link Sosmed Surat — Wajib
+                  </label>
+                  <input
+                    id="req-file-url"
+                    type="url"
+                    required
+                    value={reqAttachmentUrl}
+                    onChange={(e) => setReqAttachmentUrl(e.target.value)}
+                    placeholder="https://drive.google.com/file/d/.../view?usp=sharing"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                  />
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    Pastikan izin berbagi Google Drive diatur ke <em>Siapa saja yang memiliki link</em> agar Admin &amp; Guru dapat memverifikasi surat.
+                  </p>
+                </div>
+                <div>
+                  <label htmlFor="req-file" className="block text-xs font-semibold text-slate-700 mb-1">
+                    Keterangan / Nama Dokumen Lampiran (Opsional)
+                  </label>
+                  <input
+                    id="req-file"
+                    type="text"
+                    value={reqAttachment}
+                    onChange={(e) => setReqAttachment(e.target.value)}
+                    placeholder="Contoh: Surat Dokter Puskesmas / Surat Orang Tua"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                  />
+                </div>
               </div>
 
               <div>
@@ -2131,8 +2167,21 @@ export const StudentWorkspace: React.FC = () => {
                           {req.kind === 'izin' ? 'Izin' : 'Sakit'} ·{' '}
                           <span className="font-mono tabular-nums">{req.targetDate}</span> ({req.durationDays} hari)
                         </div>
-                        <div className="text-xs text-slate-600 mt-0.5">
-                          {req.letterType} · Lampiran: {req.attachmentName}
+                        <div className="text-xs text-slate-600 mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+                          <span>
+                            {req.letterType} · Lampiran: {req.attachmentName}
+                          </span>
+                          {req.attachmentUrl && sanitizeExternalHttpUrl(req.attachmentUrl).normalized && (
+                            <a
+                              href={sanitizeExternalHttpUrl(req.attachmentUrl).normalized!}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-blue-700 font-semibold hover:underline"
+                            >
+                              <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                              Buka Lampiran (Drive/Sosmed)
+                            </a>
+                          )}
                         </div>
                       </div>
                       <StatusLabel value={req.status} />

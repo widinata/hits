@@ -536,6 +536,35 @@ export function validateAvatarImageUrl(raw: string | null | undefined): {
   }
 }
 
+export function validatePublicAttachmentLink(
+  rawUrl: string | null | undefined,
+  options?: { required?: boolean; label?: string }
+): { valid: boolean; normalized: string | null; error?: string } {
+  const label = options?.label ?? 'Link lampiran Google Drive / Media Sosial';
+  const trimmed = (rawUrl ?? '').trim();
+  if (!trimmed) {
+    if (options?.required) {
+      return {
+        valid: false,
+        normalized: null,
+        error: `${label} wajib diisi (gunakan link Google Drive akses publik atau media sosial).`,
+      };
+    }
+    return { valid: true, normalized: null };
+  }
+  const checked = sanitizeExternalHttpUrl(trimmed);
+  if (!checked.valid || !checked.normalized) {
+    return {
+      valid: false,
+      normalized: null,
+      error:
+        checked.error ||
+        `${label} harus berupa tautan publik diawali https:// atau http://.`,
+    };
+  }
+  return { valid: true, normalized: checked.normalized };
+}
+
 /**
  * Evaluates H-1 rule for Izin and same-day allowance for Sakit.
  */
@@ -544,19 +573,47 @@ export function evaluateLeaveOrSickRequest(params: {
   targetDate: string;
   submittedDate: string;
   attachmentName: string;
+  attachmentUrl?: string | null;
   reason: string;
 }): {
   valid: boolean;
   isLateRequest: boolean;
   initialStatus: LeaveOrSickRequest['status'];
   error: string | null;
+  normalizedUrl: string | null;
+  resolvedAttachmentName: string;
 } {
+  const urlCheck = validatePublicAttachmentLink(params.attachmentUrl, {
+    required: false,
+    label: 'Link surat izin/sakit (Google Drive/Sosmed)',
+  });
+  if (!urlCheck.valid) {
+    return {
+      valid: false,
+      isLateRequest: false,
+      initialStatus: 'Revision Required',
+      error: urlCheck.error || 'Link lampiran surat tidak valid.',
+      normalizedUrl: null,
+      resolvedAttachmentName: params.attachmentName.trim(),
+    };
+  }
+
+  const resolvedAttachmentName =
+    params.attachmentName.trim() ||
+    (urlCheck.normalized
+      ? urlCheck.normalized.includes('drive.google.com')
+        ? 'Lampiran Google Drive'
+        : 'Tautan Lampiran Publik'
+      : '');
+
   if (!params.targetDate) {
     return {
       valid: false,
       isLateRequest: false,
       initialStatus: 'Draft',
       error: 'Tanggal praktik yang ditinggalkan wajib dipilih.',
+      normalizedUrl: urlCheck.normalized,
+      resolvedAttachmentName,
     };
   }
   if (!params.reason.trim() || params.reason.trim().length < 5) {
@@ -565,14 +622,19 @@ export function evaluateLeaveOrSickRequest(params: {
       isLateRequest: false,
       initialStatus: 'Draft',
       error: 'Alasan pengajuan wajib diisi minimal 5 karakter.',
+      normalizedUrl: urlCheck.normalized,
+      resolvedAttachmentName,
     };
   }
-  if (!params.attachmentName.trim()) {
+  if (!resolvedAttachmentName && !urlCheck.normalized) {
     return {
       valid: false,
       isLateRequest: false,
       initialStatus: 'Revision Required',
-      error: 'Surat keterangan (PDF/foto) wajib dilampirkan.',
+      error:
+        'Link Google Drive (akses publik) / Media Sosial atau nama lampiran surat wajib diisi.',
+      normalizedUrl: null,
+      resolvedAttachmentName: '',
     };
   }
 
@@ -587,6 +649,8 @@ export function evaluateLeaveOrSickRequest(params: {
         isLateRequest: true,
         initialStatus: 'Late Submission',
         error: 'Izin terencana tidak dapat diajukan untuk tanggal yang sudah lewat.',
+        normalizedUrl: urlCheck.normalized,
+        resolvedAttachmentName,
       };
     }
     const isLateRequest = diffDays < 1;
@@ -595,6 +659,8 @@ export function evaluateLeaveOrSickRequest(params: {
       isLateRequest,
       initialStatus: isLateRequest ? 'Late Submission' : 'Waiting Verification',
       error: null,
+      normalizedUrl: urlCheck.normalized,
+      resolvedAttachmentName,
     };
   }
 
@@ -605,6 +671,8 @@ export function evaluateLeaveOrSickRequest(params: {
       isLateRequest: true,
       initialStatus: 'Late Submission',
       error: null,
+      normalizedUrl: urlCheck.normalized,
+      resolvedAttachmentName,
     };
   }
 
@@ -613,6 +681,8 @@ export function evaluateLeaveOrSickRequest(params: {
     isLateRequest: false,
     initialStatus: 'Waiting Verification',
     error: null,
+    normalizedUrl: urlCheck.normalized,
+    resolvedAttachmentName,
   };
 }
 
@@ -977,12 +1047,89 @@ export function validateStrongPassword(
   );
 }
 
+export function normalizeStudentNik(raw: string | null | undefined): string {
+  return String(raw ?? '').replace(/[^0-9]/g, '');
+}
+
+export function normalizeIdentityKey(raw: string | null | undefined): string {
+  return String(raw ?? '').trim().replace(/\s+/g, '').toUpperCase();
+}
+
+export function validateStudentNik(
+  raw: string | null | undefined,
+  options?: { required?: boolean }
+): { valid: boolean; normalized: string | null; error: string | null } {
+  const trimmed = String(raw ?? '').trim();
+  if (!trimmed) {
+    if (options?.required) {
+      return {
+        valid: false,
+        normalized: null,
+        error: 'NIK siswa (16 digit angka) wajib diisi sebagai kunci unik anti-duplikat.',
+      };
+    }
+    return { valid: true, normalized: null, error: null };
+  }
+  const hasInvalidChars = /[^\d\s.-]/.test(trimmed);
+  const digitsOnly = normalizeStudentNik(trimmed);
+  if (hasInvalidChars || digitsOnly.length !== 16) {
+    return {
+      valid: false,
+      normalized: null,
+      error: 'NIK siswa harus terdiri dari tepat 16 digit angka.',
+    };
+  }
+  return { valid: true, normalized: digitsOnly, error: null };
+}
+
+export function matchesStudentSearchQuery(
+  student: {
+    name: string;
+    nis: string;
+    nik?: string | null;
+    className: string;
+    major: string;
+  },
+  query: string,
+  extras?: {
+    email?: string | null;
+    phone?: string | null;
+    locationName?: string | null;
+    division?: string | null;
+    teacherName?: string | null;
+    adminName?: string | null;
+  }
+): boolean {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  const qDigits = q.replace(/\D/g, '');
+  const haystack = [
+    student.name,
+    student.nis,
+    student.nik ?? '',
+    student.className,
+    student.major,
+    extras?.email ?? '',
+    extras?.phone ?? '',
+    extras?.locationName ?? '',
+    extras?.division ?? '',
+    extras?.teacherName ?? '',
+    extras?.adminName ?? '',
+  ]
+    .join(' ')
+    .toLowerCase();
+  if (haystack.includes(q)) return true;
+  if (qDigits.length >= 4 && student.nik && student.nik.includes(qDigits)) return true;
+  return false;
+}
+
 export function validateRegistrationFields(input: {
   name: string;
   email: string;
   phone: string;
   password: string;
   identityNumber: string;
+  nik?: string;
   role: RoleCode;
 }): string | null {
   if (input.role === 'super_admin') {
@@ -999,6 +1146,12 @@ export function validateRegistrationFields(input: {
   }
   if (input.identityNumber.trim().length < 4) {
     return 'NIS / NIP / ID identitas wajib diisi.';
+  }
+  if (input.role === 'siswa' && input.nik !== undefined && input.nik.trim() !== '') {
+    const nikCheck = validateStudentNik(input.nik, { required: true });
+    if (!nikCheck.valid) {
+      return nikCheck.error || 'Format NIK siswa tidak valid.';
+    }
   }
   const passwordErr = validateStrongPassword(input.password, 'Kata sandi');
   if (passwordErr) {
@@ -2049,6 +2202,20 @@ export interface PublicLocationHighlight {
   googleRating: number | null;
   googleReviewCount: number | null;
   googleReviewSummary: string | null;
+  googlePlaceId: string | null;
+  googlePhotos: Array<{
+    url: string;
+    authorName?: string | null;
+    authorUri?: string | null;
+  }> | null;
+  googleReviews: Array<{
+    authorName: string;
+    authorUri?: string | null;
+    rating: number;
+    relativeTime?: string | null;
+    text: string;
+  }> | null;
+  googleSyncedAt: string | null;
   admins: PublicLocationAdminHighlight[];
   activeStudentsCount: number;
 }
@@ -2237,6 +2404,10 @@ export function computePublicMonthlyHighlights(input: {
     googleRating: loc.googleRating ?? null,
     googleReviewCount: loc.googleReviewCount ?? null,
     googleReviewSummary: loc.googleReviewSummary ?? null,
+    googlePlaceId: loc.googlePlaceId ?? null,
+    googlePhotos: Array.isArray(loc.googlePhotos) ? loc.googlePhotos : null,
+    googleReviews: Array.isArray(loc.googleReviews) ? loc.googleReviews : null,
+    googleSyncedAt: loc.googleSyncedAt ?? null,
     admins: adminsByLocation.get(loc.id) ?? [],
     activeStudentsCount: activeCountByLocation.get(loc.id) ?? 0,
   }));
@@ -2263,6 +2434,7 @@ export interface ParsedBulkUserRow {
   name: string;
   email: string;
   identityNumber: string;
+  nik?: string | null;
   phone: string;
   extraInfo: string;
   defaultPassword: string;
@@ -2293,6 +2465,8 @@ export function parseBulkUsersCsv(
   const validRows: ParsedBulkUserRow[] = [];
   const errors: string[] = [];
   const seenEmails = new Set<string>();
+  const seenStudentNis = new Set<string>();
+  const seenStudentNik = new Set<string>();
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
@@ -2349,6 +2523,7 @@ export function parseBulkUsersCsv(
     const extraInfo = (cols[5] ?? '').trim();
     const rowPass =
       (cols[6] ?? '').trim() || defaultPasswordFallback || DEFAULT_TEMP_PASSWORD;
+    const rawNik = (cols[7] ?? '').trim();
 
     if (name.length < 3) {
       errors.push(`Baris ${i + 1}: nama "${name}" minimal 3 karakter.`);
@@ -2366,6 +2541,26 @@ export function parseBulkUsersCsv(
       errors.push(`Baris ${i + 1}: NIS/NIP/ID "${identityNumber}" minimal 4 karakter.`);
       continue;
     }
+    let normalizedNik: string | null = null;
+    if (role === 'siswa') {
+      const nisKey = normalizeIdentityKey(identityNumber);
+      if (seenStudentNis.has(nisKey)) {
+        errors.push(`Baris ${i + 1}: NIS "${identityNumber}" duplikat di daftar impor.`);
+        continue;
+      }
+      if (rawNik) {
+        const nikCheck = validateStudentNik(rawNik, { required: false });
+        if (!nikCheck.valid) {
+          errors.push(`Baris ${i + 1}: ${nikCheck.error}`);
+          continue;
+        }
+        if (nikCheck.normalized && seenStudentNik.has(nikCheck.normalized)) {
+          errors.push(`Baris ${i + 1}: NIK "${nikCheck.normalized}" duplikat di daftar impor.`);
+          continue;
+        }
+        normalizedNik = nikCheck.normalized;
+      }
+    }
     if (rowPass !== DEFAULT_TEMP_PASSWORD) {
       const passErr = validateStrongPassword(rowPass, 'Password');
       if (passErr) {
@@ -2375,11 +2570,16 @@ export function parseBulkUsersCsv(
     }
 
     seenEmails.add(email);
+    if (role === 'siswa') {
+      seenStudentNis.add(normalizeIdentityKey(identityNumber));
+      if (normalizedNik) seenStudentNik.add(normalizedNik);
+    }
     validRows.push({
       role,
       name,
       email,
       identityNumber,
+      nik: normalizedNik,
       phone,
       extraInfo,
       defaultPassword: rowPass,

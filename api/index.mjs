@@ -45,27 +45,33 @@ import {
   integer,
   jsonb,
   pgTable,
-  text
+  text,
+  uniqueIndex
 } from "drizzle-orm/pg-core";
 var users, otpVerifications, teachers, students, practiceLocations, locationShifts, practiceAdmins, placements, schedules, attendanceRecords, attendanceValidations, attendanceCorrections, leaveRequests, dailyJournals, journalReviews, warnings, activityLogs, loginLogs, systemSettings, otpMailConfigs, sessionArchives, teacherVisits, usersRelations, studentsRelations, dailyJournalsRelations, journalReviewsRelations;
 var init_schema = __esm({
   "src/db/schema.ts"() {
-    users = pgTable("users", {
-      id: text("id").primaryKey(),
-      uid: text("uid").unique(),
-      name: text("name").notNull(),
-      email: text("email").notNull().unique(),
-      phone: text("phone").notNull(),
-      passwordHash: text("password_hash").notNull(),
-      role: text("role").notNull(),
-      // super_admin | guru | admin_industri | siswa
-      status: text("status").notNull(),
-      // pending_approval | active | locked
-      identityNumber: text("identity_number").notNull(),
-      otpVerified: boolean("otp_verified").notNull().default(false),
-      avatarUrl: text("avatar_url"),
-      createdAt: text("created_at").notNull()
-    });
+    users = pgTable(
+      "users",
+      {
+        id: text("id").primaryKey(),
+        uid: text("uid").unique(),
+        name: text("name").notNull(),
+        email: text("email").notNull().unique(),
+        phone: text("phone").notNull(),
+        passwordHash: text("password_hash").notNull(),
+        role: text("role").notNull(),
+        // super_admin | guru | admin_industri | siswa
+        status: text("status").notNull(),
+        // pending_approval | active | locked
+        identityNumber: text("identity_number").notNull(),
+        nik: text("nik"),
+        otpVerified: boolean("otp_verified").notNull().default(false),
+        avatarUrl: text("avatar_url"),
+        createdAt: text("created_at").notNull()
+      },
+      (table) => [uniqueIndex("users_nik_unique").on(table.nik)]
+    );
     otpVerifications = pgTable("otp_verifications", {
       id: text("id").primaryKey(),
       userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
@@ -86,18 +92,26 @@ var init_schema = __esm({
       name: text("name").notNull(),
       department: text("department").notNull()
     });
-    students = pgTable("students", {
-      id: text("id").primaryKey(),
-      userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
-      nis: text("nis").notNull(),
-      name: text("name").notNull(),
-      className: text("class_name").notNull(),
-      major: text("major").notNull(),
-      teacherId: text("teacher_id").notNull(),
-      journalUnlockCount: integer("journal_unlock_count").notNull().default(0),
-      journalLockBypassDate: text("journal_lock_bypass_date"),
-      lastJournalUnlockBy: text("last_journal_unlock_by")
-    });
+    students = pgTable(
+      "students",
+      {
+        id: text("id").primaryKey(),
+        userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+        nis: text("nis").notNull(),
+        nik: text("nik"),
+        name: text("name").notNull(),
+        className: text("class_name").notNull(),
+        major: text("major").notNull(),
+        teacherId: text("teacher_id").notNull(),
+        journalUnlockCount: integer("journal_unlock_count").notNull().default(0),
+        journalLockBypassDate: text("journal_lock_bypass_date"),
+        lastJournalUnlockBy: text("last_journal_unlock_by")
+      },
+      (table) => [
+        uniqueIndex("students_nis_unique").on(table.nis),
+        uniqueIndex("students_nik_unique").on(table.nik)
+      ]
+    );
     practiceLocations = pgTable("practice_locations", {
       id: text("id").primaryKey(),
       name: text("name").notNull(),
@@ -112,7 +126,11 @@ var init_schema = __esm({
       googlePhotoUrl: text("google_photo_url"),
       googleRating: doublePrecision("google_rating"),
       googleReviewCount: integer("google_review_count"),
-      googleReviewSummary: text("google_review_summary")
+      googleReviewSummary: text("google_review_summary"),
+      googlePlaceId: text("google_place_id"),
+      googlePhotosJson: jsonb("google_photos_json").$type(),
+      googleReviewsJson: jsonb("google_reviews_json").$type(),
+      googleSyncedAt: text("google_synced_at")
     });
     locationShifts = pgTable("location_shifts", {
       id: text("id").primaryKey(),
@@ -227,6 +245,7 @@ var init_schema = __esm({
       reason: text("reason").notNull(),
       letterType: text("letter_type").notNull(),
       attachmentName: text("attachment_name").notNull(),
+      attachmentUrl: text("attachment_url"),
       isLateRequest: boolean("is_late_request").notNull().default(false),
       status: text("status").notNull(),
       submittedAt: text("submitted_at").notNull(),
@@ -2267,13 +2286,53 @@ function validateAvatarImageUrl(raw) {
     };
   }
 }
+function validatePublicAttachmentLink(rawUrl, options) {
+  const label = options?.label ?? "Link lampiran Google Drive / Media Sosial";
+  const trimmed = (rawUrl ?? "").trim();
+  if (!trimmed) {
+    if (options?.required) {
+      return {
+        valid: false,
+        normalized: null,
+        error: `${label} wajib diisi (gunakan link Google Drive akses publik atau media sosial).`
+      };
+    }
+    return { valid: true, normalized: null };
+  }
+  const checked = sanitizeExternalHttpUrl(trimmed);
+  if (!checked.valid || !checked.normalized) {
+    return {
+      valid: false,
+      normalized: null,
+      error: checked.error || `${label} harus berupa tautan publik diawali https:// atau http://.`
+    };
+  }
+  return { valid: true, normalized: checked.normalized };
+}
 function evaluateLeaveOrSickRequest(params) {
+  const urlCheck = validatePublicAttachmentLink(params.attachmentUrl, {
+    required: false,
+    label: "Link surat izin/sakit (Google Drive/Sosmed)"
+  });
+  if (!urlCheck.valid) {
+    return {
+      valid: false,
+      isLateRequest: false,
+      initialStatus: "Revision Required",
+      error: urlCheck.error || "Link lampiran surat tidak valid.",
+      normalizedUrl: null,
+      resolvedAttachmentName: params.attachmentName.trim()
+    };
+  }
+  const resolvedAttachmentName = params.attachmentName.trim() || (urlCheck.normalized ? urlCheck.normalized.includes("drive.google.com") ? "Lampiran Google Drive" : "Tautan Lampiran Publik" : "");
   if (!params.targetDate) {
     return {
       valid: false,
       isLateRequest: false,
       initialStatus: "Draft",
-      error: "Tanggal praktik yang ditinggalkan wajib dipilih."
+      error: "Tanggal praktik yang ditinggalkan wajib dipilih.",
+      normalizedUrl: urlCheck.normalized,
+      resolvedAttachmentName
     };
   }
   if (!params.reason.trim() || params.reason.trim().length < 5) {
@@ -2281,15 +2340,19 @@ function evaluateLeaveOrSickRequest(params) {
       valid: false,
       isLateRequest: false,
       initialStatus: "Draft",
-      error: "Alasan pengajuan wajib diisi minimal 5 karakter."
+      error: "Alasan pengajuan wajib diisi minimal 5 karakter.",
+      normalizedUrl: urlCheck.normalized,
+      resolvedAttachmentName
     };
   }
-  if (!params.attachmentName.trim()) {
+  if (!resolvedAttachmentName && !urlCheck.normalized) {
     return {
       valid: false,
       isLateRequest: false,
       initialStatus: "Revision Required",
-      error: "Surat keterangan (PDF/foto) wajib dilampirkan."
+      error: "Link Google Drive (akses publik) / Media Sosial atau nama lampiran surat wajib diisi.",
+      normalizedUrl: null,
+      resolvedAttachmentName: ""
     };
   }
   const target = (/* @__PURE__ */ new Date(`${params.targetDate}T00:00:00Z`)).getTime();
@@ -2301,7 +2364,9 @@ function evaluateLeaveOrSickRequest(params) {
         valid: false,
         isLateRequest: true,
         initialStatus: "Late Submission",
-        error: "Izin terencana tidak dapat diajukan untuk tanggal yang sudah lewat."
+        error: "Izin terencana tidak dapat diajukan untuk tanggal yang sudah lewat.",
+        normalizedUrl: urlCheck.normalized,
+        resolvedAttachmentName
       };
     }
     const isLateRequest = diffDays < 1;
@@ -2309,7 +2374,9 @@ function evaluateLeaveOrSickRequest(params) {
       valid: true,
       isLateRequest,
       initialStatus: isLateRequest ? "Late Submission" : "Waiting Verification",
-      error: null
+      error: null,
+      normalizedUrl: urlCheck.normalized,
+      resolvedAttachmentName
     };
   }
   if (diffDays < -1) {
@@ -2317,14 +2384,18 @@ function evaluateLeaveOrSickRequest(params) {
       valid: true,
       isLateRequest: true,
       initialStatus: "Late Submission",
-      error: null
+      error: null,
+      normalizedUrl: urlCheck.normalized,
+      resolvedAttachmentName
     };
   }
   return {
     valid: true,
     isLateRequest: false,
     initialStatus: "Waiting Verification",
-    error: null
+    error: null,
+    normalizedUrl: urlCheck.normalized,
+    resolvedAttachmentName
   };
 }
 function computeCompetencyAverages(validations) {
@@ -2515,6 +2586,35 @@ function validateStrongPassword(password, fieldLabel = "Kata sandi") {
     fieldLabel
   );
 }
+function normalizeStudentNik(raw) {
+  return String(raw ?? "").replace(/[^0-9]/g, "");
+}
+function normalizeIdentityKey(raw) {
+  return String(raw ?? "").trim().replace(/\s+/g, "").toUpperCase();
+}
+function validateStudentNik(raw, options) {
+  const trimmed = String(raw ?? "").trim();
+  if (!trimmed) {
+    if (options?.required) {
+      return {
+        valid: false,
+        normalized: null,
+        error: "NIK siswa (16 digit angka) wajib diisi sebagai kunci unik anti-duplikat."
+      };
+    }
+    return { valid: true, normalized: null, error: null };
+  }
+  const hasInvalidChars = /[^\d\s.-]/.test(trimmed);
+  const digitsOnly = normalizeStudentNik(trimmed);
+  if (hasInvalidChars || digitsOnly.length !== 16) {
+    return {
+      valid: false,
+      normalized: null,
+      error: "NIK siswa harus terdiri dari tepat 16 digit angka."
+    };
+  }
+  return { valid: true, normalized: digitsOnly, error: null };
+}
 function validateRegistrationFields(input) {
   if (input.role === "super_admin") {
     return "Role Super Admin tidak tersedia melalui pendaftaran umum.";
@@ -2530,6 +2630,12 @@ function validateRegistrationFields(input) {
   }
   if (input.identityNumber.trim().length < 4) {
     return "NIS / NIP / ID identitas wajib diisi.";
+  }
+  if (input.role === "siswa" && input.nik !== void 0 && input.nik.trim() !== "") {
+    const nikCheck = validateStudentNik(input.nik, { required: true });
+    if (!nikCheck.valid) {
+      return nikCheck.error || "Format NIK siswa tidak valid.";
+    }
   }
   const passwordErr = validateStrongPassword(input.password, "Kata sandi");
   if (passwordErr) {
@@ -2699,6 +2805,10 @@ function computePublicMonthlyHighlights(input) {
     googleRating: loc.googleRating ?? null,
     googleReviewCount: loc.googleReviewCount ?? null,
     googleReviewSummary: loc.googleReviewSummary ?? null,
+    googlePlaceId: loc.googlePlaceId ?? null,
+    googlePhotos: Array.isArray(loc.googlePhotos) ? loc.googlePhotos : null,
+    googleReviews: Array.isArray(loc.googleReviews) ? loc.googleReviews : null,
+    googleSyncedAt: loc.googleSyncedAt ?? null,
     admins: adminsByLocation.get(loc.id) ?? [],
     activeStudentsCount: activeCountByLocation.get(loc.id) ?? 0
   }));
@@ -2721,6 +2831,8 @@ function parseBulkUsersCsv(rawText, defaultPasswordFallback = DEFAULT_TEMP_PASSW
   const validRows = [];
   const errors = [];
   const seenEmails = /* @__PURE__ */ new Set();
+  const seenStudentNis = /* @__PURE__ */ new Set();
+  const seenStudentNik = /* @__PURE__ */ new Set();
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     const delim = line.includes("	") ? "	" : line.includes(";") && !line.includes(",") ? ";" : ",";
@@ -2755,6 +2867,7 @@ function parseBulkUsersCsv(rawText, defaultPasswordFallback = DEFAULT_TEMP_PASSW
     const phone = (cols[4] ?? "").trim() || "081200000000";
     const extraInfo = (cols[5] ?? "").trim();
     const rowPass = (cols[6] ?? "").trim() || defaultPasswordFallback || DEFAULT_TEMP_PASSWORD;
+    const rawNik = (cols[7] ?? "").trim();
     if (name.length < 3) {
       errors.push(`Baris ${i + 1}: nama "${name}" minimal 3 karakter.`);
       continue;
@@ -2771,6 +2884,26 @@ function parseBulkUsersCsv(rawText, defaultPasswordFallback = DEFAULT_TEMP_PASSW
       errors.push(`Baris ${i + 1}: NIS/NIP/ID "${identityNumber}" minimal 4 karakter.`);
       continue;
     }
+    let normalizedNik = null;
+    if (role === "siswa") {
+      const nisKey = normalizeIdentityKey(identityNumber);
+      if (seenStudentNis.has(nisKey)) {
+        errors.push(`Baris ${i + 1}: NIS "${identityNumber}" duplikat di daftar impor.`);
+        continue;
+      }
+      if (rawNik) {
+        const nikCheck = validateStudentNik(rawNik, { required: false });
+        if (!nikCheck.valid) {
+          errors.push(`Baris ${i + 1}: ${nikCheck.error}`);
+          continue;
+        }
+        if (nikCheck.normalized && seenStudentNik.has(nikCheck.normalized)) {
+          errors.push(`Baris ${i + 1}: NIK "${nikCheck.normalized}" duplikat di daftar impor.`);
+          continue;
+        }
+        normalizedNik = nikCheck.normalized;
+      }
+    }
     if (rowPass !== DEFAULT_TEMP_PASSWORD) {
       const passErr = validateStrongPassword(rowPass, "Password");
       if (passErr) {
@@ -2779,11 +2912,16 @@ function parseBulkUsersCsv(rawText, defaultPasswordFallback = DEFAULT_TEMP_PASSW
       }
     }
     seenEmails.add(email);
+    if (role === "siswa") {
+      seenStudentNis.add(normalizeIdentityKey(identityNumber));
+      if (normalizedNik) seenStudentNik.add(normalizedNik);
+    }
     validRows.push({
       role,
       name,
       email,
       identityNumber,
+      nik: normalizedNik,
       phone,
       extraInfo,
       defaultPassword: rowPass
@@ -3080,6 +3218,12 @@ function validateVisitAttachmentDataUrl(rawUrl) {
   }
   return sanitizeExternalHttpUrl(trimmed);
 }
+function addDaysIso2(baseIso, offsetDays) {
+  const date = /* @__PURE__ */ new Date(`${baseIso}T12:00:00Z`);
+  if (Number.isNaN(date.getTime())) return baseIso;
+  date.setUTCDate(date.getUTCDate() + offsetDays);
+  return date.toISOString().slice(0, 10);
+}
 var MAX_ATTENDANCE_RADIUS_METERS, DAILY_ATTENDANCE_MIN_MINUTES, DAILY_ATTENDANCE_MAX_MINUTES, MAX_JOURNAL_UNLOCK_COUNT, WARNING_TRANSITIONS, APP_VERSION, DEFAULT_TEMP_PASSWORD, INDONESIAN_MONTHS;
 var init_rules = __esm({
   "src/domain/rules.ts"() {
@@ -3224,14 +3368,24 @@ async function ensureRuntimeSchemaSynced() {
           }
         }
       }
-      if (pendingDdl.length === 0) {
-        return;
-      }
       try {
-        await pool.query(`${pendingDdl.join(";\n")};`);
+        if (pendingDdl.length > 0) {
+          await pool.query(`${pendingDdl.join(";\n")};`);
+        }
       } catch {
         for (const ddl of pendingDdl) {
           await pool.query(ddl);
+        }
+      }
+      const uniqueIndexDdls = [
+        `CREATE UNIQUE INDEX IF NOT EXISTS users_nik_unique ON users (nik) WHERE nik IS NOT NULL`,
+        `CREATE UNIQUE INDEX IF NOT EXISTS students_nik_unique ON students (nik) WHERE nik IS NOT NULL`,
+        `CREATE UNIQUE INDEX IF NOT EXISTS students_nis_unique ON students (nis)`
+      ];
+      for (const idxDdl of uniqueIndexDdls) {
+        try {
+          await pool.query(idxDdl);
+        } catch {
         }
       }
     } catch (error) {
@@ -3261,6 +3415,7 @@ var init_runtimeSchemaSync = __esm({
       role text NOT NULL,
       status text NOT NULL,
       identity_number text NOT NULL DEFAULT '',
+      nik text UNIQUE,
       otp_verified boolean NOT NULL DEFAULT false,
       avatar_url text,
       created_at text NOT NULL DEFAULT ''
@@ -3297,7 +3452,8 @@ var init_runtimeSchemaSync = __esm({
         ddl: `CREATE TABLE IF NOT EXISTS students (
       id text PRIMARY KEY,
       user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      nis text NOT NULL,
+      nis text NOT NULL UNIQUE,
+      nik text UNIQUE,
       name text NOT NULL,
       class_name text NOT NULL,
       major text NOT NULL,
@@ -3323,7 +3479,11 @@ var init_runtimeSchemaSync = __esm({
       google_photo_url text,
       google_rating double precision,
       google_review_count integer,
-      google_review_summary text
+      google_review_summary text,
+      google_place_id text,
+      google_photos_json jsonb,
+      google_reviews_json jsonb,
+      google_synced_at text
     )`
       },
       {
@@ -3462,6 +3622,7 @@ var init_runtimeSchemaSync = __esm({
       reason text NOT NULL,
       letter_type text NOT NULL,
       attachment_name text NOT NULL,
+      attachment_url text,
       is_late_request boolean NOT NULL DEFAULT false,
       status text NOT NULL,
       submitted_at text NOT NULL,
@@ -3652,6 +3813,16 @@ var init_runtimeSchemaSync = __esm({
         ddl: `ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_url text`
       },
       {
+        table: "users",
+        column: "nik",
+        ddl: `ALTER TABLE users ADD COLUMN IF NOT EXISTS nik text`
+      },
+      {
+        table: "students",
+        column: "nik",
+        ddl: `ALTER TABLE students ADD COLUMN IF NOT EXISTS nik text`
+      },
+      {
         table: "location_shifts",
         column: "description",
         ddl: `ALTER TABLE location_shifts ADD COLUMN IF NOT EXISTS description text NOT NULL DEFAULT ''`
@@ -3730,6 +3901,11 @@ var init_runtimeSchemaSync = __esm({
         table: "leave_requests",
         column: "is_late_request",
         ddl: `ALTER TABLE leave_requests ADD COLUMN IF NOT EXISTS is_late_request boolean NOT NULL DEFAULT false`
+      },
+      {
+        table: "leave_requests",
+        column: "attachment_url",
+        ddl: `ALTER TABLE leave_requests ADD COLUMN IF NOT EXISTS attachment_url text`
       },
       {
         table: "daily_journals",
@@ -3852,6 +4028,26 @@ var init_runtimeSchemaSync = __esm({
         ddl: `ALTER TABLE practice_locations ADD COLUMN IF NOT EXISTS google_review_summary text`
       },
       {
+        table: "practice_locations",
+        column: "google_place_id",
+        ddl: `ALTER TABLE practice_locations ADD COLUMN IF NOT EXISTS google_place_id text`
+      },
+      {
+        table: "practice_locations",
+        column: "google_photos_json",
+        ddl: `ALTER TABLE practice_locations ADD COLUMN IF NOT EXISTS google_photos_json jsonb`
+      },
+      {
+        table: "practice_locations",
+        column: "google_reviews_json",
+        ddl: `ALTER TABLE practice_locations ADD COLUMN IF NOT EXISTS google_reviews_json jsonb`
+      },
+      {
+        table: "practice_locations",
+        column: "google_synced_at",
+        ddl: `ALTER TABLE practice_locations ADD COLUMN IF NOT EXISTS google_synced_at text`
+      },
+      {
         table: "daily_journals",
         column: "period_start_date",
         ddl: `ALTER TABLE daily_journals ADD COLUMN IF NOT EXISTS period_start_date text`
@@ -3867,7 +4063,7 @@ var init_runtimeSchemaSync = __esm({
 });
 
 // src/db/repository.ts
-import { desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, gte, inArray } from "drizzle-orm";
 function sanitizeUser(u) {
   const safeStatus = u.status === "pending_otp" ? "pending_approval" : u.status;
   return {
@@ -3879,6 +4075,7 @@ function sanitizeUser(u) {
     role: u.role,
     status: safeStatus,
     identityNumber: u.identityNumber,
+    nik: u.nik ?? null,
     otpVerified: u.otpVerified,
     avatarUrl: u.avatarUrl ?? null,
     createdAt: u.createdAt
@@ -4095,6 +4292,31 @@ async function insertLoginLog(entry) {
     console.error("Failed inserting login log:", error);
   }
 }
+async function countRecentFailedLogins(params) {
+  try {
+    const email = params.email?.trim().toLowerCase();
+    const ip = params.ipAddress?.trim();
+    const [emailRows, ipRows] = await Promise.all([
+      email ? db.select({ id: loginLogs.id }).from(loginLogs).where(
+        and(
+          eq(loginLogs.status, "Failed"),
+          eq(loginLogs.email, email),
+          gte(loginLogs.timestamp, params.sinceIso)
+        )
+      ) : Promise.resolve([]),
+      ip && ip !== "unknown" ? db.select({ id: loginLogs.id }).from(loginLogs).where(
+        and(
+          eq(loginLogs.status, "Failed"),
+          eq(loginLogs.ipAddress, ip),
+          gte(loginLogs.timestamp, params.sinceIso)
+        )
+      ) : Promise.resolve([])
+    ]);
+    return { byEmail: emailRows.length, byIp: ipRows.length };
+  } catch {
+    return { byEmail: 0, byIp: 0 };
+  }
+}
 async function insertActivityLog(entry) {
   try {
     await withDbRetry(async () => {
@@ -4212,6 +4434,7 @@ async function captureFullDatabaseSnapshot() {
     users: userRows,
     students: studentRows.map((s) => ({
       ...s,
+      nik: s.nik ?? null,
       journalUnlockCount: Number(s.journalUnlockCount ?? 0),
       journalLockBypassDate: s.journalLockBypassDate ?? null,
       lastJournalUnlockBy: s.lastJournalUnlockBy ?? null
@@ -4223,7 +4446,11 @@ async function captureFullDatabaseSnapshot() {
       googlePhotoUrl: l.googlePhotoUrl ?? null,
       googleRating: l.googleRating ?? null,
       googleReviewCount: l.googleReviewCount ?? null,
-      googleReviewSummary: l.googleReviewSummary ?? null
+      googleReviewSummary: l.googleReviewSummary ?? null,
+      googlePlaceId: l.googlePlaceId ?? null,
+      googlePhotos: Array.isArray(l.googlePhotosJson) ? l.googlePhotosJson : null,
+      googleReviews: Array.isArray(l.googleReviewsJson) ? l.googleReviewsJson : null,
+      googleSyncedAt: l.googleSyncedAt ?? null
     })),
     locationShifts: locationShiftRows,
     practiceAdmins: adminRows,
@@ -4283,6 +4510,7 @@ async function captureFullDatabaseSnapshot() {
       ...l,
       kind: l.kind,
       letterType: l.letterType,
+      attachmentUrl: l.attachmentUrl ?? null,
       status: l.status
     })),
     dailyJournals: journalRows.map((j) => ({
@@ -4728,6 +4956,7 @@ async function exportUsersCsvForSuperAdmin(params) {
     "Email / Username",
     "No. HP",
     "NIS / NIP / ID",
+    "NIK Siswa (Kunci Unik)",
     "Role",
     "Status Akun",
     "Kelas / Bidang / Jabatan",
@@ -4737,10 +4966,12 @@ async function exportUsersCsvForSuperAdmin(params) {
   const rows = filteredUsers.map((u, idx) => {
     let detailLabel = "-";
     let locationName = "-";
+    let nikValue = u.nik ?? "-";
     if (u.role === "siswa") {
       const stu = studentByUser.get(u.id);
       if (stu) {
         detailLabel = stu.className;
+        if (stu.nik) nikValue = stu.nik;
         const plc = activePlcByStudent.get(stu.id);
         if (plc) {
           locationName = locById.get(plc.locationId)?.name ?? plc.locationId;
@@ -4765,6 +4996,7 @@ async function exportUsersCsvForSuperAdmin(params) {
       safeCsvCell(u.email),
       safeCsvCell(u.phone),
       safeCsvCell(u.identityNumber),
+      safeCsvCell(nikValue),
       safeCsvCell(ROLE_EXPORT_LABEL[u.role] ?? u.role),
       safeCsvCell(STATUS_EXPORT_LABEL[u.status] ?? u.status),
       safeCsvCell(detailLabel),
@@ -4897,7 +5129,7 @@ var init_shared = __esm({
 });
 
 // src/db/mutations/attendance.ts
-import { and, eq as eq3, inArray as inArray2 } from "drizzle-orm";
+import { and as and2, eq as eq3, inArray as inArray2 } from "drizzle-orm";
 async function performGpsCheckInDb(actor, input) {
   try {
     const cleanTaskRole = input.taskRole.trim();
@@ -4916,8 +5148,12 @@ async function performGpsCheckInDb(actor, input) {
     if (!stuCheck) {
       return { ok: false, message: "Data siswa tidak ditemukan." };
     }
-    const today = getTodayIsoDate();
-    const [placement] = await db.select().from(placements).where(and(eq3(placements.studentId, input.studentId), eq3(placements.status, "Aktif"))).limit(1);
+    const serverToday = getTodayIsoDate();
+    const minOfflineDate = addDaysIso2(serverToday, -3);
+    const requestedOfflineDate = (input.offlineRecordedDate ?? "").trim();
+    const useOfflineDate = Boolean(input.isOfflineSync) && /^\d{4}-\d{2}-\d{2}$/.test(requestedOfflineDate) && requestedOfflineDate >= minOfflineDate && requestedOfflineDate <= serverToday;
+    const today = useOfflineDate ? requestedOfflineDate : serverToday;
+    const [placement] = await db.select().from(placements).where(and2(eq3(placements.studentId, input.studentId), eq3(placements.status, "Aktif"))).limit(1);
     if (!placement) {
       return { ok: false, message: "Siswa belum memiliki penempatan praktik aktif." };
     }
@@ -4925,9 +5161,9 @@ async function performGpsCheckInDb(actor, input) {
     if (!location) {
       return { ok: false, message: "Lokasi praktik tidak ditemukan." };
     }
-    const [schedule] = await db.select().from(schedules).where(and(eq3(schedules.studentId, input.studentId), eq3(schedules.date, today))).limit(1);
+    const [schedule] = await db.select().from(schedules).where(and2(eq3(schedules.studentId, input.studentId), eq3(schedules.date, today))).limit(1);
     const [existingToday] = await db.select().from(attendanceRecords).where(
-      and(
+      and2(
         eq3(attendanceRecords.studentId, input.studentId),
         eq3(attendanceRecords.date, today)
       )
@@ -4989,7 +5225,9 @@ async function performGpsCheckInDb(actor, input) {
       MAX_ATTENDANCE_RADIUS_METERS,
       Math.max(10, location.radiusMeters)
     );
-    const nowTime = input.customTime || nowHHmm();
+    const requestedOfflineTime = (input.offlineRecordedTime ?? "").trim();
+    const hasValidOfflineTime = Boolean(input.isOfflineSync) && /^\d{2}:\d{2}$/.test(requestedOfflineTime);
+    const nowTime = hasValidOfflineTime ? requestedOfflineTime : input.customTime || nowHHmm();
     const hasShiftToday = Boolean(schedule ? !schedule.isHoliday : placement);
     const scheduledStart = schedule?.startTime ?? placement.checkInStart;
     const evalRes = evaluateGpsCheckIn({
@@ -5052,7 +5290,7 @@ async function performGpsCheckInDb(actor, input) {
         recordId,
         beforeData: null,
         afterData: attendanceType === "tugas_luar" ? `Status: Tugas Luar \xB7 Peran: ${cleanTaskRole} \xB7 Jam: ${nowTime} \xB7 Kegiatan: ${cleanExternalDetail}` : `Status: ${evalRes.attendanceStatus} \xB7 Peran Tugas: ${cleanTaskRole} \xB7 Jam: ${nowTime} \xB7 Jarak: ${evalRes.distanceMeters}m (batas ${adminRadiusMeters}m)`,
-        reason: attendanceType === "tugas_luar" ? "Absensi Tugas Luar tanpa shift" : "Absensi masuk sesuai jadwal praktik HITS",
+        reason: (attendanceType === "tugas_luar" ? "Absensi Tugas Luar tanpa shift" : "Absensi masuk sesuai jadwal praktik HITS") + (hasValidOfflineTime ? ` (Disinkronkan dari antrean offline, waktu perangkat ${nowTime})` : ""),
         result: "Berhasil"
       })
     );
@@ -5076,8 +5314,10 @@ async function performCheckOutDb(actor, attendanceId, customTime, options) {
     if (rec.checkOutTime) {
       return { ok: false, message: "Check-out sudah tercatat sebelumnya." };
     }
-    const outTime = customTime || nowHHmm();
-    const [schedule] = await db.select().from(schedules).where(and(eq3(schedules.studentId, rec.studentId), eq3(schedules.date, rec.date))).limit(1);
+    const reqOfflineOut = (options?.offlineRecordedTime ?? "").trim();
+    const usedOfflineOut = Boolean(options?.isOfflineSync) && /^\d{2}:\d{2}$/.test(reqOfflineOut);
+    const outTime = usedOfflineOut ? reqOfflineOut : customTime || nowHHmm();
+    const [schedule] = await db.select().from(schedules).where(and2(eq3(schedules.studentId, rec.studentId), eq3(schedules.date, rec.date))).limit(1);
     const [placement] = await db.select().from(placements).where(eq3(placements.id, rec.placementId)).limit(1);
     const schStart = schedule?.startTime ?? placement?.checkInStart ?? "07:00";
     const schEnd = schedule?.endTime ?? placement?.checkOutEnd ?? "15:00";
@@ -5417,7 +5657,7 @@ async function createManualWarningDb(actor, input) {
       return { ok: false, message: "Judul dan deskripsi masalah wajib diisi." };
     }
     const [student] = await db.select().from(students).where(eq3(students.id, input.studentId)).limit(1);
-    const [placement] = await db.select().from(placements).where(and(eq3(placements.studentId, input.studentId), eq3(placements.status, "Aktif"))).limit(1);
+    const [placement] = await db.select().from(placements).where(and2(eq3(placements.studentId, input.studentId), eq3(placements.status, "Aktif"))).limit(1);
     if (!student || !placement) {
       return { ok: false, message: "Data siswa atau penempatan aktif tidak ditemukan." };
     }
@@ -5597,6 +5837,28 @@ async function runAutoWarningScanDb(actor) {
     throw new Error("Gagal menjalankan pemindaian warning otomatis.", { cause: error });
   }
 }
+async function executeDailyCronSweepDb(triggerSource) {
+  await ensureSeededIfEmpty();
+  const systemActor = {
+    id: "usr-super",
+    name: `Penjadwalan Otomatis (${triggerSource})`,
+    email: "cron@smkhits.sch.id",
+    phone: "-",
+    passwordHash: "",
+    role: "super_admin",
+    status: "active",
+    identityNumber: "CRON-SYSTEM",
+    otpVerified: true,
+    createdAt: getTodayIsoDate()
+  };
+  const res = await runAutoWarningScanDb(systemActor);
+  const ranAtIso = nowIso();
+  return {
+    ...res,
+    ranAtIso,
+    triggerSource
+  };
+}
 async function updateAttendanceRecordDb(actor, input) {
   try {
     const [rec] = await db.select().from(attendanceRecords).where(eq3(attendanceRecords.id, input.attendanceId)).limit(1);
@@ -5770,7 +6032,7 @@ var init_attendance = __esm({
 });
 
 // src/db/mutations/journals.ts
-import { and as and2, eq as eq4, inArray as inArray3 } from "drizzle-orm";
+import { and as and3, eq as eq4, inArray as inArray3 } from "drizzle-orm";
 async function saveDailyJournalDb(actor, input) {
   try {
     if (!input.competency.trim() || !input.activities.trim() || !input.outcomes.trim()) {
@@ -5793,12 +6055,12 @@ async function saveDailyJournalDb(actor, input) {
     if (!stuCheck) {
       return { ok: false, message: "Data siswa tidak ditemukan." };
     }
-    const [placement] = await db.select().from(placements).where(and2(eq4(placements.studentId, input.studentId), eq4(placements.status, "Aktif"))).limit(1);
+    const [placement] = await db.select().from(placements).where(and3(eq4(placements.studentId, input.studentId), eq4(placements.status, "Aktif"))).limit(1);
     if (!placement) return { ok: false, message: "Penempatan aktif tidak ditemukan." };
     const periodStartDate = (input.periodStartDate || input.date || getTodayIsoDate()).trim();
     const periodEndDate = (input.periodEndDate || addDaysIso(periodStartDate, 4)).trim();
     const [matchingAtt] = await db.select().from(attendanceRecords).where(
-      and2(
+      and3(
         eq4(attendanceRecords.studentId, input.studentId),
         eq4(attendanceRecords.date, periodStartDate)
       )
@@ -6163,8 +6425,247 @@ var init_journals = __esm({
   }
 });
 
+// src/lib/googleMapsUrl.ts
+function isBlockedIpOrLocalhost(hostname) {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (!host) return true;
+  if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal")) {
+    return true;
+  }
+  if (host === "::1" || host === "::" || host.startsWith("fe80:") || host.startsWith("fc") || host.startsWith("fd")) {
+    return true;
+  }
+  if (host.startsWith("::ffff:")) {
+    const v4 = host.slice("::ffff:".length);
+    if (PRIVATE_OR_LOCAL_IPV4.test(v4)) return true;
+  }
+  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host) && PRIVATE_OR_LOCAL_IPV4.test(host)) {
+    return true;
+  }
+  return false;
+}
+function isAllowedGoogleMapsHost(hostname) {
+  const host = hostname.toLowerCase().trim();
+  if (!host || isBlockedIpOrLocalhost(host)) return false;
+  if (EXACT_ALLOWED_HOSTS.has(host)) return true;
+  for (const suffix of ALLOWED_HOST_SUFFIXES) {
+    if (host.endsWith(`.${suffix}`)) {
+      const sub = host.slice(0, -(suffix.length + 1));
+      if (suffix === "goo.gl") {
+        return sub === "maps.app";
+      }
+      if (sub === "maps" || sub === "www") return true;
+    }
+  }
+  return false;
+}
+function validateGoogleMapsUrl(rawUrl) {
+  const trimmed = String(rawUrl || "").trim();
+  if (!trimmed) {
+    return { ok: false, error: "Masukkan link Google Maps tempat praktik terlebih dahulu." };
+  }
+  if (trimmed.length > 2048) {
+    return { ok: false, error: "Link Google Maps terlalu panjang." };
+  }
+  let candidate = trimmed;
+  if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(candidate)) {
+    candidate = `https://${candidate}`;
+  }
+  let parsed;
+  try {
+    parsed = new URL(candidate);
+  } catch {
+    return { ok: false, error: "Format link Google Maps tidak valid." };
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    return { ok: false, error: "Hanya link http/https Google Maps yang diizinkan." };
+  }
+  if (parsed.username || parsed.password) {
+    return { ok: false, error: "Link Google Maps tidak boleh memuat kredensial." };
+  }
+  if (!isAllowedGoogleMapsHost(parsed.hostname)) {
+    return {
+      ok: false,
+      error: "Gunakan link resmi Google Maps (maps.app.goo.gl, goo.gl/maps, atau google.com/maps)."
+    };
+  }
+  const host = parsed.hostname.toLowerCase();
+  const path = parsed.pathname.toLowerCase();
+  if (host === "goo.gl" && !path.startsWith("/maps")) {
+    return { ok: false, error: "Link goo.gl harus berupa tautan Google Maps (goo.gl/maps/...)." };
+  }
+  if ((host === "google.com" || host === "www.google.com" || host === "google.co.id" || host === "www.google.co.id") && !path.startsWith("/maps")) {
+    return { ok: false, error: "Tautan Google harus mengarah ke halaman /maps." };
+  }
+  return { ok: true, url: parsed };
+}
+function isValidCoord(lat, lng) {
+  return Number.isFinite(lat) && Number.isFinite(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180;
+}
+function roundCoord(value) {
+  return Math.round(value * 1e6) / 1e6;
+}
+function safeDecode(segment) {
+  try {
+    return decodeURIComponent(segment.replace(/\+/g, " "));
+  } catch {
+    return segment.replace(/\+/g, " ");
+  }
+}
+function parseGoogleMapsUrlMetadata(rawUrl) {
+  const normalizedUrl = String(rawUrl || "").trim();
+  let latitude = null;
+  let longitude = null;
+  let placeName = null;
+  let placeId = null;
+  let cid = null;
+  const exactMatches = [...normalizedUrl.matchAll(/!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/g)];
+  if (exactMatches.length > 0) {
+    const last = exactMatches[exactMatches.length - 1];
+    const lat = Number(last[1]);
+    const lng = Number(last[2]);
+    if (isValidCoord(lat, lng)) {
+      latitude = roundCoord(lat);
+      longitude = roundCoord(lng);
+    }
+  }
+  let parsedUrl = null;
+  try {
+    parsedUrl = new URL(normalizedUrl);
+  } catch {
+    parsedUrl = null;
+  }
+  if (parsedUrl) {
+    if (latitude === null || longitude === null) {
+      const coordParams = ["q", "query", "ll", "center", "destination", "sll"];
+      for (const param of coordParams) {
+        const val = parsedUrl.searchParams.get(param);
+        if (!val) continue;
+        const m = val.match(/^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/);
+        if (m) {
+          const lat = Number(m[1]);
+          const lng = Number(m[2]);
+          if (isValidCoord(lat, lng)) {
+            latitude = roundCoord(lat);
+            longitude = roundCoord(lng);
+            break;
+          }
+        }
+      }
+    }
+    const qPlaceId = parsedUrl.searchParams.get("query_place_id") || parsedUrl.searchParams.get("place_id") || parsedUrl.searchParams.get("ftid");
+    if (qPlaceId && /^[A-Za-z0-9_-]{10,200}$/.test(qPlaceId)) {
+      placeId = qPlaceId;
+    }
+    const qCid = parsedUrl.searchParams.get("cid");
+    if (qCid && /^\d{5,30}$/.test(qCid)) {
+      cid = qCid;
+    }
+    const placePathMatch = parsedUrl.pathname.match(/\/maps\/place\/([^/]+)/i);
+    if (placePathMatch?.[1]) {
+      const decoded = safeDecode(placePathMatch[1]).trim();
+      if (decoded && !/^-?\d+(?:\.\d+)?,-?\d+(?:\.\d+)?$/.test(decoded)) {
+        placeName = decoded;
+      }
+    }
+    if (!placeName) {
+      const q = parsedUrl.searchParams.get("q") || parsedUrl.searchParams.get("query");
+      if (q) {
+        const cleaned = q.trim();
+        if (cleaned && !/^-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?$/.test(cleaned)) {
+          placeName = cleaned;
+        }
+      }
+    }
+  }
+  if (latitude === null || longitude === null) {
+    const atMatch = normalizedUrl.match(/@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)(?:[,z]|$)/);
+    if (atMatch) {
+      const lat = Number(atMatch[1]);
+      const lng = Number(atMatch[2]);
+      if (isValidCoord(lat, lng)) {
+        latitude = roundCoord(lat);
+        longitude = roundCoord(lng);
+      }
+    }
+  }
+  if (!placeId) {
+    const chijMatch = normalizedUrl.match(/(ChIJ[A-Za-z0-9_-]{10,120})/);
+    if (chijMatch?.[1]) {
+      placeId = chijMatch[1];
+    }
+  }
+  return {
+    normalizedUrl,
+    latitude,
+    longitude,
+    placeName,
+    placeId,
+    cid
+  };
+}
+function isValidPlacesPhotoName(name) {
+  const trimmed = String(name || "").trim();
+  return /^places\/[A-Za-z0-9_-]+\/photos\/[A-Za-z0-9_-]+$/.test(trimmed);
+}
+function buildProxyPhotoUrl(photoName, maxWidthPx = 1200) {
+  const clamped = Math.min(1600, Math.max(200, Math.round(Number(maxWidthPx) || 1200)));
+  return `/api/locations/google-photo?name=${encodeURIComponent(photoName)}&maxWidthPx=${clamped}`;
+}
+function sanitizeStoredPhotoUrl(rawUrl) {
+  const trimmed = String(rawUrl || "").trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith("/api/locations/google-photo?")) {
+    return trimmed.slice(0, 1e3);
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+      return parsed.toString().slice(0, 1e3);
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+function formatPlaceReviewsSummary(params) {
+  const direct = String(params.editorialOrAiSummary || "").trim();
+  if (direct) return direct.slice(0, 600);
+  const rating = typeof params.rating === "number" && Number.isFinite(params.rating) ? params.rating.toFixed(1) : null;
+  const count = typeof params.reviewCount === "number" && Number.isFinite(params.reviewCount) && params.reviewCount > 0 ? Math.round(params.reviewCount) : null;
+  if (rating && count) {
+    const extra = params.reviewsCountReturned && params.reviewsCountReturned > 0 ? ` Menampilkan ${params.reviewsCountReturned} ulasan terbaru dari Google Maps.` : "";
+    return `Rating ${rating}/5 berdasarkan ${count.toLocaleString("id-ID")} ulasan di Google Maps.${extra}`;
+  }
+  if (rating) {
+    return `Rating ${rating}/5 di Google Maps.`;
+  }
+  return null;
+}
+var ALLOWED_HOST_SUFFIXES, EXACT_ALLOWED_HOSTS, PRIVATE_OR_LOCAL_IPV4;
+var init_googleMapsUrl = __esm({
+  "src/lib/googleMapsUrl.ts"() {
+    ALLOWED_HOST_SUFFIXES = [
+      "google.com",
+      "google.co.id",
+      "goo.gl"
+    ];
+    EXACT_ALLOWED_HOSTS = /* @__PURE__ */ new Set([
+      "maps.app.goo.gl",
+      "maps.google.com",
+      "maps.google.co.id",
+      "www.google.com",
+      "google.com",
+      "www.google.co.id",
+      "google.co.id",
+      "goo.gl"
+    ]);
+    PRIVATE_OR_LOCAL_IPV4 = /^(?:0\.|10\.|127\.|169\.254\.|172\.(?:1[6-9]|2\d|3[01])\.|192\.168\.|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/;
+  }
+});
+
 // src/db/mutations/placementsAndSchedules.ts
-import { and as and3, eq as eq5, inArray as inArray4 } from "drizzle-orm";
+import { and as and4, eq as eq5, inArray as inArray4 } from "drizzle-orm";
 async function refreshLocationQrDb(actor, locationId) {
   try {
     const [loc] = await db.select().from(practiceLocations).where(eq5(practiceLocations.id, locationId)).limit(1);
@@ -6327,18 +6828,53 @@ async function savePracticeLocationDb(actor, input) {
         message: viewUrlCheck.error || "Link Google View tempat praktik tidak valid."
       };
     }
-    const photoUrlCheck = sanitizeExternalHttpUrl(input.googlePhotoUrl ?? null);
-    if (!photoUrlCheck.valid) {
-      return {
-        ok: false,
-        message: photoUrlCheck.error || "Link foto Google View tempat praktik tidak valid."
-      };
+    const rawPhotoUrl = (input.googlePhotoUrl ?? "").trim();
+    let normalizedPhotoUrl = existing?.googlePhotoUrl ?? null;
+    if (input.googlePhotoUrl !== void 0) {
+      if (!rawPhotoUrl) {
+        normalizedPhotoUrl = null;
+      } else {
+        const storedPhoto = sanitizeStoredPhotoUrl(rawPhotoUrl);
+        if (!storedPhoto) {
+          return {
+            ok: false,
+            message: "Link foto Google View tempat praktik tidak valid."
+          };
+        }
+        normalizedPhotoUrl = storedPhoto;
+      }
     }
+    const sanitizedPhotos = input.googlePhotos !== void 0 ? Array.isArray(input.googlePhotos) ? input.googlePhotos.slice(0, 8).map((p) => {
+      const safeUrl = sanitizeStoredPhotoUrl(String(p?.url ?? ""));
+      if (!safeUrl) return null;
+      const safeAuthorUri = sanitizeExternalHttpUrl(p?.authorUri ?? null);
+      return {
+        url: safeUrl,
+        authorName: p?.authorName ? String(p.authorName).trim().slice(0, 120) : null,
+        authorUri: safeAuthorUri.valid ? safeAuthorUri.normalized : null
+      };
+    }).filter((item) => item !== null) : null : existing?.googlePhotosJson ?? null;
+    const sanitizedReviews = input.googleReviews !== void 0 ? Array.isArray(input.googleReviews) ? input.googleReviews.slice(0, 5).map((r) => {
+      const text2 = String(r?.text ?? "").trim().slice(0, 800);
+      const authorName = String(r?.authorName ?? "Pengguna Google").trim().slice(0, 120);
+      if (!text2 && !authorName) return null;
+      const safeAuthorUri = sanitizeExternalHttpUrl(r?.authorUri ?? null);
+      const ratingNum = Number(r?.rating);
+      return {
+        authorName,
+        authorUri: safeAuthorUri.valid ? safeAuthorUri.normalized : null,
+        rating: Number.isFinite(ratingNum) ? Math.round(Math.min(5, Math.max(1, ratingNum)) * 10) / 10 : 5,
+        relativeTime: r?.relativeTime ? String(r.relativeTime).trim().slice(0, 80) : null,
+        text: text2
+      };
+    }).filter((item) => item !== null) : null : existing?.googleReviewsJson ?? null;
     const rawRating = input.googleRating !== null && input.googleRating !== void 0 && String(input.googleRating).trim() !== "" ? Number(input.googleRating) : null;
     const normalizedRating = rawRating !== null && Number.isFinite(rawRating) ? Math.round(Math.min(5, Math.max(1, rawRating)) * 10) / 10 : existing?.googleRating ?? null;
     const rawReviewCount = input.googleReviewCount !== null && input.googleReviewCount !== void 0 && String(input.googleReviewCount).trim() !== "" ? Number(input.googleReviewCount) : null;
     const normalizedReviewCount = rawReviewCount !== null && Number.isFinite(rawReviewCount) ? Math.max(0, Math.round(rawReviewCount)) : existing?.googleReviewCount ?? null;
-    const normalizedReviewSummary = input.googleReviewSummary !== void 0 ? (input.googleReviewSummary ?? "").trim().slice(0, 400) || null : existing?.googleReviewSummary ?? null;
+    const normalizedReviewSummary = input.googleReviewSummary !== void 0 ? (input.googleReviewSummary ?? "").trim().slice(0, 600) || null : existing?.googleReviewSummary ?? null;
+    const normalizedPlaceId = input.googlePlaceId !== void 0 ? String(input.googlePlaceId ?? "").trim().slice(0, 200) || null : existing?.googlePlaceId ?? null;
+    const normalizedSyncedAt = input.googleSyncedAt !== void 0 ? String(input.googleSyncedAt ?? "").trim().slice(0, 80) || null : existing?.googleSyncedAt ?? null;
     const payload = {
       id: locId,
       name: input.name.trim(),
@@ -6350,10 +6886,14 @@ async function savePracticeLocationDb(actor, input) {
       dynamicQrCode: existing?.dynamicQrCode ?? `PRK-${Math.floor(1e3 + Math.random() * 9e3)}`,
       qrUpdatedAt: existing?.qrUpdatedAt ?? nowIso(),
       googleViewUrl: input.googleViewUrl !== void 0 ? viewUrlCheck.normalized : existing?.googleViewUrl ?? null,
-      googlePhotoUrl: input.googlePhotoUrl !== void 0 ? photoUrlCheck.normalized : existing?.googlePhotoUrl ?? null,
+      googlePhotoUrl: normalizedPhotoUrl,
       googleRating: normalizedRating,
       googleReviewCount: normalizedReviewCount,
-      googleReviewSummary: normalizedReviewSummary
+      googleReviewSummary: normalizedReviewSummary,
+      googlePlaceId: normalizedPlaceId,
+      googlePhotosJson: sanitizedPhotos && sanitizedPhotos.length > 0 ? sanitizedPhotos : null,
+      googleReviewsJson: sanitizedReviews && sanitizedReviews.length > 0 ? sanitizedReviews : null,
+      googleSyncedAt: normalizedSyncedAt
     };
     if (existing) {
       await db.update(practiceLocations).set(payload).where(eq5(practiceLocations.id, locId));
@@ -6587,7 +7127,7 @@ async function savePlacementDb(actor, input) {
       await db.insert(placements).values(payload);
     }
     if (effectiveStatus === "Aktif") {
-      const [todaySch] = await db.select().from(schedules).where(and3(eq5(schedules.studentId, input.studentId), eq5(schedules.date, today))).limit(1);
+      const [todaySch] = await db.select().from(schedules).where(and4(eq5(schedules.studentId, input.studentId), eq5(schedules.date, today))).limit(1);
       if (todaySch) {
         await db.update(schedules).set({
           placementId: plcId,
@@ -7192,7 +7732,7 @@ async function validatePlacementByAdminDb(actor, input) {
     }).where(eq5(placements.id, plc.id));
     if (nextStatus === "Aktif") {
       const today = getTodayIsoDate();
-      const [todaySch] = await db.select().from(schedules).where(and3(eq5(schedules.studentId, plc.studentId), eq5(schedules.date, today))).limit(1);
+      const [todaySch] = await db.select().from(schedules).where(and4(eq5(schedules.studentId, plc.studentId), eq5(schedules.date, today))).limit(1);
       if (!todaySch) {
         await db.insert(schedules).values({
           id: `sch-${plc.studentId}-${Date.now()}`,
@@ -7234,6 +7774,7 @@ var init_placementsAndSchedules = __esm({
   "src/db/mutations/placementsAndSchedules.ts"() {
     init_seedData();
     init_rules();
+    init_googleMapsUrl();
     init_db();
     init_repository();
     init_schema();
@@ -7242,14 +7783,14 @@ var init_placementsAndSchedules = __esm({
 });
 
 // src/db/mutations/usersAndAdmin.ts
-import { and as and4, eq as eq6 } from "drizzle-orm";
+import { and as and5, eq as eq6 } from "drizzle-orm";
 async function submitLeaveOrSickRequestDb(actor, input) {
   try {
     const stuCheck = await resolveActorStudent(actor, input.studentId);
     if (stuCheck === "FORBIDDEN") {
       return { ok: false, message: "Tidak diizinkan mengajukan izin untuk siswa lain." };
     }
-    const [placement] = await db.select().from(placements).where(and4(eq6(placements.studentId, input.studentId), eq6(placements.status, "Aktif"))).limit(1);
+    const [placement] = await db.select().from(placements).where(and5(eq6(placements.studentId, input.studentId), eq6(placements.status, "Aktif"))).limit(1);
     if (!placement) {
       return { ok: false, message: "Penempatan aktif tidak ditemukan." };
     }
@@ -7259,6 +7800,7 @@ async function submitLeaveOrSickRequestDb(actor, input) {
       targetDate: input.targetDate,
       submittedDate: today,
       attachmentName: input.attachmentName,
+      attachmentUrl: input.attachmentUrl,
       reason: input.reason
     });
     if (!evalRes.valid) {
@@ -7274,7 +7816,8 @@ async function submitLeaveOrSickRequestDb(actor, input) {
       durationDays: Math.max(1, input.durationDays),
       reason: input.reason.trim(),
       letterType: input.letterType,
-      attachmentName: input.attachmentName.trim(),
+      attachmentName: evalRes.resolvedAttachmentName || input.attachmentName.trim(),
+      attachmentUrl: evalRes.normalizedUrl,
       isLateRequest: evalRes.isLateRequest,
       status: evalRes.initialStatus,
       submittedAt: nowIso(),
@@ -7324,7 +7867,7 @@ async function reviewLeaveOrSickRequestDb(actor, requestId, decision, note) {
       for (let i = 0; i < req.durationDays; i++) {
         const targetDay = addDaysIso(req.targetDate, i);
         const [existing] = await db.select().from(attendanceRecords).where(
-          and4(
+          and5(
             eq6(attendanceRecords.studentId, req.studentId),
             eq6(attendanceRecords.date, targetDay)
           )
@@ -7333,7 +7876,7 @@ async function reviewLeaveOrSickRequestDb(actor, requestId, decision, note) {
           await db.update(attendanceRecords).set({ attendanceStatus: newStatus, validationStatus: "Valid" }).where(eq6(attendanceRecords.id, existing.id));
         } else {
           const [sch] = await db.select().from(schedules).where(
-            and4(eq6(schedules.studentId, req.studentId), eq6(schedules.date, targetDay))
+            and5(eq6(schedules.studentId, req.studentId), eq6(schedules.date, targetDay))
           ).limit(1);
           await db.insert(attendanceRecords).values({
             id: `att-${Date.now()}-${i}`,
@@ -7385,11 +7928,36 @@ async function updateUserAccountStatusDb(actor, userId, nextStatus, reason, bind
       if (target.role === "siswa") {
         const existingStu = await db.select().from(students).where(eq6(students.userId, target.id)).limit(1);
         if (existingStu.length === 0) {
+          const allStuRows = await db.select().from(students);
+          const targetNisKey = normalizeIdentityKey(target.identityNumber);
+          const dupNis = allStuRows.find(
+            (s) => s.userId !== target.id && normalizeIdentityKey(s.nis) === targetNisKey
+          );
+          if (dupNis) {
+            await db.update(users).set({ status: target.status }).where(eq6(users.id, userId));
+            return {
+              ok: false,
+              message: `Aktivasi dibatalkan: NIS ${target.identityNumber} sudah terdaftar atas nama ${dupNis.name}.`
+            };
+          }
+          if (target.nik) {
+            const dupNik = allStuRows.find(
+              (s) => s.userId !== target.id && s.nik === target.nik
+            );
+            if (dupNik) {
+              await db.update(users).set({ status: target.status }).where(eq6(users.id, userId));
+              return {
+                ok: false,
+                message: `Aktivasi dibatalkan: NIK ${target.nik} sudah terdaftar atas nama ${dupNik.name}.`
+              };
+            }
+          }
           const [firstTeacher] = await db.select().from(teachers).limit(1);
           await db.insert(students).values({
             id: `stu-${Date.now()}`,
             userId: target.id,
             nis: target.identityNumber,
+            nik: target.nik ?? null,
             name: target.name,
             className: "XII Perhotelan HITS 1",
             major: "Perhotelan (Program HITS)",
@@ -7507,15 +8075,49 @@ async function createUserBySuperAdminDb(actor, input) {
     if (cleanId.length < 4) {
       return { ok: false, message: "NIS / NIP / ID Mentor minimal 4 karakter." };
     }
+    let normalizedNik = null;
+    if (input.role === "siswa") {
+      const nikCheck = validateStudentNik(input.nik, { required: false });
+      if (!nikCheck.valid) {
+        return { ok: false, message: nikCheck.error || "Format NIK siswa tidak valid." };
+      }
+      normalizedNik = nikCheck.normalized;
+    }
     if (defaultPass !== DEFAULT_TEMP_PASSWORD) {
       const passErr = validateStrongPassword(defaultPass, "Kata sandi");
       if (passErr) {
         return { ok: false, message: passErr };
       }
     }
-    const [existing] = await db.select().from(users).where(eq6(users.email, cleanEmail)).limit(1);
-    if (existing) {
+    const [allUserRows, allStuRows] = await Promise.all([
+      db.select().from(users),
+      input.role === "siswa" ? db.select().from(students) : Promise.resolve([])
+    ]);
+    if (allUserRows.some((u) => u.email.toLowerCase() === cleanEmail)) {
       return { ok: false, message: `Email ${cleanEmail} sudah terdaftar di sistem.` };
+    }
+    if (input.role === "siswa") {
+      const nisKey = normalizeIdentityKey(cleanId);
+      const dupStuNis = allStuRows.find((s) => normalizeIdentityKey(s.nis) === nisKey);
+      const dupUserNis = allUserRows.find(
+        (u) => u.role === "siswa" && normalizeIdentityKey(u.identityNumber) === nisKey
+      );
+      if (dupStuNis || dupUserNis) {
+        return {
+          ok: false,
+          message: `NIS siswa "${cleanId}" sudah terdaftar atas nama ${dupStuNis?.name ?? dupUserNis?.name}. Data siswa ganda tidak diizinkan.`
+        };
+      }
+      if (normalizedNik) {
+        const dupStuNik = allStuRows.find((s) => s.nik === normalizedNik);
+        const dupUserNik = allUserRows.find((u) => u.nik === normalizedNik);
+        if (dupStuNik || dupUserNik) {
+          return {
+            ok: false,
+            message: `NIK siswa "${normalizedNik}" sudah terdaftar atas nama ${dupStuNik?.name ?? dupUserNik?.name}. Satu NIK hanya boleh digunakan untuk satu siswa.`
+          };
+        }
+      }
     }
     const userId = `usr-${Date.now()}`;
     const ts = nowIso();
@@ -7529,6 +8131,7 @@ async function createUserBySuperAdminDb(actor, input) {
       role: input.role,
       status: "active",
       identityNumber: cleanId,
+      nik: normalizedNik,
       otpVerified: true,
       createdAt: ts
     });
@@ -7538,6 +8141,7 @@ async function createUserBySuperAdminDb(actor, input) {
         id: `stu-${Date.now()}`,
         userId,
         nis: cleanId,
+        nik: normalizedNik,
         name: cleanName,
         className: input.className?.trim() || "XII Perhotelan HITS 1",
         major: input.major?.trim() || "Perhotelan (Program HITS)",
@@ -7812,16 +8416,54 @@ async function bulkCreateUsersDb(actor, input) {
         message: allErrors[0] || "Tidak ada baris valid untuk diimpor."
       };
     }
-    const [allTeachers, allLocs] = await Promise.all([
+    const [allTeachers, allLocs, allStudents] = await Promise.all([
       db.select().from(teachers),
-      db.select().from(practiceLocations)
+      db.select().from(practiceLocations),
+      db.select().from(students)
     ]);
+    const existingNisSet = new Set(
+      allStudents.map((s) => normalizeIdentityKey(s.nis))
+    );
+    const existingNikSet = new Set(
+      allStudents.map((s) => s.nik).filter((v) => Boolean(v))
+    );
+    for (const u of existingUsers) {
+      if (u.role === "siswa") {
+        existingNisSet.add(normalizeIdentityKey(u.identityNumber));
+      }
+      if (u.nik) {
+        existingNikSet.add(u.nik);
+      }
+    }
+    const finalRowsToInsert = rowsToInsert.filter((row) => {
+      if (row.role === "siswa") {
+        const nisKey = normalizeIdentityKey(row.identityNumber);
+        if (existingNisSet.has(nisKey)) {
+          allErrors.push(`NIS "${row.identityNumber}" (${row.name}) sudah terdaftar.`);
+          return false;
+        }
+        if (row.nik && existingNikSet.has(row.nik)) {
+          allErrors.push(`NIK "${row.nik}" (${row.name}) sudah terdaftar.`);
+          return false;
+        }
+        existingNisSet.add(nisKey);
+        if (row.nik) existingNikSet.add(row.nik);
+      }
+      return true;
+    });
+    if (finalRowsToInsert.length === 0) {
+      return {
+        ok: false,
+        errors: allErrors,
+        message: allErrors[0] || "Tidak ada baris valid untuk diimpor."
+      };
+    }
     const defaultTeacherId = allTeachers[0]?.id || "tch-1";
     const defaultLocId = allLocs[0]?.id || "loc-1";
     const ts = nowIso();
     let createdCount = 0;
-    for (let i = 0; i < rowsToInsert.length; i++) {
-      const row = rowsToInsert[i];
+    for (let i = 0; i < finalRowsToInsert.length; i++) {
+      const row = finalRowsToInsert[i];
       const uidSuffix = `${Date.now()}-${i}`;
       const newUserId = `usr-bulk-${uidSuffix}`;
       await db.insert(users).values({
@@ -7834,6 +8476,7 @@ async function bulkCreateUsersDb(actor, input) {
         role: row.role,
         status: "active",
         identityNumber: row.identityNumber,
+        nik: row.nik ?? null,
         otpVerified: true,
         createdAt: ts
       });
@@ -7845,6 +8488,7 @@ async function bulkCreateUsersDb(actor, input) {
           id: `stu-bulk-${uidSuffix}`,
           userId: newUserId,
           nis: row.identityNumber,
+          nik: row.nik ?? null,
           name: row.name,
           className: row.extraInfo || "XII Perhotelan HITS 1",
           major: "Perhotelan (Program HITS)",
@@ -7915,23 +8559,65 @@ async function updateUserBySuperAdminDb(actor, userId, input) {
         return { ok: false, message: passErr };
       }
     }
-    const [dupEmail] = await db.select().from(users).where(eq6(users.email, cleanEmail)).limit(1);
-    if (dupEmail && dupEmail.id !== target.id) {
+    let nextNik = void 0;
+    if (target.role === "siswa" && input.nik !== void 0) {
+      const nikCheck = validateStudentNik(input.nik, { required: false });
+      if (!nikCheck.valid) {
+        return { ok: false, message: nikCheck.error || "Format NIK siswa tidak valid." };
+      }
+      nextNik = nikCheck.normalized;
+    }
+    const [allUserRows, allStuRows] = await Promise.all([
+      db.select().from(users),
+      target.role === "siswa" ? db.select().from(students) : Promise.resolve([])
+    ]);
+    if (allUserRows.some((u) => u.id !== target.id && u.email.toLowerCase() === cleanEmail)) {
       return { ok: false, message: `Email ${cleanEmail} sudah dipakai oleh akun lain.` };
+    }
+    if (target.role === "siswa") {
+      const nisKey = normalizeIdentityKey(cleanId);
+      const dupStuNis = allStuRows.find(
+        (s) => s.userId !== target.id && normalizeIdentityKey(s.nis) === nisKey
+      );
+      const dupUserNis = allUserRows.find(
+        (u) => u.id !== target.id && u.role === "siswa" && normalizeIdentityKey(u.identityNumber) === nisKey
+      );
+      if (dupStuNis || dupUserNis) {
+        return {
+          ok: false,
+          message: `NIS siswa "${cleanId}" sudah dipakai oleh ${dupStuNis?.name ?? dupUserNis?.name}.`
+        };
+      }
+      if (nextNik) {
+        const dupStuNik = allStuRows.find(
+          (s) => s.userId !== target.id && s.nik === nextNik
+        );
+        const dupUserNik = allUserRows.find(
+          (u) => u.id !== target.id && u.nik === nextNik
+        );
+        if (dupStuNik || dupUserNik) {
+          return {
+            ok: false,
+            message: `NIK siswa "${nextNik}" sudah terdaftar atas nama ${dupStuNik?.name ?? dupUserNik?.name}. Satu NIK hanya boleh digunakan untuk satu siswa.`
+          };
+        }
+      }
     }
     await db.update(users).set({
       name: cleanName,
       email: cleanEmail,
       phone: cleanPhone,
       identityNumber: cleanId,
+      ...nextNik !== void 0 ? { nik: nextNik } : {},
       ...cleanNewPassword ? { passwordHash: hashPassword(cleanNewPassword) } : {}
     }).where(eq6(users.id, target.id));
     if (target.role === "siswa") {
-      const [stu] = await db.select().from(students).where(eq6(students.userId, target.id)).limit(1);
+      const stu = allStuRows.find((s) => s.userId === target.id);
       if (stu) {
         await db.update(students).set({
           name: cleanName,
           nis: cleanId,
+          ...nextNik !== void 0 ? { nik: nextNik } : {},
           className: input.className?.trim() || stu.className,
           major: input.major?.trim() || stu.major,
           teacherId: input.teacherId?.trim() || stu.teacherId
@@ -8140,6 +8826,7 @@ async function restoreSessionBackupDb(actor, input) {
         role: u.role,
         status: u.status,
         identityNumber: u.identityNumber,
+        nik: u.nik ?? null,
         otpVerified: Boolean(u.otpVerified),
         avatarUrl: u.avatarUrl ?? null,
         createdAt: u.createdAt || nowIso()
@@ -8173,6 +8860,7 @@ async function restoreSessionBackupDb(actor, input) {
       await db.insert(students).values(
         snap.students.map((s) => ({
           ...s,
+          nik: s.nik ?? null,
           journalUnlockCount: Number(s.journalUnlockCount ?? 0),
           journalLockBypassDate: s.journalLockBypassDate ?? null,
           lastJournalUnlockBy: s.lastJournalUnlockBy ?? null
@@ -8187,7 +8875,11 @@ async function restoreSessionBackupDb(actor, input) {
           googlePhotoUrl: l.googlePhotoUrl ?? null,
           googleRating: l.googleRating ?? null,
           googleReviewCount: l.googleReviewCount ?? null,
-          googleReviewSummary: l.googleReviewSummary ?? null
+          googleReviewSummary: l.googleReviewSummary ?? null,
+          googlePlaceId: l.googlePlaceId ?? null,
+          googlePhotosJson: Array.isArray(l.googlePhotos) ? l.googlePhotos : null,
+          googleReviewsJson: Array.isArray(l.googleReviews) ? l.googleReviews : null,
+          googleSyncedAt: l.googleSyncedAt ?? null
         }))
       ).onConflictDoNothing();
     }
@@ -8230,7 +8922,12 @@ async function restoreSessionBackupDb(actor, input) {
       await db.insert(attendanceCorrections).values(snap.attendanceCorrections).onConflictDoNothing();
     }
     if (snap.leaveRequests.length > 0) {
-      await db.insert(leaveRequests).values(snap.leaveRequests).onConflictDoNothing();
+      await db.insert(leaveRequests).values(
+        snap.leaveRequests.map((l) => ({
+          ...l,
+          attachmentUrl: l.attachmentUrl ?? null
+        }))
+      ).onConflictDoNothing();
     }
     if (snap.dailyJournals.length > 0) {
       await db.insert(dailyJournals).values(
@@ -8562,6 +9259,124 @@ var init_mutations = __esm({
   }
 });
 
+// src/lib/cronScheduler.ts
+import crypto2 from "node:crypto";
+function verifyCronRequestAuthorization(params) {
+  if (params.isAuthenticatedSuperAdmin) {
+    return { authorized: true };
+  }
+  const secret = (params.cronSecret ?? "").trim();
+  const rawAuth = Array.isArray(params.authorizationHeader) ? params.authorizationHeader[0] : params.authorizationHeader;
+  const bearerToken = typeof rawAuth === "string" && rawAuth.startsWith("Bearer ") ? rawAuth.slice("Bearer ".length).trim() : "";
+  if (secret) {
+    if (!bearerToken) {
+      return { authorized: false, reason: "Token CRON_SECRET diperlukan." };
+    }
+    const expectedBuf = Buffer.from(secret, "utf8");
+    const actualBuf = Buffer.from(bearerToken, "utf8");
+    if (expectedBuf.length !== actualBuf.length || !crypto2.timingSafeEqual(expectedBuf, actualBuf)) {
+      return { authorized: false, reason: "Token CRON_SECRET tidak cocok." };
+    }
+    return { authorized: true };
+  }
+  if (params.isDevMode) {
+    return { authorized: true };
+  }
+  return {
+    authorized: false,
+    reason: "CRON_SECRET belum dikonfigurasi dan pemanggil bukan Super Admin terautentikasi."
+  };
+}
+var init_cronScheduler = __esm({
+  "src/lib/cronScheduler.ts"() {
+  }
+});
+
+// src/lib/rateLimit.ts
+function extractClientIp(req) {
+  const fwdHeader = req.headers?.["x-forwarded-for"];
+  const fwdFirst = Array.isArray(fwdHeader) ? fwdHeader[0] : typeof fwdHeader === "string" ? fwdHeader.split(",")[0] : "";
+  const candidate = (fwdFirst || req.ip || req.socket?.remoteAddress || "unknown").trim();
+  return candidate.replace(/^::ffff:/i, "") || "unknown";
+}
+function formatRetryWaitIndonesian(retryAfterSeconds) {
+  const secs = Math.max(1, Math.ceil(retryAfterSeconds));
+  if (secs < 60) {
+    return `${secs} detik`;
+  }
+  const mins = Math.ceil(secs / 60);
+  return `${mins} menit`;
+}
+var SlidingWindowRateLimiter;
+var init_rateLimit = __esm({
+  "src/lib/rateLimit.ts"() {
+    SlidingWindowRateLimiter = class {
+      constructor(options) {
+        this.buckets = /* @__PURE__ */ new Map();
+        this.maxAttempts = Math.max(1, Math.floor(options.maxAttempts));
+        this.windowMs = Math.max(1e3, Math.floor(options.windowMs));
+      }
+      pruneExpired(key, nowMs) {
+        const cutoff = nowMs - this.windowMs;
+        const raw = this.buckets.get(key) ?? [];
+        const active = raw.filter((ts) => ts > cutoff);
+        if (active.length === 0) {
+          this.buckets.delete(key);
+        } else if (active.length !== raw.length) {
+          this.buckets.set(key, active);
+        }
+        if (this.buckets.size > 500) {
+          for (const [k, arr] of this.buckets.entries()) {
+            const filtered = arr.filter((ts) => ts > cutoff);
+            if (filtered.length === 0) {
+              this.buckets.delete(k);
+            }
+          }
+        }
+        return active;
+      }
+      peek(key, nowMs = Date.now()) {
+        const active = this.pruneExpired(key, nowMs);
+        if (active.length >= this.maxAttempts) {
+          const oldest = active[0] ?? nowMs;
+          const resetAtMs = oldest + this.windowMs;
+          const retryAfterSeconds = Math.max(1, Math.ceil((resetAtMs - nowMs) / 1e3));
+          return {
+            allowed: false,
+            remaining: 0,
+            retryAfterSeconds,
+            resetAtMs
+          };
+        }
+        return {
+          allowed: true,
+          remaining: Math.max(0, this.maxAttempts - active.length),
+          retryAfterSeconds: 0,
+          resetAtMs: (active[0] ?? nowMs) + this.windowMs
+        };
+      }
+      consume(key, nowMs = Date.now()) {
+        const status = this.peek(key, nowMs);
+        if (!status.allowed) {
+          return status;
+        }
+        const current = this.buckets.get(key) ?? [];
+        current.push(nowMs);
+        this.buckets.set(key, current);
+        return {
+          allowed: true,
+          remaining: Math.max(0, this.maxAttempts - current.length),
+          retryAfterSeconds: 0,
+          resetAtMs: (current[0] ?? nowMs) + this.windowMs
+        };
+      }
+      reset(key) {
+        this.buckets.delete(key);
+      }
+    };
+  }
+});
+
 // src/lib/firebase-admin.ts
 async function verifyFirebaseIdToken(token) {
   const [{ getApps, initializeApp }, { getAuth }] = await Promise.all([
@@ -8709,7 +9524,24 @@ async function sendMutationWithState(actor, res, result) {
 }
 function createApiApp() {
   const app = express();
+  app.set("trust proxy", 1);
   app.use(express.json({ limit: "15mb" }));
+  const loginIpBurstLimiter = new SlidingWindowRateLimiter({
+    maxAttempts: 20,
+    windowMs: 10 * 60 * 1e3
+  });
+  const loginFailedAccountLimiter = new SlidingWindowRateLimiter({
+    maxAttempts: 6,
+    windowMs: 15 * 60 * 1e3
+  });
+  const registerIpLimiter = new SlidingWindowRateLimiter({
+    maxAttempts: 5,
+    windowMs: 15 * 60 * 1e3
+  });
+  const passwordChangeLimiter = new SlidingWindowRateLimiter({
+    maxAttempts: 8,
+    windowMs: 15 * 60 * 1e3
+  });
   const allowedOrigins = (process.env.CORS_ORIGIN || "").split(",").map((s) => s.trim().replace(/\/+$/, "")).filter(Boolean);
   const appUrlOrigin = process.env.APP_URL ? process.env.APP_URL.trim().replace(/\/+$/, "") : "";
   if (appUrlOrigin && !allowedOrigins.includes(appUrlOrigin)) {
@@ -8740,6 +9572,45 @@ function createApiApp() {
     const dbHealth = await checkDatabaseHealth();
     res.json({ ok: true, version: APP_VERSION, db: dbHealth });
   });
+  const handleDailyCronSweep = async (req, res) => {
+    try {
+      let isAuthenticatedSuperAdmin = false;
+      const authHeader = req.headers.authorization;
+      if (typeof authHeader === "string" && authHeader.startsWith("Bearer ")) {
+        const token = authHeader.slice("Bearer ".length).trim();
+        const session = token ? verifySessionToken(token) : null;
+        if (session) {
+          const userRow = await findUserRecordById(session.userId);
+          if (userRow && userRow.status === "active" && userRow.role === "super_admin") {
+            isAuthenticatedSuperAdmin = true;
+          }
+        }
+      }
+      const authRes = verifyCronRequestAuthorization({
+        authorizationHeader: req.headers.authorization,
+        cronSecret: process.env.CRON_SECRET,
+        isAuthenticatedSuperAdmin,
+        isDevMode: process.env.NODE_ENV !== "production" && !process.env.VERCEL
+      });
+      if (!authRes.authorized) {
+        return res.status(401).json({
+          ok: false,
+          message: authRes.reason || "Akses cron endpoint ditolak."
+        });
+      }
+      const triggerSource = req.headers["x-vercel-cron"] || !isAuthenticatedSuperAdmin ? "vercel-cron" : "manual";
+      const result = await executeDailyCronSweepDb(triggerSource);
+      return res.json(result);
+    } catch (error) {
+      console.error("Cron daily sweep failed:", error);
+      return res.status(500).json({
+        ok: false,
+        message: error?.message || "Gagal menjalankan pemindaian cron harian."
+      });
+    }
+  };
+  app.get("/api/cron/daily-sweep", handleDailyCronSweep);
+  app.post("/api/cron/daily-sweep", handleDailyCronSweep);
   app.use("/api/actions", async (req, res, next) => {
     if (req.path === "/archives/activate-view" || req.path === "/switch-demo-role" || req.method === "GET" && req.path === "/users/export") {
       return next();
@@ -8784,6 +9655,17 @@ function createApiApp() {
   });
   app.post("/api/auth/login", async (req, res) => {
     try {
+      const clientIp = extractClientIp(req);
+      const ipBurst = loginIpBurstLimiter.consume(`ip:${clientIp}`);
+      if (!ipBurst.allowed) {
+        res.setHeader("Retry-After", String(ipBurst.retryAfterSeconds));
+        return res.status(429).json({
+          ok: false,
+          message: `Terlalu banyak percobaan login dari jaringan ini. Silakan tunggu ${formatRetryWaitIndonesian(
+            ipBurst.retryAfterSeconds
+          )} sebelum mencoba lagi.`
+        });
+      }
       await ensureSeededIfEmpty();
       const email = String(req.body?.email ?? "").trim().toLowerCase();
       const password = String(req.body?.password ?? "");
@@ -8794,9 +9676,34 @@ function createApiApp() {
           message: "Email dan kata sandi wajib diisi."
         });
       }
+      const accountKey = `acct:${clientIp}:${email}`;
+      const memStatus = loginFailedAccountLimiter.peek(accountKey);
+      if (!memStatus.allowed) {
+        res.setHeader("Retry-After", String(memStatus.retryAfterSeconds));
+        return res.status(429).json({
+          ok: false,
+          message: `Akun dibatasi sementara karena beberapa kali gagal login. Coba lagi dalam ${formatRetryWaitIndonesian(
+            memStatus.retryAfterSeconds
+          )}.`
+        });
+      }
+      const sinceIso = new Date(Date.now() - 15 * 60 * 1e3).toISOString().slice(0, 19);
+      const recentFails = await countRecentFailedLogins({
+        email,
+        ipAddress: clientIp,
+        sinceIso
+      });
+      if (recentFails.byEmail >= 8 || recentFails.byIp >= 20) {
+        res.setHeader("Retry-After", "900");
+        return res.status(429).json({
+          ok: false,
+          message: "Terlalu banyak percobaan kata sandi yang salah dalam 15 menit terakhir. Silakan tunggu 15 menit."
+        });
+      }
       const userRow = await findUserRecordByEmail(email);
       const ts = (/* @__PURE__ */ new Date()).toISOString().slice(0, 19);
       if (!userRow) {
+        loginFailedAccountLimiter.consume(accountKey);
         await insertLoginLog({
           id: `lin-${Date.now()}`,
           timestamp: ts,
@@ -8804,13 +9711,14 @@ function createApiApp() {
           userName: "Tidak Dikenal",
           role: "unknown",
           status: "Failed",
-          ipAddress: req.ip || "web-client",
+          ipAddress: clientIp,
           device: "Web Browser",
           note: "Email tidak terdaftar"
         });
         return res.status(401).json({ ok: false, message: "Email tidak terdaftar dalam sistem." });
       }
       if (!verifyPassword(password, userRow.passwordHash)) {
+        const failRes = loginFailedAccountLimiter.consume(accountKey);
         await insertLoginLog({
           id: `lin-${Date.now()}`,
           timestamp: ts,
@@ -8818,12 +9726,22 @@ function createApiApp() {
           userName: userRow.name,
           role: userRow.role,
           status: "Failed",
-          ipAddress: req.ip || "web-client",
+          ipAddress: clientIp,
           device: "Web Browser",
           note: "Kata sandi tidak sesuai"
         });
+        if (!failRes.allowed) {
+          res.setHeader("Retry-After", String(failRes.retryAfterSeconds));
+          return res.status(429).json({
+            ok: false,
+            message: `Terlalu banyak percobaan kata sandi salah. Silakan tunggu ${formatRetryWaitIndonesian(
+              failRes.retryAfterSeconds
+            )}.`
+          });
+        }
         return res.status(401).json({ ok: false, message: "Kata sandi salah." });
       }
+      loginFailedAccountLimiter.reset(accountKey);
       if (userRow.status === "locked") {
         return res.status(403).json({
           ok: false,
@@ -8899,6 +9817,17 @@ function createApiApp() {
   });
   app.post("/api/auth/register", async (req, res) => {
     try {
+      const clientIp = extractClientIp(req);
+      const regLimit = registerIpLimiter.consume(`reg:${clientIp}`);
+      if (!regLimit.allowed) {
+        res.setHeader("Retry-After", String(regLimit.retryAfterSeconds));
+        return res.status(429).json({
+          ok: false,
+          message: `Terlalu banyak percobaan pendaftaran akun dari jaringan ini. Silakan tunggu ${formatRetryWaitIndonesian(
+            regLimit.retryAfterSeconds
+          )}.`
+        });
+      }
       await ensureSeededIfEmpty();
       const rawRole = String(req.body?.role ?? "siswa");
       if (rawRole !== "siswa" && rawRole !== "guru" && rawRole !== "admin_industri") {
@@ -8907,22 +9836,59 @@ function createApiApp() {
           message: "Peran pendaftaran tidak diizinkan."
         });
       }
+      const rawNik = String(req.body?.nik ?? "").trim();
       const input = {
         name: String(req.body?.name ?? ""),
         email: String(req.body?.email ?? ""),
         phone: String(req.body?.phone ?? ""),
         password: String(req.body?.password ?? ""),
         identityNumber: String(req.body?.identityNumber ?? ""),
+        nik: rawNik,
         role: rawRole
       };
       const validationErr = validateRegistrationFields(input);
       if (validationErr) {
         return res.status(400).json({ ok: false, message: validationErr });
       }
+      let normalizedNik = null;
+      if (input.role === "siswa") {
+        const nikCheck = validateStudentNik(rawNik, { required: Boolean(rawNik) });
+        if (!nikCheck.valid) {
+          return res.status(400).json({ ok: false, message: nikCheck.error });
+        }
+        normalizedNik = nikCheck.normalized;
+      }
       const cleanEmail = input.email.trim().toLowerCase();
-      const existing = await findUserRecordByEmail(cleanEmail);
+      const [existing, allUsers, allStudents] = await Promise.all([
+        findUserRecordByEmail(cleanEmail),
+        input.role === "siswa" ? db.select().from(users) : Promise.resolve([]),
+        input.role === "siswa" ? db.select().from(students) : Promise.resolve([])
+      ]);
       if (existing) {
         return res.status(400).json({ ok: false, message: "Email sudah terdaftar di sistem." });
+      }
+      if (input.role === "siswa") {
+        const nisKey = normalizeIdentityKey(input.identityNumber);
+        const dupStuNis = allStudents.find((s) => normalizeIdentityKey(s.nis) === nisKey);
+        const dupUserNis = allUsers.find(
+          (u) => u.role === "siswa" && normalizeIdentityKey(u.identityNumber) === nisKey
+        );
+        if (dupStuNis || dupUserNis) {
+          return res.status(409).json({
+            ok: false,
+            message: `NIS siswa "${input.identityNumber.trim()}" sudah terdaftar di sistem. Satu siswa tidak boleh memiliki akun ganda.`
+          });
+        }
+        if (normalizedNik) {
+          const dupStuNik = allStudents.find((s) => s.nik === normalizedNik);
+          const dupUserNik = allUsers.find((u) => u.nik === normalizedNik);
+          if (dupStuNik || dupUserNik) {
+            return res.status(409).json({
+              ok: false,
+              message: `NIK siswa "${normalizedNik}" sudah terdaftar di sistem. Satu NIK hanya dapat digunakan untuk satu akun siswa.`
+            });
+          }
+        }
       }
       const ts = (/* @__PURE__ */ new Date()).toISOString().slice(0, 19);
       const targetUserId = `usr-${Date.now()}`;
@@ -8936,6 +9902,7 @@ function createApiApp() {
         role: input.role,
         status: "pending_approval",
         identityNumber: input.identityNumber.trim(),
+        nik: normalizedNik,
         otpVerified: true,
         createdAt: ts
       });
@@ -8949,7 +9916,7 @@ function createApiApp() {
         module: "Akun",
         recordId: targetUserId,
         beforeData: null,
-        afterData: `Role diminta: ${input.role} \xB7 Status: pending_approval`,
+        afterData: `Role diminta: ${input.role} \xB7 NIK: ${normalizedNik ?? "-"} \xB7 Status: pending_approval`,
         reason: "Pendaftaran mandiri pengguna menunggu persetujuan Super Admin",
         ipAddress: req.ip || "web-client",
         device: "Web Browser",
@@ -9596,6 +10563,370 @@ function createApiApp() {
       return res.status(500).json({ ok: false, message: error.message });
     }
   });
+  app.post(
+    "/api/locations/resolve-google-maps",
+    requireAuth,
+    async (req, res) => {
+      const actor = requireRole(req, res, ["admin_industri", "super_admin"]);
+      if (!actor) return;
+      const rawInputUrl = String(req.body?.url ?? "").trim();
+      const validation = validateGoogleMapsUrl(rawInputUrl);
+      if (!validation.ok) {
+        return res.status(400).json({ ok: false, message: validation.error });
+      }
+      const warnings2 = [];
+      let currentUrl = validation.url.toString();
+      const MAX_HOPS = 5;
+      for (let hop = 0; hop < MAX_HOPS; hop++) {
+        let host = "";
+        try {
+          host = new URL(currentUrl).hostname.toLowerCase();
+        } catch {
+          break;
+        }
+        const isShortLink = host === "maps.app.goo.gl" || host === "goo.gl";
+        if (!isShortLink && /!3d-?\d|@-?\d/.test(currentUrl)) {
+          break;
+        }
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 8e3);
+        try {
+          const hopResp = await fetch(currentUrl, {
+            method: "GET",
+            redirect: "manual",
+            signal: controller.signal,
+            headers: {
+              "User-Agent": "SimaPraktik-HITS/1.3 (LocationResolver)",
+              Accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1"
+            }
+          });
+          clearTimeout(timeout);
+          if (hopResp.status >= 300 && hopResp.status < 400) {
+            const locHeader = hopResp.headers.get("location");
+            if (!locHeader) break;
+            const nextCandidate = new URL(locHeader, currentUrl).toString();
+            const nextCheck = validateGoogleMapsUrl(nextCandidate);
+            if (!nextCheck.ok) {
+              return res.status(400).json({
+                ok: false,
+                message: "Tujuan redirect tautan bukan domain resmi Google Maps."
+              });
+            }
+            currentUrl = nextCheck.url.toString();
+            continue;
+          }
+          break;
+        } catch {
+          clearTimeout(timeout);
+          warnings2.push(
+            "Tautan pendek tidak dapat diurai penuh oleh server saat ini; menggunakan metadata URL yang tersedia."
+          );
+          break;
+        }
+      }
+      const parsedMeta = parseGoogleMapsUrlMetadata(currentUrl);
+      const mapsApiKey = (process.env.VITE_GOOGLE_MAPS_API_KEY || process.env.GOOGLE_MAPS_API_KEY || "").trim();
+      const buildFallbackPayload = () => ({
+        googlePlaceId: parsedMeta.placeId,
+        googleViewUrl: currentUrl,
+        name: parsedMeta.placeName,
+        address: null,
+        latitude: parsedMeta.latitude,
+        longitude: parsedMeta.longitude,
+        googleRating: null,
+        googleReviewCount: null,
+        googleReviewSummary: null,
+        googlePhotos: [],
+        googleReviews: [],
+        googleSyncedAt: (/* @__PURE__ */ new Date()).toISOString()
+      });
+      if (!mapsApiKey) {
+        if (parsedMeta.latitude === null || parsedMeta.longitude === null) {
+          return res.status(400).json({
+            ok: false,
+            source: "url_only",
+            message: "Koordinat tidak ditemukan dari tautan tersebut. Pastikan menyalin link penuh tempat dari Google Maps (atau aktifkan API Key Google Maps di server)."
+          });
+        }
+        warnings2.push(
+          "Koordinat dan nama tempat berhasil diambil langsung dari link Google Maps. Untuk menarik foto, rating, ulasan, dan ringkasan review otomatis, pastikan secret Google Maps API Key sudah aktif di server."
+        );
+        return res.json({
+          ok: true,
+          source: "url_only",
+          warnings: warnings2,
+          message: "Data koordinat berhasil diambil dari tautan Google Maps. Foto & ulasan akan otomatis tertarik setelah Google Maps Places API aktif.",
+          data: buildFallbackPayload()
+        });
+      }
+      const FULL_FIELD_MASK = "id,displayName,formattedAddress,location,rating,userRatingCount,reviews,reviewSummary,photos,googleMapsUri";
+      const BASIC_FIELD_MASK = "id,displayName,formattedAddress,location,rating,userRatingCount,googleMapsUri";
+      const isQuotaError = (status, bodyText) => status === 429 || bodyText.includes("RESOURCE_EXHAUSTED") || bodyText.includes("OVER_QUERY_LIMIT") || bodyText.toLowerCase().includes("quota exceeded");
+      const fetchPlace = async (fieldMask) => {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 9e3);
+        try {
+          if (parsedMeta.placeId && parsedMeta.placeId.startsWith("ChIJ")) {
+            const url = `https://places.googleapis.com/v1/places/${encodeURIComponent(
+              parsedMeta.placeId
+            )}?languageCode=id`;
+            const resp2 = await fetch(url, {
+              method: "GET",
+              headers: {
+                "X-Goog-Api-Key": mapsApiKey,
+                "X-Goog-FieldMask": fieldMask
+              },
+              signal: controller.signal
+            });
+            const text3 = await resp2.text();
+            return { resp: resp2, text: text3, isSearch: false };
+          }
+          const queryText = parsedMeta.placeName || (parsedMeta.latitude !== null && parsedMeta.longitude !== null ? `${parsedMeta.latitude},${parsedMeta.longitude}` : "");
+          if (!queryText) {
+            return null;
+          }
+          const body = {
+            textQuery: queryText,
+            languageCode: "id",
+            pageSize: 1
+          };
+          if (parsedMeta.latitude !== null && parsedMeta.longitude !== null) {
+            body.locationBias = {
+              circle: {
+                center: {
+                  latitude: parsedMeta.latitude,
+                  longitude: parsedMeta.longitude
+                },
+                radius: 250
+              }
+            };
+          }
+          const searchMask = fieldMask.split(",").map((f) => `places.${f}`).join(",");
+          const resp = await fetch(
+            "https://places.googleapis.com/v1/places:searchText",
+            {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                "X-Goog-Api-Key": mapsApiKey,
+                "X-Goog-FieldMask": searchMask
+              },
+              body: JSON.stringify(body),
+              signal: controller.signal
+            }
+          );
+          const text2 = await resp.text();
+          return { resp, text: text2, isSearch: true };
+        } finally {
+          clearTimeout(timeout);
+        }
+      };
+      try {
+        let source = "places_api";
+        let attempt = await fetchPlace(FULL_FIELD_MASK);
+        if (!attempt) {
+          if (parsedMeta.latitude !== null && parsedMeta.longitude !== null) {
+            warnings2.push(
+              "Nama tempat tidak terbaca dari link; koordinat tetap diambil langsung dari tautan."
+            );
+            return res.json({
+              ok: true,
+              source: "url_only",
+              warnings: warnings2,
+              message: "Koordinat berhasil diambil dari tautan Google Maps.",
+              data: buildFallbackPayload()
+            });
+          }
+          return res.status(400).json({
+            ok: false,
+            message: "Tautan Google Maps tidak memuat nama tempat atau koordinat yang cukup."
+          });
+        }
+        if (isQuotaError(attempt.resp.status, attempt.text)) {
+          return res.status(429).json({
+            ok: false,
+            quotaExceeded: true,
+            message: "Kuota Google Maps API sedang mencapai batas sementara. Coba lagi nanti atau periksa pengaturan penagihan Google Cloud."
+          });
+        }
+        if (!attempt.resp.ok && (attempt.resp.status === 400 || attempt.resp.status === 403)) {
+          const basicAttempt = await fetchPlace(BASIC_FIELD_MASK);
+          if (basicAttempt && isQuotaError(basicAttempt.resp.status, basicAttempt.text)) {
+            return res.status(429).json({
+              ok: false,
+              quotaExceeded: true,
+              message: "Kuota Google Maps API sedang mencapai batas sementara. Coba lagi nanti atau periksa pengaturan penagihan Google Cloud."
+            });
+          }
+          if (basicAttempt && basicAttempt.resp.ok) {
+            attempt = basicAttempt;
+            source = "places_api_basic";
+            warnings2.push(
+              "Key Google Maps aktif saat ini mendukung nama, alamat, koordinat, dan rating dasar. Foto & ulasan individual memerlukan Google Places API (New) penuh."
+            );
+          }
+        }
+        if (!attempt.resp.ok) {
+          if (parsedMeta.latitude !== null && parsedMeta.longitude !== null) {
+            warnings2.push(
+              "Detail penuh Google Places tidak tersedia saat ini; koordinat dan nama tempat tetap diambil dari link Google Maps."
+            );
+            return res.json({
+              ok: true,
+              source: "url_only",
+              warnings: warnings2,
+              message: "Koordinat berhasil diambil dari tautan Google Maps (data Places tambahan tidak tersedia).",
+              data: buildFallbackPayload()
+            });
+          }
+          return res.status(502).json({
+            ok: false,
+            message: "Gagal membaca detail tempat dari Google Maps API. Pastikan tautan mengarah ke lokasi bisnis yang valid."
+          });
+        }
+        const rawJson = JSON.parse(attempt.text);
+        const place = attempt.isSearch ? Array.isArray(rawJson?.places) && rawJson.places.length > 0 ? rawJson.places[0] : null : rawJson;
+        if (!place) {
+          if (parsedMeta.latitude !== null && parsedMeta.longitude !== null) {
+            warnings2.push(
+              "Tempat belum cocok di indeks Places; koordinat tetap diambil langsung dari tautan."
+            );
+            return res.json({
+              ok: true,
+              source: "url_only",
+              warnings: warnings2,
+              message: "Koordinat berhasil diambil dari tautan Google Maps.",
+              data: buildFallbackPayload()
+            });
+          }
+          return res.status(404).json({
+            ok: false,
+            message: "Lokasi tidak ditemukan di Google Maps Places."
+          });
+        }
+        const photos = Array.isArray(place.photos) ? place.photos.slice(0, 8).map((ph) => {
+          const name = String(ph?.name ?? "");
+          if (!isValidPlacesPhotoName(name)) return null;
+          const firstAttr = Array.isArray(ph?.authorAttributions) ? ph.authorAttributions[0] : null;
+          return {
+            url: buildProxyPhotoUrl(name, 1200),
+            authorName: firstAttr?.displayName ? String(firstAttr.displayName).trim().slice(0, 120) : null,
+            authorUri: firstAttr?.uri ? String(firstAttr.uri).trim().slice(0, 500) : null
+          };
+        }).filter(Boolean) : [];
+        const reviews = Array.isArray(place.reviews) ? place.reviews.slice(0, 5).map((rv) => {
+          const attr = rv?.authorAttribution ?? {};
+          const text2 = String(rv?.text?.text ?? rv?.originalText?.text ?? "").trim();
+          const rating2 = Number(rv?.rating);
+          return {
+            authorName: attr?.displayName ? String(attr.displayName).trim().slice(0, 120) : "Pengguna Google",
+            authorUri: attr?.uri ? String(attr.uri).trim().slice(0, 500) : null,
+            rating: Number.isFinite(rating2) ? Math.min(5, Math.max(1, rating2)) : 5,
+            relativeTime: rv?.relativePublishTimeDescription ? String(rv.relativePublishTimeDescription).trim().slice(0, 80) : null,
+            text: text2.slice(0, 800)
+          };
+        }) : [];
+        const rating = typeof place.rating === "number" && Number.isFinite(place.rating) ? Math.round(place.rating * 10) / 10 : null;
+        const reviewCount = typeof place.userRatingCount === "number" && Number.isFinite(place.userRatingCount) ? Math.round(place.userRatingCount) : null;
+        const directSummary = place?.reviewSummary?.text?.text || place?.editorialSummary?.text || null;
+        const summaryText = formatPlaceReviewsSummary({
+          editorialOrAiSummary: directSummary,
+          rating,
+          reviewCount,
+          reviewsCountReturned: reviews.length
+        });
+        const lat = typeof place?.location?.latitude === "number" ? Math.round(place.location.latitude * 1e6) / 1e6 : parsedMeta.latitude;
+        const lng = typeof place?.location?.longitude === "number" ? Math.round(place.location.longitude * 1e6) / 1e6 : parsedMeta.longitude;
+        return res.json({
+          ok: true,
+          source,
+          warnings: warnings2,
+          message: source === "places_api" ? `Data lengkap berhasil diambil dari Google Maps (${photos.length} foto, ${reviews.length} ulasan).` : "Data dasar tempat berhasil diambil dari Google Maps.",
+          data: {
+            googlePlaceId: place.id ? String(place.id) : parsedMeta.placeId,
+            googleViewUrl: place.googleMapsUri ? String(place.googleMapsUri) : currentUrl,
+            name: place?.displayName?.text ? String(place.displayName.text) : parsedMeta.placeName,
+            address: place.formattedAddress ? String(place.formattedAddress) : null,
+            latitude: lat,
+            longitude: lng,
+            googleRating: rating,
+            googleReviewCount: reviewCount,
+            googleReviewSummary: summaryText,
+            googlePhotos: photos,
+            googleReviews: reviews,
+            googleSyncedAt: (/* @__PURE__ */ new Date()).toISOString()
+          }
+        });
+      } catch (err) {
+        console.error("resolve-google-maps failed:", err);
+        if (parsedMeta.latitude !== null && parsedMeta.longitude !== null) {
+          warnings2.push(
+            "Terjadi kendala saat menghubungi Places API; koordinat tetap diambil dari tautan Google Maps."
+          );
+          return res.json({
+            ok: true,
+            source: "url_only",
+            warnings: warnings2,
+            message: "Koordinat berhasil diambil dari tautan Google Maps.",
+            data: buildFallbackPayload()
+          });
+        }
+        return res.status(500).json({
+          ok: false,
+          message: err?.message || "Gagal memproses tautan Google Maps."
+        });
+      }
+    }
+  );
+  app.get("/api/locations/google-photo", async (req, res) => {
+    const rawName = String(req.query.name ?? "").trim();
+    if (!isValidPlacesPhotoName(rawName)) {
+      return res.status(400).json({ ok: false, message: "Referensi foto tidak valid." });
+    }
+    const maxWidthPx = Math.min(
+      1600,
+      Math.max(200, Math.round(Number(req.query.maxWidthPx) || 1200))
+    );
+    const mapsApiKey = (process.env.VITE_GOOGLE_MAPS_API_KEY || process.env.GOOGLE_MAPS_API_KEY || "").trim();
+    if (!mapsApiKey) {
+      return res.status(503).json({
+        ok: false,
+        message: "Google Maps API Key belum tersedia di server untuk memuat foto Places."
+      });
+    }
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 9e3);
+    try {
+      const upstreamUrl = `https://places.googleapis.com/v1/${rawName}/media?maxWidthPx=${maxWidthPx}`;
+      const upstream = await fetch(upstreamUrl, {
+        method: "GET",
+        headers: { "X-Goog-Api-Key": mapsApiKey },
+        signal: controller.signal
+      });
+      clearTimeout(timeout);
+      if (upstream.status === 429) {
+        return res.status(429).json({
+          ok: false,
+          quotaExceeded: true,
+          message: "Kuota Google Maps API tercapai."
+        });
+      }
+      if (!upstream.ok) {
+        return res.status(upstream.status).end();
+      }
+      const contentType = upstream.headers.get("content-type") || "image/jpeg";
+      if (!contentType.toLowerCase().startsWith("image/")) {
+        return res.status(502).end();
+      }
+      const buf = Buffer.from(await upstream.arrayBuffer());
+      res.setHeader("Content-Type", contentType);
+      res.setHeader("Cache-Control", "public, max-age=86400");
+      return res.status(200).send(buf);
+    } catch {
+      clearTimeout(timeout);
+      return res.status(502).end();
+    }
+  });
   app.delete("/api/actions/locations/:id", requireAuth, async (req, res) => {
     const actor = requireRole(req, res, ["super_admin"]);
     if (!actor) return;
@@ -9883,6 +11214,16 @@ function createApiApp() {
         message: "Tidak dapat mengubah kata sandi akun saat mode uji coba peran aktif."
       });
     }
+    const pwLimit = passwordChangeLimiter.consume(`pw:${actor.id}`);
+    if (!pwLimit.allowed) {
+      res.setHeader("Retry-After", String(pwLimit.retryAfterSeconds));
+      return res.status(429).json({
+        ok: false,
+        message: `Terlalu banyak percobaan ubah kata sandi. Silakan tunggu ${formatRetryWaitIndonesian(
+          pwLimit.retryAfterSeconds
+        )}.`
+      });
+    }
     try {
       const result = await changeOwnPasswordDb(actor, {
         currentPassword: String(req.body?.currentPassword ?? ""),
@@ -9922,6 +11263,9 @@ var init_apiApp = __esm({
     init_repository();
     init_schema();
     init_rules();
+    init_cronScheduler();
+    init_rateLimit();
+    init_googleMapsUrl();
     init_security();
     init_auth();
   }

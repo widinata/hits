@@ -16,6 +16,7 @@ import {
   QrCode,
   RefreshCw,
   RotateCcw,
+  Search,
   Settings,
   Trash2,
   Upload,
@@ -30,10 +31,13 @@ import {
   getEffectiveAttendanceStatus,
   sanitizeExternalHttpUrl,
 } from '../../domain/rules';
+import { sanitizeStoredPhotoUrl } from '../../lib/googleMapsUrl';
 import type {
   AttendanceRecord,
   AttendanceValidation,
   DailyJournal,
+  GooglePlacePhoto,
+  GooglePlaceReview,
   JournalReview,
   PracticeLocation,
   RoleCode,
@@ -41,6 +45,10 @@ import type {
   SystemSettings,
   User,
 } from '../../domain/types';
+import {
+  GoogleMapsLinkImporter,
+  type ResolvedGoogleMapsData,
+} from '../shared/GoogleMapsLinkImporter';
 import { LayoutShell, type NavDestination } from '../LayoutShell';
 import { AcademicYearBackupPanel } from '../shared/AcademicYearBackupPanel';
 import { AttendanceJournalChartsPanel } from '../shared/AttendanceJournalChartsPanel';
@@ -62,6 +70,7 @@ import { RoleTutorialAndMindMapPage } from '../shared/RoleTutorialAndMindMapPage
 import { ScheduleManagerPanel } from '../shared/ScheduleManagerPanel';
 import { StatusLabel } from '../shared/StatusLabel';
 import { StudentPortfolioRecapPanel } from '../shared/StudentPortfolioRecapPanel';
+import { StudentSearchDetailPanel } from '../shared/StudentSearchDetailPanel';
 import { ToastBanner, type FeedbackBanner } from '../shared/ToastBanner';
 import { UserAvatar } from '../shared/UserAvatar';
 import {
@@ -85,6 +94,7 @@ export const SuperAdminWorkspace: React.FC = () => {
     changeUserRole,
     resetUserPassword,
     savePracticeLocation,
+    resolveGoogleMapsLink,
     deletePracticeLocation,
     refreshLocationQr,
     unlockStudentJournalLock,
@@ -101,6 +111,7 @@ export const SuperAdminWorkspace: React.FC = () => {
   const [feedback, setFeedback] = useState<FeedbackBanner | null>(null);
   const [downloadingUsers, setDownloadingUsers] = useState<'full' | 'credentials' | null>(null);
   const [detailLocationId, setDetailLocationId] = useState<string | null>(null);
+  const [focusedSearchStudentId, setFocusedSearchStudentId] = useState<string | null>(null);
 
   const showcaseLocations = useMemo(
     () =>
@@ -135,6 +146,7 @@ export const SuperAdminWorkspace: React.FC = () => {
   const [newUserEmail, setNewUserEmail] = useState('');
   const [newUserPhone, setNewUserPhone] = useState('081234567890');
   const [newUserIdNo, setNewUserIdNo] = useState('');
+  const [newStuNik, setNewStuNik] = useState('');
   const [newUserPass, setNewUserPass] = useState(DEFAULT_TEMP_PASSWORD);
   const [newStuClass, setNewStuClass] = useState('XI Perhotelan 1');
   const [newStuTeacherId, setNewStuTeacherId] = useState(db.teachers[0]?.id ?? '');
@@ -158,6 +170,10 @@ export const SuperAdminWorkspace: React.FC = () => {
   const [locGoogleRating, setLocGoogleRating] = useState('4.8');
   const [locGoogleReviewCount, setLocGoogleReviewCount] = useState('');
   const [locGoogleReviewSummary, setLocGoogleReviewSummary] = useState('');
+  const [locGooglePlaceId, setLocGooglePlaceId] = useState<string | null>(null);
+  const [locGooglePhotos, setLocGooglePhotos] = useState<GooglePlacePhoto[] | null>(null);
+  const [locGoogleReviews, setLocGoogleReviews] = useState<GooglePlaceReview[] | null>(null);
+  const [locGoogleSyncedAt, setLocGoogleSyncedAt] = useState<string | null>(null);
 
   // Bulk register & Edit/Delete User state
   const [bulkModalOpen, setBulkModalOpen] = useState(false);
@@ -168,6 +184,7 @@ export const SuperAdminWorkspace: React.FC = () => {
   const [editUserEmail, setEditUserEmail] = useState('');
   const [editUserPhone, setEditUserPhone] = useState('');
   const [editUserIdNo, setEditUserIdNo] = useState('');
+  const [editStuNik, setEditStuNik] = useState('');
   const [editUserNewPassword, setEditUserNewPassword] = useState('');
   const [editStuClass, setEditStuClass] = useState('');
   const [editStuTeacherId, setEditStuTeacherId] = useState('');
@@ -218,9 +235,13 @@ export const SuperAdminWorkspace: React.FC = () => {
     setLocRadius(150);
     setLocGoogleViewUrl('');
     setLocGooglePhotoUrl('');
-    setLocGoogleRating('4.8');
+    setLocGoogleRating('');
     setLocGoogleReviewCount('');
     setLocGoogleReviewSummary('');
+    setLocGooglePlaceId(null);
+    setLocGooglePhotos(null);
+    setLocGoogleReviews(null);
+    setLocGoogleSyncedAt(null);
     setLocModalOpen(true);
   };
 
@@ -243,7 +264,29 @@ export const SuperAdminWorkspace: React.FC = () => {
         : ''
     );
     setLocGoogleReviewSummary(loc.googleReviewSummary ?? '');
+    setLocGooglePlaceId(loc.googlePlaceId ?? null);
+    setLocGooglePhotos(Array.isArray(loc.googlePhotos) ? loc.googlePhotos : null);
+    setLocGoogleReviews(Array.isArray(loc.googleReviews) ? loc.googleReviews : null);
+    setLocGoogleSyncedAt(loc.googleSyncedAt ?? null);
     setLocModalOpen(true);
+  };
+
+  const applyGoogleMapsData = (data: ResolvedGoogleMapsData) => {
+    if (data.name) setLocName(data.name);
+    if (data.address) setLocAddress(data.address);
+    if (data.latitude !== null) setLocLat(String(data.latitude));
+    if (data.longitude !== null) setLocLng(String(data.longitude));
+    if (data.googleViewUrl) setLocGoogleViewUrl(data.googleViewUrl);
+    if (data.googlePhotos.length > 0) {
+      setLocGooglePhotos(data.googlePhotos);
+      setLocGooglePhotoUrl(data.googlePhotos[0].url);
+    }
+    if (data.googleRating !== null) setLocGoogleRating(String(data.googleRating));
+    if (data.googleReviewCount !== null) setLocGoogleReviewCount(String(data.googleReviewCount));
+    if (data.googleReviewSummary) setLocGoogleReviewSummary(data.googleReviewSummary);
+    if (data.googleReviews.length > 0) setLocGoogleReviews(data.googleReviews);
+    if (data.googlePlaceId) setLocGooglePlaceId(data.googlePlaceId);
+    if (data.googleSyncedAt) setLocGoogleSyncedAt(data.googleSyncedAt);
   };
 
   const handleSaveLocation = async (e: React.FormEvent) => {
@@ -260,9 +303,11 @@ export const SuperAdminWorkspace: React.FC = () => {
       setFeedback({ ok: false, message: viewCheck.error || 'Link Google View tidak valid.' });
       return;
     }
-    const photoCheck = sanitizeExternalHttpUrl(locGooglePhotoUrl);
-    if (!photoCheck.valid) {
-      setFeedback({ ok: false, message: photoCheck.error || 'Link foto Google View tidak valid.' });
+    const normalizedPhoto = locGooglePhotoUrl.trim()
+      ? sanitizeStoredPhotoUrl(locGooglePhotoUrl)
+      : null;
+    if (locGooglePhotoUrl.trim() && !normalizedPhoto) {
+      setFeedback({ ok: false, message: 'Link foto Google View tidak valid.' });
       return;
     }
     const parsedRating = locGoogleRating.trim() ? Number(locGoogleRating) : null;
@@ -283,10 +328,14 @@ export const SuperAdminWorkspace: React.FC = () => {
       longitude: Number(locLng) || 115.0882,
       radiusMeters: locRadius,
       googleViewUrl: viewCheck.normalized,
-      googlePhotoUrl: photoCheck.normalized,
+      googlePhotoUrl: normalizedPhoto,
       googleRating: parsedRating,
       googleReviewCount: parsedReviewCount,
       googleReviewSummary: locGoogleReviewSummary.trim() || null,
+      googlePlaceId: locGooglePlaceId,
+      googlePhotos: locGooglePhotos,
+      googleReviews: locGoogleReviews,
+      googleSyncedAt: locGoogleSyncedAt,
     });
     setFeedback({ ok: res.ok, message: res.message });
     if (res.ok) {
@@ -297,9 +346,13 @@ export const SuperAdminWorkspace: React.FC = () => {
       setLocAddress('');
       setLocGoogleViewUrl('');
       setLocGooglePhotoUrl('');
-      setLocGoogleRating('4.8');
+      setLocGoogleRating('');
       setLocGoogleReviewCount('');
       setLocGoogleReviewSummary('');
+      setLocGooglePlaceId(null);
+      setLocGooglePhotos(null);
+      setLocGoogleReviews(null);
+      setLocGoogleSyncedAt(null);
     }
   };
 
@@ -331,6 +384,7 @@ export const SuperAdminWorkspace: React.FC = () => {
       email: newUserEmail,
       phone: newUserPhone,
       identityNumber: newUserIdNo,
+      nik: newUserRole === 'siswa' ? newStuNik.trim() || undefined : undefined,
       role: newUserRole,
       defaultPassword: newUserPass || DEFAULT_TEMP_PASSWORD,
       className: newUserRole === 'siswa' ? newStuClass : undefined,
@@ -346,6 +400,7 @@ export const SuperAdminWorkspace: React.FC = () => {
       setNewUserName('');
       setNewUserEmail('');
       setNewUserIdNo('');
+      setNewStuNik('');
       setNewUserPass(DEFAULT_TEMP_PASSWORD);
     }
   };
@@ -359,6 +414,7 @@ export const SuperAdminWorkspace: React.FC = () => {
     setEditUserEmail(u.email);
     setEditUserPhone(u.phone);
     setEditUserIdNo(u.identityNumber);
+    setEditStuNik(stu?.nik ?? u.nik ?? '');
     setEditUserNewPassword('');
     setEditStuClass(stu?.className ?? 'XI Perhotelan 1');
     setEditStuTeacherId(stu?.teacherId ?? '');
@@ -375,6 +431,7 @@ export const SuperAdminWorkspace: React.FC = () => {
       email: editUserEmail,
       phone: editUserPhone,
       identityNumber: editUserIdNo,
+      nik: editingUser.role === 'siswa' ? editStuNik.trim() || null : undefined,
       newPassword: editUserNewPassword.trim() || undefined,
       className: editingUser.role === 'siswa' ? editStuClass : undefined,
       teacherId: editingUser.role === 'siswa' ? editStuTeacherId : undefined,
@@ -401,6 +458,7 @@ export const SuperAdminWorkspace: React.FC = () => {
 
   const destinations: NavDestination[] = [
     { id: 'dashboard', label: 'Control Center', shortLabel: 'Kontrol', icon: Home },
+    { id: 'cari_siswa', label: 'Cari Siswa', shortLabel: 'Cari', icon: Search },
     {
       id: 'users',
       label: 'User & Approval Akun',
@@ -750,7 +808,11 @@ export const SuperAdminWorkspace: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-sm">
-                  {filteredUsers.map((u) => (
+                  {filteredUsers.map((u) => {
+                    const stuRecord =
+                      u.role === 'siswa' ? db.students.find((s) => s.userId === u.id) : undefined;
+                    const stuNik = stuRecord?.nik ?? u.nik ?? null;
+                    return (
                     <tr key={u.id} className="hover:bg-slate-50">
                       <td className="py-3 px-4">
                         <div className="flex items-center gap-2.5">
@@ -764,6 +826,15 @@ export const SuperAdminWorkspace: React.FC = () => {
                             <div className="text-xs font-mono text-slate-500">
                               {u.identityNumber}
                             </div>
+                            {u.role === 'siswa' && (
+                              <div className="text-[11px] font-mono mt-0.5">
+                                {stuNik ? (
+                                  <span className="text-emerald-700">NIK: {stuNik}</span>
+                                ) : (
+                                  <span className="text-amber-700">NIK belum dilengkapi</span>
+                                )}
+                              </div>
+                            )}
                           </div>
                         </div>
                       </td>
@@ -794,6 +865,18 @@ export const SuperAdminWorkspace: React.FC = () => {
                       </td>
                       <td className="py-3 px-4 text-right whitespace-nowrap">
                         <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                          {stuRecord && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setFocusedSearchStudentId(stuRecord.id);
+                                setActiveTab('cari_siswa');
+                              }}
+                              className="px-2.5 py-1.5 text-xs font-semibold text-blue-800 border border-blue-200 bg-blue-50 rounded-lg hover:bg-blue-100"
+                            >
+                              Detail
+                            </button>
+                          )}
                           <button
                             type="button"
                             disabled={isReadOnlyArchive}
@@ -875,7 +958,8 @@ export const SuperAdminWorkspace: React.FC = () => {
                         </div>
                       </td>
                     </tr>
-                  ))}
+                  );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -1794,6 +1878,28 @@ export const SuperAdminWorkspace: React.FC = () => {
         </div>
       )}
 
+      {activeTab === 'cari_siswa' && (
+        <StudentSearchDetailPanel
+          key={focusedSearchStudentId ?? 'superadmin-search'}
+          db={db}
+          students={db.students}
+          today={today}
+          initialStudentId={focusedSearchStudentId}
+          heading="Pencarian & Detail Lengkap Siswa (Seluruh Sekolah)"
+          subheading="Cari siswa berdasarkan Nama, NIK (16 digit), NIS, Kelas, Tempat Praktik, atau Guru Pembimbing."
+          canEditUser
+          onEditUser={openEditUserModal}
+          canUnlockJournal
+          onUnlockJournal={async (studentId) => {
+            const res = await unlockStudentJournalLock(studentId);
+            setFeedback({ ok: res.ok, message: res.message });
+          }}
+          canInspectLocation
+          onInspectLocation={(id) => setDetailLocationId(id)}
+          isReadOnlyArchive={isReadOnlyArchive}
+        />
+      )}
+
       {activeTab === 'panduan' && (
         <RoleTutorialAndMindMapPage
           defaultRole="super_admin"
@@ -1813,6 +1919,14 @@ export const SuperAdminWorkspace: React.FC = () => {
         subtitle="Atur nama tempat praktik, bidang industri, alamat, koordinat GPS geofence, dan radius presensi."
       >
         <form onSubmit={handleSaveLocation} className="space-y-4">
+          <GoogleMapsLinkImporter
+            key={editingLocation?.id ?? 'new-loc'}
+            initialUrl={locGoogleViewUrl}
+            existingPhotos={locGooglePhotos}
+            existingSyncedAt={locGoogleSyncedAt}
+            onResolveUrl={resolveGoogleMapsLink}
+            onApply={(data) => applyGoogleMapsData(data)}
+          />
           <div>
             <label htmlFor="loc-name" className="block text-xs font-semibold text-slate-700 mb-1">
               Nama Perusahaan / Tempat Praktik
@@ -1826,18 +1940,35 @@ export const SuperAdminWorkspace: React.FC = () => {
               className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
             />
           </div>
-          <div>
-            <label htmlFor="loc-sec" className="block text-xs font-semibold text-slate-700 mb-1">
-              Bidang Industri / Sektor
-            </label>
-            <input
-              id="loc-sec"
-              type="text"
-              value={locSector}
-              onChange={(e) => setLocSector(e.target.value)}
-              placeholder="Perhotelan & Resort / Hospitality / Kuliner"
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
-            />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="loc-sec" className="block text-xs font-semibold text-slate-700 mb-1">
+                Bidang Industri / Sektor
+              </label>
+              <input
+                id="loc-sec"
+                type="text"
+                value={locSector}
+                onChange={(e) => setLocSector(e.target.value)}
+                placeholder="Perhotelan & Resort / Hospitality / Kuliner"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+              />
+            </div>
+            <div>
+              <label htmlFor="loc-rad" className="block text-xs font-semibold text-slate-700 mb-1">
+                Radius Presensi (Maks. 250 m)
+              </label>
+              <input
+                id="loc-rad"
+                type="number"
+                min={10}
+                max={250}
+                required
+                value={locRadius}
+                onChange={(e) => setLocRadius(Number(e.target.value))}
+                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg"
+              />
+            </div>
           </div>
           <div>
             <label htmlFor="loc-addr" className="block text-xs font-semibold text-slate-700 mb-1">
@@ -1852,140 +1983,125 @@ export const SuperAdminWorkspace: React.FC = () => {
               className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
             />
           </div>
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-slate-700">Titik Lokasi GPS &amp; Radius</span>
-              <button
-                type="button"
-                onClick={handleFillLocationGps}
-                className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline"
-              >
-                <MapPin className="w-3.5 h-3.5" aria-hidden="true" />
-                Ambil Koordinat GPS Saat Ini
-              </button>
-            </div>
-            <div className="grid grid-cols-3 gap-3">
-              <div>
-                <label htmlFor="loc-lat" className="block text-xs font-semibold text-slate-700 mb-1">
-                  Latitude
-                </label>
-                <input
-                  id="loc-lat"
-                  type="text"
-                  required
-                  value={locLat}
-                  onChange={(e) => setLocLat(e.target.value)}
-                  className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
-                />
+          <details className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-3">
+            <summary className="text-xs font-semibold text-slate-700 cursor-pointer select-none">
+              Koreksi Data Manual (Koordinat, Rating, Foto &amp; Ringkasan — Opsional)
+            </summary>
+            <div className="space-y-3 pt-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-slate-700">Titik Lokasi GPS</span>
+                <button
+                  type="button"
+                  onClick={handleFillLocationGps}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline cursor-pointer"
+                >
+                  <MapPin className="w-3.5 h-3.5" aria-hidden="true" />
+                  Ambil GPS Perangkat
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="loc-lat" className="block text-xs font-semibold text-slate-700 mb-1">
+                    Latitude
+                  </label>
+                  <input
+                    id="loc-lat"
+                    type="text"
+                    required
+                    value={locLat}
+                    onChange={(e) => setLocLat(e.target.value)}
+                    className="w-full px-3 py-2 text-xs font-mono bg-white border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="loc-lng" className="block text-xs font-semibold text-slate-700 mb-1">
+                    Longitude
+                  </label>
+                  <input
+                    id="loc-lng"
+                    type="text"
+                    required
+                    value={locLng}
+                    onChange={(e) => setLocLng(e.target.value)}
+                    className="w-full px-3 py-2 text-xs font-mono bg-white border border-slate-300 rounded-lg"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="loc-gview" className="block text-xs font-semibold text-slate-700 mb-1">
+                    Link Google View / Maps
+                  </label>
+                  <input
+                    id="loc-gview"
+                    type="url"
+                    value={locGoogleViewUrl}
+                    onChange={(e) => setLocGoogleViewUrl(e.target.value)}
+                    placeholder="https://maps.google.com/?q=..."
+                    className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="loc-gphoto" className="block text-xs font-semibold text-slate-700 mb-1">
+                    Foto Utama (URL / Proxy)
+                  </label>
+                  <input
+                    id="loc-gphoto"
+                    type="text"
+                    value={locGooglePhotoUrl}
+                    onChange={(e) => setLocGooglePhotoUrl(e.target.value)}
+                    placeholder="Otomatis terisi dari link Google Maps"
+                    className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="loc-grating" className="block text-xs font-semibold text-slate-700 mb-1">
+                    Rating Google (1.0 – 5.0)
+                  </label>
+                  <input
+                    id="loc-grating"
+                    type="number"
+                    step="0.1"
+                    min={1}
+                    max={5}
+                    value={locGoogleRating}
+                    onChange={(e) => setLocGoogleRating(e.target.value)}
+                    placeholder="4.8"
+                    className="w-full px-3 py-2 text-xs font-mono bg-white border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="loc-greview-count" className="block text-xs font-semibold text-slate-700 mb-1">
+                    Jumlah Ulasan Google
+                  </label>
+                  <input
+                    id="loc-greview-count"
+                    type="number"
+                    min={0}
+                    value={locGoogleReviewCount}
+                    onChange={(e) => setLocGoogleReviewCount(e.target.value)}
+                    placeholder="1250"
+                    className="w-full px-3 py-2 text-xs font-mono bg-white border border-slate-300 rounded-lg"
+                  />
+                </div>
               </div>
               <div>
-                <label htmlFor="loc-lng" className="block text-xs font-semibold text-slate-700 mb-1">
-                  Longitude
+                <label htmlFor="loc-gsummary" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Ringkasan Review Google Tempat Praktik
                 </label>
-                <input
-                  id="loc-lng"
-                  type="text"
-                  required
-                  value={locLng}
-                  onChange={(e) => setLocLng(e.target.value)}
-                  className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
-                />
-              </div>
-              <div>
-                <label htmlFor="loc-rad" className="block text-xs font-semibold text-slate-700 mb-1">
-                  Radius (Maks. 250 m)
-                </label>
-                <input
-                  id="loc-rad"
-                  type="number"
-                  min={10}
-                  max={250}
-                  required
-                  value={locRadius}
-                  onChange={(e) => setLocRadius(Number(e.target.value))}
-                  className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
-                />
-              </div>
-            </div>
-          </div>
-          <div className="pt-2 border-t border-slate-100 space-y-3">
-            <p className="text-xs font-semibold text-slate-800">
-              Google View &amp; Review Tempat Praktik (Tampil di Slideshow &amp; Detail)
-            </p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label htmlFor="loc-gview" className="block text-xs font-semibold text-slate-700 mb-1">
-                  Link Google View / Maps (Opsional)
-                </label>
-                <input
-                  id="loc-gview"
-                  type="url"
-                  value={locGoogleViewUrl}
-                  onChange={(e) => setLocGoogleViewUrl(e.target.value)}
-                  placeholder="https://maps.google.com/?q=..."
-                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
-                />
-              </div>
-              <div>
-                <label htmlFor="loc-gphoto" className="block text-xs font-semibold text-slate-700 mb-1">
-                  Link Foto Google View Langsung (Opsional)
-                </label>
-                <input
-                  id="loc-gphoto"
-                  type="url"
-                  value={locGooglePhotoUrl}
-                  onChange={(e) => setLocGooglePhotoUrl(e.target.value)}
-                  placeholder="https://lh3.googleusercontent.com/..."
-                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
-                />
-              </div>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label htmlFor="loc-grating" className="block text-xs font-semibold text-slate-700 mb-1">
-                  Rating Google (1.0 – 5.0)
-                </label>
-                <input
-                  id="loc-grating"
-                  type="number"
-                  step="0.1"
-                  min={1}
-                  max={5}
-                  value={locGoogleRating}
-                  onChange={(e) => setLocGoogleRating(e.target.value)}
-                  placeholder="4.8"
-                  className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
-                />
-              </div>
-              <div>
-                <label htmlFor="loc-greview-count" className="block text-xs font-semibold text-slate-700 mb-1">
-                  Jumlah Ulasan Google
-                </label>
-                <input
-                  id="loc-greview-count"
-                  type="number"
-                  min={0}
-                  value={locGoogleReviewCount}
-                  onChange={(e) => setLocGoogleReviewCount(e.target.value)}
-                  placeholder="1250"
-                  className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
+                <textarea
+                  id="loc-gsummary"
+                  rows={2}
+                  value={locGoogleReviewSummary}
+                  onChange={(e) => setLocGoogleReviewSummary(e.target.value)}
+                  placeholder="Otomatis terisi dari link Google Maps jika tersedia."
+                  className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
                 />
               </div>
             </div>
-            <div>
-              <label htmlFor="loc-gsummary" className="block text-xs font-semibold text-slate-700 mb-1">
-                Ringkasan Review Google Tempat Praktik
-              </label>
-              <textarea
-                id="loc-gsummary"
-                rows={2}
-                value={locGoogleReviewSummary}
-                onChange={(e) => setLocGoogleReviewSummary(e.target.value)}
-                placeholder="Contoh: Resort tepi pantai berbintang 5 dengan ulasan unggul pada layanan F&B dan Front Office."
-                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
-              />
-            </div>
-          </div>
+          </details>
           <div className="flex justify-end gap-2">
             <button
               type="button"
@@ -2203,35 +2319,56 @@ export const SuperAdminWorkspace: React.FC = () => {
           </div>
 
           {newUserRole === 'siswa' && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-100">
+            <div className="space-y-3 pt-2 border-t border-slate-100">
               <div>
-                <label htmlFor="nu-cls" className="block text-xs font-semibold text-slate-700 mb-1">
-                  Kelas HITS
+                <label htmlFor="nu-nik" className="block text-xs font-semibold text-slate-700 mb-1">
+                  NIK Siswa (16 Digit — Kunci Unik Anti-Duplikat)
                 </label>
                 <input
-                  id="nu-cls"
+                  id="nu-nik"
                   type="text"
-                  value={newStuClass}
-                  onChange={(e) => setNewStuClass(e.target.value)}
-                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                  inputMode="numeric"
+                  maxLength={16}
+                  required
+                  value={newStuNik}
+                  onChange={(e) => setNewStuNik(e.target.value.replace(/\D/g, '').slice(0, 16))}
+                  placeholder="5108010101080001"
+                  className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
                 />
+                <p className="text-[11px] text-slate-500 mt-1">
+                  Digunakan sebagai kunci utama agar satu siswa tidak terdaftar ganda (double).
+                </p>
               </div>
-              <div>
-                <label htmlFor="nu-tch" className="block text-xs font-semibold text-slate-700 mb-1">
-                  Guru Pembimbing
-                </label>
-                <select
-                  id="nu-tch"
-                  value={newStuTeacherId}
-                  onChange={(e) => setNewStuTeacherId(e.target.value)}
-                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
-                >
-                  {db.teachers.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name}
-                    </option>
-                  ))}
-                </select>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="nu-cls" className="block text-xs font-semibold text-slate-700 mb-1">
+                    Kelas HITS
+                  </label>
+                  <input
+                    id="nu-cls"
+                    type="text"
+                    value={newStuClass}
+                    onChange={(e) => setNewStuClass(e.target.value)}
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="nu-tch" className="block text-xs font-semibold text-slate-700 mb-1">
+                    Guru Pembimbing
+                  </label>
+                  <select
+                    id="nu-tch"
+                    value={newStuTeacherId}
+                    onChange={(e) => setNewStuTeacherId(e.target.value)}
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                  >
+                    {db.teachers.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
             </div>
           )}
@@ -2319,20 +2456,20 @@ export const SuperAdminWorkspace: React.FC = () => {
         open={bulkModalOpen}
         onClose={() => setBulkModalOpen(false)}
         title="Registrasi Masal Pengguna (Siswa, Guru, Admin Praktik)"
-        subtitle="Masukkan satu baris per akun dengan format: role, nama, email, nis_atau_nip, no_hp, kelas_atau_lokasi."
+        subtitle="Masukkan satu baris per akun dengan format: role, nama, email, nis_atau_nip, no_hp, kelas_atau_lokasi, password_opsional, nik_siswa_opsional."
         maxWidth="max-w-2xl"
       >
         <form onSubmit={handleBulkCreate} className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs text-slate-700">
             <span>
               Role valid: <code className="font-mono">siswa</code>, <code className="font-mono">guru</code>,{' '}
-              <code className="font-mono">admin_industri</code>
+              <code className="font-mono">admin_industri</code> · Kolom ke-8 <code className="font-mono">NIK</code> (16 digit) wajib unik untuk siswa.
             </span>
             <button
               type="button"
               onClick={() =>
                 setBulkCsvText(
-                  'Role,Nama,Email,Identitas,Telepon,Kelas/Bidang/Lokasi\nsiswa,Kadek Putra,kadek.putra@smkhits.sch.id,20260901,08123456001,XI Perhotelan 1\nguru,Ni Luh Sari,sari.guru@smkhits.sch.id,199004122020122003,08123456002,Perhotelan (HITS)\nadmin_industri,I Wayan Budi,budi.hotel@thelovina.com,IND-LOV-01,08123456003,loc-1'
+                  'Role,Nama,Email,Identitas,Telepon,Kelas/Bidang/Lokasi,Password,NIK\nsiswa,Kadek Putra,kadek.putra@smkhits.sch.id,20260901,08123456001,XI Perhotelan 1,,5108010101080001\nguru,Ni Luh Sari,sari.guru@smkhits.sch.id,199004122020122003,08123456002,Perhotelan (HITS),,\nadmin_industri,I Wayan Budi,budi.hotel@thelovina.com,IND-LOV-01,08123456003,loc-1,,'
                 )
               }
               className="text-xs font-semibold text-blue-700 hover:underline"
@@ -2367,7 +2504,7 @@ export const SuperAdminWorkspace: React.FC = () => {
               required
               value={bulkCsvText}
               onChange={(e) => setBulkCsvText(e.target.value)}
-              placeholder="Contoh:&#10;siswa,Putu Ayu,ayu@smkhits.sch.id,20260201,0812345678,XI Perhotelan 1"
+              placeholder="Contoh:&#10;siswa,Putu Ayu,ayu@smkhits.sch.id,20260201,0812345678,XI Perhotelan 1,,5108010101080002"
               className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
             />
           </div>
@@ -2471,36 +2608,53 @@ export const SuperAdminWorkspace: React.FC = () => {
             )}
           </div>
           {editingUser?.role === 'siswa' && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-100">
+            <div className="space-y-3 pt-2 border-t border-slate-100">
               <div>
-                <label htmlFor="eu-cls" className="block text-xs font-semibold text-slate-700 mb-1">
-                  Kelas HITS
+                <label htmlFor="eu-nik" className="block text-xs font-semibold text-slate-700 mb-1">
+                  NIK Siswa (16 Digit — Kunci Unik Anti-Duplikat)
                 </label>
                 <input
-                  id="eu-cls"
+                  id="eu-nik"
                   type="text"
-                  value={editStuClass}
-                  onChange={(e) => setEditStuClass(e.target.value)}
-                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                  inputMode="numeric"
+                  maxLength={16}
+                  value={editStuNik}
+                  onChange={(e) => setEditStuNik(e.target.value.replace(/\D/g, '').slice(0, 16))}
+                  placeholder="Kosongkan sementara jika belum tersedia, atau isi 16 digit NIK"
+                  className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
                 />
               </div>
-              <div>
-                <label htmlFor="eu-tch" className="block text-xs font-semibold text-slate-700 mb-1">
-                  Guru Pembimbing
-                </label>
-                <select
-                  id="eu-tch"
-                  value={editStuTeacherId}
-                  onChange={(e) => setEditStuTeacherId(e.target.value)}
-                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
-                >
-                  <option value="">Belum ditetapkan</option>
-                  {db.teachers.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name}
-                    </option>
-                  ))}
-                </select>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="eu-cls" className="block text-xs font-semibold text-slate-700 mb-1">
+                    Kelas HITS
+                  </label>
+                  <input
+                    id="eu-cls"
+                    type="text"
+                    value={editStuClass}
+                    onChange={(e) => setEditStuClass(e.target.value)}
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="eu-tch" className="block text-xs font-semibold text-slate-700 mb-1">
+                    Guru Pembimbing
+                  </label>
+                  <select
+                    id="eu-tch"
+                    value={editStuTeacherId}
+                    onChange={(e) => setEditStuTeacherId(e.target.value)}
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                  >
+                    <option value="">Belum ditetapkan</option>
+                    {db.teachers.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
             </div>
           )}

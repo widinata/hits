@@ -35,12 +35,27 @@ import type {
 } from '../domain/types';
 import { apiUrl } from '../lib/api';
 import { auth, googleAuthProvider } from '../lib/firebase';
+import { useOnlineStatus } from '../hooks/usePWAInstall';
+import {
+  buildQueuedPayloadWithRecordedTimestamp,
+  clearOfflineUserCache,
+  enqueueOfflineAction,
+  markOfflineQueueItemError,
+  readOfflineDatabaseCache,
+  readOfflineQueue,
+  removeOfflineQueueItem,
+  saveOfflineDatabaseCache,
+  type OfflineActionKind,
+  type QueuedOfflineAction,
+} from '../lib/offlineQueue';
+import type { ResolveGoogleMapsResult } from '../components/shared/GoogleMapsLinkImporter';
 
 export interface ActionResult {
   ok: boolean;
   message: string;
   count?: number;
   deliveredViaApi?: boolean;
+  queuedOffline?: boolean;
   requiresOvertimeConfirmation?: boolean;
   overtimeMinutes?: number;
   contactReminder?: NamedSupervisorReminder;
@@ -99,6 +114,12 @@ interface AppContextValue {
   isReadOnlyArchive: boolean;
   authLoading: boolean;
   today: string;
+  isOnline: boolean;
+  isUsingOfflineCache: boolean;
+  offlineQueue: QueuedOfflineAction[];
+  isSyncingOfflineQueue: boolean;
+  syncOfflineQueueNow: () => Promise<ActionResult>;
+  dismissOfflineQueueItem: (itemId: string) => void;
   refreshState: () => Promise<void>;
   // Auth & Registration
   loginWithGoogle: () => Promise<ActionResult>;
@@ -112,6 +133,7 @@ interface AppContextValue {
     phone: string;
     password: string;
     identityNumber: string;
+    nik?: string;
     role: RoleCode;
     locationId?: string;
     className?: string;
@@ -155,6 +177,7 @@ interface AppContextValue {
     reason: string;
     letterType: LeaveOrSickRequest['letterType'];
     attachmentName: string;
+    attachmentUrl?: string | null;
   }) => Promise<ActionResult>;
   reviewLeaveOrSickRequest: (
     requestId: string,
@@ -259,6 +282,7 @@ interface AppContextValue {
     email: string;
     phone: string;
     identityNumber: string;
+    nik?: string;
     role: 'siswa' | 'guru' | 'admin_industri';
     defaultPassword?: string;
     className?: string;
@@ -285,6 +309,7 @@ interface AppContextValue {
       id?: string;
     }
   ) => Promise<ActionResult>;
+  resolveGoogleMapsLink: (url: string) => Promise<ResolveGoogleMapsResult>;
   deletePracticeLocation: (
     locationId: string,
     options?: { force?: boolean; reason?: string }
@@ -440,6 +465,7 @@ interface AppContextValue {
       email: string;
       phone: string;
       identityNumber: string;
+      nik?: string | null;
       newPassword?: string;
       className?: string;
       major?: string;
@@ -476,10 +502,21 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
   const [demoDirectory, setDemoDirectory] = useState<DemoDirectoryUser[]>([]);
   const [simOriginSuperAdminId, setSimOriginSuperAdminId] = useState<string | null>(null);
   const [authLoading, setAuthLoading] = useState<boolean>(true);
+  const isOnline = useOnlineStatus();
+  const [isUsingOfflineCache, setIsUsingOfflineCache] = useState<boolean>(false);
+  const [offlineQueue, setOfflineQueue] = useState<QueuedOfflineAction[]>([]);
+  const [isSyncingOfflineQueue, setIsSyncingOfflineQueue] = useState<boolean>(false);
 
   const SESSION_STORAGE_KEY = 'simapraktik_session_token';
   const tokenRef = useRef<string | null>(null);
   const isFirebaseSessionRef = useRef<boolean>(false);
+  const currentUserRef = useRef<User | null>(null);
+  const syncInFlightRef = useRef<boolean>(false);
+  const wasOnlineRef = useRef<boolean>(isOnline);
+
+  useEffect(() => {
+    currentUserRef.current = currentUser;
+  }, [currentUser]);
 
   const persistSessionToken = useCallback((token: string | null) => {
     tokenRef.current = token;
@@ -538,15 +575,21 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
       if (res.status === 401) {
         persistSessionToken(null);
         isFirebaseSessionRef.current = false;
+        clearOfflineUserCache(currentUserRef.current?.id ?? null);
         setCurrentUser(null);
         setSimOriginSuperAdminId(null);
         setDemoDirectory([]);
+        setOfflineQueue([]);
+        setIsUsingOfflineCache(false);
         return false;
       }
       const data = await res.json();
       if (res.ok && data?.ok && data.state && data.user) {
         setDb(data.state);
         setCurrentUser(data.user);
+        setIsUsingOfflineCache(false);
+        saveOfflineDatabaseCache(data.user, data.state);
+        setOfflineQueue(readOfflineQueue(data.user.id));
         const simId: string | null = data.simOriginSuperAdminId ?? null;
         setSimOriginSuperAdminId(simId);
         if (data.user.role === 'super_admin' || simId) {
@@ -558,6 +601,14 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
       }
       return false;
     } catch {
+      const cached = readOfflineDatabaseCache(currentUserRef.current?.id ?? null);
+      if (cached) {
+        setDb(cached.state);
+        setCurrentUser(cached.user);
+        setIsUsingOfflineCache(true);
+        setOfflineQueue(readOfflineQueue(cached.user.id));
+        return true;
+      }
       return false;
     }
   }, [loadDemoDirectory, persistSessionToken]);
@@ -582,7 +633,13 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
           isFirebaseSessionRef.current = true;
           await fetchAuthenticatedState(idToken);
         } catch {
-          // Ignore token retrieval failures
+          const cached = readOfflineDatabaseCache(currentUserRef.current?.id ?? null);
+          if (cached) {
+            setDb(cached.state);
+            setCurrentUser(cached.user);
+            setIsUsingOfflineCache(true);
+            setOfflineQueue(readOfflineQueue(cached.user.id));
+          }
         }
       } else {
         try {
@@ -591,6 +648,14 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
             tokenRef.current = savedToken;
             isFirebaseSessionRef.current = false;
             await fetchAuthenticatedState(savedToken);
+          } else if (typeof navigator !== 'undefined' && !navigator.onLine) {
+            const cached = readOfflineDatabaseCache();
+            if (cached) {
+              setDb(cached.state);
+              setCurrentUser(cached.user);
+              setIsUsingOfflineCache(true);
+              setOfflineQueue(readOfflineQueue(cached.user.id));
+            }
           }
         } catch {
           // Ignore storage access errors
@@ -605,7 +670,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
   useEffect(() => {
     if (!currentUser) return;
     const intervalId = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
+      if (document.visibilityState === 'visible' && navigator.onLine) {
         void refreshState();
       }
     }, 15000);
@@ -639,6 +704,11 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
         const data = await res.json();
         if (data?.state) {
           setDb(data.state);
+          const activeUser = data.user ?? currentUserRef.current;
+          if (activeUser) {
+            saveOfflineDatabaseCache(activeUser, data.state);
+            setIsUsingOfflineCache(false);
+          }
         }
         if (data?.user) {
           setCurrentUser(data.user);
@@ -661,6 +731,202 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
     },
     []
   );
+
+  const runQueueablePostAction = useCallback(
+    async (
+      kind: OfflineActionKind,
+      label: string,
+      url: string,
+      payload: Record<string, unknown>
+    ): Promise<ActionResult> => {
+      const userId = currentUserRef.current?.id;
+      const queueLocally = () => {
+        if (!userId) {
+          return {
+            ok: false,
+            message: 'Sesi pengguna tidak ditemukan untuk menyimpan antrean offline.',
+          };
+        }
+        const { queue, item } = enqueueOfflineAction(userId, {
+          kind,
+          url,
+          payload,
+          label,
+        });
+        setOfflineQueue(queue);
+        return {
+          ok: true,
+          queuedOffline: true,
+          message: `Sinyal lemah/offline terdeteksi (${item.recordedTime}). ${label} tersimpan di antrean lokal perangkat dan akan dikirim otomatis saat online.`,
+        };
+      };
+
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        return queueLocally();
+      }
+
+      let token = tokenRef.current;
+      if (isFirebaseSessionRef.current && auth.currentUser) {
+        try {
+          token = await auth.currentUser.getIdToken();
+          tokenRef.current = token;
+        } catch {
+          return queueLocally();
+        }
+      }
+      if (!token) {
+        return { ok: false, message: 'Sesi login berakhir. Silakan masuk kembali.' };
+      }
+
+      try {
+        const res = await fetch(apiUrl(url), {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (data?.state) {
+          setDb(data.state);
+          const activeUser = data.user ?? currentUserRef.current;
+          if (activeUser) {
+            saveOfflineDatabaseCache(activeUser, data.state);
+            setIsUsingOfflineCache(false);
+          }
+        }
+        if (data?.user) {
+          setCurrentUser(data.user);
+        }
+        return {
+          ok: Boolean(data?.ok),
+          message: String(data?.message || (res.ok ? 'Berhasil.' : 'Permintaan gagal.')),
+          count: typeof data?.count === 'number' ? data.count : undefined,
+          requiresOvertimeConfirmation: Boolean(data?.requiresOvertimeConfirmation),
+          overtimeMinutes:
+            typeof data?.overtimeMinutes === 'number' ? data.overtimeMinutes : undefined,
+          contactReminder: data?.contactReminder ?? undefined,
+        };
+      } catch {
+        return queueLocally();
+      }
+    },
+    []
+  );
+
+  const syncOfflineQueueNow = useCallback(async (): Promise<ActionResult> => {
+    const userId = currentUserRef.current?.id;
+    if (!userId) {
+      return { ok: false, message: 'Tidak ada sesi aktif untuk sinkronisasi.' };
+    }
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      return { ok: false, message: 'Perangkat masih offline.' };
+    }
+    if (syncInFlightRef.current) {
+      return { ok: true, message: 'Sinkronisasi sedang berjalan.' };
+    }
+
+    const queue = readOfflineQueue(userId);
+    if (queue.length === 0) {
+      setOfflineQueue([]);
+      return { ok: true, count: 0, message: 'Semua antrean offline sudah tersinkronisasi.' };
+    }
+
+    let token = tokenRef.current;
+    if (isFirebaseSessionRef.current && auth.currentUser) {
+      try {
+        token = await auth.currentUser.getIdToken();
+        tokenRef.current = token;
+      } catch {
+        return { ok: false, message: 'Gagal memperbarui token sesi saat sinkronisasi.' };
+      }
+    }
+    if (!token) {
+      return { ok: false, message: 'Silakan masuk ulang agar antrean offline dapat disinkronkan.' };
+    }
+
+    syncInFlightRef.current = true;
+    setIsSyncingOfflineQueue(true);
+    let syncedCount = 0;
+
+    try {
+      for (const item of queue) {
+        try {
+          const payload = buildQueuedPayloadWithRecordedTimestamp(item);
+          const res = await fetch(apiUrl(item.url), {
+            method: item.method,
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify(payload),
+          });
+          const data = await res.json().catch(() => null);
+          if (res.ok && data?.ok) {
+            removeOfflineQueueItem(userId, item.id);
+            syncedCount += 1;
+            if (data.state && currentUserRef.current) {
+              setDb(data.state);
+              saveOfflineDatabaseCache(data.user ?? currentUserRef.current, data.state);
+            }
+          } else if (res.status === 401) {
+            markOfflineQueueItemError(userId, item.id, 'Sesi berakhir. Masuk ulang untuk kirim.');
+            break;
+          } else if (res.status >= 400 && res.status < 500) {
+            markOfflineQueueItemError(
+              userId,
+              item.id,
+              String(data?.message || 'Ditolak validasi server.')
+            );
+          } else {
+            markOfflineQueueItemError(
+              userId,
+              item.id,
+              String(data?.message || 'Server sementara sibuk.')
+            );
+            break;
+          }
+        } catch {
+          markOfflineQueueItemError(userId, item.id, 'Koneksi terputus saat sinkronisasi.');
+          break;
+        }
+      }
+
+      const remaining = readOfflineQueue(userId);
+      setOfflineQueue(remaining);
+      if (syncedCount > 0) {
+        void refreshState();
+      }
+      return {
+        ok: true,
+        count: syncedCount,
+        message:
+          remaining.length === 0
+            ? `${syncedCount} data offline berhasil disinkronkan ke server.`
+            : `${syncedCount} data tersinkronisasi, ${remaining.length} item masih berada di antrean.`,
+      };
+    } finally {
+      syncInFlightRef.current = false;
+      setIsSyncingOfflineQueue(false);
+    }
+  }, [refreshState]);
+
+  const dismissOfflineQueueItem = useCallback((itemId: string) => {
+    const userId = currentUserRef.current?.id;
+    if (!userId) return;
+    setOfflineQueue(removeOfflineQueueItem(userId, itemId));
+  }, []);
+
+  useEffect(() => {
+    const cameBackOnline = !wasOnlineRef.current && isOnline;
+    wasOnlineRef.current = isOnline;
+    if (!isOnline || !currentUser || offlineQueue.length === 0) return;
+    const hasPendingWithoutError = offlineQueue.some((item) => !item.lastError);
+    if (cameBackOnline || hasPendingWithoutError) {
+      void syncOfflineQueueNow();
+    }
+  }, [isOnline, currentUser, offlineQueue, syncOfflineQueueNow]);
 
   const loginWithGoogle = async (): Promise<ActionResult> => {
     try {
@@ -689,6 +955,9 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
       }
       setDb(data.state);
       setCurrentUser(data.user);
+      setIsUsingOfflineCache(false);
+      saveOfflineDatabaseCache(data.user, data.state);
+      setOfflineQueue(readOfflineQueue(data.user.id));
       setSimOriginSuperAdminId(null);
       if (data.user.role === 'super_admin') {
         void loadDemoDirectory(idToken);
@@ -742,6 +1011,9 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
       persistSessionToken(data.token);
       setDb(data.state);
       setCurrentUser(data.user);
+      setIsUsingOfflineCache(false);
+      saveOfflineDatabaseCache(data.user, data.state);
+      setOfflineQueue(readOfflineQueue(data.user.id));
       setSimOriginSuperAdminId(null);
       if (data.user.role === 'super_admin') {
         void loadDemoDirectory(data.token);
@@ -822,10 +1094,14 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
       }
       isFirebaseSessionRef.current = false;
     }
+    const closingUserId = currentUserRef.current?.id ?? null;
     persistSessionToken(null);
+    clearOfflineUserCache(closingUserId);
     setCurrentUser(null);
     setSimOriginSuperAdminId(null);
     setDemoDirectory([]);
+    setOfflineQueue([]);
+    setIsUsingOfflineCache(false);
     setDb(EMPTY_DB);
   };
 
@@ -847,14 +1123,19 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   const performGpsCheckIn: AppContextValue['performGpsCheckIn'] = (input) =>
-    apiAction('/api/actions/check-in', 'POST', input);
+    runQueueablePostAction(
+      'check_in',
+      input.attendanceType === 'tugas_luar' ? 'Absen Tugas Luar' : 'Absen Datang',
+      '/api/actions/check-in',
+      input as unknown as Record<string, unknown>
+    );
 
   const performCheckOut: AppContextValue['performCheckOut'] = (
     attendanceId,
     customTime,
     options
   ) =>
-    apiAction('/api/actions/check-out', 'POST', {
+    runQueueablePostAction('check_out', 'Absen Pulang', '/api/actions/check-out', {
       attendanceId,
       customTime,
       confirmOvertime: options?.confirmOvertime,
@@ -880,7 +1161,12 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
     });
 
   const saveDailyJournal: AppContextValue['saveDailyJournal'] = (input) =>
-    apiAction('/api/actions/journals', 'POST', input);
+    runQueueablePostAction(
+      'save_journal',
+      input.submit ? 'Kirim Jurnal 5 Hari' : 'Simpan Draf Jurnal',
+      '/api/actions/journals',
+      input as unknown as Record<string, unknown>
+    );
 
   const reviewJournal: AppContextValue['reviewJournal'] = (input) =>
     apiAction(`/api/actions/journals/${input.journalId}/review`, 'POST', input);
@@ -967,6 +1253,56 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const savePracticeLocation: AppContextValue['savePracticeLocation'] = (input) =>
     apiAction('/api/actions/locations', 'POST', input);
+
+  const resolveGoogleMapsLink: AppContextValue['resolveGoogleMapsLink'] = async (url) => {
+    try {
+      let activeToken = tokenRef.current;
+      if (isFirebaseSessionRef.current && auth.currentUser) {
+        activeToken = await auth.currentUser.getIdToken();
+        tokenRef.current = activeToken;
+      }
+      const res = await fetch(apiUrl('/api/locations/resolve-google-maps'), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(activeToken ? { Authorization: `Bearer ${activeToken}` } : {}),
+        },
+        body: JSON.stringify({ url }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 429 || data?.quotaExceeded) {
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
+        }
+        return {
+          ok: false,
+          quotaExceeded: true,
+          message:
+            data?.message ||
+            'Kuota Google Maps API sementara penuh. Silakan coba lagi nanti.',
+        };
+      }
+      if (!res.ok || !data?.ok) {
+        return {
+          ok: false,
+          source: data?.source,
+          message: data?.message || 'Gagal mengambil data dari link Google Maps.',
+        };
+      }
+      return {
+        ok: true,
+        source: data.source,
+        warnings: Array.isArray(data.warnings) ? data.warnings : [],
+        message: data.message || 'Data Google Maps berhasil diambil.',
+        data: data.data,
+      };
+    } catch (err: any) {
+      return {
+        ok: false,
+        message: err?.message || 'Tidak dapat terhubung ke server untuk memproses link.',
+      };
+    }
+  };
 
   const deletePracticeLocation: AppContextValue['deletePracticeLocation'] = (
     locationId,
@@ -1186,6 +1522,12 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
         isReadOnlyArchive,
         authLoading,
         today,
+        isOnline,
+        isUsingOfflineCache,
+        offlineQueue,
+        isSyncingOfflineQueue,
+        syncOfflineQueueNow,
+        dismissOfflineQueueItem,
         refreshState,
         loginWithGoogle,
         loginAsUserId,
@@ -1215,6 +1557,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
         changeUserRole,
         resetUserPassword,
         savePracticeLocation,
+        resolveGoogleMapsLink,
         deletePracticeLocation,
         saveLocationShift,
         deleteLocationShift,

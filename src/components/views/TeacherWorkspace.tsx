@@ -17,6 +17,7 @@ import {
   Plus,
   Printer,
   RefreshCw,
+  Search,
   Trash2,
   Users,
 } from 'lucide-react';
@@ -63,6 +64,7 @@ import { ScheduleManagerPanel } from '../shared/ScheduleManagerPanel';
 import { JournalStarSummaryStrip, StarRatingPicker } from '../shared/StarRatingControl';
 import { PriorityLabel, StatusLabel } from '../shared/StatusLabel';
 import { StudentPortfolioRecapPanel } from '../shared/StudentPortfolioRecapPanel';
+import { StudentSearchDetailPanel } from '../shared/StudentSearchDetailPanel';
 import { ToastBanner, type FeedbackBanner } from '../shared/ToastBanner';
 import { UserAvatar } from '../shared/UserAvatar';
 import {
@@ -392,6 +394,7 @@ export const TeacherWorkspace: React.FC = () => {
 
   const destinations: NavDestination[] = [
     { id: 'dashboard', label: 'Dashboard Monitoring', shortLabel: 'Monitor', icon: Home },
+    { id: 'cari_siswa', label: 'Cari Siswa', shortLabel: 'Cari', icon: Search },
     { id: 'siswa', label: 'Siswa & Perkembangan', shortLabel: 'Siswa', icon: Users },
     { id: 'jadwal', label: 'Jadwal & Data Praktik', shortLabel: 'Jadwal', icon: Calendar },
     {
@@ -2054,8 +2057,21 @@ export const TeacherWorkspace: React.FC = () => {
                             </span>
                             <StatusLabel value={r.status} />
                           </div>
-                          <p className="text-xs text-slate-600">
-                            {r.reason} · Lampiran: {r.attachmentName}
+                          <p className="text-xs text-slate-600 flex flex-wrap items-center gap-x-2 gap-y-1">
+                            <span>
+                              {r.reason} · Lampiran: {r.attachmentName}
+                            </span>
+                            {r.attachmentUrl && sanitizeExternalHttpUrl(r.attachmentUrl).normalized && (
+                              <a
+                                href={sanitizeExternalHttpUrl(r.attachmentUrl).normalized!}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-blue-700 font-semibold hover:underline"
+                              >
+                                <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                                Buka Lampiran (Drive/Sosmed)
+                              </a>
+                            )}
                           </p>
                           <div className="flex gap-2">
                             <button
@@ -2107,6 +2123,24 @@ export const TeacherWorkspace: React.FC = () => {
             </>
           )}
         </div>
+      )}
+
+      {activeTab === 'cari_siswa' && (
+        <StudentSearchDetailPanel
+          db={db}
+          students={myStudents}
+          today={today}
+          heading="Pencarian & Detail Lengkap Siswa Bimbingan"
+          subheading="Cari siswa bimbingan berdasarkan Nama, NIK (16 digit), NIS, Kelas, atau Tempat Praktik."
+          canUnlockJournal
+          onUnlockJournal={async (studentId) => {
+            const res = await unlockStudentJournalLock(studentId);
+            setFeedback({ ok: res.ok, message: res.message });
+          }}
+          canInspectLocation
+          onInspectLocation={(id) => setDetailLocationId(id)}
+          isReadOnlyArchive={isReadOnlyArchive}
+        />
       )}
 
       {activeTab === 'panduan' && (

@@ -49,13 +49,17 @@ import {
   getEffectiveAttendanceStatus,
   hasAdminValidatedJournal,
   hasTeacherValidatedJournal,
+  matchesStudentSearchQuery,
   normalizeBulkDivisionAssignments,
   normalizeEditableTaskRole,
+  normalizeStudentNik,
   normalizeUniqueIdSelection,
   resolveSuggestedTaskRole,
   validatePracticeRadiusMeters,
+  validatePublicAttachmentLink,
   validateRegistrationFields,
   validateStrongPassword,
+  validateStudentNik,
   validateVisitAttachmentDataUrl,
 } from './rules';
 import type {
@@ -1697,6 +1701,107 @@ test('Batch A/B builds named supervisor reminders, 5-day date bounds, and public
   assert.equal(highlights.locations[0].admins[0].name, 'Budi Santoso');
 });
 
+test('validatePublicAttachmentLink and evaluateLeaveOrSickRequest accept Google Drive / social media HTTPS links', () => {
+  const driveOk = validatePublicAttachmentLink('https://drive.google.com/file/d/abc123/view?usp=sharing');
+  assert.equal(driveOk.valid, true);
+  assert.equal(driveOk.normalized, 'https://drive.google.com/file/d/abc123/view?usp=sharing');
 
+  const igOk = validatePublicAttachmentLink('https://www.instagram.com/p/C9xyz123/');
+  assert.equal(igOk.valid, true);
+  assert.equal(igOk.normalized, 'https://www.instagram.com/p/C9xyz123/');
 
+  const badJs = validatePublicAttachmentLink('javascript:alert(1)');
+  assert.equal(badJs.valid, false);
+
+  const leaveWithLink = evaluateLeaveOrSickRequest({
+    kind: 'sakit',
+    targetDate: '2026-12-18',
+    submittedDate: '2026-12-18',
+    attachmentName: '',
+    attachmentUrl: 'https://drive.google.com/file/d/surat-dokter-xyz/view',
+    reason: 'Surat keterangan dokter puskesmas',
+  });
+  assert.equal(leaveWithLink.valid, true);
+  assert.equal(
+    leaveWithLink.normalizedUrl,
+    'https://drive.google.com/file/d/surat-dokter-xyz/view'
+  );
+  assert.equal(leaveWithLink.resolvedAttachmentName, 'Lampiran Google Drive');
+});
+
+test('NIK unique key helpers normalize/validate 16-digit NIK and block duplicate NIS/NIK in bulk CSV', () => {
+  assert.equal(normalizeStudentNik('5108 0101-0108 0001'), '5108010101080001');
+  assert.equal(normalizeStudentNik('   '), '');
+
+  assert.deepEqual(validateStudentNik('5108010101080001', { required: true }), {
+    valid: true,
+    normalized: '5108010101080001',
+    error: null,
+  });
+  assert.deepEqual(validateStudentNik('', { required: false }), {
+    valid: true,
+    normalized: null,
+    error: null,
+  });
+  assert.equal(validateStudentNik('', { required: true }).valid, false);
+  assert.equal(validateStudentNik('51080101', { required: false }).valid, false);
+  assert.equal(validateStudentNik('510801010108000A', { required: false }).valid, false);
+
+  assert.equal(
+    validateRegistrationFields({
+      name: 'Kadek Test',
+      email: 'kadek@smkhits.sch.id',
+      phone: '081234567890',
+      password: 'HitsStrong2026',
+      identityNumber: '20261234',
+      nik: '5108010101080001',
+      role: 'siswa',
+    }),
+    null
+  );
+  assert.ok(
+    validateRegistrationFields({
+      name: 'Kadek Test',
+      email: 'kadek@smkhits.sch.id',
+      phone: '081234567890',
+      password: 'HitsStrong2026',
+      identityNumber: '20261234',
+      nik: '12345',
+      role: 'siswa',
+    }) !== null
+  );
+
+  const csvDup = [
+    'Role,Nama,Email,Identitas,Telepon,Kelas/Bidang/Lokasi,Password,NIK',
+    'siswa,Siswa Satu,s1@smkhits.sch.id,20261001,08123456001,XI Perhotelan 1,,5108010101080011',
+    'siswa,Siswa Dua,s2@smkhits.sch.id,20261002,08123456002,XI Perhotelan 1,,5108010101080011',
+    'siswa,Siswa Tiga,s3@smkhits.sch.id,20261001,08123456003,XI Perhotelan 1,,5108010101080013',
+  ].join('\n');
+  const parsed = parseBulkUsersCsv(csvDup, DEFAULT_TEMP_PASSWORD);
+  assert.equal(parsed.validRows.length, 1);
+  assert.equal(parsed.validRows[0].nik, '5108010101080011');
+  assert.equal(parsed.errors.length, 2);
+});
+
+test('matchesStudentSearchQuery searches across name, NIK, NIS, class, location, and teacher', () => {
+  const student = {
+    name: 'Raka Pratama',
+    nis: '20241001',
+    nik: '5108010101080099',
+    className: 'XII Perhotelan HITS 1',
+    major: 'Perhotelan (Program HITS)',
+  };
+  const extras = {
+    email: 'raka@smkhits.sch.id',
+    locationName: 'Hotel Maya Sanur',
+    teacherName: 'I Wayan Sumarta',
+  };
+  assert.equal(matchesStudentSearchQuery(student, 'raka', extras), true);
+  assert.equal(matchesStudentSearchQuery(student, '5108 0101 0108 0099', extras), true);
+  assert.equal(matchesStudentSearchQuery(student, '20241001', extras), true);
+  assert.equal(matchesStudentSearchQuery(student, 'maya sanur', extras), true);
+  assert.equal(matchesStudentSearchQuery(student, 'sumarta', extras), true);
+  assert.equal(matchesStudentSearchQuery(student, 'padma', extras), false);
+  assert.equal(matchesStudentSearchQuery(student, '', extras), true);
+});
 

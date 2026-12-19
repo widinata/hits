@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApiApp } from './src/apiApp.ts';
+import { executeDailyCronSweepDb } from './src/db/mutations.ts';
+import { shouldRunScheduledDailySweep } from './src/lib/cronScheduler.ts';
 
 export { createApiApp };
 
@@ -20,10 +22,71 @@ async function startStandaloneServer() {
     (process.env.NODE_ENV !== 'development' && hasBuiltClient);
 
   if (!isProduction) {
+    if (!process.env.DISABLE_HMR) {
+      process.env.DISABLE_HMR = 'true';
+    }
+    if (process.env.DISABLE_HMR === 'true') {
+      // Vite 6 client still opens a WebSocket to port 24678 in middlewareMode even when hmr: false & ws: false.
+      // Serve a WebSocket-free shim that preserves CSS injection (updateStyle/removeStyle) and HMR hooks.
+      app.get('/@vite/client', (_req, res) => {
+        res
+          .type('application/javascript')
+          .set('Cache-Control', 'no-store')
+          .send(
+            [
+              'const sheetsMap = new Map();',
+              'export function updateStyle(id, content) {',
+              '  let style = sheetsMap.get(id);',
+              '  if (!style) {',
+              '    style = document.createElement("style");',
+              '    style.setAttribute("type", "text/css");',
+              '    style.setAttribute("data-vite-dev-id", id);',
+              '    style.textContent = content;',
+              '    document.head.appendChild(style);',
+              '  } else if (style.textContent !== content) {',
+              '    style.textContent = content;',
+              '  }',
+              '  sheetsMap.set(id, style);',
+              '}',
+              'export function removeStyle(id) {',
+              '  const style = sheetsMap.get(id);',
+              '  if (style) {',
+              '    style.remove();',
+              '    sheetsMap.delete(id);',
+              '  }',
+              '}',
+              'export function createHotContext() {',
+              '  return {',
+              '    data: {},',
+              '    accept() {},',
+              '    acceptExports() {},',
+              '    dispose() {},',
+              '    prune() {},',
+              '    invalidate() {},',
+              '    on() {},',
+              '    off() {},',
+              '    send() {},',
+              '  };',
+              '}',
+              'export function injectQuery(url, queryToInject) {',
+              '  if (!url || (url[0] !== "." && url[0] !== "/")) return url;',
+              '  const hashIdx = url.indexOf("#");',
+              '  const hash = hashIdx === -1 ? "" : url.slice(hashIdx);',
+              '  const base = hashIdx === -1 ? url : url.slice(0, hashIdx);',
+              '  const qIdx = base.indexOf("?");',
+              '  const pathname = qIdx === -1 ? base : base.slice(0, qIdx);',
+              '  const query = qIdx === -1 ? "" : base.slice(qIdx + 1);',
+              '  return `${pathname}?${queryToInject}${query ? `&${query}` : ""}${hash}`;',
+              '}',
+              'export class ErrorOverlay extends HTMLElement {}',
+            ].join('\n')
+          );
+      });
+    }
     const vitePromise = import('vite')
       .then(({ createServer: createViteServer }) =>
         createViteServer({
-          server: { middlewareMode: true },
+          server: { middlewareMode: true, hmr: false, ws: false },
           appType: 'spa',
         })
       )
@@ -83,7 +146,43 @@ async function startStandaloneServer() {
     process.exit(1);
   });
 
+  let lastSweepWitaDate: string | null = null;
+  let cronRunning = false;
+
+  const triggerBackgroundSweep = async (markDate: string | null) => {
+    if (cronRunning) return;
+    cronRunning = true;
+    try {
+      const result = await executeDailyCronSweepDb('node-scheduler');
+      if (markDate) {
+        lastSweepWitaDate = markDate;
+      }
+      if ((result.count ?? 0) > 0) {
+        console.log(`[cron-daily-sweep] ${result.message}`);
+      }
+    } catch (err) {
+      console.error('[cron-daily-sweep] Gagal menjalankan jadwal otomatis:', err);
+    } finally {
+      cronRunning = false;
+    }
+  };
+
+  // Run one catch-up sweep 8s after server startup, then check every 60s for 00:05 WITA
+  const bootSweepTimer = setTimeout(() => {
+    const check = shouldRunScheduledDailySweep({ lastSweepWitaDate });
+    void triggerBackgroundSweep(check.witaDate);
+  }, 8000);
+
+  const dailyCronTimer = setInterval(() => {
+    const check = shouldRunScheduledDailySweep({ lastSweepWitaDate });
+    if (check.shouldRun) {
+      void triggerBackgroundSweep(check.witaDate);
+    }
+  }, 60 * 1000);
+
   const shutdown = () => {
+    clearTimeout(bootSweepTimer);
+    clearInterval(dailyCronTimer);
     httpServer.close(() => {
       process.exit(0);
     });

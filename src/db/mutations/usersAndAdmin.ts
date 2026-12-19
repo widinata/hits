@@ -5,9 +5,11 @@ import {
   DEFAULT_TEMP_PASSWORD,
   evaluateLeaveOrSickRequest,
   MAX_ATTENDANCE_RADIUS_METERS,
+  normalizeIdentityKey,
   parseBulkUsersCsv,
   validateAvatarImageUrl,
   validateStrongPassword,
+  validateStudentNik,
 } from '../../domain/rules.ts';
 import type {
   AccountStatus,
@@ -76,6 +78,7 @@ export async function submitLeaveOrSickRequestDb(
     reason: string;
     letterType: LeaveOrSickRequest['letterType'];
     attachmentName: string;
+    attachmentUrl?: string | null;
   }
 ): Promise<MutationResult> {
   try {
@@ -99,6 +102,7 @@ export async function submitLeaveOrSickRequestDb(
       targetDate: input.targetDate,
       submittedDate: today,
       attachmentName: input.attachmentName,
+      attachmentUrl: input.attachmentUrl,
       reason: input.reason,
     });
     if (!evalRes.valid) {
@@ -115,7 +119,8 @@ export async function submitLeaveOrSickRequestDb(
       durationDays: Math.max(1, input.durationDays),
       reason: input.reason.trim(),
       letterType: input.letterType,
-      attachmentName: input.attachmentName.trim(),
+      attachmentName: evalRes.resolvedAttachmentName || input.attachmentName.trim(),
+      attachmentUrl: evalRes.normalizedUrl,
       isLateRequest: evalRes.isLateRequest,
       status: evalRes.initialStatus,
       submittedAt: nowIso(),
@@ -286,11 +291,36 @@ export async function updateUserAccountStatusDb(
           .where(eq(students.userId, target.id))
           .limit(1);
         if (existingStu.length === 0) {
+          const allStuRows = await db.select().from(students);
+          const targetNisKey = normalizeIdentityKey(target.identityNumber);
+          const dupNis = allStuRows.find(
+            (s) => s.userId !== target.id && normalizeIdentityKey(s.nis) === targetNisKey
+          );
+          if (dupNis) {
+            await db.update(users).set({ status: target.status }).where(eq(users.id, userId));
+            return {
+              ok: false,
+              message: `Aktivasi dibatalkan: NIS ${target.identityNumber} sudah terdaftar atas nama ${dupNis.name}.`,
+            };
+          }
+          if (target.nik) {
+            const dupNik = allStuRows.find(
+              (s) => s.userId !== target.id && s.nik === target.nik
+            );
+            if (dupNik) {
+              await db.update(users).set({ status: target.status }).where(eq(users.id, userId));
+              return {
+                ok: false,
+                message: `Aktivasi dibatalkan: NIK ${target.nik} sudah terdaftar atas nama ${dupNik.name}.`,
+              };
+            }
+          }
           const [firstTeacher] = await db.select().from(teachers).limit(1);
           await db.insert(students).values({
             id: `stu-${Date.now()}`,
             userId: target.id,
             nis: target.identityNumber,
+            nik: target.nik ?? null,
             name: target.name,
             className: 'XII Perhotelan HITS 1',
             major: 'Perhotelan (Program HITS)',
@@ -434,6 +464,7 @@ export async function createUserBySuperAdminDb(
     email: string;
     phone: string;
     identityNumber: string;
+    nik?: string;
     role: 'siswa' | 'guru' | 'admin_industri';
     defaultPassword?: string;
     className?: string;
@@ -463,6 +494,14 @@ export async function createUserBySuperAdminDb(
     if (cleanId.length < 4) {
       return { ok: false, message: 'NIS / NIP / ID Mentor minimal 4 karakter.' };
     }
+    let normalizedNik: string | null = null;
+    if (input.role === 'siswa') {
+      const nikCheck = validateStudentNik(input.nik, { required: false });
+      if (!nikCheck.valid) {
+        return { ok: false, message: nikCheck.error || 'Format NIK siswa tidak valid.' };
+      }
+      normalizedNik = nikCheck.normalized;
+    }
     if (defaultPass !== DEFAULT_TEMP_PASSWORD) {
       const passErr = validateStrongPassword(defaultPass, 'Kata sandi');
       if (passErr) {
@@ -470,13 +509,35 @@ export async function createUserBySuperAdminDb(
       }
     }
 
-    const [existing] = await db
-      .select()
-      .from(users)
-      .where(eq(users.email, cleanEmail))
-      .limit(1);
-    if (existing) {
+    const [allUserRows, allStuRows] = await Promise.all([
+      db.select().from(users),
+      input.role === 'siswa' ? db.select().from(students) : Promise.resolve([]),
+    ]);
+    if (allUserRows.some((u) => u.email.toLowerCase() === cleanEmail)) {
       return { ok: false, message: `Email ${cleanEmail} sudah terdaftar di sistem.` };
+    }
+    if (input.role === 'siswa') {
+      const nisKey = normalizeIdentityKey(cleanId);
+      const dupStuNis = allStuRows.find((s) => normalizeIdentityKey(s.nis) === nisKey);
+      const dupUserNis = allUserRows.find(
+        (u) => u.role === 'siswa' && normalizeIdentityKey(u.identityNumber) === nisKey
+      );
+      if (dupStuNis || dupUserNis) {
+        return {
+          ok: false,
+          message: `NIS siswa "${cleanId}" sudah terdaftar atas nama ${dupStuNis?.name ?? dupUserNis?.name}. Data siswa ganda tidak diizinkan.`,
+        };
+      }
+      if (normalizedNik) {
+        const dupStuNik = allStuRows.find((s) => s.nik === normalizedNik);
+        const dupUserNik = allUserRows.find((u) => u.nik === normalizedNik);
+        if (dupStuNik || dupUserNik) {
+          return {
+            ok: false,
+            message: `NIK siswa "${normalizedNik}" sudah terdaftar atas nama ${dupStuNik?.name ?? dupUserNik?.name}. Satu NIK hanya boleh digunakan untuk satu siswa.`,
+          };
+        }
+      }
     }
 
     const userId = `usr-${Date.now()}`;
@@ -491,6 +552,7 @@ export async function createUserBySuperAdminDb(
       role: input.role,
       status: 'active',
       identityNumber: cleanId,
+      nik: normalizedNik,
       otpVerified: true,
       createdAt: ts,
     });
@@ -501,6 +563,7 @@ export async function createUserBySuperAdminDb(
         id: `stu-${Date.now()}`,
         userId,
         nis: cleanId,
+        nik: normalizedNik,
         name: cleanName,
         className: input.className?.trim() || 'XII Perhotelan HITS 1',
         major: input.major?.trim() || 'Perhotelan (Program HITS)',
@@ -858,17 +921,58 @@ export async function bulkCreateUsersDb(
       };
     }
 
-    const [allTeachers, allLocs] = await Promise.all([
+    const [allTeachers, allLocs, allStudents] = await Promise.all([
       db.select().from(teachers),
       db.select().from(practiceLocations),
+      db.select().from(students),
     ]);
+    const existingNisSet = new Set(
+      allStudents.map((s) => normalizeIdentityKey(s.nis))
+    );
+    const existingNikSet = new Set(
+      allStudents.map((s) => s.nik).filter((v): v is string => Boolean(v))
+    );
+    for (const u of existingUsers) {
+      if (u.role === 'siswa') {
+        existingNisSet.add(normalizeIdentityKey(u.identityNumber));
+      }
+      if (u.nik) {
+        existingNikSet.add(u.nik);
+      }
+    }
+
+    const finalRowsToInsert = rowsToInsert.filter((row) => {
+      if (row.role === 'siswa') {
+        const nisKey = normalizeIdentityKey(row.identityNumber);
+        if (existingNisSet.has(nisKey)) {
+          allErrors.push(`NIS "${row.identityNumber}" (${row.name}) sudah terdaftar.`);
+          return false;
+        }
+        if (row.nik && existingNikSet.has(row.nik)) {
+          allErrors.push(`NIK "${row.nik}" (${row.name}) sudah terdaftar.`);
+          return false;
+        }
+        existingNisSet.add(nisKey);
+        if (row.nik) existingNikSet.add(row.nik);
+      }
+      return true;
+    });
+
+    if (finalRowsToInsert.length === 0) {
+      return {
+        ok: false,
+        errors: allErrors,
+        message: allErrors[0] || 'Tidak ada baris valid untuk diimpor.',
+      };
+    }
+
     const defaultTeacherId = allTeachers[0]?.id || 'tch-1';
     const defaultLocId = allLocs[0]?.id || 'loc-1';
     const ts = nowIso();
     let createdCount = 0;
 
-    for (let i = 0; i < rowsToInsert.length; i++) {
-      const row = rowsToInsert[i];
+    for (let i = 0; i < finalRowsToInsert.length; i++) {
+      const row = finalRowsToInsert[i];
       const uidSuffix = `${Date.now()}-${i}`;
       const newUserId = `usr-bulk-${uidSuffix}`;
       await db.insert(users).values({
@@ -881,6 +985,7 @@ export async function bulkCreateUsersDb(
         role: row.role,
         status: 'active',
         identityNumber: row.identityNumber,
+        nik: row.nik ?? null,
         otpVerified: true,
         createdAt: ts,
       });
@@ -897,6 +1002,7 @@ export async function bulkCreateUsersDb(
           id: `stu-bulk-${uidSuffix}`,
           userId: newUserId,
           nis: row.identityNumber,
+          nik: row.nik ?? null,
           name: row.name,
           className: row.extraInfo || 'XII Perhotelan HITS 1',
           major: 'Perhotelan (Program HITS)',
@@ -964,6 +1070,7 @@ export async function updateUserBySuperAdminDb(
     email: string;
     phone: string;
     identityNumber: string;
+    nik?: string | null;
     newPassword?: string;
     className?: string;
     major?: string;
@@ -999,13 +1106,54 @@ export async function updateUserBySuperAdminDb(
       }
     }
 
-    const [dupEmail] = await db
-      .select()
-      .from(users)
-      .where(eq(users.email, cleanEmail))
-      .limit(1);
-    if (dupEmail && dupEmail.id !== target.id) {
+    let nextNik: string | null | undefined = undefined;
+    if (target.role === 'siswa' && input.nik !== undefined) {
+      const nikCheck = validateStudentNik(input.nik, { required: false });
+      if (!nikCheck.valid) {
+        return { ok: false, message: nikCheck.error || 'Format NIK siswa tidak valid.' };
+      }
+      nextNik = nikCheck.normalized;
+    }
+
+    const [allUserRows, allStuRows] = await Promise.all([
+      db.select().from(users),
+      target.role === 'siswa' ? db.select().from(students) : Promise.resolve([]),
+    ]);
+    if (allUserRows.some((u) => u.id !== target.id && u.email.toLowerCase() === cleanEmail)) {
       return { ok: false, message: `Email ${cleanEmail} sudah dipakai oleh akun lain.` };
+    }
+
+    if (target.role === 'siswa') {
+      const nisKey = normalizeIdentityKey(cleanId);
+      const dupStuNis = allStuRows.find(
+        (s) => s.userId !== target.id && normalizeIdentityKey(s.nis) === nisKey
+      );
+      const dupUserNis = allUserRows.find(
+        (u) =>
+          u.id !== target.id &&
+          u.role === 'siswa' &&
+          normalizeIdentityKey(u.identityNumber) === nisKey
+      );
+      if (dupStuNis || dupUserNis) {
+        return {
+          ok: false,
+          message: `NIS siswa "${cleanId}" sudah dipakai oleh ${dupStuNis?.name ?? dupUserNis?.name}.`,
+        };
+      }
+      if (nextNik) {
+        const dupStuNik = allStuRows.find(
+          (s) => s.userId !== target.id && s.nik === nextNik
+        );
+        const dupUserNik = allUserRows.find(
+          (u) => u.id !== target.id && u.nik === nextNik
+        );
+        if (dupStuNik || dupUserNik) {
+          return {
+            ok: false,
+            message: `NIK siswa "${nextNik}" sudah terdaftar atas nama ${dupStuNik?.name ?? dupUserNik?.name}. Satu NIK hanya boleh digunakan untuk satu siswa.`,
+          };
+        }
+      }
     }
 
     await db
@@ -1015,22 +1163,20 @@ export async function updateUserBySuperAdminDb(
         email: cleanEmail,
         phone: cleanPhone,
         identityNumber: cleanId,
+        ...(nextNik !== undefined ? { nik: nextNik } : {}),
         ...(cleanNewPassword ? { passwordHash: hashPassword(cleanNewPassword) } : {}),
       })
       .where(eq(users.id, target.id));
 
     if (target.role === 'siswa') {
-      const [stu] = await db
-        .select()
-        .from(students)
-        .where(eq(students.userId, target.id))
-        .limit(1);
+      const stu = allStuRows.find((s) => s.userId === target.id);
       if (stu) {
         await db
           .update(students)
           .set({
             name: cleanName,
             nis: cleanId,
+            ...(nextNik !== undefined ? { nik: nextNik } : {}),
             className: input.className?.trim() || stu.className,
             major: input.major?.trim() || stu.major,
             teacherId: input.teacherId?.trim() || stu.teacherId,
@@ -1311,6 +1457,7 @@ export async function restoreSessionBackupDb(
         role: u.role,
         status: u.status,
         identityNumber: u.identityNumber,
+        nik: u.nik ?? null,
         otpVerified: Boolean(u.otpVerified),
         avatarUrl: u.avatarUrl ?? null,
         createdAt: u.createdAt || nowIso(),
@@ -1352,6 +1499,7 @@ export async function restoreSessionBackupDb(
         .values(
           snap.students.map((s) => ({
             ...s,
+            nik: s.nik ?? null,
             journalUnlockCount: Number(s.journalUnlockCount ?? 0),
             journalLockBypassDate: s.journalLockBypassDate ?? null,
             lastJournalUnlockBy: s.lastJournalUnlockBy ?? null,
@@ -1370,6 +1518,10 @@ export async function restoreSessionBackupDb(
             googleRating: l.googleRating ?? null,
             googleReviewCount: l.googleReviewCount ?? null,
             googleReviewSummary: l.googleReviewSummary ?? null,
+            googlePlaceId: l.googlePlaceId ?? null,
+            googlePhotosJson: Array.isArray(l.googlePhotos) ? l.googlePhotos : null,
+            googleReviewsJson: Array.isArray(l.googleReviews) ? l.googleReviews : null,
+            googleSyncedAt: l.googleSyncedAt ?? null,
           }))
         )
         .onConflictDoNothing();
@@ -1419,7 +1571,15 @@ export async function restoreSessionBackupDb(
       await db.insert(attendanceCorrections).values(snap.attendanceCorrections).onConflictDoNothing();
     }
     if (snap.leaveRequests.length > 0) {
-      await db.insert(leaveRequests).values(snap.leaveRequests).onConflictDoNothing();
+      await db
+        .insert(leaveRequests)
+        .values(
+          snap.leaveRequests.map((l) => ({
+            ...l,
+            attachmentUrl: l.attachmentUrl ?? null,
+          }))
+        )
+        .onConflictDoNothing();
     }
     if (snap.dailyJournals.length > 0) {
       await db

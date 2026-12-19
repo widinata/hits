@@ -11,6 +11,7 @@ export interface User {
   role: RoleCode;
   status: AccountStatus;
   identityNumber: string; // NIS / NIP / ID Mentor
+  nik?: string | null; // NIK 16 digit (kunci unik siswa)
   otpVerified: boolean;
   avatarUrl?: string | null;
   createdAt: string;
@@ -20,6 +21,7 @@ export interface Student {
   id: string;
   userId: string;
   nis: string;
+  nik?: string | null;
   name: string;
   className: string;
   major: string;
@@ -37,6 +39,20 @@ export interface Teacher {
   department: string;
 }
 
+export interface GooglePlacePhoto {
+  url: string;
+  authorName?: string | null;
+  authorUri?: string | null;
+}
+
+export interface GooglePlaceReview {
+  authorName: string;
+  authorUri?: string | null;
+  rating: number;
+  relativeTime?: string | null;
+  text: string;
+}
+
 export interface PracticeLocation {
   id: string;
   name: string;
@@ -52,6 +68,10 @@ export interface PracticeLocation {
   googleRating?: number | null;
   googleReviewCount?: number | null;
   googleReviewSummary?: string | null;
+  googlePlaceId?: string | null;
+  googlePhotos?: GooglePlacePhoto[] | null;
+  googleReviews?: GooglePlaceReview[] | null;
+  googleSyncedAt?: string | null;
 }
 
 export interface LocationShift {
@@ -234,6 +254,7 @@ export interface LeaveOrSickRequest {
   reason: string;
   letterType: 'Surat Dokter' | 'Surat Orang Tua' | 'Surat Keterangan Resmi';
   attachmentName: string;
+  attachmentUrl?: string | null;
   isLateRequest: boolean;
   status: RequestWorkflowStatus;
   submittedAt: string;

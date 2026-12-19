@@ -8,6 +8,10 @@ import {
   BalineseOrnamentDivider,
 } from './shared/BalineseBrandLockup';
 import { ProfilePhotoModal } from './shared/ProfilePhotoModal';
+import {
+  OfflineConnectivityBanner,
+  PWAInstallButton,
+} from './shared/PwaConnectivityControls';
 import { ThemeSwitcher } from './shared/ThemeSwitcher';
 import { UserAvatar } from './shared/UserAvatar';
 
@@ -165,6 +169,8 @@ export const LayoutShell: React.FC<{
             </button>
           )}
 
+          <PWAInstallButton variant="dark" />
+
           <ThemeSwitcher variant="dark" />
 
           <button
@@ -244,6 +250,7 @@ export const LayoutShell: React.FC<{
             </span>
           </div>
           <div className="flex items-center gap-3 shrink-0">
+            <PWAInstallButton variant="compact" />
             <ThemeSwitcher variant="light" />
             {isSimulatingRole && (
               <button
@@ -278,8 +285,12 @@ export const LayoutShell: React.FC<{
 
         {/* Scrollable Content Viewport */}
         <main className="flex-1 p-4 sm:p-6 lg:p-8 pb-24 lg:pb-10 max-w-7xl w-full mx-auto print:p-0 print:max-w-none">
-          <div className="lg:hidden mb-3 flex items-center justify-end print:hidden">
+          <div className="lg:hidden mb-3 flex flex-wrap items-center justify-end gap-2 print:hidden">
+            <PWAInstallButton variant="compact" />
             <ThemeSwitcher variant="compact" />
+          </div>
+          <div className="print:hidden">
+            <OfflineConnectivityBanner />
           </div>
           <BalineseOrnamentDivider
             tone="sand"

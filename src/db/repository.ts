@@ -1,4 +1,4 @@
-import { desc, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray } from 'drizzle-orm';
 import {
   createSeedDatabase,
   type AppDatabaseState,
@@ -100,6 +100,7 @@ function sanitizeUser(u: {
   role: string;
   status: string;
   identityNumber: string;
+  nik?: string | null;
   otpVerified: boolean;
   avatarUrl?: string | null;
   createdAt: string;
@@ -115,6 +116,7 @@ function sanitizeUser(u: {
     role: u.role as RoleCode,
     status: safeStatus,
     identityNumber: u.identityNumber,
+    nik: u.nik ?? null,
     otpVerified: u.otpVerified,
     avatarUrl: u.avatarUrl ?? null,
     createdAt: u.createdAt,
@@ -403,6 +405,46 @@ export async function insertLoginLog(entry: LoginLog): Promise<void> {
   }
 }
 
+export async function countRecentFailedLogins(params: {
+  email?: string;
+  ipAddress?: string;
+  sinceIso: string;
+}): Promise<{ byEmail: number; byIp: number }> {
+  try {
+    const email = params.email?.trim().toLowerCase();
+    const ip = params.ipAddress?.trim();
+    const [emailRows, ipRows] = await Promise.all([
+      email
+        ? db
+            .select({ id: loginLogs.id })
+            .from(loginLogs)
+            .where(
+              and(
+                eq(loginLogs.status, 'Failed'),
+                eq(loginLogs.email, email),
+                gte(loginLogs.timestamp, params.sinceIso)
+              )
+            )
+        : Promise.resolve([]),
+      ip && ip !== 'unknown'
+        ? db
+            .select({ id: loginLogs.id })
+            .from(loginLogs)
+            .where(
+              and(
+                eq(loginLogs.status, 'Failed'),
+                eq(loginLogs.ipAddress, ip),
+                gte(loginLogs.timestamp, params.sinceIso)
+              )
+            )
+        : Promise.resolve([]),
+    ]);
+    return { byEmail: emailRows.length, byIp: ipRows.length };
+  } catch {
+    return { byEmail: 0, byIp: 0 };
+  }
+}
+
 export async function insertActivityLog(entry: ActivityLog): Promise<void> {
   try {
     await withDbRetry(async () => {
@@ -546,6 +588,7 @@ export async function captureFullDatabaseSnapshot(): Promise<{
     users: userRows,
     students: studentRows.map((s) => ({
       ...s,
+      nik: s.nik ?? null,
       journalUnlockCount: Number(s.journalUnlockCount ?? 0),
       journalLockBypassDate: s.journalLockBypassDate ?? null,
       lastJournalUnlockBy: s.lastJournalUnlockBy ?? null,
@@ -558,6 +601,10 @@ export async function captureFullDatabaseSnapshot(): Promise<{
       googleRating: l.googleRating ?? null,
       googleReviewCount: l.googleReviewCount ?? null,
       googleReviewSummary: l.googleReviewSummary ?? null,
+      googlePlaceId: l.googlePlaceId ?? null,
+      googlePhotos: Array.isArray(l.googlePhotosJson) ? l.googlePhotosJson : null,
+      googleReviews: Array.isArray(l.googleReviewsJson) ? l.googleReviewsJson : null,
+      googleSyncedAt: l.googleSyncedAt ?? null,
     })),
     locationShifts: locationShiftRows,
     practiceAdmins: adminRows,
@@ -623,6 +670,7 @@ export async function captureFullDatabaseSnapshot(): Promise<{
       ...l,
       kind: l.kind as LeaveOrSickRequest['kind'],
       letterType: l.letterType as LeaveOrSickRequest['letterType'],
+      attachmentUrl: l.attachmentUrl ?? null,
       status: l.status as LeaveOrSickRequest['status'],
     })),
     dailyJournals: journalRows.map((j) => ({
@@ -1164,6 +1212,7 @@ export async function exportUsersCsvForSuperAdmin(params: {
     'Email / Username',
     'No. HP',
     'NIS / NIP / ID',
+    'NIK Siswa (Kunci Unik)',
     'Role',
     'Status Akun',
     'Kelas / Bidang / Jabatan',
@@ -1174,11 +1223,13 @@ export async function exportUsersCsvForSuperAdmin(params: {
   const rows = filteredUsers.map((u, idx) => {
     let detailLabel = '-';
     let locationName = '-';
+    let nikValue = u.nik ?? '-';
 
     if (u.role === 'siswa') {
       const stu = studentByUser.get(u.id);
       if (stu) {
         detailLabel = stu.className;
+        if (stu.nik) nikValue = stu.nik;
         const plc = activePlcByStudent.get(stu.id);
         if (plc) {
           locationName = locById.get(plc.locationId)?.name ?? plc.locationId;
@@ -1204,6 +1255,7 @@ export async function exportUsersCsvForSuperAdmin(params: {
       safeCsvCell(u.email),
       safeCsvCell(u.phone),
       safeCsvCell(u.identityNumber),
+      safeCsvCell(nikValue),
       safeCsvCell(ROLE_EXPORT_LABEL[u.role] ?? u.role),
       safeCsvCell(STATUS_EXPORT_LABEL[u.status] ?? u.status),
       safeCsvCell(detailLabel),
