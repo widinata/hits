@@ -17,9 +17,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import mayaSanurImg from '../../assets/images/maya_sanur_resort_1797599875697.jpg';
-import muliaNusaDuaImg from '../../assets/images/mulia_nusa_dua_1797599876068.jpg';
-import padmaLegianImg from '../../assets/images/padma_legian_resort_1797599876561.jpg';
+import { HITS_LOGO_SRC } from './BalineseBrandLockup';
 import {
   sanitizeExternalHttpUrl,
   type PublicLocationHighlight,
@@ -66,18 +64,12 @@ export interface ShowcaseLocationItem {
   shifts?: LocationShift[];
 }
 
-const DEFAULT_RESORT_IMAGES: Record<string, string> = {
-  'loc-1': mayaSanurImg,
-  'loc-2': muliaNusaDuaImg,
-  'loc-3': padmaLegianImg,
-};
+export function getFallbackLocationImage(_locationId?: string, _index = 0): string {
+  return HITS_LOGO_SRC;
+}
 
-export function getFallbackLocationImage(locationId: string, index = 0): string {
-  if (DEFAULT_RESORT_IMAGES[locationId]) {
-    return DEFAULT_RESORT_IMAGES[locationId];
-  }
-  const pool = [mayaSanurImg, muliaNusaDuaImg, padmaLegianImg];
-  return pool[index % pool.length];
+export function isFallbackLogoPhoto(url: string | null | undefined): boolean {
+  return !url || url === HITS_LOGO_SRC;
 }
 
 export function resolveSafeLocationPhotoUrl(
@@ -400,14 +392,22 @@ export const LocationSlideshow: React.FC<LocationSlideshowProps> = ({
       {/* Main Slide Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12">
         {/* Photo Panel */}
-        <div className="lg:col-span-5 relative min-h-[210px] sm:min-h-[245px] bg-slate-900">
+        <div className="lg:col-span-5 relative min-h-[210px] sm:min-h-[245px] bg-[#0B1726]">
           <img
             src={primaryPhoto}
-            alt={`Foto ${activeSlide.photoIdx + 1} ${current.name}`}
+            alt={
+              isFallbackLogoPhoto(primaryPhoto)
+                ? `Logo Program HITS - ${current.name}`
+                : `Foto ${activeSlide.photoIdx + 1} ${current.name}`
+            }
             onError={() => setFailedPhotos((prev) => ({ ...prev, [activeSlide.key]: true }))}
-            className="w-full h-full object-cover absolute inset-0"
+            className={
+              isFallbackLogoPhoto(primaryPhoto)
+                ? 'w-full h-full object-contain p-8 pb-16 absolute inset-0'
+                : 'w-full h-full object-cover absolute inset-0'
+            }
           />
-          <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/35 to-slate-950/20" />
+          <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/25 to-slate-950/15" />
 
           <div className="relative z-10 h-full flex flex-col justify-between p-4 text-white">
             <div className="flex items-start justify-between gap-2">
@@ -663,14 +663,22 @@ export const LocationDetailModal: React.FC<LocationDetailModalProps> = ({
     >
       <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-2xl max-h-[90vh] overflow-y-auto">
         {/* Header Image Gallery */}
-        <div className="relative h-56 sm:h-64 bg-slate-900">
+        <div className="relative h-56 sm:h-64 bg-[#0B1726]">
           <img
             src={photoSrc}
-            alt={`Foto ${activePhotoIdx + 1} ${location.name}`}
+            alt={
+              isFallbackLogoPhoto(photoSrc)
+                ? `Logo Program HITS - ${location.name}`
+                : `Foto ${activePhotoIdx + 1} ${location.name}`
+            }
             onError={() => setFailedIdxMap((prev) => ({ ...prev, [activePhotoIdx]: true }))}
-            className="w-full h-full object-cover"
+            className={
+              isFallbackLogoPhoto(photoSrc)
+                ? 'w-full h-full object-contain p-8 pb-16'
+                : 'w-full h-full object-cover'
+            }
           />
-          <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/35 to-slate-950/20" />
+          <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/25 to-slate-950/15" />
 
           <button
             type="button"

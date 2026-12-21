@@ -2076,6 +2076,7 @@ function evaluateGpsCheckIn(input) {
     actualMins -= 1440;
   }
   const earliestAllowedMins = startMins - 60;
+  const latestAllowedMins = startMins + 180;
   if (!dailyWindow.valid) {
     const windowReason = actualMins < earliestAllowedMins ? `Absen harian dibuka pukul 06:00\u201324:00 dan maksimal 1 jam sebelum jadwal masuk (${formatMinutesToHHmm(earliestAllowedMins)}).` : dailyWindow.error;
     return {
@@ -2099,6 +2100,18 @@ function evaluateGpsCheckIn(input) {
       attendanceStatus: "Belum Absen",
       warnings: warnings2,
       rejectionReason: `Absen masuk baru dapat dilakukan maksimal 1 jam sebelum jadwal masuk (${formatMinutesToHHmm(earliestAllowedMins)}).`
+    };
+  }
+  if (actualMins > latestAllowedMins) {
+    return {
+      allowed: false,
+      distanceMeters,
+      withinRadius,
+      gpsAccurateEnough,
+      qrMatched,
+      attendanceStatus: "Belum Absen",
+      warnings: warnings2,
+      rejectionReason: `Batas waktu absen masuk maksimal 3 jam setelah jadwal masuk (${formatMinutesToHHmm(latestAllowedMins)}) telah terlewati.`
     };
   }
   if (!withinRadius) {
@@ -2171,10 +2184,10 @@ function evaluateGpsCheckOut(params) {
       outM += 24 * 60;
     }
   }
-  const earliestOutM = endM - 120;
+  const earliestOutM = endM - 180;
   const latestRegularOutM = endM + 60;
   if (outM < earliestOutM) {
-    const reason = `Absen pulang maksimal dimulai 2 jam sebelum jam pulang shift (${formatMinutesToHHmm(earliestOutM)}).`;
+    const reason = `Absen pulang maksimal dimulai 3 jam sebelum jam pulang shift (${formatMinutesToHHmm(earliestOutM)}).`;
     return {
       allowed: false,
       requiresOvertimeConfirmation: false,
@@ -6618,6 +6631,12 @@ function sanitizeStoredPhotoUrl(rawUrl) {
   if (trimmed.startsWith("/api/locations/google-photo?")) {
     return trimmed.slice(0, 1e3);
   }
+  if (trimmed.startsWith("data:image/")) {
+    if (trimmed.length <= MAX_STORED_DATA_URL_LEN && SAFE_IMAGE_DATA_URL_RE.test(trimmed)) {
+      return trimmed;
+    }
+    return null;
+  }
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol === "https:" || parsed.protocol === "http:") {
@@ -6642,7 +6661,7 @@ function formatPlaceReviewsSummary(params) {
   }
   return null;
 }
-var ALLOWED_HOST_SUFFIXES, EXACT_ALLOWED_HOSTS, PRIVATE_OR_LOCAL_IPV4;
+var ALLOWED_HOST_SUFFIXES, EXACT_ALLOWED_HOSTS, PRIVATE_OR_LOCAL_IPV4, SAFE_IMAGE_DATA_URL_RE, MAX_STORED_DATA_URL_LEN;
 var init_googleMapsUrl = __esm({
   "src/lib/googleMapsUrl.ts"() {
     ALLOWED_HOST_SUFFIXES = [
@@ -6661,6 +6680,8 @@ var init_googleMapsUrl = __esm({
       "goo.gl"
     ]);
     PRIVATE_OR_LOCAL_IPV4 = /^(?:0\.|10\.|127\.|169\.254\.|172\.(?:1[6-9]|2\d|3[01])\.|192\.168\.|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/;
+    SAFE_IMAGE_DATA_URL_RE = /^data:image\/(?:png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/;
+    MAX_STORED_DATA_URL_LEN = 105e4;
   }
 });
 

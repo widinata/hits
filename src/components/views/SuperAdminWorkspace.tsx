@@ -7,9 +7,11 @@ import {
   Download,
   Edit3,
   Eye,
+  FileSpreadsheet,
   History,
   Home,
   KeyRound,
+  Loader2,
   LockOpen,
   MapPin,
   Plus,
@@ -31,6 +33,11 @@ import {
   getEffectiveAttendanceStatus,
   sanitizeExternalHttpUrl,
 } from '../../domain/rules';
+import {
+  downloadBulkStudentsTemplateExcel,
+  downloadExcelWorkbook,
+  parseSpreadsheetFile,
+} from '../../lib/excelAndPdf';
 import { sanitizeStoredPhotoUrl } from '../../lib/googleMapsUrl';
 import type {
   AttendanceRecord,
@@ -49,6 +56,8 @@ import {
   GoogleMapsLinkImporter,
   type ResolvedGoogleMapsData,
 } from '../shared/GoogleMapsLinkImporter';
+import { LocationCoordinatePickerMap } from '../shared/LocationCoordinatePickerMap';
+import { LocationPhotoSourceControl } from '../shared/LocationPhotoSourceControl';
 import { LayoutShell, type NavDestination } from '../LayoutShell';
 import { AcademicYearBackupPanel } from '../shared/AcademicYearBackupPanel';
 import { AttendanceJournalChartsPanel } from '../shared/AttendanceJournalChartsPanel';
@@ -174,12 +183,18 @@ export const SuperAdminWorkspace: React.FC = () => {
   const [locGooglePhotos, setLocGooglePhotos] = useState<GooglePlacePhoto[] | null>(null);
   const [locGoogleReviews, setLocGoogleReviews] = useState<GooglePlaceReview[] | null>(null);
   const [locGoogleSyncedAt, setLocGoogleSyncedAt] = useState<string | null>(null);
+  const [locPhotoMode, setLocPhotoMode] = useState<'google_view' | 'manual'>('google_view');
+  const [savingLoc, setSavingLoc] = useState(false);
 
   // Bulk register & Edit/Delete User state
   const [bulkModalOpen, setBulkModalOpen] = useState(false);
   const [bulkCsvText, setBulkCsvText] = useState('');
+  const [bulkFileName, setBulkFileName] = useState('');
+  const [bulkParsing, setBulkParsing] = useState(false);
+  const [bulkSubmitting, setBulkSubmitting] = useState(false);
   const [bulkDefaultPass, setBulkDefaultPass] = useState(DEFAULT_TEMP_PASSWORD);
   const [editingUser, setEditingUser] = useState<User | null>(null);
+  const [savingEditUser, setSavingEditUser] = useState(false);
   const [editUserName, setEditUserName] = useState('');
   const [editUserEmail, setEditUserEmail] = useState('');
   const [editUserPhone, setEditUserPhone] = useState('');
@@ -242,6 +257,7 @@ export const SuperAdminWorkspace: React.FC = () => {
     setLocGooglePhotos(null);
     setLocGoogleReviews(null);
     setLocGoogleSyncedAt(null);
+    setLocPhotoMode('google_view');
     setLocModalOpen(true);
   };
 
@@ -268,6 +284,12 @@ export const SuperAdminWorkspace: React.FC = () => {
     setLocGooglePhotos(Array.isArray(loc.googlePhotos) ? loc.googlePhotos : null);
     setLocGoogleReviews(Array.isArray(loc.googleReviews) ? loc.googleReviews : null);
     setLocGoogleSyncedAt(loc.googleSyncedAt ?? null);
+    const hasManual =
+      Array.isArray(loc.googlePhotos) &&
+      loc.googlePhotos.some(
+        (p) => p.authorName === 'Unggahan Manual' || p.authorName === 'Foto Manual'
+      );
+    setLocPhotoMode(hasManual ? 'manual' : 'google_view');
     setLocModalOpen(true);
   };
 
@@ -277,7 +299,7 @@ export const SuperAdminWorkspace: React.FC = () => {
     if (data.latitude !== null) setLocLat(String(data.latitude));
     if (data.longitude !== null) setLocLng(String(data.longitude));
     if (data.googleViewUrl) setLocGoogleViewUrl(data.googleViewUrl);
-    if (data.googlePhotos.length > 0) {
+    if (locPhotoMode === 'google_view' && data.googlePhotos.length > 0) {
       setLocGooglePhotos(data.googlePhotos);
       setLocGooglePhotoUrl(data.googlePhotos[0].url);
     }
@@ -319,40 +341,46 @@ export const SuperAdminWorkspace: React.FC = () => {
       ? Math.max(0, Math.round(Number(locGoogleReviewCount)))
       : null;
 
-    const res = await savePracticeLocation({
-      id: editingLocation?.id,
-      name: locName,
-      industrySector: locSector,
-      address: locAddress,
-      latitude: Number(locLat) || -8.1125,
-      longitude: Number(locLng) || 115.0882,
-      radiusMeters: locRadius,
-      googleViewUrl: viewCheck.normalized,
-      googlePhotoUrl: normalizedPhoto,
-      googleRating: parsedRating,
-      googleReviewCount: parsedReviewCount,
-      googleReviewSummary: locGoogleReviewSummary.trim() || null,
-      googlePlaceId: locGooglePlaceId,
-      googlePhotos: locGooglePhotos,
-      googleReviews: locGoogleReviews,
-      googleSyncedAt: locGoogleSyncedAt,
-    });
-    setFeedback({ ok: res.ok, message: res.message });
-    if (res.ok) {
-      setLocModalOpen(false);
-      setEditingLocation(null);
-      setLocName('');
-      setLocSector('');
-      setLocAddress('');
-      setLocGoogleViewUrl('');
-      setLocGooglePhotoUrl('');
-      setLocGoogleRating('');
-      setLocGoogleReviewCount('');
-      setLocGoogleReviewSummary('');
-      setLocGooglePlaceId(null);
-      setLocGooglePhotos(null);
-      setLocGoogleReviews(null);
-      setLocGoogleSyncedAt(null);
+    if (savingLoc) return;
+    setSavingLoc(true);
+    try {
+      const res = await savePracticeLocation({
+        id: editingLocation?.id,
+        name: locName,
+        industrySector: locSector,
+        address: locAddress,
+        latitude: Number(locLat) || -8.1125,
+        longitude: Number(locLng) || 115.0882,
+        radiusMeters: locRadius,
+        googleViewUrl: viewCheck.normalized,
+        googlePhotoUrl: normalizedPhoto,
+        googleRating: parsedRating,
+        googleReviewCount: parsedReviewCount,
+        googleReviewSummary: locGoogleReviewSummary.trim() || null,
+        googlePlaceId: locGooglePlaceId,
+        googlePhotos: locGooglePhotos,
+        googleReviews: locGoogleReviews,
+        googleSyncedAt: locGoogleSyncedAt,
+      });
+      setFeedback({ ok: res.ok, message: res.message });
+      if (res.ok) {
+        setLocModalOpen(false);
+        setEditingLocation(null);
+        setLocName('');
+        setLocSector('');
+        setLocAddress('');
+        setLocGoogleViewUrl('');
+        setLocGooglePhotoUrl('');
+        setLocGoogleRating('');
+        setLocGoogleReviewCount('');
+        setLocGoogleReviewSummary('');
+        setLocGooglePlaceId(null);
+        setLocGooglePhotos(null);
+        setLocGoogleReviews(null);
+        setLocGoogleSyncedAt(null);
+      }
+    } finally {
+      setSavingLoc(false);
     }
   };
 
@@ -425,35 +453,114 @@ export const SuperAdminWorkspace: React.FC = () => {
 
   const handleSaveEditUser = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingUser) return;
-    const res = await updateUserBySuperAdmin(editingUser.id, {
-      name: editUserName,
-      email: editUserEmail,
-      phone: editUserPhone,
-      identityNumber: editUserIdNo,
-      nik: editingUser.role === 'siswa' ? editStuNik.trim() || null : undefined,
-      newPassword: editUserNewPassword.trim() || undefined,
-      className: editingUser.role === 'siswa' ? editStuClass : undefined,
-      teacherId: editingUser.role === 'siswa' ? editStuTeacherId : undefined,
-      department: editingUser.role === 'guru' ? editTeacherDept : undefined,
-      locationId: editingUser.role === 'admin_industri' ? editAdminLocId : undefined,
-      position: editingUser.role === 'admin_industri' ? editAdminPos : undefined,
-    });
-    setFeedback({ ok: res.ok, message: res.message });
-    if (res.ok) setEditingUser(null);
+    if (!editingUser || savingEditUser) return;
+    setSavingEditUser(true);
+    try {
+      const res = await updateUserBySuperAdmin(editingUser.id, {
+        name: editUserName,
+        email: editUserEmail,
+        phone: editUserPhone,
+        identityNumber: editUserIdNo,
+        nik: editingUser.role === 'siswa' ? editStuNik.trim() || null : undefined,
+        newPassword: editUserNewPassword.trim() || undefined,
+        className: editingUser.role === 'siswa' ? editStuClass : undefined,
+        teacherId: editingUser.role === 'siswa' ? editStuTeacherId : undefined,
+        department: editingUser.role === 'guru' ? editTeacherDept : undefined,
+        locationId: editingUser.role === 'admin_industri' ? editAdminLocId : undefined,
+        position: editingUser.role === 'admin_industri' ? editAdminPos : undefined,
+      });
+      setFeedback({ ok: res.ok, message: res.message });
+      if (res.ok) setEditingUser(null);
+    } finally {
+      setSavingEditUser(false);
+    }
   };
 
   const handleBulkCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = await bulkCreateUsers({
-      rawText: bulkCsvText,
-      defaultPassword: bulkDefaultPass || DEFAULT_TEMP_PASSWORD,
-    });
-    setFeedback({ ok: res.ok, message: res.message });
-    if (res.ok) {
-      setBulkModalOpen(false);
-      setBulkCsvText('');
+    if (bulkSubmitting) return;
+    setBulkSubmitting(true);
+    try {
+      const res = await bulkCreateUsers({
+        rawText: bulkCsvText,
+        defaultPassword: bulkDefaultPass || DEFAULT_TEMP_PASSWORD,
+      });
+      setFeedback({ ok: res.ok, message: res.message });
+      if (res.ok) {
+        setBulkModalOpen(false);
+        setBulkCsvText('');
+        setBulkFileName('');
+      }
+    } finally {
+      setBulkSubmitting(false);
     }
+  };
+
+  const handleBulkExcelUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setBulkParsing(true);
+    try {
+      const parsed = await parseSpreadsheetFile(file, { defaultRoleIfStudentSheet: true });
+      if (!parsed.ok) {
+        setFeedback({ ok: false, message: parsed.message });
+        return;
+      }
+      setBulkCsvText(parsed.csvText);
+      setBulkFileName(file.name);
+      setFeedback({
+        ok: true,
+        message: `File ${file.name} berhasil dibaca (${parsed.rowCount} baris). Klik "Daftarkan Semua Akun" untuk menyimpan.`,
+      });
+    } finally {
+      setBulkParsing(false);
+    }
+  };
+
+  const handleExportStudentsExcel = () => {
+    const rows = db.students.map((stu) => {
+      const usr = db.users.find((u) => u.id === stu.userId);
+      const tch = db.teachers.find((t) => t.id === stu.teacherId);
+      const plc = db.placements.find((p) => p.studentId === stu.id && p.status === 'Aktif');
+      const loc = plc ? db.practiceLocations.find((l) => l.id === plc.locationId) : undefined;
+      return [
+        stu.nis,
+        stu.nik ?? '',
+        stu.name,
+        stu.className,
+        usr?.email ?? '',
+        usr?.phone ?? '',
+        usr?.status ?? 'active',
+        tch?.name ?? '',
+        loc?.name ?? 'Belum Ditempatkan',
+        plc?.assignedDivision ?? '',
+        plc ? `${plc.shiftName} (${plc.checkInStart}-${plc.checkOutEnd})` : '',
+      ];
+    });
+    downloadExcelWorkbook(`data-siswa-hits-${today}.xlsx`, [
+      {
+        name: 'Data Siswa',
+        headers: [
+          'NIS',
+          'NIK',
+          'Nama Siswa',
+          'Kelas',
+          'Email',
+          'Telepon',
+          'Status Akun',
+          'Guru Pembimbing',
+          'Tempat Praktik',
+          'Divisi',
+          'Shift',
+        ],
+        rows,
+      },
+    ]);
+    setFeedback({
+      ok: true,
+      message: `Data ${rows.length} siswa berhasil diekspor ke Excel (.xlsx).`,
+    });
   };
 
   const destinations: NavDestination[] = [
@@ -792,9 +899,19 @@ export const SuperAdminWorkspace: React.FC = () => {
                   </button>
                 ))}
               </div>
-              <span className="text-[11px] text-slate-500 font-mono">
-                Password default akun baru / reset: {DEFAULT_TEMP_PASSWORD}
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleExportStudentsExcel}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg cursor-pointer"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" aria-hidden="true" />
+                  Unduh Excel Siswa
+                </button>
+                <span className="text-[11px] text-slate-500 font-mono">
+                  Password default: {DEFAULT_TEMP_PASSWORD}
+                </span>
+              </div>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
@@ -844,15 +961,33 @@ export const SuperAdminWorkspace: React.FC = () => {
                           aria-label={`Ubah role ${u.name}`}
                           value={u.role}
                           disabled={isReadOnlyArchive || u.id === currentUser?.id}
-                          onChange={async (e) => {
-                            const res = await changeUserRole(
-                              u.id,
-                              e.target.value as RoleCode,
-                              'Penyesuaian role oleh Super Admin'
-                            );
-                            setFeedback({ ok: res.ok, message: res.message });
+                          onChange={(e) => {
+                            const nextRole = e.target.value as RoleCode;
+                            if (nextRole === u.role) return;
+                            const roleLabelMap: Record<RoleCode, string> = {
+                              siswa: 'Siswa',
+                              admin_industri: 'Admin Industri',
+                              guru: 'Guru Pembimbing',
+                              super_admin: 'Super Admin',
+                            };
+                            setConfirmDialog({
+                              title: 'Konfirmasi Perubahan Role',
+                              message: `Ubah role akun ${u.name} (${u.email}) dari "${roleLabelMap[u.role]}" menjadi "${roleLabelMap[nextRole]}"? Perubahan hak akses akan langsung tersimpan ke server.`,
+                              confirmLabel: 'Ya, Simpan Perubahan Role',
+                              tone: 'warning',
+                              withReason: true,
+                              defaultReason: `Perubahan role menjadi ${roleLabelMap[nextRole]} oleh Super Admin`,
+                              onConfirm: async (reason) => {
+                                const res = await changeUserRole(
+                                  u.id,
+                                  nextRole,
+                                  reason || 'Penyesuaian role oleh Super Admin'
+                                );
+                                setFeedback({ ok: res.ok, message: res.message });
+                              },
+                            });
                           }}
-                          className="px-2 py-1 text-xs border border-slate-300 rounded bg-white disabled:bg-slate-100"
+                          className="px-2 py-1 text-xs border border-slate-300 rounded bg-white disabled:bg-slate-100 cursor-pointer"
                         >
                           <option value="siswa">Siswa</option>
                           <option value="admin_industri">Admin Industri</option>
@@ -1983,9 +2118,31 @@ export const SuperAdminWorkspace: React.FC = () => {
               className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
             />
           </div>
-          <details className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-3">
+          <LocationCoordinatePickerMap
+            latitude={Number(locLat)}
+            longitude={Number(locLng)}
+            radiusMeters={Number(locRadius)}
+            locationName={locName || editingLocation?.name || 'Tempat Praktik'}
+            onChangeCoordinates={(lat, lng) => {
+              setLocLat(lat);
+              setLocLng(lng);
+            }}
+            onStatusMessage={(msg) => setFeedback(msg)}
+            disabled={isReadOnlyArchive}
+          />
+          <LocationPhotoSourceControl
+            photoMode={locPhotoMode}
+            onChangeMode={setLocPhotoMode}
+            googlePhotoUrl={locGooglePhotoUrl}
+            onChangeGooglePhotoUrl={setLocGooglePhotoUrl}
+            googlePhotos={locGooglePhotos}
+            onChangeGooglePhotos={setLocGooglePhotos}
+            onStatusMessage={(msg) => setFeedback(msg)}
+            disabled={isReadOnlyArchive}
+          />
+          <details className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-3" open={!editingLocation}>
             <summary className="text-xs font-semibold text-slate-700 cursor-pointer select-none">
-              Koreksi Data Manual (Koordinat, Rating, Foto &amp; Ringkasan — Opsional)
+              Input Manual Koordinat, Link Google &amp; Ringkasan Review
             </summary>
             <div className="space-y-3 pt-2">
               <div className="flex items-center justify-between">
@@ -2027,33 +2184,18 @@ export const SuperAdminWorkspace: React.FC = () => {
                   />
                 </div>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label htmlFor="loc-gview" className="block text-xs font-semibold text-slate-700 mb-1">
-                    Link Google View / Maps
-                  </label>
-                  <input
-                    id="loc-gview"
-                    type="url"
-                    value={locGoogleViewUrl}
-                    onChange={(e) => setLocGoogleViewUrl(e.target.value)}
-                    placeholder="https://maps.google.com/?q=..."
-                    className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="loc-gphoto" className="block text-xs font-semibold text-slate-700 mb-1">
-                    Foto Utama (URL / Proxy)
-                  </label>
-                  <input
-                    id="loc-gphoto"
-                    type="text"
-                    value={locGooglePhotoUrl}
-                    onChange={(e) => setLocGooglePhotoUrl(e.target.value)}
-                    placeholder="Otomatis terisi dari link Google Maps"
-                    className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
-                  />
-                </div>
+              <div>
+                <label htmlFor="loc-gview" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Link Google View / Maps
+                </label>
+                <input
+                  id="loc-gview"
+                  type="url"
+                  value={locGoogleViewUrl}
+                  onChange={(e) => setLocGoogleViewUrl(e.target.value)}
+                  placeholder="https://maps.google.com/?q=..."
+                  className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
+                />
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
@@ -2105,20 +2247,26 @@ export const SuperAdminWorkspace: React.FC = () => {
           <div className="flex justify-end gap-2">
             <button
               type="button"
+              disabled={savingLoc}
               onClick={() => {
                 setLocModalOpen(false);
                 setEditingLocation(null);
               }}
-              className="px-4 py-2 text-xs font-semibold text-slate-700 border border-slate-300 rounded-lg"
+              className="px-4 py-2 text-xs font-semibold text-slate-700 border border-slate-300 rounded-lg disabled:opacity-50"
             >
               Batal
             </button>
             <button
               type="submit"
-              disabled={isReadOnlyArchive}
-              className="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-50"
+              disabled={isReadOnlyArchive || savingLoc}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-50 cursor-pointer"
             >
-              {editingLocation ? 'Simpan Perubahan Lokasi' : 'Simpan Lokasi Baru'}
+              {savingLoc && <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />}
+              {savingLoc
+                ? 'Menyimpan...'
+                : editingLocation
+                ? 'Simpan Perubahan Lokasi'
+                : 'Simpan Lokasi Baru'}
             </button>
           </div>
         </form>
@@ -2451,32 +2599,69 @@ export const SuperAdminWorkspace: React.FC = () => {
         onFeedback={setFeedback}
       />
 
-      {/* Modal: Registrasi Masal Pengguna (CSV/Tabel) */}
+      {/* Modal: Impor Masal Siswa / Pengguna (Excel & CSV) */}
       <Modal
         open={bulkModalOpen}
         onClose={() => setBulkModalOpen(false)}
-        title="Registrasi Masal Pengguna (Siswa, Guru, Admin Praktik)"
-        subtitle="Masukkan satu baris per akun dengan format: role, nama, email, nis_atau_nip, no_hp, kelas_atau_lokasi, password_opsional, nik_siswa_opsional."
+        title="Input Siswa & Pengguna Masal (Excel / CSV)"
+        subtitle="Unggah file Excel (.xlsx / .xls / .csv) sesuai template, atau tempel daftar baris dengan format: role, nama, email, nis_atau_nip, no_hp, kelas_atau_lokasi, password_opsional, nik_siswa_opsional."
         maxWidth="max-w-2xl"
       >
         <form onSubmit={handleBulkCreate} className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs text-slate-700">
-            <span>
-              Role valid: <code className="font-mono">siswa</code>, <code className="font-mono">guru</code>,{' '}
-              <code className="font-mono">admin_industri</code> · Kolom ke-8 <code className="font-mono">NIK</code> (16 digit) wajib unik untuk siswa.
-            </span>
+          <div className="flex flex-wrap items-center justify-between gap-2 bg-emerald-50/70 border border-emerald-200 rounded-lg px-3 py-2.5 text-xs text-slate-700">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  downloadBulkStudentsTemplateExcel();
+                  setFeedback({
+                    ok: true,
+                    message: 'Template Excel impor siswa masal (.xlsx) berhasil diunduh.',
+                  });
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-900 bg-white border border-emerald-300 hover:bg-emerald-100 rounded-lg cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                Unduh Template Excel (.xlsx)
+              </button>
+              <label
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg ${
+                  bulkParsing ? 'opacity-60 cursor-wait' : 'cursor-pointer'
+                }`}
+              >
+                {bulkParsing ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                )}
+                {bulkParsing ? 'Membaca Excel...' : 'Pilih File Excel / CSV'}
+                <input
+                  type="file"
+                  accept=".xlsx,.xls,.csv,.txt"
+                  disabled={bulkParsing}
+                  onChange={(e) => void handleBulkExcelUpload(e)}
+                  className="sr-only"
+                />
+              </label>
+            </div>
             <button
               type="button"
-              onClick={() =>
+              onClick={() => {
+                setBulkFileName('');
                 setBulkCsvText(
                   'Role,Nama,Email,Identitas,Telepon,Kelas/Bidang/Lokasi,Password,NIK\nsiswa,Kadek Putra,kadek.putra@smkhits.sch.id,20260901,08123456001,XI Perhotelan 1,,5108010101080001\nguru,Ni Luh Sari,sari.guru@smkhits.sch.id,199004122020122003,08123456002,Perhotelan (HITS),,\nadmin_industri,I Wayan Budi,budi.hotel@thelovina.com,IND-LOV-01,08123456003,loc-1,,'
-                )
-              }
-              className="text-xs font-semibold text-blue-700 hover:underline"
+                );
+              }}
+              className="text-xs font-semibold text-blue-700 hover:underline cursor-pointer"
             >
               Isi Contoh CSV
             </button>
           </div>
+          {bulkFileName && (
+            <p className="text-xs text-emerald-800 font-medium bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-1.5">
+              File siap diimpor: <span className="font-mono font-semibold">{bulkFileName}</span>
+            </p>
+          )}
           <div>
             <label htmlFor="bulk-pass" className="block text-xs font-semibold text-slate-700 mb-1">
               Password Default Seluruh Akun Baru
@@ -2496,7 +2681,7 @@ export const SuperAdminWorkspace: React.FC = () => {
           </div>
           <div>
             <label htmlFor="bulk-raw" className="block text-xs font-semibold text-slate-700 mb-1">
-              Daftar Data Pengguna (CSV / Baris Tabel)
+              Pratinjau / Daftar Data Pengguna (CSV / Hasil Baca Excel)
             </label>
             <textarea
               id="bulk-raw"
@@ -2504,24 +2689,26 @@ export const SuperAdminWorkspace: React.FC = () => {
               required
               value={bulkCsvText}
               onChange={(e) => setBulkCsvText(e.target.value)}
-              placeholder="Contoh:&#10;siswa,Putu Ayu,ayu@smkhits.sch.id,20260201,0812345678,XI Perhotelan 1,,5108010101080002"
+              placeholder="Unggah file Excel di atas atau ketik contoh:&#10;siswa,Putu Ayu,ayu@smkhits.sch.id,20260201,0812345678,XI Perhotelan 1,,5108010101080002"
               className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
             />
           </div>
           <div className="flex justify-end gap-2">
             <button
               type="button"
+              disabled={bulkSubmitting}
               onClick={() => setBulkModalOpen(false)}
-              className="px-4 py-2 text-xs font-semibold text-slate-700 border border-slate-300 rounded-lg"
+              className="px-4 py-2 text-xs font-semibold text-slate-700 border border-slate-300 rounded-lg disabled:opacity-50"
             >
               Batal
             </button>
             <button
               type="submit"
-              disabled={isReadOnlyArchive}
-              className="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-50"
+              disabled={isReadOnlyArchive || bulkSubmitting || bulkParsing}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-50 cursor-pointer"
             >
-              Daftarkan Semua Akun
+              {bulkSubmitting && <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />}
+              {bulkSubmitting ? 'Mengimpor Akun...' : 'Daftarkan Semua Akun'}
             </button>
           </div>
         </form>
@@ -2708,17 +2895,19 @@ export const SuperAdminWorkspace: React.FC = () => {
           <div className="flex justify-end gap-2 pt-2">
             <button
               type="button"
+              disabled={savingEditUser}
               onClick={() => setEditingUser(null)}
-              className="px-4 py-2 text-xs font-semibold text-slate-700 border border-slate-300 rounded-lg"
+              className="px-4 py-2 text-xs font-semibold text-slate-700 border border-slate-300 rounded-lg disabled:opacity-50"
             >
               Batal
             </button>
             <button
               type="submit"
-              disabled={isReadOnlyArchive}
-              className="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-50"
+              disabled={isReadOnlyArchive || savingEditUser}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-50 cursor-pointer"
             >
-              Simpan Perubahan Akun
+              {savingEditUser && <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />}
+              {savingEditUser ? 'Menyimpan...' : 'Simpan Perubahan Akun'}
             </button>
           </div>
         </form>

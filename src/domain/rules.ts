@@ -266,6 +266,7 @@ export function evaluateGpsCheckIn(input: GpsCheckInInput): GpsCheckInEvaluation
     actualMins -= 1440;
   }
   const earliestAllowedMins = startMins - 60;
+  const latestAllowedMins = startMins + 180;
   if (!dailyWindow.valid) {
     const windowReason =
       actualMins < earliestAllowedMins
@@ -293,6 +294,19 @@ export function evaluateGpsCheckIn(input: GpsCheckInInput): GpsCheckInEvaluation
       attendanceStatus: 'Belum Absen',
       warnings,
       rejectionReason: `Absen masuk baru dapat dilakukan maksimal 1 jam sebelum jadwal masuk (${formatMinutesToHHmm(earliestAllowedMins)}).`,
+    };
+  }
+
+  if (actualMins > latestAllowedMins) {
+    return {
+      allowed: false,
+      distanceMeters,
+      withinRadius,
+      gpsAccurateEnough,
+      qrMatched,
+      attendanceStatus: 'Belum Absen',
+      warnings,
+      rejectionReason: `Batas waktu absen masuk maksimal 3 jam setelah jadwal masuk (${formatMinutesToHHmm(latestAllowedMins)}) telah terlewati.`,
     };
   }
 
@@ -349,9 +363,9 @@ export interface GpsCheckOutEvaluation {
 /**
  * Evaluates check-out time against scheduled shift endTime:
  * - Praktek di tempat:
- *   - Earliest allowed: 2 hours (120m) before endTime -> recorded as 'Pulang Mendahului'
+ *   - Earliest allowed: 3 hours (180m) before endTime -> recorded as 'Pulang Mendahului'
  *   - On-time window: [endTime, endTime + 60m] -> 'Tepat Waktu'
- *   - > 1 hour (60m) after endTime -> requires confirmOvertime ('Lembur')
+ *   - > 1 hour (60m) after endTime until 24:00 -> requires confirmOvertime ('Lembur')
  * - Tugas Luar: allowed anytime -> 'Tugas Luar'
  */
 export function evaluateGpsCheckOut(params: {
@@ -399,11 +413,11 @@ export function evaluateGpsCheckOut(params: {
     }
   }
 
-  const earliestOutM = endM - 120;
+  const earliestOutM = endM - 180;
   const latestRegularOutM = endM + 60;
 
   if (outM < earliestOutM) {
-    const reason = `Absen pulang maksimal dimulai 2 jam sebelum jam pulang shift (${formatMinutesToHHmm(earliestOutM)}).`;
+    const reason = `Absen pulang maksimal dimulai 3 jam sebelum jam pulang shift (${formatMinutesToHHmm(earliestOutM)}).`;
     return {
       allowed: false,
       requiresOvertimeConfirmation: false,

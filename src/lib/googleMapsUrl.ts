@@ -271,11 +271,20 @@ export function buildProxyPhotoUrl(photoName: string, maxWidthPx = 1200): string
   return `/api/locations/google-photo?name=${encodeURIComponent(photoName)}&maxWidthPx=${clamped}`;
 }
 
+const SAFE_IMAGE_DATA_URL_RE = /^data:image\/(?:png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/;
+const MAX_STORED_DATA_URL_LEN = 1_050_000; // ~750 KB binary image
+
 export function sanitizeStoredPhotoUrl(rawUrl: string): string | null {
   const trimmed = String(rawUrl || '').trim();
   if (!trimmed) return null;
   if (trimmed.startsWith('/api/locations/google-photo?')) {
     return trimmed.slice(0, 1000);
+  }
+  if (trimmed.startsWith('data:image/')) {
+    if (trimmed.length <= MAX_STORED_DATA_URL_LEN && SAFE_IMAGE_DATA_URL_RE.test(trimmed)) {
+      return trimmed;
+    }
+    return null;
   }
   try {
     const parsed = new URL(trimmed);

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   Building2,
@@ -10,7 +10,9 @@ import {
   ExternalLink,
   Eye,
   FileCheck,
+  FileSpreadsheet,
   Home,
+  Loader2,
   LockOpen,
   MapPin,
   Navigation,
@@ -33,6 +35,7 @@ import {
   normalizeEditableTaskRole,
   sanitizeExternalHttpUrl,
 } from '../../domain/rules';
+import { downloadExcelWorkbook } from '../../lib/excelAndPdf';
 import { sanitizeStoredPhotoUrl } from '../../lib/googleMapsUrl';
 import type {
   AttendanceRecord,
@@ -48,6 +51,8 @@ import {
   GoogleMapsLinkImporter,
   type ResolvedGoogleMapsData,
 } from '../shared/GoogleMapsLinkImporter';
+import { LocationCoordinatePickerMap } from '../shared/LocationCoordinatePickerMap';
+import { LocationPhotoSourceControl } from '../shared/LocationPhotoSourceControl';
 import { LayoutShell, type NavDestination } from '../LayoutShell';
 import { AttendanceJournalChartsPanel } from '../shared/AttendanceJournalChartsPanel';
 import { ConfirmDialog, type ConfirmTone } from '../shared/ConfirmDialog';
@@ -362,8 +367,14 @@ export const IndustryAdminWorkspace: React.FC = () => {
   const [locGoogleSyncedAt, setLocGoogleSyncedAt] = useState<string | null>(
     location?.googleSyncedAt ?? null
   );
+  const [locPhotoMode, setLocPhotoMode] = useState<'google_view' | 'manual'>('google_view');
+  const [savingLoc, setSavingLoc] = useState(false);
+  const lastLocationIdRef = useRef<string | null | undefined>(undefined);
 
   useEffect(() => {
+    const incomingId = location?.id ?? null;
+    if (lastLocationIdRef.current === incomingId) return;
+    lastLocationIdRef.current = incomingId;
     setLocName(location?.name ?? '');
     setLocSector(location?.industrySector ?? 'Perhotelan & Hospitality');
     setLocAddress(location?.address ?? '');
@@ -387,6 +398,12 @@ export const IndustryAdminWorkspace: React.FC = () => {
     setLocGooglePhotos(Array.isArray(location?.googlePhotos) ? location.googlePhotos : null);
     setLocGoogleReviews(Array.isArray(location?.googleReviews) ? location.googleReviews : null);
     setLocGoogleSyncedAt(location?.googleSyncedAt ?? null);
+    const hasManual =
+      Array.isArray(location?.googlePhotos) &&
+      location.googlePhotos.some(
+        (p) => p.authorName === 'Unggahan Manual' || p.authorName === 'Foto Manual'
+      );
+    setLocPhotoMode(hasManual ? 'manual' : 'google_view');
   }, [location]);
 
   const applyGoogleMapsData = (data: ResolvedGoogleMapsData) => {
@@ -395,7 +412,7 @@ export const IndustryAdminWorkspace: React.FC = () => {
     if (data.latitude !== null) setLocLat(String(data.latitude));
     if (data.longitude !== null) setLocLng(String(data.longitude));
     if (data.googleViewUrl) setLocGoogleViewUrl(data.googleViewUrl);
-    if (data.googlePhotos.length > 0) {
+    if (locPhotoMode === 'google_view' && data.googlePhotos.length > 0) {
       setLocGooglePhotos(data.googlePhotos);
       setLocGooglePhotoUrl(data.googlePhotos[0].url);
     }
@@ -449,25 +466,31 @@ export const IndustryAdminWorkspace: React.FC = () => {
     const parsedRating = locGoogleRating.trim() ? Number(locGoogleRating) : null;
     const parsedCount = locGoogleReviewCount.trim() ? Math.round(Number(locGoogleReviewCount)) : null;
 
-    const res = await savePracticeLocation({
-      id: location?.id,
-      name: locName,
-      industrySector: locSector,
-      address: locAddress,
-      latitude: Number(locLat),
-      longitude: Number(locLng),
-      radiusMeters: locRadius,
-      googleViewUrl: viewCheck.normalized,
-      googlePhotoUrl: normalizedPhoto,
-      googleRating: parsedRating !== null && Number.isFinite(parsedRating) ? parsedRating : null,
-      googleReviewCount: parsedCount !== null && Number.isFinite(parsedCount) ? parsedCount : null,
-      googleReviewSummary: locGoogleReviewSummary.trim() || null,
-      googlePlaceId: locGooglePlaceId,
-      googlePhotos: locGooglePhotos,
-      googleReviews: locGoogleReviews,
-      googleSyncedAt: locGoogleSyncedAt,
-    });
-    setFeedback({ ok: res.ok, message: res.message });
+    if (savingLoc) return;
+    setSavingLoc(true);
+    try {
+      const res = await savePracticeLocation({
+        id: location?.id,
+        name: locName,
+        industrySector: locSector,
+        address: locAddress,
+        latitude: Number(locLat),
+        longitude: Number(locLng),
+        radiusMeters: locRadius,
+        googleViewUrl: viewCheck.normalized,
+        googlePhotoUrl: normalizedPhoto,
+        googleRating: parsedRating !== null && Number.isFinite(parsedRating) ? parsedRating : null,
+        googleReviewCount: parsedCount !== null && Number.isFinite(parsedCount) ? parsedCount : null,
+        googleReviewSummary: locGoogleReviewSummary.trim() || null,
+        googlePlaceId: locGooglePlaceId,
+        googlePhotos: locGooglePhotos,
+        googleReviews: locGoogleReviews,
+        googleSyncedAt: locGoogleSyncedAt,
+      });
+      setFeedback({ ok: res.ok, message: res.message });
+    } finally {
+      setSavingLoc(false);
+    }
   };
 
   // Filter for attendance table & calendar view
@@ -1770,10 +1793,80 @@ export const IndustryAdminWorkspace: React.FC = () => {
               <button
                 type="button"
                 onClick={handleExportCsv}
-                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg"
+                className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                Unduh Rekap CSV
+                Unduh CSV
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const summaryRows = localStudents.map((stu) => {
+                    const recs = localAttendance.filter((a) => a.studentId === stu.id);
+                    const sum = calculateAttendanceSummary(recs, {
+                      countLateAsPresent: db.settings.countLateAsPresent,
+                      excludeExcusedFromDenominator: db.settings.excludeExcusedFromDenominator,
+                      referenceDate: today,
+                    });
+                    const attIds = new Set(recs.map((r) => r.id));
+                    const avgObj = computeCompetencyAverages(
+                      db.attendanceValidations.filter((v) => attIds.has(v.attendanceId))
+                    );
+                    const avg = avgObj.count > 0 ? avgObj.overall : '';
+                    return [
+                      stu.nis,
+                      stu.nik ?? '',
+                      stu.name,
+                      stu.className,
+                      sum.hadir,
+                      sum.terlambat,
+                      sum.izin,
+                      sum.sakit,
+                      sum.alpa,
+                      `${sum.attendancePercentage}%`,
+                      avg,
+                    ];
+                  });
+                  const attRows = localAttendance
+                    .sort((a, b) => b.date.localeCompare(a.date))
+                    .map((a) => {
+                      const stu = localStudents.find((s) => s.id === a.studentId);
+                      return [
+                        a.date,
+                        stu?.nis ?? '',
+                        stu?.name ?? '',
+                        a.shiftName,
+                        a.taskRole,
+                        a.checkInTime ?? '',
+                        a.checkOutTime ?? '',
+                        getEffectiveAttendanceStatus(a, today),
+                        a.validationStatus,
+                      ];
+                    });
+                  downloadExcelWorkbook(
+                    `rekap-lokasi-${(location?.name ?? 'praktik').toLowerCase().replace(/[^a-z0-9]+/g, '-')}.xlsx`,
+                    [
+                      {
+                        name: 'Rekap Siswa & Nilai',
+                        headers: ['NIS', 'NIK', 'Nama Siswa', 'Kelas', 'Hadir', 'Terlambat', 'Izin', 'Sakit', 'Alpa', '% Hadir', 'Rata Nilai'],
+                        rows: summaryRows,
+                      },
+                      {
+                        name: 'Detail Absensi',
+                        headers: ['Tanggal', 'NIS', 'Nama Siswa', 'Shift', 'Peran Tugas', 'Masuk', 'Pulang', 'Status', 'Validasi'],
+                        rows: attRows,
+                      },
+                    ]
+                  );
+                  setFeedback({
+                    ok: true,
+                    message: 'Rekap Excel (.xlsx) siswa, absensi, dan nilai berhasil diunduh.',
+                  });
+                }}
+                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg cursor-pointer"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" aria-hidden="true" />
+                Unduh Excel (.xlsx)
               </button>
             </div>
           </div>
@@ -1865,9 +1958,31 @@ export const IndustryAdminWorkspace: React.FC = () => {
                   />
                 </div>
               </div>
-              <details className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-3">
+              <LocationCoordinatePickerMap
+                latitude={Number(locLat)}
+                longitude={Number(locLng)}
+                radiusMeters={Number(locRadius)}
+                locationName={locName || location?.name || 'Tempat Praktik'}
+                onChangeCoordinates={(lat, lng) => {
+                  setLocLat(lat);
+                  setLocLng(lng);
+                }}
+                onStatusMessage={(msg) => setFeedback(msg)}
+                disabled={isReadOnlyArchive}
+              />
+              <LocationPhotoSourceControl
+                photoMode={locPhotoMode}
+                onChangeMode={setLocPhotoMode}
+                googlePhotoUrl={locGooglePhotoUrl}
+                onChangeGooglePhotoUrl={setLocGooglePhotoUrl}
+                googlePhotos={locGooglePhotos}
+                onChangeGooglePhotos={setLocGooglePhotos}
+                onStatusMessage={(msg) => setFeedback(msg)}
+                disabled={isReadOnlyArchive}
+              />
+              <details className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-3" open={!location}>
                 <summary className="text-xs font-semibold text-slate-700 cursor-pointer select-none">
-                  Koreksi Data Manual (Koordinat, Rating, Foto &amp; Ringkasan — Opsional)
+                  Input Manual Koordinat, Link Google &amp; Ringkasan Review
                 </summary>
                 <div className="space-y-3 pt-2">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1898,33 +2013,18 @@ export const IndustryAdminWorkspace: React.FC = () => {
                       />
                     </div>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label htmlFor="adm-loc-gview" className="block text-xs font-semibold text-slate-700 mb-1">
-                        Link Google View / Maps
-                      </label>
-                      <input
-                        id="adm-loc-gview"
-                        type="url"
-                        value={locGoogleViewUrl}
-                        onChange={(e) => setLocGoogleViewUrl(e.target.value)}
-                        placeholder="https://maps.google.com/?q=..."
-                        className="w-full px-3 py-2 text-xs font-mono bg-white border border-slate-300 rounded-lg"
-                      />
-                    </div>
-                    <div>
-                      <label htmlFor="adm-loc-gphoto" className="block text-xs font-semibold text-slate-700 mb-1">
-                        Foto Utama (URL / Proxy)
-                      </label>
-                      <input
-                        id="adm-loc-gphoto"
-                        type="text"
-                        value={locGooglePhotoUrl}
-                        onChange={(e) => setLocGooglePhotoUrl(e.target.value)}
-                        placeholder="Otomatis terisi dari link Google Maps"
-                        className="w-full px-3 py-2 text-xs font-mono bg-white border border-slate-300 rounded-lg"
-                      />
-                    </div>
+                  <div>
+                    <label htmlFor="adm-loc-gview" className="block text-xs font-semibold text-slate-700 mb-1">
+                      Link Google View / Maps
+                    </label>
+                    <input
+                      id="adm-loc-gview"
+                      type="url"
+                      value={locGoogleViewUrl}
+                      onChange={(e) => setLocGoogleViewUrl(e.target.value)}
+                      placeholder="https://maps.google.com/?q=..."
+                      className="w-full px-3 py-2 text-xs font-mono bg-white border border-slate-300 rounded-lg"
+                    />
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>
@@ -1976,10 +2076,15 @@ export const IndustryAdminWorkspace: React.FC = () => {
               <div className="pt-1 flex justify-end">
                 <button
                   type="submit"
-                  disabled={isReadOnlyArchive}
-                  className="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-50 cursor-pointer"
+                  disabled={isReadOnlyArchive || savingLoc}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-50 cursor-pointer"
                 >
-                  {location ? 'Simpan Perubahan Lokasi' : 'Daftarkan Lokasi Praktik'}
+                  {savingLoc && <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />}
+                  {savingLoc
+                    ? 'Menyimpan...'
+                    : location
+                    ? 'Simpan Perubahan Lokasi'
+                    : 'Daftarkan Lokasi Praktik'}
                 </button>
               </div>
             </form>

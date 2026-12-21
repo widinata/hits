@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Download,
   ExternalLink,
+  FileDown,
   FileSpreadsheet,
   Printer,
   Star,
@@ -16,9 +17,12 @@ import {
   computeCompetencyAverages,
   computeJournalStarSummary,
   formatCsvExport,
-  formatExcelHtmlExport,
   sanitizeExternalHttpUrl,
 } from '../../domain/rules';
+import {
+  downloadExcelWorkbook,
+  downloadStudentHistoryPdf,
+} from '../../lib/excelAndPdf';
 import type {
   AttendanceRecord,
   AttendanceValidation,
@@ -323,28 +327,69 @@ export const StudentPortfolioRecapPanel: React.FC<StudentPortfolioRecapPanelProp
         '-',
       ]);
     }
-    const html = formatExcelHtmlExport({
-      title: `LAPORAN PORTOFOLIO PRAKTIK KERJA INDUSTRI — ${activeStudent.name}`,
-      subtitle: `SMK Negeri 1 Kubutambahan · ${activeStudent.major} (${activeStudent.className})`,
-      metaLines: [
-        `NIS: ${activeStudent.nis} · Guru Pembimbing: ${supervisorTeacher?.name ?? 'Belum dipetakan'}`,
-        `Kehadiran: ${attendanceSummary.attendancePercentage}% · Nilai Kompetensi: ${
-          competencyAverages.count > 0 ? `${competencyAverages.overall}/5` : '-'
-        } · Akumulasi Bintang: ${starMetrics.totalStars}★ · Cakupan: ${periodLabel}`,
-      ],
-      headers,
-      rows,
-    });
-    const blob = new Blob([html], { type: 'application/vnd.ms-excel;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `portofolio-${activeStudent.nis}-${activeStudent.name.toLowerCase().replace(/\s+/g, '-')}.xls`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadExcelWorkbook(
+      `portofolio-${activeStudent.nis}-${activeStudent.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.xlsx`,
+      [
+        {
+          name: 'Portofolio Jurnal',
+          headers,
+          rows,
+        },
+        {
+          name: 'Absensi',
+          headers: ['Tanggal', 'Shift', 'Peran Tugas', 'Masuk', 'Pulang', 'Status', 'Validasi'],
+          rows: scopedAttendance.map((a) => [
+            a.date,
+            a.shiftName,
+            a.taskRole,
+            a.checkInTime ?? '',
+            a.checkOutTime ?? '',
+            a.attendanceStatus,
+            a.validationStatus,
+          ]),
+        },
+        {
+          name: 'Nilai Kompetensi',
+          headers: ['Tanggal Validasi', 'Sikap', 'Disiplin', 'Keterampilan', 'Inisiatif', 'Rata-rata', 'Catatan'],
+          rows: scopedValidations.map((v) => [
+            v.validatedAt.slice(0, 10),
+            v.scores.sikap,
+            v.scores.disiplin,
+            v.scores.keterampilan,
+            v.scores.inisiatif,
+            Number(((v.scores.sikap + v.scores.disiplin + v.scores.keterampilan + v.scores.inisiatif) / 4).toFixed(2)),
+            v.notes,
+          ]),
+        },
+      ]
+    );
     onFeedback?.({
       ok: true,
-      message: `Portofolio Excel (.xls) ${activeStudent.name} berhasil diunduh.`,
+      message: `Portofolio Excel (.xlsx) ${activeStudent.name} (jurnal, absensi & nilai) berhasil diunduh.`,
+    });
+  };
+
+  const handleDownloadPdf = () => {
+    if (!activeStudent) return;
+    const jIds = new Set(scopedJournals.map((j) => j.id));
+    const locObj = activePlacement
+      ? locations.find((l) => l.id === activePlacement.locationId) ?? null
+      : null;
+    const filename = downloadStudentHistoryPdf({
+      student: activeStudent,
+      placement: activePlacement,
+      location: locObj,
+      teacher: supervisorTeacher,
+      adminName: activeMentor?.name ?? null,
+      attendanceRecords: scopedAttendance,
+      journals: scopedJournals,
+      validations: scopedValidations,
+      reviews: journalReviews.filter((r) => jIds.has(r.journalId)),
+      periodLabel,
+    });
+    onFeedback?.({
+      ok: true,
+      message: `Laporan PDF riwayat siswa (${filename}) berhasil diunduh.`,
     });
   };
 
@@ -381,18 +426,26 @@ export const StudentPortfolioRecapPanel: React.FC<StudentPortfolioRecapPanelProp
             <button
               type="button"
               onClick={handleExportPortfolioExcel}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg min-h-[40px]"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg min-h-[40px] cursor-pointer"
             >
               <FileSpreadsheet className="w-3.5 h-3.5" aria-hidden="true" />
-              Unduh Excel (.xls)
+              Unduh Excel (.xlsx)
+            </button>
+            <button
+              type="button"
+              onClick={handleDownloadPdf}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-rose-700 hover:bg-rose-800 rounded-lg min-h-[40px] cursor-pointer"
+            >
+              <FileDown className="w-3.5 h-3.5" aria-hidden="true" />
+              Unduh PDF Riwayat
             </button>
             <button
               type="button"
               onClick={handlePrint}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#112238] hover:bg-[#1B3352] rounded-lg min-h-[40px]"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#112238] hover:bg-[#1B3352] rounded-lg min-h-[40px] cursor-pointer"
             >
               <Printer className="w-3.5 h-3.5 text-[#E6C77A]" aria-hidden="true" />
-              Cetak Portofolio / PDF
+              Cetak
             </button>
           </div>
         </div>

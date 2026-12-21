@@ -852,7 +852,7 @@ export const StudentWorkspace: React.FC = () => {
                             </span>
                           </div>
                           <p className="text-[11px] text-blue-800">
-                            Absen harian dibuka pukul <strong>06:00–24:00</strong>. Masuk dibuka maks. 1 jam sebelum shift ({formatMinutesToHHmm(sM - 60)}). Pulang dimulai maks. 2 jam sebelum jam pulang ({formatMinutesToHHmm(adjEnd - 120)}, tercatat Pulang Mendahului) s.d. 1 jam setelah jam pulang ({formatMinutesToHHmm(adjEnd + 60)}); lewat itu dikonfirmasi Lembur. Jika check-in tanpa absen pulang hingga pergantian hari, status otomatis dianggap <strong>Alpa</strong>.
+                            Absen harian dibuka pukul <strong>06:00–24:00</strong>. Masuk dibuka mulai 1 jam sebelum shift ({formatMinutesToHHmm(sM - 60)}) s.d. maks. 3 jam setelah shift ({formatMinutesToHHmm(sM + 180)}, terhitung <strong>Terlambat</strong>). Pulang dibuka mulai 3 jam sebelum jam pulang ({formatMinutesToHHmm(adjEnd - 180)}, tercatat Pulang Mendahului) s.d. 1 jam setelah jam pulang ({formatMinutesToHHmm(adjEnd + 60)}, masih normal); lewat itu dihitung <strong>Lembur</strong> hingga 24:00. Check-in tanpa absen pulang hingga pergantian hari otomatis dianggap <strong>Alpa</strong>.
                           </p>
                         </div>
                       );

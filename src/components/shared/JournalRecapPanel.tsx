@@ -5,9 +5,9 @@ import {
   computeJournalStarSummary,
   filterJournalsByPeriod,
   formatCsvExport,
-  formatExcelHtmlExport,
   sanitizeExternalHttpUrl,
 } from '../../domain/rules';
+import { downloadExcelWorkbook } from '../../lib/excelAndPdf';
 import type {
   DailyJournal,
   JournalReview,
@@ -168,26 +168,16 @@ export const JournalRecapPanel: React.FC<{
         j.status,
       ];
     });
-    const html = formatExcelHtmlExport({
-      title: 'REKAPITULASI JURNAL HARIAN PRAKTIK KERJA INDUSTRI (PKL)',
-      subtitle: 'SMK Negeri 1 Kubutambahan · Program HITS Jurusan Perhotelan',
-      metaLines: [
-        `Periode: ${periodLabel}`,
-        `Total Entri: ${items.length} · Tanggal Ekspor: ${today}`,
-      ],
-      headers,
-      rows,
-    });
-    const blob = new Blob([html], { type: 'application/vnd.ms-excel;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `rekap-jurnal-hits-${periodMode}-${rangeStart}.xls`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadExcelWorkbook(`rekap-jurnal-hits-${periodMode}-${rangeStart}.xlsx`, [
+      {
+        name: 'Rekap Jurnal',
+        headers,
+        rows,
+      },
+    ]);
     onFeedback?.({
       ok: true,
-      message: `Rekap Excel (${items.length} jurnal · ${periodLabel}) berhasil diunduh.`,
+      message: `Rekap Excel (.xlsx) (${items.length} jurnal · ${periodLabel}) berhasil diunduh.`,
     });
   };
 
@@ -214,10 +204,10 @@ export const JournalRecapPanel: React.FC<{
             <button
               type="button"
               onClick={handleExportExcel}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg min-h-[40px]"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg min-h-[40px] cursor-pointer"
             >
               <FileSpreadsheet className="w-3.5 h-3.5" aria-hidden="true" />
-              Unduh Excel (.xls)
+              Unduh Excel (.xlsx)
             </button>
             <button
               type="button"

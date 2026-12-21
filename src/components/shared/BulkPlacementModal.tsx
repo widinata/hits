@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowRightLeft, Building2, CheckSquare, Users } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowRightLeft, Building2, CheckSquare, Loader2, Users } from 'lucide-react';
 import { useAppStore } from '../../context/AppStore';
 import { HOSPITALITY_TASK_ROLE_PRESETS } from '../../data/seedData';
 import type { Student } from '../../domain/types';
@@ -41,8 +41,12 @@ export const BulkPlacementModal: React.FC<{
     [db.teachers, currentUser?.id]
   );
 
+  const prevOpenRef = useRef(false);
+
   useEffect(() => {
-    if (!open) return;
+    const justOpened = open && !prevOpenRef.current;
+    prevOpenRef.current = open;
+    if (!justOpened) return;
     const locId = defaultLocationId || db.practiceLocations[0]?.id || '';
     setLocationId(locId);
     const adm = db.practiceAdmins.find((a) => a.locationId === locId) ?? db.practiceAdmins[0];
@@ -56,15 +60,8 @@ export const BulkPlacementModal: React.FC<{
     setPullFromPrevious(true);
     setReason('Penempatan PKL masal melalui daftar centang siswa');
     setBusy(false);
-  }, [
-    open,
-    defaultLocationId,
-    db.practiceLocations,
-    db.practiceAdmins,
-    db.teachers,
-    db.locationShifts,
-    myTeacher?.id,
-  ]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, defaultLocationId]);
 
   const availableLocationShifts = useMemo(
     () => db.locationShifts.filter((s) => s.locationId === locationId),
@@ -332,9 +329,13 @@ export const BulkPlacementModal: React.FC<{
           <button
             type="submit"
             disabled={busy || isReadOnlyArchive || selectedStudents.length === 0}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-50 cursor-pointer"
           >
-            <Building2 className="w-3.5 h-3.5" aria-hidden="true" />
+            {busy ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+            ) : (
+              <Building2 className="w-3.5 h-3.5" aria-hidden="true" />
+            )}
             {busy ? 'Menyimpan...' : `Simpan Penempatan (${selectedStudents.length} Siswa)`}
           </button>
         </div>

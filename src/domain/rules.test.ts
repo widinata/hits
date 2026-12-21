@@ -425,14 +425,23 @@ test('swapScheduleShifts exchanges shift details and taskRole cleanly between tw
   assert.equal(swapScheduleShifts(initial, 'sch-a', 'sch-a'), null);
 });
 
-test('evaluateGpsCheckOut handles 2h early, +1h regular, overtime confirmation, tugas luar, and overnight shifts', () => {
+test('evaluateGpsCheckOut handles 3h early, +1h regular, overtime confirmation, tugas luar, and overnight shifts', () => {
   const tooEarly = evaluateGpsCheckOut({
-    checkOutTime: '12:45',
+    checkOutTime: '11:59',
     scheduledStartTime: '07:00',
     scheduledEndTime: '15:00',
   });
   assert.equal(tooEarly.allowed, false);
   assert.equal(tooEarly.verdict, 'Belum Boleh Pulang');
+
+  const earlyAtBoundary = evaluateGpsCheckOut({
+    checkOutTime: '12:00',
+    scheduledStartTime: '07:00',
+    scheduledEndTime: '15:00',
+  });
+  assert.equal(earlyAtBoundary.allowed, true);
+  assert.equal(earlyAtBoundary.verdict, 'Pulang Mendahului');
+  assert.equal(earlyAtBoundary.checkOutStatus, 'Pulang Mendahului');
 
   const early = evaluateGpsCheckOut({
     checkOutTime: '13:30',
@@ -444,7 +453,7 @@ test('evaluateGpsCheckOut handles 2h early, +1h regular, overtime confirmation, 
   assert.equal(early.checkOutStatus, 'Pulang Mendahului');
 
   const onTime = evaluateGpsCheckOut({
-    checkOutTime: '15:45',
+    checkOutTime: '16:00',
     scheduledStartTime: '07:00',
     scheduledEndTime: '15:00',
   });
@@ -453,13 +462,13 @@ test('evaluateGpsCheckOut handles 2h early, +1h regular, overtime confirmation, 
   assert.equal(onTime.checkOutStatus, 'Tepat Waktu');
 
   const needsOvertimeConfirm = evaluateGpsCheckOut({
-    checkOutTime: '16:15',
+    checkOutTime: '16:01',
     scheduledStartTime: '07:00',
     scheduledEndTime: '15:00',
   });
   assert.equal(needsOvertimeConfirm.allowed, false);
   assert.equal(needsOvertimeConfirm.requiresOvertimeConfirmation, true);
-  assert.equal(needsOvertimeConfirm.overtimeMinutes, 75);
+  assert.equal(needsOvertimeConfirm.overtimeMinutes, 61);
 
   const confirmedOvertime = evaluateGpsCheckOut({
     checkOutTime: '16:15',
@@ -487,6 +496,37 @@ test('evaluateGpsCheckOut handles 2h early, +1h regular, overtime confirmation, 
   });
   assert.equal(overnight.allowed, true);
   assert.equal(overnight.verdict, 'Tepat Waktu');
+});
+
+test('evaluateGpsCheckIn enforces 1h before shift start and max 3h late cap', () => {
+  const base = {
+    studentLat: -8.118,
+    studentLng: 115.174,
+    locationLat: -8.118,
+    locationLng: 115.174,
+    radiusMeters: 150,
+    gpsAccuracyMeters: 10,
+    maxGpsAccuracyMeters: 50,
+    hasActiveSchedule: true,
+    scheduledStartTime: '08:00',
+    lateGraceMinutes: 15,
+    requireDynamicQr: false,
+  };
+
+  const tooEarly = evaluateGpsCheckIn({ ...base, checkInTime: '06:59' });
+  assert.equal(tooEarly.allowed, false);
+
+  const earliestOk = evaluateGpsCheckIn({ ...base, checkInTime: '07:00' });
+  assert.equal(earliestOk.allowed, true);
+  assert.equal(earliestOk.attendanceStatus, 'Hadir');
+
+  const lateOk = evaluateGpsCheckIn({ ...base, checkInTime: '11:00' });
+  assert.equal(lateOk.allowed, true);
+  assert.equal(lateOk.attendanceStatus, 'Terlambat');
+
+  const tooLate = evaluateGpsCheckIn({ ...base, checkInTime: '11:01' });
+  assert.equal(tooLate.allowed, false);
+  assert.match(tooLate.rejectionReason || '', /3 jam/);
 });
 
 test('sanitizeExternalHttpUrl accepts Drive/social URLs and blocks unsafe schemes', () => {

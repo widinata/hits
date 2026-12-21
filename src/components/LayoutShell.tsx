@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Archive, Camera, Lock, LogOut, RotateCcw } from 'lucide-react';
+import { Archive, Camera, Loader2, Lock, LogOut, RotateCcw } from 'lucide-react';
 import { useAppStore } from '../context/AppStore';
 import { APP_VERSION } from '../domain/rules';
 import type { RoleCode } from '../domain/types';
@@ -43,6 +43,7 @@ export const LayoutShell: React.FC<{
     canUseSimulationMode,
     isSimulatingRole,
     isReadOnlyArchive,
+    isMutating,
     loginAsUserId,
     exitSimulationMode,
     setActiveArchiveView,
@@ -59,6 +60,21 @@ export const LayoutShell: React.FC<{
 
   return (
     <div className="min-h-screen bg-[#FAF8F4] flex flex-col lg:flex-row">
+      {isMutating && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed top-0 inset-x-0 z-[100] pointer-events-none"
+        >
+          <div className="h-1 w-full bg-amber-200 overflow-hidden">
+            <div className="h-full w-1/2 bg-amber-500 animate-pulse rounded-r-full" />
+          </div>
+          <div className="fixed top-3 right-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900/95 text-amber-200 border border-amber-400/40 shadow-lg text-xs font-semibold">
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-400" aria-hidden="true" />
+            Memproses data...
+          </div>
+        </div>
+      )}
       {/* Desktop Sidebar (288px) — Deep Balinese Indigo/Navy with Gold Accents */}
       <aside className="hidden lg:flex lg:flex-col lg:w-72 lg:fixed lg:inset-y-0 bg-[#112238] text-slate-100 border-r border-[#1F3554] z-30 print:hidden">
         <div className="px-4 py-4 border-b border-[#1E3554]">

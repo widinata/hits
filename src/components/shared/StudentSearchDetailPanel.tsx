@@ -6,6 +6,8 @@ import {
   CheckCircle2,
   Edit3,
   ExternalLink,
+  FileDown,
+  FileSpreadsheet,
   IdCard,
   Lock,
   LockOpen,
@@ -17,6 +19,10 @@ import {
   UserCheck,
   X,
 } from 'lucide-react';
+import {
+  downloadExcelWorkbook,
+  downloadStudentHistoryPdf,
+} from '../../lib/excelAndPdf';
 import type { AppDatabaseState } from '../../data/seedData';
 import {
   calculateAttendanceSummary,
@@ -463,6 +469,100 @@ export const StudentSearchDetailPanel: React.FC<StudentSearchDetailPanelProps> =
                       Edit Data / NIK
                     </button>
                   )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const stu = selectedEntry.student;
+                      downloadExcelWorkbook(`riwayat-siswa-${stu.nis}.xlsx`, [
+                        {
+                          name: 'Ringkasan',
+                          headers: ['NIS', 'NIK', 'Nama', 'Kelas', 'Tempat Praktik', 'Guru Pembimbing', 'Admin Industri', 'Hadir', 'Terlambat', 'Izin', 'Sakit', 'Alpa', '% Hadir', 'Rata Nilai', 'Total Bintang'],
+                          rows: [[
+                            stu.nis,
+                            selectedEntry.effectiveNik ?? '',
+                            stu.name,
+                            stu.className,
+                            selectedEntry.location?.name ?? '-',
+                            selectedEntry.teacher?.name ?? '-',
+                            selectedEntry.practiceAdmin?.name ?? '-',
+                            selectedEntry.attendanceSummary.hadir,
+                            selectedEntry.attendanceSummary.terlambat,
+                            selectedEntry.attendanceSummary.izin,
+                            selectedEntry.attendanceSummary.sakit,
+                            selectedEntry.attendanceSummary.alpa,
+                            `${selectedEntry.attendanceSummary.attendancePercentage}%`,
+                            selectedEntry.competencyAvg.count > 0 ? selectedEntry.competencyAvg.overall : '',
+                            selectedEntry.totalStars,
+                          ]],
+                        },
+                        {
+                          name: 'Absensi',
+                          headers: ['Tanggal', 'Shift', 'Peran Tugas', 'Masuk', 'Pulang', 'Status', 'Validasi'],
+                          rows: selectedEntry.attendanceList.map((a) => [
+                            a.date,
+                            a.shiftName,
+                            a.taskRole,
+                            a.checkInTime ?? '',
+                            a.checkOutTime ?? '',
+                            getEffectiveAttendanceStatus(a, today),
+                            a.validationStatus,
+                          ]),
+                        },
+                        {
+                          name: 'Jurnal',
+                          headers: ['Tanggal', 'Periode', 'Kompetensi', 'Kegiatan', 'Hasil', 'Status'],
+                          rows: selectedEntry.journals.map((j) => [
+                            j.date,
+                            j.periodStartDate && j.periodEndDate
+                              ? `${j.periodStartDate} s/d ${j.periodEndDate}`
+                              : j.date,
+                            j.competency,
+                            j.activities,
+                            j.outcomes,
+                            j.status,
+                          ]),
+                        },
+                        {
+                          name: 'Nilai',
+                          headers: ['Tanggal', 'Sikap', 'Disiplin', 'Keterampilan', 'Inisiatif', 'Rata-rata', 'Catatan'],
+                          rows: selectedEntry.validations.map((v) => [
+                            v.validatedAt.slice(0, 10),
+                            v.scores.sikap,
+                            v.scores.disiplin,
+                            v.scores.keterampilan,
+                            v.scores.inisiatif,
+                            Number(((v.scores.sikap + v.scores.disiplin + v.scores.keterampilan + v.scores.inisiatif) / 4).toFixed(2)),
+                            v.notes,
+                          ]),
+                        },
+                      ]);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-emerald-600 text-white hover:bg-emerald-500 cursor-pointer"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5" aria-hidden="true" />
+                    Excel (.xlsx)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      downloadStudentHistoryPdf({
+                        student: selectedEntry.student,
+                        placement: selectedEntry.activePlacement,
+                        location: selectedEntry.location,
+                        teacher: selectedEntry.teacher,
+                        adminName: selectedEntry.practiceAdmin?.name ?? null,
+                        attendanceRecords: selectedEntry.attendanceList,
+                        journals: selectedEntry.journals,
+                        validations: selectedEntry.validations,
+                        reviews: selectedEntry.reviews,
+                        warnings: selectedEntry.warnings,
+                      });
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-rose-600 text-white hover:bg-rose-500 cursor-pointer"
+                  >
+                    <FileDown className="w-3.5 h-3.5" aria-hidden="true" />
+                    PDF Riwayat
+                  </button>
                 </div>
               </div>
 

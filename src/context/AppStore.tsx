@@ -118,6 +118,7 @@ interface AppContextValue {
   isUsingOfflineCache: boolean;
   offlineQueue: QueuedOfflineAction[];
   isSyncingOfflineQueue: boolean;
+  isMutating: boolean;
   syncOfflineQueueNow: () => Promise<ActionResult>;
   dismissOfflineQueueItem: (itemId: string) => void;
   refreshState: () => Promise<void>;
@@ -506,12 +507,14 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
   const [isUsingOfflineCache, setIsUsingOfflineCache] = useState<boolean>(false);
   const [offlineQueue, setOfflineQueue] = useState<QueuedOfflineAction[]>([]);
   const [isSyncingOfflineQueue, setIsSyncingOfflineQueue] = useState<boolean>(false);
+  const [mutationCount, setMutationCount] = useState<number>(0);
 
   const SESSION_STORAGE_KEY = 'simapraktik_session_token';
   const tokenRef = useRef<string | null>(null);
   const isFirebaseSessionRef = useRef<boolean>(false);
   const currentUserRef = useRef<User | null>(null);
   const syncInFlightRef = useRef<boolean>(false);
+  const inFlightMutationsRef = useRef<number>(0);
   const wasOnlineRef = useRef<boolean>(isOnline);
 
   useEffect(() => {
@@ -666,13 +669,20 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
     return () => unsub();
   }, [fetchAuthenticatedState]);
 
-  // Background polling every 15s for near-realtime multi-device sync
+  // Background polling every 15s for near-realtime multi-device sync.
+  // Paused automatically while a modal/dialog is open, a user is typing/selecting in a form field,
+  // or a save mutation is currently in flight so edits never get reset mid-interaction.
   useEffect(() => {
     if (!currentUser) return;
     const intervalId = window.setInterval(() => {
-      if (document.visibilityState === 'visible' && navigator.onLine) {
-        void refreshState();
+      if (document.visibilityState !== 'visible' || !navigator.onLine) return;
+      if (inFlightMutationsRef.current > 0) return;
+      if (document.querySelector('[role="dialog"]')) return;
+      const activeTag = document.activeElement?.tagName;
+      if (activeTag === 'INPUT' || activeTag === 'SELECT' || activeTag === 'TEXTAREA') {
+        return;
       }
+      void refreshState();
     }, 15000);
     return () => window.clearInterval(intervalId);
   }, [currentUser, refreshState]);
@@ -692,6 +702,8 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
         return { ok: false, message: 'Sesi login berakhir. Silakan masuk kembali.' };
       }
 
+      inFlightMutationsRef.current += 1;
+      setMutationCount((c) => c + 1);
       try {
         const res = await fetch(apiUrl(url), {
           method,
@@ -727,6 +739,9 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
           ok: false,
           message: 'Gagal terhubung ke server Cloud SQL. Periksa koneksi Anda.',
         };
+      } finally {
+        inFlightMutationsRef.current = Math.max(0, inFlightMutationsRef.current - 1);
+        setMutationCount((c) => Math.max(0, c - 1));
       }
     },
     []
@@ -1526,6 +1541,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
         isUsingOfflineCache,
         offlineQueue,
         isSyncingOfflineQueue,
+        isMutating: mutationCount > 0,
         syncOfflineQueueNow,
         dismissOfflineQueueItem,
         refreshState,

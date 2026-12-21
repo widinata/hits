@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { AlertTriangle, CheckCircle2, HelpCircle, Trash2 } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { AlertTriangle, CheckCircle2, HelpCircle, Loader2, Trash2 } from 'lucide-react';
 import { Modal } from './Modal';
 
 export type ConfirmTone = 'danger' | 'warning' | 'success' | 'primary';
@@ -51,9 +51,12 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
 }) => {
   const [reason, setReason] = useState(defaultReason);
   const [busy, setBusy] = useState(false);
+  const prevOpenRef = useRef(false);
 
   useEffect(() => {
-    if (open) {
+    const justOpened = open && !prevOpenRef.current;
+    prevOpenRef.current = open;
+    if (justOpened) {
       setReason(defaultReason);
       setBusy(false);
     }
@@ -115,8 +118,9 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
           <button
             type="submit"
             disabled={busy || (withReason && reasonRequired && !reason.trim())}
-            className={`px-4 py-2 text-xs font-semibold rounded-lg disabled:opacity-50 ${CONFIRM_BTN_STYLE[tone]}`}
+            className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg disabled:opacity-50 cursor-pointer ${CONFIRM_BTN_STYLE[tone]}`}
           >
+            {busy && <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />}
             {busy ? 'Memproses...' : confirmLabel}
           </button>
         </div>

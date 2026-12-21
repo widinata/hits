@@ -120,7 +120,7 @@ export const ROLE_GUIDES: Record<RoleCode, RoleGuideSpec> = {
         details: [
           'Masuk tab Absensi & Koreksi: konfirmasi peran tugas harian (atau pilih Tugas Luar tanpa shift dengan mengisi detail kegiatan).',
           'Kunci GPS terkini (hitung mundur 3 detik di dalam zona merah radius maks. 250 m), scan/isi token QR dari Admin, lalu Check-in (maks. 1 jam sebelum shift).',
-          'Saat selesai bertugas, wajib tekan Check-out (tersedia 2 jam sebelum hingga 1 jam sesudah jam pulang; lewat 1 jam tercatat Lembur). Presensi masuk tanpa absen pulang akan otomatis berstatus Alpa setelah melewati hari.',
+          'Saat selesai bertugas, wajib tekan Check-out (tersedia 3 jam sebelum hingga 1 jam sesudah jam pulang; lewat 1 jam tercatat Lembur hingga 24:00). Masuk dibuka 1 jam sebelum shift s.d. 3 jam sesudah shift (Terlambat). Presensi masuk tanpa absen pulang otomatis berstatus Alpa setelah melewati hari.',
         ],
         tip: 'Pantau dua lingkaran waktu (Rounder Jam Datang & Jam Pulang) serta kode warna harian pada tab Absensi Bulanan.',
         targetTab: 'absensi',

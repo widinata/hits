@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, ArrowRightLeft } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, ArrowRightLeft, Loader2 } from 'lucide-react';
 import { useAppStore } from '../../context/AppStore';
 import { HOSPITALITY_TASK_ROLE_PRESETS } from '../../data/seedData';
 import { detectPlacementAndShiftConflict } from '../../domain/rules';
@@ -62,9 +62,17 @@ export const PlacementEditModal: React.FC<{
   );
   const [pullFromPrevious, setPullFromPrevious] = useState(false);
   const [reason, setReason] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const initKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      initKeyRef.current = null;
+      return;
+    }
+    const key = `${initialPlacement?.id ?? 'new'}|${defaultStudentId ?? ''}|${defaultStatus ?? ''}`;
+    if (initKeyRef.current === key) return;
+    initKeyRef.current = key;
     const stuId =
       initialPlacement?.studentId || defaultStudentId || selectableStudents[0]?.id || '';
     const locId = initialPlacement?.locationId || db.practiceLocations[0]?.id || '';
@@ -94,19 +102,9 @@ export const PlacementEditModal: React.FC<{
     );
     setPullFromPrevious(false);
     setReason('');
-  }, [
-    open,
-    initialPlacement,
-    defaultStudentId,
-    defaultStatus,
-    currentUser?.role,
-    selectableStudents,
-    db.students,
-    db.practiceLocations,
-    db.practiceAdmins,
-    db.teachers,
-    db.locationShifts,
-  ]);
+    setSubmitting(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, initialPlacement?.id, defaultStudentId, defaultStatus]);
 
   const availableLocationShifts = useMemo(
     () => db.locationShifts.filter((s) => s.locationId === locationId),
@@ -196,30 +194,36 @@ export const PlacementEditModal: React.FC<{
       });
       return;
     }
+    if (submitting) return;
     const loc = db.practiceLocations.find((l) => l.id === locationId);
-    const res = await savePlacement({
-      id: initialPlacement?.id,
-      studentId,
-      locationId,
-      practiceAdminId: adminId,
-      teacherId,
-      startDate: initialPlacement?.startDate || today,
-      endDate: initialPlacement?.endDate || '2027-02-28',
-      shiftName,
-      checkInStart,
-      checkOutEnd,
-      radiusMeters: loc?.radiusMeters ?? initialPlacement?.radiusMeters ?? 150,
-      assignedDivision: assignedDivision.trim() || null,
-      status,
-      reason: reason.trim(),
-      pullFromPrevious,
-    });
-    onFeedback({
-      ok: res.ok,
-      message: res.message,
-      contactReminder: res.contactReminder,
-    });
-    if (res.ok) onClose();
+    setSubmitting(true);
+    try {
+      const res = await savePlacement({
+        id: initialPlacement?.id,
+        studentId,
+        locationId,
+        practiceAdminId: adminId,
+        teacherId,
+        startDate: initialPlacement?.startDate || today,
+        endDate: initialPlacement?.endDate || '2027-02-28',
+        shiftName,
+        checkInStart,
+        checkOutEnd,
+        radiusMeters: loc?.radiusMeters ?? initialPlacement?.radiusMeters ?? 150,
+        assignedDivision: assignedDivision.trim() || null,
+        status,
+        reason: reason.trim(),
+        pullFromPrevious,
+      });
+      onFeedback({
+        ok: res.ok,
+        message: res.message,
+        contactReminder: res.contactReminder,
+      });
+      if (res.ok) onClose();
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const isIndustryAdmin = currentUser?.role === 'admin_industri';
@@ -515,14 +519,20 @@ export const PlacementEditModal: React.FC<{
           <button
             type="submit"
             disabled={
+              submitting ||
               isReadOnlyArchive ||
               selectableStudents.length === 0 ||
               adminIndustriCrossLocationBlocked ||
               Boolean(conflict && !pullFromPrevious)
             }
-            className="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-50 cursor-pointer"
           >
-            {conflict && pullFromPrevious ? 'Tarik Siswa & Simpan Penempatan' : 'Simpan & Catat Histori'}
+            {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />}
+            {submitting
+              ? 'Menyimpan...'
+              : conflict && pullFromPrevious
+              ? 'Tarik Siswa & Simpan Penempatan'
+              : 'Simpan & Catat Histori'}
           </button>
         </div>
       </form>

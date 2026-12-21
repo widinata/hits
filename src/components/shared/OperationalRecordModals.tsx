@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Loader2 } from 'lucide-react';
 import { useAppStore } from '../../context/AppStore';
 import type {
   AttendanceRecord,
@@ -26,9 +27,16 @@ export const AttendanceEditModal: React.FC<{
   const [validationStatus, setValidationStatus] =
     useState<AttendanceRecord['validationStatus']>('Valid');
   const [reason, setReason] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const initKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!record) return;
+    if (!record) {
+      initKeyRef.current = null;
+      return;
+    }
+    if (initKeyRef.current === record.id) return;
+    initKeyRef.current = record.id;
     setDate(record.date);
     setShiftName(record.shiftName);
     setTaskRole(record.taskRole);
@@ -37,24 +45,30 @@ export const AttendanceEditModal: React.FC<{
     setAttendanceStatus(record.attendanceStatus);
     setValidationStatus(record.validationStatus);
     setReason('');
+    setSubmitting(false);
   }, [record]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!record) return;
-    const res = await updateAttendanceRecord({
-      attendanceId: record.id,
-      date,
-      shiftName,
-      taskRole,
-      checkInTime: checkInTime.trim() || null,
-      checkOutTime: checkOutTime.trim() || null,
-      attendanceStatus,
-      validationStatus,
-      reason: reason.trim(),
-    });
-    onFeedback({ ok: res.ok, message: res.message });
-    if (res.ok) onClose();
+    if (!record || submitting) return;
+    setSubmitting(true);
+    try {
+      const res = await updateAttendanceRecord({
+        attendanceId: record.id,
+        date,
+        shiftName,
+        taskRole,
+        checkInTime: checkInTime.trim() || null,
+        checkOutTime: checkOutTime.trim() || null,
+        attendanceStatus,
+        validationStatus,
+        reason: reason.trim(),
+      });
+      onFeedback({ ok: res.ok, message: res.message });
+      if (res.ok) onClose();
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -194,10 +208,11 @@ export const AttendanceEditModal: React.FC<{
           </button>
           <button
             type="submit"
-            disabled={isReadOnlyArchive}
-            className="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-50"
+            disabled={isReadOnlyArchive || submitting}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-50 cursor-pointer"
           >
-            Simpan Perubahan
+            {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />}
+            {submitting ? 'Menyimpan...' : 'Simpan Perubahan'}
           </button>
         </div>
       </form>
@@ -219,9 +234,16 @@ export const JournalAdminEditModal: React.FC<{
   const [evidenceUrl, setEvidenceUrl] = useState('');
   const [status, setStatus] = useState<DailyJournal['status']>('Submitted');
   const [reason, setReason] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const initKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!journal) return;
+    if (!journal) {
+      initKeyRef.current = null;
+      return;
+    }
+    if (initKeyRef.current === journal.id) return;
+    initKeyRef.current = journal.id;
     setDate(journal.date);
     setCompetency(journal.competency);
     setActivities(journal.activities);
@@ -229,26 +251,32 @@ export const JournalAdminEditModal: React.FC<{
     setEvidenceUrl(journal.evidenceUrl ?? '');
     setStatus(journal.status);
     setReason('');
+    setSubmitting(false);
   }, [journal]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!journal) return;
-    const res = await updateDailyJournalRecord({
-      journalId: journal.id,
-      date,
-      competency,
-      activities,
-      outcomes,
-      obstacles: journal.obstacles,
-      solutions: journal.solutions,
-      reflection: journal.reflection,
-      evidenceUrl: evidenceUrl.trim() || null,
-      status,
-      reason: reason.trim(),
-    });
-    onFeedback({ ok: res.ok, message: res.message });
-    if (res.ok) onClose();
+    if (!journal || submitting) return;
+    setSubmitting(true);
+    try {
+      const res = await updateDailyJournalRecord({
+        journalId: journal.id,
+        date,
+        competency,
+        activities,
+        outcomes,
+        obstacles: journal.obstacles,
+        solutions: journal.solutions,
+        reflection: journal.reflection,
+        evidenceUrl: evidenceUrl.trim() || null,
+        status,
+        reason: reason.trim(),
+      });
+      onFeedback({ ok: res.ok, message: res.message });
+      if (res.ok) onClose();
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -363,10 +391,11 @@ export const JournalAdminEditModal: React.FC<{
           </button>
           <button
             type="submit"
-            disabled={isReadOnlyArchive}
-            className="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-50"
+            disabled={isReadOnlyArchive || submitting}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-50 cursor-pointer"
           >
-            Simpan Perubahan Jurnal
+            {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />}
+            {submitting ? 'Menyimpan...' : 'Simpan Perubahan Jurnal'}
           </button>
         </div>
       </form>
@@ -387,33 +416,46 @@ export const ValidationScoreEditModal: React.FC<{
   const [inisiatif, setInisiatif] = useState(4);
   const [finalStatus, setFinalStatus] = useState<AttendanceStatus>('Hadir');
   const [notes, setNotes] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const initKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!validation) return;
+    if (!validation) {
+      initKeyRef.current = null;
+      return;
+    }
+    if (initKeyRef.current === validation.id) return;
+    initKeyRef.current = validation.id;
     setSikap(validation.scores.sikap);
     setDisiplin(validation.scores.disiplin);
     setKeterampilan(validation.scores.keterampilan);
     setInisiatif(validation.scores.inisiatif);
     setFinalStatus(validation.finalAttendanceStatus);
     setNotes(validation.notes);
+    setSubmitting(false);
   }, [validation]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!validation) return;
-    const res = await updateValidationScore({
-      validationId: validation.id,
-      checkInVerdict: validation.checkInVerdict,
-      checkOutVerdict: validation.checkOutVerdict,
-      finalAttendanceStatus: finalStatus,
-      activityAlignment: validation.activityAlignment,
-      scores: { sikap, disiplin, keterampilan, inisiatif },
-      notes,
-      followUpFlag: validation.followUpFlag,
-      reason: 'Edit nilai kompetensi harian',
-    });
-    onFeedback({ ok: res.ok, message: res.message });
-    if (res.ok) onClose();
+    if (!validation || submitting) return;
+    setSubmitting(true);
+    try {
+      const res = await updateValidationScore({
+        validationId: validation.id,
+        checkInVerdict: validation.checkInVerdict,
+        checkOutVerdict: validation.checkOutVerdict,
+        finalAttendanceStatus: finalStatus,
+        activityAlignment: validation.activityAlignment,
+        scores: { sikap, disiplin, keterampilan, inisiatif },
+        notes,
+        followUpFlag: validation.followUpFlag,
+        reason: 'Edit nilai kompetensi harian',
+      });
+      onFeedback({ ok: res.ok, message: res.message });
+      if (res.ok) onClose();
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -521,10 +563,11 @@ export const ValidationScoreEditModal: React.FC<{
           </button>
           <button
             type="submit"
-            disabled={isReadOnlyArchive}
-            className="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-50"
+            disabled={isReadOnlyArchive || submitting}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-50 cursor-pointer"
           >
-            Simpan Nilai
+            {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />}
+            {submitting ? 'Menyimpan...' : 'Simpan Nilai'}
           </button>
         </div>
       </form>
@@ -543,29 +586,42 @@ export const JournalReviewEditModal: React.FC<{
   const [starNote, setStarNote] = useState('');
   const [comment, setComment] = useState('');
   const [verdict, setVerdict] = useState<JournalReview['verdict']>('Reviewed');
+  const [submitting, setSubmitting] = useState(false);
+  const initKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!review) return;
+    if (!review) {
+      initKeyRef.current = null;
+      return;
+    }
+    if (initKeyRef.current === review.id) return;
+    initKeyRef.current = review.id;
     setStarRating(review.starRating ?? 5);
     setStarNote(review.starNote ?? '');
     setComment(review.comment);
     setVerdict(review.verdict);
+    setSubmitting(false);
   }, [review]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!review) return;
-    const res = await updateJournalReview({
-      reviewId: review.id,
-      comment,
-      followUpInstruction: review.followUpInstruction,
-      starRating,
-      starNote,
-      verdict,
-      reason: 'Edit review & bintang jurnal',
-    });
-    onFeedback({ ok: res.ok, message: res.message });
-    if (res.ok) onClose();
+    if (!review || submitting) return;
+    setSubmitting(true);
+    try {
+      const res = await updateJournalReview({
+        reviewId: review.id,
+        comment,
+        followUpInstruction: review.followUpInstruction,
+        starRating,
+        starNote,
+        verdict,
+        reason: 'Edit review & bintang jurnal',
+      });
+      onFeedback({ ok: res.ok, message: res.message });
+      if (res.ok) onClose();
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -645,10 +701,11 @@ export const JournalReviewEditModal: React.FC<{
           </button>
           <button
             type="submit"
-            disabled={isReadOnlyArchive}
-            className="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-50"
+            disabled={isReadOnlyArchive || submitting}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-50 cursor-pointer"
           >
-            Simpan Review Bintang
+            {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />}
+            {submitting ? 'Menyimpan...' : 'Simpan Review Bintang'}
           </button>
         </div>
       </form>

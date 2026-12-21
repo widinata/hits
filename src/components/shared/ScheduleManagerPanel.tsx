@@ -9,6 +9,7 @@ import {
   Flag,
   Grid3X3,
   List,
+  Loader2,
   Plus,
   Sparkles,
   Trash2,
@@ -19,12 +20,15 @@ import { HOSPITALITY_TASK_ROLE_PRESETS } from '../../data/seedData';
 import {
   classifyShiftCategory,
   generateMonthlyLocationScheduleRows,
-  generateMonthlyScheduleTemplateCsv,
   getMonthDateColumns,
   parseMonthlyScheduleCsv,
   type ParsedMonthlyScheduleRow,
   type ShiftVisualCategory,
 } from '../../domain/rules';
+import {
+  downloadMonthlyScheduleTemplateExcel,
+  parseSpreadsheetFile,
+} from '../../lib/excelAndPdf';
 import type {
   ActivityLog,
   LocationShift,
@@ -153,10 +157,12 @@ export const ScheduleManagerPanel: React.FC<{
   const [genOffDays, setGenOffDays] = useState<number[]>([7]);
   const [genTaskRole, setGenTaskRole] = useState<string>(HOSPITALITY_TASK_ROLE_PRESETS[0]);
 
-  // CSV Upload Preview State
+  // Excel / CSV Upload Preview State
   const [uploadFileName, setUploadFileName] = useState<string>('');
   const [parsedRows, setParsedRows] = useState<ParsedMonthlyScheduleRow[]>([]);
   const [parseErrors, setParseErrors] = useState<string[]>([]);
+  const [parsingUpload, setParsingUpload] = useState<boolean>(false);
+  const [applyingUpload, setApplyingUpload] = useState<boolean>(false);
 
   // Edit Shift Modal State
   const [editTarget, setEditTarget] = useState<PracticeSchedule | null>(null);
@@ -389,34 +395,34 @@ export const ScheduleManagerPanel: React.FC<{
   ]);
 
   const handleDownloadTemplate = () => {
-    const csv = generateMonthlyScheduleTemplateCsv(
-      filteredStudentsForSelect.length > 0 ? filteredStudentsForSelect : students,
+    downloadMonthlyScheduleTemplateExcel({
+      yearMonth: monthFilter || today.slice(0, 7),
+      students: filteredStudentsForSelect.length > 0 ? filteredStudentsForSelect : students,
       placements,
-      monthFilter || today.slice(0, 7),
-      resolvedLocations
-    );
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `template-jadwal-hits-${monthFilter || today.slice(0, 7)}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+      locations: resolvedLocations,
+    });
     onFeedback({
       ok: true,
-      message: 'Template jadwal bulanan (CSV) beserta kolom Tempat Praktik berhasil diunduh.',
+      message: 'Template jadwal shift bulanan (Excel .xlsx) berhasil diunduh.',
     });
   };
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
+    setParsingUpload(true);
     setUploadFileName(file.name);
-    const reader = new FileReader();
-    reader.onload = () => {
-      const content = typeof reader.result === 'string' ? reader.result : '';
+    try {
+      const parsedFile = await parseSpreadsheetFile(file);
+      if (!parsedFile.ok) {
+        setParsedRows([]);
+        setParseErrors([parsedFile.message]);
+        onFeedback({ ok: false, message: parsedFile.message });
+        return;
+      }
       const result = parseMonthlyScheduleCsv(
-        content,
+        parsedFile.csvText,
         students,
         placements,
         allowedStudentIds
@@ -425,19 +431,30 @@ export const ScheduleManagerPanel: React.FC<{
       setParseErrors(result.errors);
       if (result.validRows.length === 0 && result.errors.length > 0) {
         onFeedback({ ok: false, message: result.errors[0] });
+      } else {
+        onFeedback({
+          ok: true,
+          message: `File ${file.name} dibaca: ${result.validRows.length} baris jadwal valid siap diterapkan.`,
+        });
       }
-    };
-    reader.readAsText(file);
-    e.target.value = '';
+    } finally {
+      setParsingUpload(false);
+    }
   };
 
   const handleApplyUpload = async () => {
-    const res = await importMonthlySchedules(parsedRows, uploadFileName);
-    onFeedback({ ok: res.ok, message: res.message });
-    if (res.ok) {
-      setParsedRows([]);
-      setParseErrors([]);
-      setUploadFileName('');
+    if (applyingUpload || parsedRows.length === 0) return;
+    setApplyingUpload(true);
+    try {
+      const res = await importMonthlySchedules(parsedRows, uploadFileName);
+      onFeedback({ ok: res.ok, message: res.message });
+      if (res.ok) {
+        setParsedRows([]);
+        setParseErrors([]);
+        setUploadFileName('');
+      }
+    } finally {
+      setApplyingUpload(false);
     }
   };
 
@@ -596,18 +613,27 @@ export const ScheduleManagerPanel: React.FC<{
             <button
               type="button"
               onClick={handleDownloadTemplate}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-blue-800 border border-blue-200 bg-blue-50 hover:bg-blue-100 rounded-lg min-h-[40px]"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-blue-800 border border-blue-200 bg-blue-50 hover:bg-blue-100 rounded-lg min-h-[40px] cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" aria-hidden="true" />
-              Template CSV
+              Template Excel
             </button>
-            <label className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg cursor-pointer min-h-[40px]">
-              <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-              Upload CSV
+            <label
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg min-h-[40px] ${
+                parsingUpload ? 'opacity-60 cursor-wait' : 'cursor-pointer'
+              }`}
+            >
+              {parsingUpload ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+              )}
+              {parsingUpload ? 'Membaca File...' : 'Upload Excel / CSV'}
               <input
                 type="file"
-                accept=".csv,.txt"
-                onChange={handleFileChange}
+                accept=".xlsx,.xls,.csv,.txt"
+                disabled={parsingUpload}
+                onChange={(e) => void handleFileChange(e)}
                 className="sr-only"
               />
             </label>
@@ -794,10 +820,14 @@ export const ScheduleManagerPanel: React.FC<{
                 {parsedRows.length > 0 && (
                   <button
                     type="button"
-                    onClick={handleApplyUpload}
-                    className="px-3.5 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg"
+                    disabled={applyingUpload}
+                    onClick={() => void handleApplyUpload()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-50 cursor-pointer"
                   >
-                    Terapkan {parsedRows.length} Jadwal Upload
+                    {applyingUpload && <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />}
+                    {applyingUpload
+                      ? 'Menerapkan Jadwal...'
+                      : `Terapkan ${parsedRows.length} Jadwal Upload`}
                   </button>
                 )}
               </div>
