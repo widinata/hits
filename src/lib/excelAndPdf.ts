@@ -1,12 +1,19 @@
 import * as XLSX from 'xlsx';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import {
+  MATRIX_SHIFT_CODES,
+  resolveLocationShiftByCode,
+  resolveShiftCodeFromSchedule,
+} from '../domain/rules';
 import type {
   AttendanceRecord,
   AttendanceValidation,
   DailyJournal,
   JournalReview,
+  LocationShift,
   PracticeLocation,
+  PracticeSchedule,
   Student,
   StudentPlacement,
   Teacher,
@@ -109,7 +116,10 @@ export function parseSpreadsheetBufferToRows(buffer: ArrayBuffer | Uint8Array): 
 export async function parseSpreadsheetFile(
   file: File,
   options?: { defaultRoleIfStudentSheet?: boolean }
-): Promise<{ ok: true; csvText: string; rows: string[][]; rowCount: number } | { ok: false; message: string }> {
+): Promise<
+  | { ok: true; csvText: string; rows: string[][]; rowCount: number; sheetName: string }
+  | { ok: false; message: string }
+> {
   if (!ALLOWED_SPREADSHEET_EXT.test(file.name)) {
     return {
       ok: false,
@@ -126,10 +136,12 @@ export async function parseSpreadsheetFile(
   try {
     const ext = file.name.toLowerCase();
     let rows: string[][] = [];
+    let sheetName = '';
     if (ext.endsWith('.csv') || ext.endsWith('.txt')) {
       const text = await file.text();
       const wb = XLSX.read(text, { type: 'string', raw: false });
       const firstName = wb.SheetNames[0];
+      sheetName = firstName ?? '';
       const ws = firstName ? wb.Sheets[firstName] : undefined;
       rows = ws
         ? XLSX.utils
@@ -138,7 +150,15 @@ export async function parseSpreadsheetFile(
         : [];
     } else {
       const buffer = await file.arrayBuffer();
-      rows = parseSpreadsheetBufferToRows(buffer);
+      const wb = XLSX.read(buffer, { type: 'array', raw: false });
+      const firstName = wb.SheetNames[0];
+      sheetName = firstName ?? '';
+      const ws = firstName ? wb.Sheets[firstName] : undefined;
+      rows = ws
+        ? XLSX.utils
+            .sheet_to_json<unknown[]>(ws, { header: 1, defval: '' })
+            .map((r) => (Array.isArray(r) ? r.map((c) => String(c ?? '').trim()) : []))
+        : [];
     }
 
     const nonEmpty = rows.filter((r) => r.some((cell) => cell.trim() !== ''));
@@ -186,6 +206,7 @@ export async function parseSpreadsheetFile(
       csvText,
       rows: finalRows,
       rowCount: Math.max(0, finalRows.length - 1),
+      sheetName,
     };
   } catch (err: any) {
     return {
@@ -249,72 +270,111 @@ export function downloadBulkStudentsTemplateExcel(): void {
   ]);
 }
 
+export function buildMonthlyScheduleTemplateSheets(params: {
+  yearMonth: string;
+  students: Student[];
+  placements: StudentPlacement[];
+  locations: PracticeLocation[];
+  locationShifts?: LocationShift[];
+  existingSchedules?: PracticeSchedule[];
+}): ExcelSheetData[] {
+  const safeMonth = /^\d{4}-\d{2}$/.test(params.yearMonth)
+    ? params.yearMonth
+    : new Date().toISOString().slice(0, 7);
+  const [yearNum, monthNum] = safeMonth.split('-').map(Number);
+  const daysInMonth = new Date(yearNum, monthNum, 0).getDate();
+  const dayHeaders = Array.from({ length: daysInMonth }, (_, i) => String(i + 1));
+
+  const scheduleLookup = new Map<string, PracticeSchedule>();
+  for (const sch of params.existingSchedules ?? []) {
+    if (sch.date.startsWith(safeMonth)) {
+      scheduleLookup.set(`${sch.studentId}::${sch.date}`, sch);
+    }
+  }
+
+  const rows: ExcelCellValue[][] = [];
+  for (const stu of params.students) {
+    const plc =
+      params.placements.find((p) => p.studentId === stu.id && p.status === 'Aktif') ??
+      params.placements.find(
+        (p) => p.studentId === stu.id && p.status === 'Menunggu Validasi Admin'
+      );
+    if (!plc) continue;
+    const locName =
+      params.locations.find((l) => l.id === plc.locationId)?.name ?? plc.locationId;
+    const dayCells: ExcelCellValue[] = [];
+    for (let d = 1; d <= daysInMonth; d++) {
+      const dateStr = `${safeMonth}-${String(d).padStart(2, '0')}`;
+      const existing = scheduleLookup.get(`${stu.id}::${dateStr}`);
+      if (existing) {
+        const code = resolveShiftCodeFromSchedule({
+          shiftName: existing.shiftName,
+          startTime: existing.startTime,
+          isHoliday: existing.isHoliday,
+        });
+        dayCells.push(code ? Number(code) : '');
+      } else {
+        dayCells.push('');
+      }
+    }
+    rows.push([stu.nis, stu.name, locName, ...dayCells]);
+  }
+
+  if (rows.length === 0) {
+    const samplePattern = [1, 1, 2, 3, 3, 4, 1];
+    rows.push([
+      '26101',
+      'Nama Siswa Contoh',
+      params.locations[0]?.name ?? 'Nama Tempat Praktik',
+      ...dayHeaders.map((_, idx) => samplePattern[idx % samplePattern.length]),
+    ]);
+  }
+
+  const legendRows: ExcelCellValue[][] = [
+    ['Kode 1', 'Pagi', 'Mengikuti jam shift Pagi yang telah diatur admin masing-masing lokasi.'],
+    ['Kode 2', 'Middle', 'Mengikuti jam shift Middle yang telah diatur admin masing-masing lokasi.'],
+    ['Kode 3', 'Siang', 'Mengikuti jam shift Siang/Afternoon yang telah diatur admin masing-masing lokasi.'],
+    ['Kode 4', 'Libur', 'Hari libur / Off Duty (00:00 - 00:00).'],
+    ['Kosong', 'Lewati', 'Kosongkan sel jika tanggal tersebut tidak ingin diubah.'],
+    ['---', '---', '---'],
+  ];
+
+  const allLocShifts = params.locationShifts ?? [];
+  for (const loc of params.locations) {
+    const locShifts = allLocShifts.filter((s) => s.locationId === loc.id);
+    const summary = MATRIX_SHIFT_CODES.map((spec) => {
+      const resolved = resolveLocationShiftByCode(spec.code, locShifts);
+      return resolved.isHoliday
+        ? `${spec.code}=${spec.label} (Off)`
+        : `${spec.code}=${resolved.shiftName} (${resolved.startTime}-${resolved.endTime}${resolved.configured ? '' : '*'})`;
+    }).join(' | ');
+    legendRows.push([loc.name, `${locShifts.length} shift terdaftar`, summary]);
+  }
+
+  return [
+    {
+      name: `Jadwal ${safeMonth}`,
+      headers: ['NIS', 'Nama Siswa', 'Tempat Praktik', ...dayHeaders],
+      rows,
+    },
+    {
+      name: 'Kode Shift & Jam',
+      headers: ['Kode / Lokasi', 'Keterangan', 'Jam Shift (Acuan Admin)'],
+      rows: legendRows,
+    },
+  ];
+}
+
 export function downloadMonthlyScheduleTemplateExcel(params: {
   yearMonth: string;
   students: Student[];
   placements: StudentPlacement[];
   locations: PracticeLocation[];
+  locationShifts?: LocationShift[];
+  existingSchedules?: PracticeSchedule[];
 }): void {
-  const sampleDays = ['01', '02', '03', '04', '05'];
-  const rows: ExcelCellValue[][] = [];
-  for (const stu of params.students) {
-    const plc = params.placements.find((p) => p.studentId === stu.id && p.status === 'Aktif');
-    if (!plc) continue;
-    const locName =
-      params.locations.find((l) => l.id === plc.locationId)?.name ?? plc.locationId;
-    for (const day of sampleDays) {
-      rows.push([
-        stu.nis,
-        stu.name,
-        locName,
-        `${params.yearMonth}-${day}`,
-        plc.shiftName,
-        plc.checkInStart,
-        plc.checkOutEnd,
-        'Front Office / Receptionist',
-        'Tidak',
-      ]);
-    }
-  }
-  if (rows.length === 0) {
-    rows.push([
-      '26101',
-      'Nama Siswa Contoh',
-      params.locations[0]?.name ?? 'Nama Tempat Praktik',
-      `${params.yearMonth}-01`,
-      'Shift 1 (Morning)',
-      '07:00',
-      '15:00',
-      'Front Office / Receptionist',
-      'Tidak',
-    ]);
-  }
-  downloadExcelWorkbook(`template-jadwal-shift-${params.yearMonth}.xlsx`, [
-    {
-      name: `Jadwal ${params.yearMonth}`,
-      headers: [
-        'NIS',
-        'Nama Siswa',
-        'Tempat Praktik',
-        'Tanggal',
-        'Shift',
-        'Jam Masuk',
-        'Jam Pulang',
-        'Peran Tugas',
-        'Libur',
-      ],
-      rows,
-    },
-    {
-      name: 'Petunjuk',
-      headers: ['Kolom', 'Format'],
-      rows: [
-        ['Tanggal', `Format YYYY-MM-DD (mis. ${params.yearMonth}-01).`],
-        ['Jam Masuk / Pulang', 'Format 24 jam HH:mm (mis. 07:00 / 15:00).'],
-        ['Libur', 'Isi "Ya" jika libur / Off Duty, atau "Tidak" jika masuk.'],
-      ],
-    },
-  ]);
+  const sheets = buildMonthlyScheduleTemplateSheets(params);
+  downloadExcelWorkbook(`template-jadwal-matriks-${params.yearMonth}.xlsx`, sheets);
 }
 
 export interface StudentHistoryPdfParams {

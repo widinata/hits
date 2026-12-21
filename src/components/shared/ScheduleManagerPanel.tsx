@@ -21,6 +21,9 @@ import {
   classifyShiftCategory,
   generateMonthlyLocationScheduleRows,
   getMonthDateColumns,
+  isMatrixScheduleRows,
+  MATRIX_SHIFT_CODES,
+  parseMatrixMonthlyScheduleRows,
   parseMonthlyScheduleCsv,
   type ParsedMonthlyScheduleRow,
   type ShiftVisualCategory,
@@ -75,7 +78,7 @@ const SHIFT_CELL_STYLES: Record<
   sore: {
     cell: 'bg-amber-100 text-amber-950 border-amber-300 hover:bg-amber-200',
     dot: 'bg-amber-500',
-    legendLabel: 'Sore',
+    legendLabel: 'Siang',
   },
   malam: {
     cell: 'bg-violet-100 text-violet-900 border-violet-300 hover:bg-violet-200',
@@ -400,10 +403,13 @@ export const ScheduleManagerPanel: React.FC<{
       students: filteredStudentsForSelect.length > 0 ? filteredStudentsForSelect : students,
       placements,
       locations: resolvedLocations,
+      locationShifts: resolvedLocationShifts,
+      existingSchedules: schedules,
     });
     onFeedback({
       ok: true,
-      message: 'Template jadwal shift bulanan (Excel .xlsx) berhasil diunduh.',
+      message:
+        'Template jadwal matriks bulanan (Excel .xlsx) berhasil diunduh. Isi pertemuan siswa × tanggal dengan kode: 1=Pagi, 2=Middle, 3=Siang, 4=Libur.',
     });
   };
 
@@ -421,12 +427,32 @@ export const ScheduleManagerPanel: React.FC<{
         onFeedback({ ok: false, message: parsedFile.message });
         return;
       }
-      const result = parseMonthlyScheduleCsv(
-        parsedFile.csvText,
-        students,
-        placements,
-        allowedStudentIds
-      );
+
+      const sheetMonthMatch = parsedFile.sheetName.match(/(\d{4}-\d{2})/);
+      const fileMonthMatch = file.name.match(/(\d{4}-\d{2})/);
+      const targetMonth = sheetMonthMatch?.[1] || fileMonthMatch?.[1] || monthFilter || today.slice(0, 7);
+
+      const useMatrix = isMatrixScheduleRows(parsedFile.rows);
+      const result = useMatrix
+        ? parseMatrixMonthlyScheduleRows({
+            rows: parsedFile.rows,
+            yearMonth: targetMonth,
+            students,
+            placements,
+            locationShifts: resolvedLocationShifts,
+            allowedStudentIds,
+          })
+        : parseMonthlyScheduleCsv(
+            parsedFile.csvText,
+            students,
+            placements,
+            allowedStudentIds
+          );
+
+      if (useMatrix && targetMonth !== monthFilter) {
+        setMonthFilter(targetMonth);
+      }
+
       setParsedRows(result.validRows);
       setParseErrors(result.errors);
       if (result.validRows.length === 0 && result.errors.length > 0) {
@@ -434,7 +460,9 @@ export const ScheduleManagerPanel: React.FC<{
       } else {
         onFeedback({
           ok: true,
-          message: `File ${file.name} dibaca: ${result.validRows.length} baris jadwal valid siap diterapkan.`,
+          message: useMatrix
+            ? `File matriks ${file.name} (${targetMonth}) dibaca: ${result.validRows.length} jadwal harian valid siap diterapkan (jam mengikuti pengaturan admin).`
+            : `File ${file.name} dibaca: ${result.validRows.length} baris jadwal valid siap diterapkan.`,
         });
       }
     } finally {
@@ -647,6 +675,27 @@ export const ScheduleManagerPanel: React.FC<{
               Tukar Shift
             </button>
           </div>
+        </div>
+
+        {/* Legenda Kode Shift Excel Matriks */}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3.5 py-2 rounded-lg bg-blue-50/70 border border-blue-200 text-[11px] text-slate-700">
+          <span className="font-semibold text-blue-950">
+            Format Excel Matriks (Vertikal: Siswa × Horizontal: Tanggal):
+          </span>
+          {MATRIX_SHIFT_CODES.map((spec) => (
+            <span
+              key={spec.code}
+              className="inline-flex items-center gap-1 font-mono font-semibold text-slate-800"
+            >
+              <span className="px-1.5 py-0.5 rounded bg-white border border-blue-200 text-blue-800">
+                {spec.code}
+              </span>
+              <span className="font-sans font-medium">{spec.label}</span>
+            </span>
+          ))}
+          <span className="text-slate-600">
+            · Jam shift otomatis mengikuti <strong>Daftar Shift Lokasi</strong> yang diatur admin.
+          </span>
         </div>
 
         {/* Sebaran Siswa per Tempat Praktik */}

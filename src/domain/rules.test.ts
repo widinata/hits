@@ -959,7 +959,7 @@ test('classifyShiftCategory and getMonthDateColumns categorize shifts and build 
   );
   assert.deepEqual(
     classifyShiftCategory({ shiftName: 'Shift 2 (Afternoon)', startTime: '14:00', isHoliday: false }),
-    { category: 'sore', shortLabel: 'Sore' }
+    { category: 'sore', shortLabel: 'Siang' }
   );
   assert.deepEqual(
     classifyShiftCategory({ shiftName: 'Libur', startTime: '00:00', isHoliday: true }),

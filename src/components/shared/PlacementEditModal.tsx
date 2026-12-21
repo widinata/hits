@@ -2,7 +2,10 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, ArrowRightLeft, Loader2 } from 'lucide-react';
 import { useAppStore } from '../../context/AppStore';
 import { HOSPITALITY_TASK_ROLE_PRESETS } from '../../data/seedData';
-import { detectPlacementAndShiftConflict } from '../../domain/rules';
+import {
+  detectPlacementAndShiftConflict,
+  resolveLocationAdminNames,
+} from '../../domain/rules';
 import type { PlacementStatus, Student, StudentPlacement } from '../../domain/types';
 import { Modal } from './Modal';
 import type { FeedbackBanner } from './ToastBanner';
@@ -227,6 +230,15 @@ export const PlacementEditModal: React.FC<{
   };
 
   const isIndustryAdmin = currentUser?.role === 'admin_industri';
+  const selectedAdminNames = useMemo(
+    () =>
+      resolveLocationAdminNames({
+        locationId,
+        practiceAdminId: adminId,
+        practiceAdmins: db.practiceAdmins,
+      }),
+    [locationId, adminId, db.practiceAdmins]
+  );
 
   return (
     <Modal
@@ -243,7 +255,7 @@ export const PlacementEditModal: React.FC<{
         isIndustryAdmin
           ? 'Admin Tempat Praktik dapat mengubah bagian/divisi dan shift siswa di lokasi praktik Anda.'
           : currentUser?.role === 'guru'
-          ? 'Sistem memvalidasi agar tidak terjadi double tempat atau double shift. Penempatan dari Guru berstatus Menunggu Validasi Admin.'
+          ? `Sistem memvalidasi agar tidak terjadi double tempat atau double shift. Penempatan dari Guru menunggu konfirmasi Admin: ${selectedAdminNames} (atau Super Admin).`
           : 'Sistem memeriksa penempatan aktif siswa untuk mencegah double tempat dan double shift.'
       }
     >
@@ -480,7 +492,9 @@ export const PlacementEditModal: React.FC<{
               onChange={(e) => setStatus(e.target.value as PlacementStatus)}
               className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
             >
-              <option value="Menunggu Validasi Admin">Menunggu Validasi Admin</option>
+              <option value="Menunggu Validasi Admin">
+                Menunggu Validasi Admin ({selectedAdminNames})
+              </option>
               <option value="Aktif">Aktif</option>
               {!isIndustryAdmin && (
                 <>

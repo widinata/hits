@@ -2,12 +2,27 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as XLSX from 'xlsx';
 import {
+  buildMonthlyScheduleTemplateSheets,
   buildWorkbookFromSheets,
   parseSpreadsheetBufferToRows,
   rowsToCsvText,
   sanitizeExcelCellValue,
   sanitizeSheetName,
 } from './excelAndPdf';
+import {
+  formatPendingAdminConfirmationText,
+  isMatrixScheduleRows,
+  parseMatrixMonthlyScheduleRows,
+  resolveLocationAdminNames,
+} from '../domain/rules';
+import type {
+  LocationShift,
+  PracticeAdmin,
+  PracticeLocation,
+  PracticeSchedule,
+  Student,
+  StudentPlacement,
+} from '../domain/types';
 
 test('sanitizeExcelCellValue neutralizes formula injection while preserving numbers', () => {
   assert.equal(sanitizeExcelCellValue('=SUM(A1:A5)'), "'=SUM(A1:A5)");
@@ -50,4 +65,197 @@ test('buildWorkbookFromSheets round-trips cleanly through XLSX buffer parsing', 
 
   const csv = rowsToCsvText(rows);
   assert.match(csv, /"Ni Putu Ayu, S\.Tr"/);
+});
+
+test('matrix monthly schedule Excel template builds vertical students x horizontal dates and round-trips codes 1-4 using admin shift hours', () => {
+  const locations: PracticeLocation[] = [
+    {
+      id: 'loc-1',
+      name: 'Hotel Nirwana Bali',
+      industrySector: 'Perhotelan',
+      address: 'Lovina',
+      latitude: -8.15,
+      longitude: 115.03,
+      radiusMeters: 150,
+      dynamicQrCode: 'QR1',
+      qrUpdatedAt: '2026-12-01T00:00:00.000Z',
+    },
+  ];
+  const locationShifts: LocationShift[] = [
+    { id: 'sh-1', locationId: 'loc-1', shiftName: 'Shift Pagi Hotel', startTime: '06:30', endTime: '14:30' },
+    { id: 'sh-2', locationId: 'loc-1', shiftName: 'Middle Kitchen', startTime: '10:30', endTime: '18:30' },
+    { id: 'sh-3', locationId: 'loc-1', shiftName: 'Shift Siang FO', startTime: '13:30', endTime: '21:30' },
+  ];
+  const students: Student[] = [
+    { id: 'stu-1', userId: 'u-1', nis: '26101', name: 'Ayu Lestari', className: 'XII PH 1', major: 'Perhotelan', teacherId: 't-1' },
+    { id: 'stu-2', userId: 'u-2', nis: '26102', name: 'Bagus Pratama', className: 'XII PH 1', major: 'Perhotelan', teacherId: 't-1' },
+  ];
+  const placements: StudentPlacement[] = [
+    {
+      id: 'plc-1',
+      studentId: 'stu-1',
+      locationId: 'loc-1',
+      practiceAdminId: 'adm-1',
+      teacherId: 't-1',
+      startDate: '2026-12-01',
+      endDate: '2027-02-28',
+      practiceDays: [1, 2, 3, 4, 5, 6, 7],
+      shiftName: 'Shift Pagi Hotel',
+      checkInStart: '06:30',
+      checkOutEnd: '14:30',
+      radiusMeters: 150,
+      assignedDivision: 'Front Office',
+      status: 'Aktif',
+    },
+    {
+      id: 'plc-2',
+      studentId: 'stu-2',
+      locationId: 'loc-1',
+      practiceAdminId: 'adm-1',
+      teacherId: 't-1',
+      startDate: '2026-12-01',
+      endDate: '2027-02-28',
+      practiceDays: [1, 2, 3, 4, 5, 6, 7],
+      shiftName: 'Shift Siang FO',
+      checkInStart: '13:30',
+      checkOutEnd: '21:30',
+      radiusMeters: 150,
+      assignedDivision: 'Housekeeping',
+      status: 'Menunggu Validasi Admin',
+    },
+  ];
+  const existingSchedules: PracticeSchedule[] = [
+    {
+      id: 'sch-1',
+      placementId: 'plc-1',
+      studentId: 'stu-1',
+      date: '2026-12-01',
+      shiftName: 'Shift Pagi Hotel',
+      startTime: '06:30',
+      endTime: '14:30',
+      isHoliday: false,
+    },
+    {
+      id: 'sch-2',
+      placementId: 'plc-1',
+      studentId: 'stu-1',
+      date: '2026-12-02',
+      shiftName: 'Middle Kitchen',
+      startTime: '10:30',
+      endTime: '18:30',
+      isHoliday: false,
+    },
+    {
+      id: 'sch-3',
+      placementId: 'plc-1',
+      studentId: 'stu-1',
+      date: '2026-12-03',
+      shiftName: 'Shift Siang FO',
+      startTime: '13:30',
+      endTime: '21:30',
+      isHoliday: false,
+    },
+    {
+      id: 'sch-4',
+      placementId: 'plc-1',
+      studentId: 'stu-1',
+      date: '2026-12-04',
+      shiftName: 'Libur',
+      startTime: '00:00',
+      endTime: '00:00',
+      isHoliday: true,
+    },
+  ];
+
+  const sheets = buildMonthlyScheduleTemplateSheets({
+    yearMonth: '2026-12',
+    students,
+    placements,
+    locations,
+    locationShifts,
+    existingSchedules,
+  });
+
+  assert.equal(sheets.length, 2);
+  assert.equal(sheets[0].name, 'Jadwal 2026-12');
+  assert.deepEqual(sheets[0].headers.slice(0, 5), ['NIS', 'Nama Siswa', 'Tempat Praktik', '1', '2']);
+  assert.equal(sheets[0].headers.length, 3 + 31);
+  assert.equal(sheets[0].rows[0][3], 1);
+  assert.equal(sheets[0].rows[0][4], 2);
+  assert.equal(sheets[0].rows[0][5], 3);
+  assert.equal(sheets[0].rows[0][6], 4);
+  assert.equal(sheets[1].name, 'Kode Shift & Jam');
+  assert.match(String(sheets[1].rows[6][2]), /06:30-14:30/);
+
+  // Inject an invalid code on day 5 for stu-1 and code 3 on day 1 for stu-2
+  sheets[0].rows[0][7] = '9';
+  sheets[0].rows[1][3] = 3;
+
+  const wb = buildWorkbookFromSheets(sheets);
+  const buffer = XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;
+  const parsedRows = parseSpreadsheetBufferToRows(buffer);
+  assert.equal(isMatrixScheduleRows(parsedRows), true);
+
+  // Super Admin (no allowedStudentIds) can upload both stu-1 and stu-2
+  const superAdminParsed = parseMatrixMonthlyScheduleRows({
+    rows: parsedRows,
+    yearMonth: '2026-12',
+    students,
+    placements,
+    locationShifts,
+  });
+  assert.equal(superAdminParsed.validRows.length, 5);
+  assert.equal(superAdminParsed.errors.length, 1);
+  assert.match(superAdminParsed.errors[0], /kode shift "9" tidak valid/i);
+
+  const day1 = superAdminParsed.validRows.find((r) => r.studentId === 'stu-1' && r.date === '2026-12-01');
+  const day2 = superAdminParsed.validRows.find((r) => r.studentId === 'stu-1' && r.date === '2026-12-02');
+  const day3 = superAdminParsed.validRows.find((r) => r.studentId === 'stu-1' && r.date === '2026-12-03');
+  const day4 = superAdminParsed.validRows.find((r) => r.studentId === 'stu-1' && r.date === '2026-12-04');
+  const stu2Day1 = superAdminParsed.validRows.find((r) => r.studentId === 'stu-2' && r.date === '2026-12-01');
+
+  assert.equal(day1?.shiftName, 'Shift Pagi Hotel');
+  assert.equal(day1?.startTime, '06:30');
+  assert.equal(day2?.shiftName, 'Middle Kitchen');
+  assert.equal(day2?.startTime, '10:30');
+  assert.equal(day3?.shiftName, 'Shift Siang FO');
+  assert.equal(day3?.startTime, '13:30');
+  assert.equal(day4?.isHoliday, true);
+  assert.equal(stu2Day1?.shiftName, 'Shift Siang FO');
+  assert.equal(stu2Day1?.endTime, '21:30');
+
+  // Scoped user cannot upload out-of-scope students
+  const scopedParsed = parseMatrixMonthlyScheduleRows({
+    rows: parsedRows,
+    yearMonth: '2026-12',
+    students,
+    placements,
+    locationShifts,
+    allowedStudentIds: new Set(['stu-1']),
+  });
+  assert.equal(scopedParsed.validRows.length, 4);
+  assert.ok(scopedParsed.errors.some((e) => e.includes('Bagus Pratama')));
+});
+
+test('resolveLocationAdminNames and formatPendingAdminConfirmationText return specific admin names', () => {
+  const admins: PracticeAdmin[] = [
+    { id: 'adm-1', userId: 'ua-1', locationId: 'loc-1', name: 'Ni Luh Putu Sari', position: 'HRD' },
+    { id: 'adm-2', userId: 'ua-2', locationId: 'loc-1', name: 'I Ketut Darma', position: 'FO Manager' },
+  ];
+  assert.equal(
+    resolveLocationAdminNames({ locationId: 'loc-1', practiceAdminId: 'adm-1', practiceAdmins: admins }),
+    'Ni Luh Putu Sari'
+  );
+  assert.equal(
+    resolveLocationAdminNames({ locationId: 'loc-1', practiceAdmins: admins }),
+    'Ni Luh Putu Sari, I Ketut Darma'
+  );
+  assert.equal(
+    formatPendingAdminConfirmationText({ locationId: 'loc-1', practiceAdminId: 'adm-2', practiceAdmins: admins }),
+    'Menunggu konfirmasi Admin: I Ketut Darma'
+  );
+  assert.equal(
+    formatPendingAdminConfirmationText({ locationId: 'loc-unknown', practiceAdmins: admins }),
+    'Menunggu konfirmasi Admin Tempat Praktik'
+  );
 });

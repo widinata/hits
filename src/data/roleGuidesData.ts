@@ -525,7 +525,9 @@ export const ROLE_GUIDES: Record<RoleCode, RoleGuideSpec> = {
         summary:
           'Pasangkan siswa ke lokasi praktik secara satuan atau masal dan bantu buka kunci darurat bila diperlukan.',
         details: [
-          'Gunakan tabel Penempatan Masal atau + Terbitkan Penempatan; setelah disimpan, sistem menampilkan nama Admin Lokasi & Guru Pembimbing untuk dihubungi.',
+          'Gunakan tabel Penempatan Masal (sistem centang untuk 1 atau banyak siswa); setelah disimpan, sistem menyebutkan nama Admin Lokasi & Guru Pembimbing untuk dihubungi.',
+          'Super Admin maupun Admin Tempat Praktik masing-masing dapat mengonfirmasi penempatan berstatus Menunggu Validasi Admin langsung dari tabel penempatan.',
+          'Jadwal shift bulanan dapat diunggah lewat format Excel matriks (vertikal siswa × horizontal tanggal, kode 1=Pagi, 2=Middle, 3=Siang, 4=Libur) dengan jam mengikuti pengaturan admin.',
           'Pada tabel penempatan aktif, tombol Buka Kunci (maks. 3x) muncul bila siswa terkunci oleh tenggat jurnal 5 hari / validasi tertunda.',
         ],
         tip: 'Setiap mutasi penempatan atau perpindahan tempat praktik otomatis terekam dalam Histori Ditandai.',

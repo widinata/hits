@@ -5127,10 +5127,16 @@ async function resolveStudentSupervisorsForReminder(studentId, placementHint) {
     resolvedTeacherId ? db.select().from(teachers).where(eq2(teachers.id, resolvedTeacherId)).limit(1) : Promise.resolve([]),
     db.select().from(practiceAdmins)
   ]);
-  const matchedAdmin = adminRows.find((a) => a.id === resolvedAdminId) ?? adminRows.find((a) => a.locationId === resolvedLocationId);
+  const matchedAdmin = resolvedAdminId ? adminRows.find((a) => a.id === resolvedAdminId) : void 0;
+  const locationAdminNames = Array.from(
+    new Set(
+      adminRows.filter((a) => a.locationId === resolvedLocationId && a.name?.trim()).map((a) => a.name.trim())
+    )
+  );
+  const resolvedAdminName = matchedAdmin?.name?.trim() || (locationAdminNames.length > 0 ? locationAdminNames.join(", ") : "Admin Tempat Praktik");
   return {
     studentName: stu?.name ?? "Siswa",
-    adminName: matchedAdmin?.name ?? "Admin Tempat Praktik",
+    adminName: resolvedAdminName,
     teacherName: teacherRows[0]?.name ?? "Guru Pembimbing"
   };
 }
@@ -7203,7 +7209,7 @@ async function savePlacementDb(actor, input) {
     return {
       ok: true,
       contactReminder,
-      message: (effectiveStatus === "Menunggu Validasi Admin" ? `Penempatan ${stu.name} di ${nextLocName} tersimpan dan menunggu validasi Admin Tempat Praktik.${pullNotice}` : `Data praktik ${stu.name} berhasil diperbarui (${effectiveStatus}).${pullNotice}`) + ` ${contactReminder.message}`
+      message: (effectiveStatus === "Menunggu Validasi Admin" ? `Penempatan ${stu.name} di ${nextLocName} tersimpan dan menunggu konfirmasi Admin: ${sup.adminName}.${pullNotice}` : `Data praktik ${stu.name} berhasil diperbarui (${effectiveStatus}).${pullNotice}`) + ` ${contactReminder.message}`
     };
   } catch (error) {
     console.error("savePlacementDb failed:", error);
@@ -7618,7 +7624,7 @@ async function bulkSavePlacementsDb(actor, input) {
       ok: true,
       count: successCount,
       contactReminder,
-      message: (actor.role === "guru" ? `${successCount} siswa berhasil diajukan penempatannya (Menunggu Validasi Admin Tempat Praktik).${failNote}` : `${successCount} siswa berhasil ditempatkan ke lokasi praktik.${failNote}`) + ` ${contactReminder.message}`
+      message: (actor.role === "guru" ? `${successCount} siswa berhasil diajukan penempatannya (Menunggu konfirmasi Admin: ${sup.adminName}).${failNote}` : `${successCount} siswa berhasil ditempatkan ke lokasi praktik.${failNote}`) + ` ${contactReminder.message}`
     };
   } catch (error) {
     console.error("bulkSavePlacementsDb failed:", error);
@@ -7776,15 +7782,16 @@ async function validatePlacementByAdminDb(actor, input) {
         recordId: plc.id,
         beforeData: `Status: ${plc.status}`,
         afterData: `${stu?.name ?? plc.studentId} \xB7 Status: ${nextStatus}`,
-        reason: input.note?.trim() || "Validasi penempatan siswa oleh Admin Tempat Praktik",
+        reason: input.note?.trim() || (actor.role === "super_admin" ? "Konfirmasi penempatan siswa oleh Super Admin" : `Validasi penempatan siswa oleh Admin Tempat Praktik (${actor.name})`),
         result: "Berhasil",
         isFlagged: true,
         flagLabel: `Penempatan ${nextStatus}`
       })
     );
+    const confirmerLabel = actor.role === "super_admin" ? `Super Admin (${actor.name})` : `Admin Tempat Praktik (${actor.name})`;
     return {
       ok: true,
-      message: nextStatus === "Aktif" ? `Penempatan ${stu?.name ?? "siswa"} disetujui dan berstatus Aktif.` : `Penempatan ${stu?.name ?? "siswa"} ditandai Ditolak.`
+      message: nextStatus === "Aktif" ? `Penempatan ${stu?.name ?? "siswa"} dikonfirmasi oleh ${confirmerLabel} dan berstatus Aktif.` : `Penempatan ${stu?.name ?? "siswa"} ditandai Ditolak oleh ${confirmerLabel}.`
     };
   } catch (error) {
     console.error("validatePlacementByAdminDb failed:", error);

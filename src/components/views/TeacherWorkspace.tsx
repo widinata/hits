@@ -29,9 +29,11 @@ import {
   deriveCheckOutStatusForRecord,
   evaluateStudentJournalAndLockoutState,
   formatCsvExport,
+  formatPendingAdminConfirmationText,
   getEffectiveAttendanceStatus,
   hasAdminValidatedJournal,
   hasTeacherValidatedJournal,
+  resolveLocationAdminNames,
   sanitizeExternalHttpUrl,
 } from '../../domain/rules';
 import type {
@@ -1099,7 +1101,18 @@ export const TeacherWorkspace: React.FC = () => {
                           {plc ? `${plc.shiftName} (${plc.checkInStart}–${plc.checkOutEnd})` : '—'}
                         </td>
                         <td className="py-3 px-4">
-                          <StatusLabel value={plc?.status ?? 'Pending'} />
+                          <div className="space-y-0.5">
+                            <StatusLabel value={plc?.status ?? 'Pending'} />
+                            {plc?.status === 'Menunggu Validasi Admin' && (
+                              <div className="text-[11px] text-amber-800 font-medium">
+                                {formatPendingAdminConfirmationText({
+                                  locationId: plc.locationId,
+                                  practiceAdminId: plc.practiceAdminId,
+                                  practiceAdmins: db.practiceAdmins,
+                                })}
+                              </div>
+                            )}
+                          </div>
                         </td>
                         <td className="py-3 px-4 text-right whitespace-nowrap">
                           {plc ? (
@@ -1416,7 +1429,14 @@ export const TeacherWorkspace: React.FC = () => {
                   <div className="pt-2 border-t border-slate-100 space-y-2.5">
                     {waitingAdminFirst && (
                       <div className="px-3 py-2 text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg">
-                        Menunggu validasi Admin Tempat Praktik terlebih dahulu sebelum Guru dapat memvalidasi jurnal ini.
+                        Menunggu validasi Admin Tempat Praktik (
+                        <strong>
+                          {resolveLocationAdminNames({
+                            locationId: j.locationId,
+                            practiceAdmins: db.practiceAdmins,
+                          })}
+                        </strong>
+                        ) terlebih dahulu sebelum Guru dapat memvalidasi jurnal ini.
                       </div>
                     )}
                     <div className="flex flex-col md:flex-row md:items-center gap-3">
@@ -1842,7 +1862,11 @@ export const TeacherWorkspace: React.FC = () => {
                               </span>
                             ) : (
                               <span className="block text-[11px] text-slate-500">
-                                Menunggu Industri
+                                Menunggu Admin:{' '}
+                                {resolveLocationAdminNames({
+                                  locationId: att.locationId,
+                                  practiceAdmins: db.practiceAdmins,
+                                })}
                               </span>
                             )}
                             {existingVal?.teacherNotes && (
@@ -1869,10 +1893,17 @@ export const TeacherWorkspace: React.FC = () => {
                               </button>
                             ) : (
                               <span
-                                title="Menunggu Validasi Admin Tempat Praktik terlebih dahulu"
+                                title={`Menunggu konfirmasi Admin: ${resolveLocationAdminNames({
+                                  locationId: att.locationId,
+                                  practiceAdmins: db.practiceAdmins,
+                                })}`}
                                 className="px-2 py-1 text-[11px] font-medium text-slate-500 bg-slate-100 rounded-lg"
                               >
-                                Tunggu Industri
+                                Tunggu{' '}
+                                {resolveLocationAdminNames({
+                                  locationId: att.locationId,
+                                  practiceAdmins: db.practiceAdmins,
+                                })}
                               </span>
                             )}
                             <button

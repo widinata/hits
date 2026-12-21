@@ -2717,8 +2717,8 @@ export function classifyShiftCategory(params: {
   if (/pagi|morning|shift\s*1\b/.test(name)) {
     return { category: 'pagi', shortLabel: 'Pagi' };
   }
-  if (/sore|afternoon|evening|shift\s*2\b/.test(name)) {
-    return { category: 'sore', shortLabel: 'Sore' };
+  if (/siang|sore|afternoon|evening|shift\s*2\b/.test(name)) {
+    return { category: 'sore', shortLabel: 'Siang' };
   }
   if (/malam|night|audit|shift\s*3\b/.test(name)) {
     return { category: 'malam', shortLabel: 'Malam' };
@@ -3379,6 +3379,282 @@ export function buildNamedSupervisorReminder(params: {
     teacherName,
     message,
   };
+}
+
+export type MatrixShiftCode = '1' | '2' | '3' | '4';
+
+export interface MatrixShiftCodeSpec {
+  code: MatrixShiftCode;
+  category: 'pagi' | 'middle' | 'sore' | 'libur';
+  label: string;
+  defaultName: string;
+  defaultStart: string;
+  defaultEnd: string;
+}
+
+export const MATRIX_SHIFT_CODES: readonly MatrixShiftCodeSpec[] = [
+  {
+    code: '1',
+    category: 'pagi',
+    label: 'Pagi',
+    defaultName: 'Shift 1 (Pagi)',
+    defaultStart: '07:00',
+    defaultEnd: '15:00',
+  },
+  {
+    code: '2',
+    category: 'middle',
+    label: 'Middle',
+    defaultName: 'Middle Shift',
+    defaultStart: '11:00',
+    defaultEnd: '19:00',
+  },
+  {
+    code: '3',
+    category: 'sore',
+    label: 'Siang',
+    defaultName: 'Shift 2 (Siang)',
+    defaultStart: '14:00',
+    defaultEnd: '22:00',
+  },
+  {
+    code: '4',
+    category: 'libur',
+    label: 'Libur',
+    defaultName: 'Libur',
+    defaultStart: '00:00',
+    defaultEnd: '00:00',
+  },
+] as const;
+
+export function normalizeMatrixShiftCode(raw: string | number | null | undefined): MatrixShiftCode | null {
+  if (raw === null || raw === undefined) return null;
+  const cleaned = String(raw).trim().toLowerCase();
+  if (!cleaned) return null;
+  const numericMatch = cleaned.match(/^([1-4])(?:\.0+)?$/);
+  if (numericMatch) return numericMatch[1] as MatrixShiftCode;
+  if (/^(pagi|morning|shift\s*1)$/.test(cleaned)) return '1';
+  if (/^(middle|mid|middle\s*shift)$/.test(cleaned)) return '2';
+  if (/^(siang|sore|afternoon|shift\s*2)$/.test(cleaned)) return '3';
+  if (/^(libur|off|off\s*duty|l)$/.test(cleaned)) return '4';
+  return null;
+}
+
+export function resolveShiftCodeFromSchedule(params: {
+  shiftName: string;
+  startTime?: string;
+  isHoliday?: boolean;
+}): MatrixShiftCode | '' {
+  const cls = classifyShiftCategory(params);
+  if (cls.category === 'libur') return '4';
+  if (cls.category === 'pagi') return '1';
+  if (cls.category === 'middle') return '2';
+  if (cls.category === 'sore') return '3';
+  return '';
+}
+
+export function resolveLocationShiftByCode(
+  code: MatrixShiftCode,
+  locationShifts: LocationShift[]
+): {
+  code: MatrixShiftCode;
+  label: string;
+  shiftName: string;
+  startTime: string;
+  endTime: string;
+  isHoliday: boolean;
+  configured: boolean;
+} {
+  const spec = MATRIX_SHIFT_CODES.find((s) => s.code === code) ?? MATRIX_SHIFT_CODES[0];
+  if (code === '4') {
+    return {
+      code: '4',
+      label: spec.label,
+      shiftName: 'Libur',
+      startTime: '00:00',
+      endTime: '00:00',
+      isHoliday: true,
+      configured: true,
+    };
+  }
+  const matched = locationShifts.find((sh) => {
+    const cls = classifyShiftCategory({ shiftName: sh.shiftName, startTime: sh.startTime });
+    return cls.category === spec.category;
+  });
+  if (matched) {
+    return {
+      code,
+      label: spec.label,
+      shiftName: matched.shiftName,
+      startTime: matched.startTime,
+      endTime: matched.endTime,
+      isHoliday: false,
+      configured: true,
+    };
+  }
+  return {
+    code,
+    label: spec.label,
+    shiftName: spec.defaultName,
+    startTime: spec.defaultStart,
+    endTime: spec.defaultEnd,
+    isHoliday: false,
+    configured: false,
+  };
+}
+
+export function isMatrixScheduleRows(rows: string[][]): boolean {
+  if (!rows || rows.length === 0) return false;
+  const header = rows[0].map((h) => String(h ?? '').trim());
+  const lower = header.map((h) => h.toLowerCase());
+  const hasStudentCol = lower.some((h) => h.includes('nama') || h === 'nis' || h.includes('nis '));
+  const dayCols = header.filter((h) => /^(0?[1-9]|[12]\d|3[01])$/.test(h));
+  return hasStudentCol && dayCols.length >= 7;
+}
+
+export function parseMatrixMonthlyScheduleRows(params: {
+  rows: string[][];
+  yearMonth: string;
+  students: Student[];
+  placements: StudentPlacement[];
+  locationShifts: LocationShift[];
+  allowedStudentIds?: Set<string>;
+}): MonthlyScheduleParseResult {
+  const { rows, yearMonth, students, placements, locationShifts, allowedStudentIds } = params;
+  if (!rows || rows.length < 2) {
+    return { validRows: [], errors: ['File matriks jadwal kosong atau belum memiliki baris siswa.'] };
+  }
+  if (!/^\d{4}-\d{2}$/.test(yearMonth)) {
+    return { validRows: [], errors: [`Format bulan "${yearMonth}" tidak valid (gunakan YYYY-MM).`] };
+  }
+
+  const [yearNum, monthNum] = yearMonth.split('-').map(Number);
+  const daysInMonth = new Date(yearNum, monthNum, 0).getDate();
+
+  const header = rows[0].map((h) => String(h ?? '').trim());
+  const headerLower = header.map((h) => h.toLowerCase());
+  const idxNis = headerLower.findIndex((h) => h === 'nis' || h.includes('nis'));
+  const idxName = headerLower.findIndex((h) => h.includes('nama'));
+
+  const dayColumnIndices: Array<{ colIdx: number; day: number }> = [];
+  for (let c = 0; c < header.length; c++) {
+    const match = header[c].match(/^(0?[1-9]|[12]\d|3[01])$/);
+    if (!match) continue;
+    const day = Number(match[1]);
+    if (day >= 1 && day <= daysInMonth) {
+      dayColumnIndices.push({ colIdx: c, day });
+    }
+  }
+
+  if (idxNis < 0 && idxName < 0) {
+    return {
+      validRows: [],
+      errors: ['Header matriks wajib memiliki kolom "NIS" atau "Nama Siswa".'],
+    };
+  }
+  if (dayColumnIndices.length === 0) {
+    return {
+      validRows: [],
+      errors: [`Header matriks tidak memiliki kolom tanggal 1 sampai ${daysInMonth} untuk bulan ${yearMonth}.`],
+    };
+  }
+
+  const validRows: ParsedMonthlyScheduleRow[] = [];
+  const errors: string[] = [];
+
+  for (let r = 1; r < rows.length; r++) {
+    const row = rows[r];
+    if (!row || !row.some((c) => String(c ?? '').trim() !== '')) continue;
+
+    const nisVal = idxNis >= 0 ? String(row[idxNis] ?? '').trim() : '';
+    const nameVal = idxName >= 0 ? String(row[idxName] ?? '').trim() : '';
+    if (!nisVal && !nameVal) continue;
+
+    const student = students.find(
+      (s) =>
+        (nisVal && s.nis.toLowerCase() === nisVal.toLowerCase()) ||
+        (nameVal && s.name.toLowerCase() === nameVal.toLowerCase())
+    );
+    if (!student) {
+      errors.push(`Baris ${r + 1}: siswa "${nameVal || nisVal}" tidak ditemukan.`);
+      continue;
+    }
+
+    if (allowedStudentIds && !allowedStudentIds.has(student.id)) {
+      errors.push(`Baris ${r + 1}: siswa "${student.name}" berada di luar cakupan lokasi/bimbingan Anda.`);
+      continue;
+    }
+
+    const placement =
+      placements.find((p) => p.studentId === student.id && p.status === 'Aktif') ??
+      placements.find((p) => p.studentId === student.id && p.status === 'Menunggu Validasi Admin');
+    if (!placement) {
+      errors.push(`Baris ${r + 1}: siswa "${student.name}" belum memiliki penempatan aktif/terdaftar.`);
+      continue;
+    }
+
+    const locShifts = locationShifts.filter((ls) => ls.locationId === placement.locationId);
+    const taskRole = placement.assignedDivision?.trim() || 'Operasional Hospitality';
+
+    for (const { colIdx, day } of dayColumnIndices) {
+      const rawCell = String(row[colIdx] ?? '').trim();
+      if (!rawCell) continue;
+      const code = normalizeMatrixShiftCode(rawCell);
+      if (!code) {
+        errors.push(
+          `Baris ${r + 1} (${student.name}, tgl ${day}): kode shift "${rawCell}" tidak valid. Gunakan 1 (Pagi), 2 (Middle), 3 (Siang), atau 4 (Libur).`
+        );
+        continue;
+      }
+      const resolved = resolveLocationShiftByCode(code, locShifts);
+      const dateStr = `${yearMonth}-${String(day).padStart(2, '0')}`;
+      validRows.push({
+        studentId: student.id,
+        placementId: placement.id,
+        studentName: student.name,
+        date: dateStr,
+        shiftName: resolved.shiftName,
+        startTime: resolved.startTime,
+        endTime: resolved.endTime,
+        taskRole: resolved.isHoliday ? 'Off Duty' : taskRole,
+        isHoliday: resolved.isHoliday,
+      });
+    }
+  }
+
+  return { validRows, errors };
+}
+
+export function resolveLocationAdminNames(params: {
+  locationId?: string | null;
+  practiceAdminId?: string | null;
+  practiceAdmins: PracticeAdmin[];
+}): string {
+  if (params.practiceAdminId) {
+    const exact = params.practiceAdmins.find((a) => a.id === params.practiceAdminId);
+    if (exact?.name?.trim()) return exact.name.trim();
+  }
+  if (params.locationId) {
+    const names = params.practiceAdmins
+      .filter((a) => a.locationId === params.locationId && a.name?.trim())
+      .map((a) => a.name.trim());
+    if (names.length > 0) return Array.from(new Set(names)).join(', ');
+  }
+  return 'Admin Tempat Praktik';
+}
+
+export function formatPendingAdminConfirmationText(params: {
+  locationId?: string | null;
+  practiceAdminId?: string | null;
+  practiceAdmins: PracticeAdmin[];
+  prefix?: string;
+}): string {
+  const adminNames = resolveLocationAdminNames(params);
+  const prefix = params.prefix ?? 'Menunggu konfirmasi Admin';
+  if (adminNames === 'Admin Tempat Praktik') {
+    return `${prefix} Tempat Praktik`;
+  }
+  return `${prefix}: ${adminNames}`;
 }
 
 export function buildTeacherVisitObservationRoster(params: {

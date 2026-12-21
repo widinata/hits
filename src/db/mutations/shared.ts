@@ -155,13 +155,23 @@ export async function resolveStudentSupervisorsForReminder(
     db.select().from(practiceAdmins),
   ]);
 
-  const matchedAdmin =
-    adminRows.find((a) => a.id === resolvedAdminId) ??
-    adminRows.find((a) => a.locationId === resolvedLocationId);
+  const matchedAdmin = resolvedAdminId
+    ? adminRows.find((a) => a.id === resolvedAdminId)
+    : undefined;
+  const locationAdminNames = Array.from(
+    new Set(
+      adminRows
+        .filter((a) => a.locationId === resolvedLocationId && a.name?.trim())
+        .map((a) => a.name.trim())
+    )
+  );
+  const resolvedAdminName =
+    matchedAdmin?.name?.trim() ||
+    (locationAdminNames.length > 0 ? locationAdminNames.join(', ') : 'Admin Tempat Praktik');
 
   return {
     studentName: stu?.name ?? 'Siswa',
-    adminName: matchedAdmin?.name ?? 'Admin Tempat Praktik',
+    adminName: resolvedAdminName,
     teacherName: teacherRows[0]?.name ?? 'Guru Pembimbing',
   };
 }

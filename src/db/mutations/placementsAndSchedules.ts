@@ -865,7 +865,7 @@ export async function savePlacementDb(
       contactReminder,
       message:
         (effectiveStatus === 'Menunggu Validasi Admin'
-          ? `Penempatan ${stu.name} di ${nextLocName} tersimpan dan menunggu validasi Admin Tempat Praktik.${pullNotice}`
+          ? `Penempatan ${stu.name} di ${nextLocName} tersimpan dan menunggu konfirmasi Admin: ${sup.adminName}.${pullNotice}`
           : `Data praktik ${stu.name} berhasil diperbarui (${effectiveStatus}).${pullNotice}`) +
         ` ${contactReminder.message}`,
     };
@@ -1460,7 +1460,7 @@ export async function bulkSavePlacementsDb(
       contactReminder,
       message:
         (actor.role === 'guru'
-          ? `${successCount} siswa berhasil diajukan penempatannya (Menunggu Validasi Admin Tempat Praktik).${failNote}`
+          ? `${successCount} siswa berhasil diajukan penempatannya (Menunggu konfirmasi Admin: ${sup.adminName}).${failNote}`
           : `${successCount} siswa berhasil ditempatkan ke lokasi praktik.${failNote}`) +
         ` ${contactReminder.message}`,
     };
@@ -1695,19 +1695,28 @@ export async function validatePlacementByAdminDb(
         recordId: plc.id,
         beforeData: `Status: ${plc.status}`,
         afterData: `${stu?.name ?? plc.studentId} · Status: ${nextStatus}`,
-        reason: input.note?.trim() || 'Validasi penempatan siswa oleh Admin Tempat Praktik',
+        reason:
+          input.note?.trim() ||
+          (actor.role === 'super_admin'
+            ? 'Konfirmasi penempatan siswa oleh Super Admin'
+            : `Validasi penempatan siswa oleh Admin Tempat Praktik (${actor.name})`),
         result: 'Berhasil',
         isFlagged: true,
         flagLabel: `Penempatan ${nextStatus}`,
       })
     );
 
+    const confirmerLabel =
+      actor.role === 'super_admin'
+        ? `Super Admin (${actor.name})`
+        : `Admin Tempat Praktik (${actor.name})`;
+
     return {
       ok: true,
       message:
         nextStatus === 'Aktif'
-          ? `Penempatan ${stu?.name ?? 'siswa'} disetujui dan berstatus Aktif.`
-          : `Penempatan ${stu?.name ?? 'siswa'} ditandai Ditolak.`,
+          ? `Penempatan ${stu?.name ?? 'siswa'} dikonfirmasi oleh ${confirmerLabel} dan berstatus Aktif.`
+          : `Penempatan ${stu?.name ?? 'siswa'} ditandai Ditolak oleh ${confirmerLabel}.`,
     };
   } catch (error) {
     console.error('validatePlacementByAdminDb failed:', error);

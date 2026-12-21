@@ -33,6 +33,7 @@ import {
   getEffectiveAttendanceStatus,
   MAX_ATTENDANCE_RADIUS_METERS,
   normalizeEditableTaskRole,
+  resolveLocationAdminNames,
   resolveSuggestedTaskRole,
   sanitizeExternalHttpUrl,
   timeToMinutes,
@@ -783,8 +784,24 @@ export const StudentWorkspace: React.FC = () => {
                 </span>
               ) : anyPlacement?.status === 'Menunggu Validasi Admin' ? (
                 <span>
-                  <strong className="font-semibold">Tahap 2 — Menunggu Validasi Admin Tempat Praktik:</strong>{' '}
-                  Guru Pembimbing telah menempatkan Anda di <strong>{location?.name ?? 'Lokasi Industri'}</strong>. Menunggu persetujuan Admin Tempat Praktik sebelum presensi diaktifkan.
+                  <strong className="font-semibold">
+                    Tahap 2 — Menunggu Konfirmasi Admin (
+                    {resolveLocationAdminNames({
+                      locationId: anyPlacement.locationId,
+                      practiceAdminId: anyPlacement.practiceAdminId,
+                      practiceAdmins: db.practiceAdmins,
+                    })}
+                    ):
+                  </strong>{' '}
+                  Guru Pembimbing telah menempatkan Anda di <strong>{location?.name ?? 'Lokasi Industri'}</strong>. Menunggu konfirmasi dari Admin{' '}
+                  <strong>
+                    {resolveLocationAdminNames({
+                      locationId: anyPlacement.locationId,
+                      practiceAdminId: anyPlacement.practiceAdminId,
+                      practiceAdmins: db.practiceAdmins,
+                    })}
+                  </strong>{' '}
+                  atau Super Admin sebelum presensi diaktifkan.
                 </span>
               ) : anyPlacement?.status === 'Ditolak' ? (
                 <span>
@@ -1289,7 +1306,11 @@ export const StudentWorkspace: React.FC = () => {
                         ? `${todayAttendance.taskRole} (${
                             todayAttendance.validationStatus === 'Valid'
                               ? 'Tervalidasi Admin'
-                              : 'Konfirmasi Siswa · Menunggu Validasi'
+                              : `Konfirmasi Siswa · Menunggu Admin: ${resolveLocationAdminNames({
+                                  locationId: todayAttendance.locationId,
+                                  practiceAdminId: anyPlacement?.practiceAdminId,
+                                  practiceAdmins: db.practiceAdmins,
+                                })}`
                           })`
                         : anyPlacement?.assignedDivision || 'Konfirmasi langsung saat check-in harian'}
                     </span>

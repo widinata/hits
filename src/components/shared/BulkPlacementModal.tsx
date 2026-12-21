@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRightLeft, Building2, CheckSquare, Loader2, Users } from 'lucide-react';
 import { useAppStore } from '../../context/AppStore';
 import { HOSPITALITY_TASK_ROLE_PRESETS } from '../../data/seedData';
+import { resolveLocationAdminNames } from '../../domain/rules';
 import type { Student } from '../../domain/types';
 import { Modal } from './Modal';
 import type { FeedbackBanner } from './ToastBanner';
@@ -141,7 +142,11 @@ export const BulkPlacementModal: React.FC<{
       title={`Tempatkan ${selectedStudents.length} Siswa Tercentang ke Tempat Praktik`}
       subtitle={
         currentUser?.role === 'guru'
-          ? 'Penempatan yang diajukan Guru berstatus Menunggu Validasi Admin Tempat Praktik.'
+          ? `Penempatan yang diajukan Guru menunggu konfirmasi Admin: ${resolveLocationAdminNames({
+              locationId,
+              practiceAdminId: adminId,
+              practiceAdmins: db.practiceAdmins,
+            })} (atau Super Admin).`
           : 'Tetapkan tempat praktik, shift awal, dan divisi bertugas sekaligus untuk siswa tercentang.'
       }
       maxWidth="max-w-2xl"
