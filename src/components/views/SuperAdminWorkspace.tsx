@@ -233,6 +233,7 @@ export const SuperAdminWorkspace: React.FC = () => {
     withReason?: boolean;
     reasonRequired?: boolean;
     defaultReason?: string;
+    requiredConfirmText?: string;
     onConfirm: (reason?: string) => Promise<void>;
   } | null>(null);
 
@@ -1921,11 +1922,12 @@ export const SuperAdminWorkspace: React.FC = () => {
                   setConfirmDialog({
                     title: 'Reset Seluruh Data ke Kondisi Demo Awal',
                     message:
-                      'Seluruh data akun tambahan, absensi baru, dan jurnal uji coba akan dikembalikan ke data awal sistem. Lanjutkan?',
-                    confirmLabel: 'Ya, Reset Data Demo',
+                      'Sistem akan menyimpan AUTO-BACKUP penuh secara otomatis ke Daftar Arsip Sesi Tersimpan sebelum mereset. Seluruh data akun tambahan, absensi baru, dan jurnal uji coba akan dikembalikan ke data awal sistem.',
+                    confirmLabel: 'Ya, Backup & Reset Data Demo',
                     tone: 'danger',
+                    requiredConfirmText: 'RESET',
                     onConfirm: async () => {
-                      const res = await resetDemoDatabase();
+                      const res = await resetDemoDatabase('RESET');
                       setFeedback({ ok: res.ok, message: res.message });
                     },
                   })
@@ -3010,6 +3012,7 @@ export const SuperAdminWorkspace: React.FC = () => {
         withReason={confirmDialog?.withReason}
         reasonRequired={confirmDialog?.reasonRequired}
         defaultReason={confirmDialog?.defaultReason}
+        requiredConfirmText={confirmDialog?.requiredConfirmText}
         onConfirm={async (reason) => {
           await confirmDialog?.onConfirm(reason);
         }}

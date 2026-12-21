@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { AppStoreProvider, useAppStore } from './context/AppStore';
 import { ThemeProvider } from './context/ThemeContext';
+import { FloatingThemePanel } from './components/shared/FloatingThemePanel';
 import { AuthGate } from './components/AuthGate';
 import { StudentWorkspace } from './components/views/StudentWorkspace';
 import { IndustryAdminWorkspace } from './components/views/IndustryAdminWorkspace';
@@ -73,6 +74,7 @@ export default function App() {
       <AppStoreProvider>
         <GoogleMapsQuotaBanner />
         <RoleRouter />
+        <FloatingThemePanel />
       </AppStoreProvider>
     </ThemeProvider>
   );

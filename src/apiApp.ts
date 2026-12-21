@@ -2130,12 +2130,23 @@ export function createApiApp(): express.Express {
   app.post('/api/actions/reset-demo', requireAuth, async (req: AuthRequest, res) => {
     const actor = requireRole(req, res, ['super_admin']);
     if (!actor) return;
+    const confirmationText = String(req.body?.confirmationText ?? '').trim();
+    if (confirmationText !== 'RESET') {
+      return res.status(400).json({
+        ok: false,
+        message: 'Konfirmasi wajib: ketik tepat kata "RESET" untuk menjalankan reset data demo.',
+      });
+    }
     try {
-      await resetAllToSeedData();
+      const backup = await resetAllToSeedData({
+        id: actor.id,
+        name: actor.name,
+        role: actor.role,
+      });
       const state = await loadScopedDatabaseState(actor);
       return res.json({
         ok: true,
-        message: 'Database direset ke data awal Program HITS.',
+        message: `Auto-backup otomatis tersimpan sebagai "${backup.archiveTitle}". Database telah direset ke data awal Program HITS dan dapat dipulihkan kapan saja dari menu Arsip Sesi.`,
         state,
         user: actor,
       });

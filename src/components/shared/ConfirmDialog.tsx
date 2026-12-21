@@ -17,6 +17,9 @@ export interface ConfirmDialogProps {
   reasonLabel?: string;
   reasonPlaceholder?: string;
   defaultReason?: string;
+  requiredConfirmText?: string;
+  requiredConfirmLabel?: string;
+  requiredConfirmPlaceholder?: string;
   onConfirm: (reason?: string) => Promise<void> | void;
 }
 
@@ -47,9 +50,13 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   reasonLabel = 'Alasan / Keterangan',
   reasonPlaceholder = 'Tulis alasan singkat tindakan ini...',
   defaultReason = '',
+  requiredConfirmText,
+  requiredConfirmLabel,
+  requiredConfirmPlaceholder,
   onConfirm,
 }) => {
   const [reason, setReason] = useState(defaultReason);
+  const [typedConfirm, setTypedConfirm] = useState('');
   const [busy, setBusy] = useState(false);
   const prevOpenRef = useRef(false);
 
@@ -58,13 +65,18 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
     prevOpenRef.current = open;
     if (justOpened) {
       setReason(defaultReason);
+      setTypedConfirm('');
       setBusy(false);
     }
   }, [open, defaultReason]);
 
+  const confirmTextMatches =
+    !requiredConfirmText || typedConfirm.trim() === requiredConfirmText;
+
   const handleConfirm = async (e: React.FormEvent) => {
     e.preventDefault();
     if (withReason && reasonRequired && !reason.trim()) return;
+    if (!confirmTextMatches) return;
     setBusy(true);
     try {
       await onConfirm(withReason ? reason.trim() : undefined);
@@ -106,6 +118,40 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
           </div>
         )}
 
+        {requiredConfirmText && (
+          <div className="rounded-lg border border-red-200 bg-red-50/60 p-3 space-y-1.5">
+            <label
+              htmlFor="confirm-exact-text-input"
+              className="block text-xs font-semibold text-red-900"
+            >
+              {requiredConfirmLabel ?? (
+                <>
+                  Ketik tepat <span className="font-mono px-1.5 py-0.5 rounded bg-white border border-red-200">{requiredConfirmText}</span> untuk melanjutkan:
+                </>
+              )}
+            </label>
+            <input
+              id="confirm-exact-text-input"
+              type="text"
+              autoComplete="off"
+              value={typedConfirm}
+              onChange={(e) => setTypedConfirm(e.target.value)}
+              placeholder={requiredConfirmPlaceholder ?? `Ketik ${requiredConfirmText}`}
+              className="w-full px-3 py-2 text-xs font-mono font-semibold border border-red-300 rounded-lg bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-red-400"
+            />
+            {confirmTextMatches ? (
+              <p className="text-[11px] font-medium text-emerald-700 inline-flex items-center gap-1">
+                <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                Konfirmasi cocok — tombol telah diaktifkan.
+              </p>
+            ) : (
+              <p className="text-[11px] text-red-700">
+                Wajib huruf kapital persis: <span className="font-mono font-semibold">{requiredConfirmText}</span>
+              </p>
+            )}
+          </div>
+        )}
+
         <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
           <button
             type="button"
@@ -117,8 +163,8 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
           </button>
           <button
             type="submit"
-            disabled={busy || (withReason && reasonRequired && !reason.trim())}
-            className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg disabled:opacity-50 cursor-pointer ${CONFIRM_BTN_STYLE[tone]}`}
+            disabled={busy || (withReason && reasonRequired && !reason.trim()) || !confirmTextMatches}
+            className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer ${CONFIRM_BTN_STYLE[tone]}`}
           >
             {busy && <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />}
             {busy ? 'Memproses...' : confirmLabel}

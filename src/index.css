@@ -2,154 +2,355 @@
 
 @theme {
   --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
-  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 }
 
 @layer base {
   /* ==============================================================
-     TEMA 1: BIRU ELEGAN (Navy #112238 · Emas #C99A3B · Ivory #FAF8F4)
+     BORDER RADIUS TOKENS (Sharp / Medium / Round)
      ============================================================== */
   :root,
-  html[data-theme='biru-elegan'] {
-    --th-canvas: #FAF8F4;
-    --th-ink: #112238;
-    --th-primary: #112238;
-    --th-primary-hover: #1B3354;
-    --th-primary-surface: #162B46;
-    --th-primary-active: #1E3A5F;
-    --th-primary-border: #2B486E;
-    --th-accent: #C99A3B;
-    --th-accent-hover: #B6862C;
-    --th-accent-on-dark: #F2D58B;
-    --th-accent-on-light: #9A6B16;
-    --th-accent-soft: #FBF5E8;
-    --th-accent-soft-hover: #F3E7CC;
+  html[data-radius='medium'] {
+    --th-radius-sm: 0.25rem;
+    --th-radius-md: 0.375rem;
+    --th-radius-lg: 0.5rem;
+    --th-radius-xl: 0.75rem;
+    --th-radius-2xl: 1rem;
+  }
+
+  html[data-radius='sharp'] {
+    --th-radius-sm: 0px;
+    --th-radius-md: 2px;
+    --th-radius-lg: 2px;
+    --th-radius-xl: 4px;
+    --th-radius-2xl: 4px;
+  }
+
+  html[data-radius='round'] {
+    --th-radius-sm: 0.625rem;
+    --th-radius-md: 0.875rem;
+    --th-radius-lg: 1.125rem;
+    --th-radius-xl: 1.375rem;
+    --th-radius-2xl: 1.75rem;
+  }
+
+  /* ==============================================================
+     TEMA 1: TROPICAL SERENITY (Beach / Ocean)
+     #0B4F6C · #145C9E · #E07A5F · bg #F5EFE6 · Plus Jakarta Sans
+     ============================================================== */
+  :root,
+  html[data-theme='tropical-serenity'] {
+    --th-font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+    --th-font-body: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+    --th-canvas: #F5EFE6;
+    --th-ink: #0E2433;
+    --th-muted-ink: #476072;
+    --th-primary: #0B4F6C;
+    --th-primary-hover: #083B52;
+    --th-primary-surface: #0F5E80;
+    --th-primary-active: #145C9E;
+    --th-primary-border: #2573A8;
+    --th-secondary: #145C9E;
+    --th-accent: #E07A5F;
+    --th-accent-hover: #C96449;
+    --th-accent-on-dark: #F7C8B8;
+    --th-accent-on-light: #B84F36;
+    --th-accent-soft: #FDF0EC;
+    --th-accent-soft-hover: #F8DCD3;
     --th-card: #FFFFFF;
     --th-header-bg: rgba(255, 255, 255, 0.94);
-    --th-surface-muted: #F4EFE6;
-    --th-surface-subtle: #FAF7F0;
-    --th-border: #E7E0D3;
-    --th-border-strong: #D8CEBC;
-    --th-balloon-info-bg: #EFF4FB;
-    --th-balloon-info-border: #C3D4EC;
-    --th-balloon-info-text: #16335B;
-    --th-balloon-warn-bg: #FBF5E8;
-    --th-balloon-warn-bg-strong: #F5E6C4;
-    --th-balloon-warn-border: #D4AF37;
-    --th-balloon-warn-text: #7A520E;
+    --th-surface-muted: #EBE3D7;
+    --th-surface-subtle: #F9F5EF;
+    --th-border: #DFD5C6;
+    --th-border-strong: #CBBFAC;
+    --th-balloon-info-bg: #EBF4FA;
+    --th-balloon-info-border: #B4D2EA;
+    --th-balloon-info-text: #0B4F6C;
+    --th-balloon-warn-bg: #FDF0EC;
+    --th-balloon-warn-bg-strong: #F8DCD3;
+    --th-balloon-warn-border: #E07A5F;
+    --th-balloon-warn-text: #8C3822;
+    --th-balloon-success-bg: #E8F6F3;
+    --th-balloon-success-border: #99D9CC;
+    --th-balloon-success-text: #0B5548;
+    --th-success-solid: #0D6B5B;
+    --th-success-solid-hover: #094F43;
+    --th-balloon-danger-bg: #FEF2F2;
+    --th-balloon-danger-border: #FECACA;
+    --th-balloon-danger-text: #991B1B;
+    --th-danger: #C93A2B;
+    --th-card-shadow: 0 2px 10px 0 rgba(11, 79, 108, 0.07);
+  }
+
+  /* ==============================================================
+     TEMA 2: EMERALD HIGHLANDS (Terraces / Mountains)
+     #1B4332 · #52796F · #6C584C · bg #F8F9F4 · Playfair Display + Inter
+     ============================================================== */
+  html[data-theme='emerald-highlands'] {
+    --th-font-display: "Playfair Display", Georgia, serif;
+    --th-font-body: "Inter", ui-sans-serif, system-ui, sans-serif;
+    --th-canvas: #F8F9F4;
+    --th-ink: #162920;
+    --th-muted-ink: #4A5F55;
+    --th-primary: #1B4332;
+    --th-primary-hover: #133124;
+    --th-primary-surface: #235540;
+    --th-primary-active: #52796F;
+    --th-primary-border: #52796F;
+    --th-secondary: #52796F;
+    --th-accent: #6C584C;
+    --th-accent-hover: #58463C;
+    --th-accent-on-dark: #DDE5B6;
+    --th-accent-on-light: #5C483C;
+    --th-accent-soft: #F3EFEA;
+    --th-accent-soft-hover: #E6DDD3;
+    --th-card: #FFFFFF;
+    --th-header-bg: rgba(248, 249, 244, 0.94);
+    --th-surface-muted: #ECEFE7;
+    --th-surface-subtle: #F4F6F0;
+    --th-border: #DCE1D5;
+    --th-border-strong: #C3CBB8;
+    --th-balloon-info-bg: #EDF3F1;
+    --th-balloon-info-border: #B8CEC7;
+    --th-balloon-info-text: #1B4332;
+    --th-balloon-warn-bg: #F4EFEA;
+    --th-balloon-warn-bg-strong: #E7DDD2;
+    --th-balloon-warn-border: #A99282;
+    --th-balloon-warn-text: #564236;
+    --th-balloon-success-bg: #EBF5EF;
+    --th-balloon-success-border: #9FD0B3;
+    --th-balloon-success-text: #1B4332;
+    --th-success-solid: #1B4332;
+    --th-success-solid-hover: #133124;
+    --th-balloon-danger-bg: #FEF2F2;
+    --th-balloon-danger-border: #FECACA;
+    --th-balloon-danger-text: #991B1B;
+    --th-danger: #B91C1C;
+    --th-card-shadow: 0 2px 10px 0 rgba(27, 67, 50, 0.07);
+  }
+
+  /* ==============================================================
+     TEMA 3: HERITAGE & SOUL (Culture)
+     #9E2A2B · #C9A227 · #2B2D42 · bg #FAF6F0 · Cormorant Garamond + Inter
+     ============================================================== */
+  html[data-theme='heritage-soul'] {
+    --th-font-display: "Cormorant Garamond", Georgia, serif;
+    --th-font-body: "Inter", ui-sans-serif, system-ui, sans-serif;
+    --th-canvas: #FAF6F0;
+    --th-ink: #2B2D42;
+    --th-muted-ink: #585A6E;
+    --th-primary: #9E2A2B;
+    --th-primary-hover: #7F2021;
+    --th-primary-surface: #2B2D42;
+    --th-primary-active: #3B3E59;
+    --th-primary-border: #C9A227;
+    --th-secondary: #2B2D42;
+    --th-accent: #C9A227;
+    --th-accent-hover: #AC871B;
+    --th-accent-on-dark: #F3D97E;
+    --th-accent-on-light: #8C6A0F;
+    --th-accent-soft: #FCF6E6;
+    --th-accent-soft-hover: #F5E8C3;
+    --th-card: #FFFFFF;
+    --th-header-bg: rgba(250, 246, 240, 0.95);
+    --th-surface-muted: #EFE9DF;
+    --th-surface-subtle: #F7F2EA;
+    --th-border: #E2D9C9;
+    --th-border-strong: #CDBEAA;
+    --th-balloon-info-bg: #EEF0F6;
+    --th-balloon-info-border: #C5CADB;
+    --th-balloon-info-text: #2B2D42;
+    --th-balloon-warn-bg: #FCF6E6;
+    --th-balloon-warn-bg-strong: #F4E6BE;
+    --th-balloon-warn-border: #C9A227;
+    --th-balloon-warn-text: #7A5A08;
     --th-balloon-success-bg: #ECFDF5;
     --th-balloon-success-border: #A7F3D0;
     --th-balloon-success-text: #065F46;
-    --th-success-solid: #047857;
-    --th-success-solid-hover: #065F46;
-    --th-balloon-danger-bg: #FEF2F2;
-    --th-balloon-danger-border: #FECACA;
-    --th-balloon-danger-text: #991B1B;
-    --th-danger: #DC2626;
-    --th-card-shadow: 0 2px 6px 0 rgba(17, 34, 56, 0.06);
+    --th-success-solid: #0F6B4E;
+    --th-success-solid-hover: #0B523B;
+    --th-balloon-danger-bg: #FBECEB;
+    --th-balloon-danger-border: #E8B5B5;
+    --th-balloon-danger-text: #8C1F20;
+    --th-danger: #9E2A2B;
+    --th-card-shadow: 0 2px 10px 0 rgba(43, 45, 66, 0.08);
   }
 
   /* ==============================================================
-     TEMA 2: CERIA (Palet Referensi Gambar)
-     Deep Sea Green (#065247) · White (#FFFFFF) · Black (#010101)
-     Manhattan (#F4C194) · Sea Nymph (#7AA4A0) · Dallas (#6B5129)
-     Turbo (#EFE303) · Disco (#931C7A) · Christine (#E67B0F) · Milano Red (#BE0E0C)
+     TEMA 4: HIDDEN GEM VILLAGE (Earth Tones)
+     #5C4033 · #8C6A4A · #D9A05B · bg #F7F3EE · Lora + DM Sans
      ============================================================== */
-  html[data-theme='ceria'] {
-    --th-canvas: #F5F9F8;
-    --th-ink: #010101;
-    --th-primary: #065247;
-    --th-primary-hover: #043E35;
-    --th-primary-surface: #0A6356;
-    --th-primary-active: #0D7868;
-    --th-primary-border: #7AA4A0;
-    --th-accent: #E67B0F;
-    --th-accent-hover: #C86708;
-    --th-accent-on-dark: #EFE303;
-    --th-accent-on-light: #B45A05;
-    --th-accent-soft: #FDF0E2;
-    --th-accent-soft-hover: #F4C194;
+  html[data-theme='hidden-gem-village'] {
+    --th-font-display: "Lora", Georgia, serif;
+    --th-font-body: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+    --th-canvas: #F7F3EE;
+    --th-ink: #3A2820;
+    --th-muted-ink: #6A5344;
+    --th-primary: #5C4033;
+    --th-primary-hover: #463026;
+    --th-primary-surface: #6E4E3E;
+    --th-primary-active: #8C6A4A;
+    --th-primary-border: #A4805C;
+    --th-secondary: #8C6A4A;
+    --th-accent: #D9A05B;
+    --th-accent-hover: #C08943;
+    --th-accent-on-dark: #F4CE97;
+    --th-accent-on-light: #8C5A1E;
+    --th-accent-soft: #FBF1E3;
+    --th-accent-soft-hover: #F2DFC2;
     --th-card: #FFFFFF;
-    --th-header-bg: rgba(255, 255, 255, 0.95);
-    --th-surface-muted: #E6F0EE;
-    --th-surface-subtle: #F2F7F6;
-    --th-border: #BBD3D0;
-    --th-border-strong: #7AA4A0;
-    --th-balloon-info-bg: #F6ECF4;
-    --th-balloon-info-border: #D9A7CE;
-    --th-balloon-info-text: #931C7A;
-    --th-balloon-warn-bg: #FDF0E2;
-    --th-balloon-warn-bg-strong: #F4C194;
-    --th-balloon-warn-border: #E67B0F;
-    --th-balloon-warn-text: #6B5129;
-    --th-balloon-success-bg: #E8F4F2;
-    --th-balloon-success-border: #7AA4A0;
-    --th-balloon-success-text: #065247;
-    --th-success-solid: #065247;
-    --th-success-solid-hover: #043E35;
-    --th-balloon-danger-bg: #FCEAEA;
-    --th-balloon-danger-border: #E59898;
-    --th-balloon-danger-text: #BE0E0C;
-    --th-danger: #BE0E0C;
-    --th-card-shadow: 0 2px 6px 0 rgba(6, 82, 71, 0.08);
+    --th-header-bg: rgba(247, 243, 238, 0.94);
+    --th-surface-muted: #EDE6DD;
+    --th-surface-subtle: #F4EFE8;
+    --th-border: #E0D5C8;
+    --th-border-strong: #C9B9A6;
+    --th-balloon-info-bg: #F3EEE8;
+    --th-balloon-info-border: #D4C3AE;
+    --th-balloon-info-text: #5C4033;
+    --th-balloon-warn-bg: #FBF1E3;
+    --th-balloon-warn-bg-strong: #F2DFC2;
+    --th-balloon-warn-border: #D9A05B;
+    --th-balloon-warn-text: #7A4E1A;
+    --th-balloon-success-bg: #ECF4EC;
+    --th-balloon-success-border: #B4D3B4;
+    --th-balloon-success-text: #27532A;
+    --th-success-solid: #3A6B3E;
+    --th-success-solid-hover: #2C522F;
+    --th-balloon-danger-bg: #FCECE9;
+    --th-balloon-danger-border: #E9B9B0;
+    --th-balloon-danger-text: #8C2D1F;
+    --th-danger: #B03A2E;
+    --th-card-shadow: 0 2px 10px 0 rgba(92, 64, 51, 0.08);
   }
 
   /* ==============================================================
-     TEMA 3: HIJAU MODERN (Hijau Tua #143D2B · Krem/Putih #FAF7F0 · Emas #D4AF37)
+     TEMA 5: ADVENTURE & ADRENALINE (Dark Mode)
+     #121212 · #1F1F1F · accent #FF6B00 · text #FFFFFF · Montserrat
      ============================================================== */
-  html[data-theme='hijau-modern'] {
-    --th-canvas: #FAF7F0;
-    --th-ink: #102B1F;
-    --th-primary: #143D2B;
-    --th-primary-hover: #0E2C1F;
-    --th-primary-surface: #1A4D37;
-    --th-primary-active: #236146;
-    --th-primary-border: #3B7D60;
-    --th-accent: #D4AF37;
-    --th-accent-hover: #B89322;
-    --th-accent-on-dark: #F3D578;
-    --th-accent-on-light: #947112;
-    --th-accent-soft: #FCF6E3;
-    --th-accent-soft-hover: #F5E6B8;
+  html[data-theme='adventure-adrenaline'] {
+    --th-font-display: "Montserrat", ui-sans-serif, system-ui, sans-serif;
+    --th-font-body: "Montserrat", ui-sans-serif, system-ui, sans-serif;
+    --th-canvas: #121212;
+    --th-ink: #FFFFFF;
+    --th-muted-ink: #B3B3B3;
+    --th-primary: #1F1F1F;
+    --th-primary-hover: #2B2B2B;
+    --th-primary-surface: #181818;
+    --th-primary-active: #FF6B00;
+    --th-primary-border: #383838;
+    --th-secondary: #1F1F1F;
+    --th-accent: #FF6B00;
+    --th-accent-hover: #E05E00;
+    --th-accent-on-dark: #FF8C38;
+    --th-accent-on-light: #FF8C38;
+    --th-accent-soft: #2A1D14;
+    --th-accent-soft-hover: #3B2719;
+    --th-card: #1F1F1F;
+    --th-header-bg: rgba(18, 18, 18, 0.94);
+    --th-surface-muted: #2A2A2A;
+    --th-surface-subtle: #181818;
+    --th-border: #333333;
+    --th-border-strong: #4A4A4A;
+    --th-balloon-info-bg: #242424;
+    --th-balloon-info-border: #444444;
+    --th-balloon-info-text: #FF9A4D;
+    --th-balloon-warn-bg: #2B1F14;
+    --th-balloon-warn-bg-strong: #3D2B1B;
+    --th-balloon-warn-border: #FF6B00;
+    --th-balloon-warn-text: #FFB37A;
+    --th-balloon-success-bg: #162920;
+    --th-balloon-success-border: #2B5942;
+    --th-balloon-success-text: #6EE7B7;
+    --th-success-solid: #FF6B00;
+    --th-success-solid-hover: #E05E00;
+    --th-balloon-danger-bg: #2E1818;
+    --th-balloon-danger-border: #6E2E2E;
+    --th-balloon-danger-text: #FCA5A5;
+    --th-danger: #EF4444;
+    --th-card-shadow: 0 4px 16px 0 rgba(0, 0, 0, 0.45);
+    color-scheme: dark;
+  }
+
+  /* ==============================================================
+     TEMA 6: LUXURY WELLNESS (Minimalist)
+     #2C2C2C · #8E8A82 · #C5B9A5 · bg #FCFAF8 · Cormorant Garamond + Plus Jakarta Sans
+     ============================================================== */
+  html[data-theme='luxury-wellness'] {
+    --th-font-display: "Cormorant Garamond", Georgia, serif;
+    --th-font-body: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+    --th-canvas: #FCFAF8;
+    --th-ink: #2C2C2C;
+    --th-muted-ink: #6E6A63;
+    --th-primary: #2C2C2C;
+    --th-primary-hover: #1A1A1A;
+    --th-primary-surface: #3A3835;
+    --th-primary-active: #57544F;
+    --th-primary-border: #8E8A82;
+    --th-secondary: #8E8A82;
+    --th-accent: #C5B9A5;
+    --th-accent-hover: #B0A28B;
+    --th-accent-on-dark: #E8DFCF;
+    --th-accent-on-light: #706758;
+    --th-accent-soft: #F4F0EA;
+    --th-accent-soft-hover: #EAE3D8;
     --th-card: #FFFFFF;
-    --th-header-bg: rgba(250, 247, 240, 0.94);
-    --th-surface-muted: #EFECE1;
-    --th-surface-subtle: #F7F4EA;
-    --th-border: #E2DAC4;
-    --th-border-strong: #CBBF9F;
-    --th-balloon-info-bg: #ECF4EF;
-    --th-balloon-info-border: #B4D1C1;
-    --th-balloon-info-text: #143D2B;
-    --th-balloon-warn-bg: #FCF6E3;
-    --th-balloon-warn-bg-strong: #F5E6B8;
-    --th-balloon-warn-border: #D4AF37;
-    --th-balloon-warn-text: #73560A;
-    --th-balloon-success-bg: #ECFDF5;
-    --th-balloon-success-border: #86EFAC;
-    --th-balloon-success-text: #14532D;
-    --th-success-solid: #166534;
-    --th-success-solid-hover: #14532D;
-    --th-balloon-danger-bg: #FEF2F2;
-    --th-balloon-danger-border: #FECACA;
-    --th-balloon-danger-text: #991B1B;
-    --th-danger: #DC2626;
-    --th-card-shadow: 0 2px 6px 0 rgba(20, 61, 43, 0.07);
+    --th-header-bg: rgba(252, 250, 248, 0.94);
+    --th-surface-muted: #F2EEE9;
+    --th-surface-subtle: #F8F6F2;
+    --th-border: #E5DFD6;
+    --th-border-strong: #CFC6B8;
+    --th-balloon-info-bg: #F3F2EF;
+    --th-balloon-info-border: #D5D0C8;
+    --th-balloon-info-text: #2C2C2C;
+    --th-balloon-warn-bg: #F6F2EB;
+    --th-balloon-warn-bg-strong: #EBE3D7;
+    --th-balloon-warn-border: #C5B9A5;
+    --th-balloon-warn-text: #595043;
+    --th-balloon-success-bg: #EEF4F0;
+    --th-balloon-success-border: #C1D4C6;
+    --th-balloon-success-text: #2E4D37;
+    --th-success-solid: #3F5947;
+    --th-success-solid-hover: #2E4234;
+    --th-balloon-danger-bg: #FBF1F0;
+    --th-balloon-danger-border: #E8C6C3;
+    --th-balloon-danger-text: #7D2E29;
+    --th-danger: #9B3A33;
+    --th-card-shadow: 0 2px 12px 0 rgba(44, 44, 44, 0.05);
   }
 
   body {
-    font-family: var(--font-sans);
+    font-family: var(--th-font-body, var(--font-sans));
     background-color: var(--th-canvas);
     color: var(--th-ink);
   }
 
   h1, h2, h3, h4 {
-    font-family: var(--font-display);
+    font-family: var(--th-font-display, var(--font-display));
   }
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+/* ================================================================
+   DYNAMIC BORDER RADIUS MAPPING (Sharp / Medium / Round)
+   ================================================================ */
+html[data-radius] .rounded-sm:not(.rounded-full):not(.shift-matrix-preserve) {
+  border-radius: var(--th-radius-sm);
+}
+html[data-radius] .rounded-md:not(.rounded-full):not(.shift-matrix-preserve) {
+  border-radius: var(--th-radius-md);
+}
+html[data-radius] .rounded-lg:not(.rounded-full):not(.shift-matrix-preserve) {
+  border-radius: var(--th-radius-lg);
+}
+html[data-radius] .rounded-xl:not(.rounded-full):not(.shift-matrix-preserve) {
+  border-radius: var(--th-radius-xl);
+}
+html[data-radius] .rounded-2xl:not(.rounded-full):not(.shift-matrix-preserve) {
+  border-radius: var(--th-radius-2xl);
 }
 
 /* ================================================================
@@ -170,6 +371,34 @@ html[data-theme] .hover\:text-\[\#112238\]:hover {
 
 html[data-theme] .text-slate-900 {
   color: var(--th-ink);
+}
+
+/* Dark mode secondary text & input readability */
+html[data-color-scheme='dark'] .text-slate-800,
+html[data-color-scheme='dark'] .text-slate-700 {
+  color: #E5E5E5;
+}
+html[data-color-scheme='dark'] .text-slate-600,
+html[data-color-scheme='dark'] .text-slate-500 {
+  color: #B0B0B0;
+}
+html[data-color-scheme='dark'] .text-slate-400 {
+  color: #8E8E8E;
+}
+html[data-color-scheme='dark'] input,
+html[data-color-scheme='dark'] select,
+html[data-color-scheme='dark'] textarea {
+  background-color: #1A1A1A;
+  color: #FFFFFF;
+  border-color: #3D3D3D;
+}
+html[data-color-scheme='dark'] input::placeholder,
+html[data-color-scheme='dark'] textarea::placeholder {
+  color: #8A8A8A;
+}
+html[data-color-scheme='dark'] .divide-slate-100 > :not(:first-child),
+html[data-color-scheme='dark'] .divide-slate-200 > :not(:first-child) {
+  border-color: #2E2E2E;
 }
 
 /* 2. Cards, Headers & Content Containers */
@@ -202,7 +431,8 @@ html[data-theme] .hover\:bg-slate-50:hover:not(.shift-matrix-preserve) {
 }
 
 html[data-theme] .border-\[\#E7E0D3\],
-html[data-theme] .border-slate-200:not(.shift-matrix-preserve) {
+html[data-theme] .border-slate-200:not(.shift-matrix-preserve),
+html[data-theme] .border-slate-100:not(.shift-matrix-preserve) {
   border-color: var(--th-border);
 }
 
@@ -216,6 +446,17 @@ html[data-theme] .bg-\[\#112238\],
 html[data-theme] .bg-\[\#0B1726\],
 html[data-theme] .bg-slate-900 {
   background-color: var(--th-primary);
+}
+
+html[data-color-scheme='dark'] button.bg-\[\#112238\],
+html[data-color-scheme='dark'] button.bg-slate-900 {
+  background-color: var(--th-accent);
+  color: #FFFFFF;
+}
+
+html[data-color-scheme='dark'] button.bg-\[\#112238\]:hover,
+html[data-color-scheme='dark'] button.bg-slate-900:hover {
+  background-color: var(--th-accent-hover);
 }
 
 html[data-theme] .hover\:bg-\[\#1B3352\]:hover,
@@ -264,7 +505,7 @@ html[data-theme] .fill-\[\#F2D58B\] {
 
 html[data-theme] .bg-\[\#F2D58B\] {
   background-color: var(--th-accent-on-dark);
-  color: #010101;
+  color: #121212;
 }
 
 html[data-theme] .hover\:bg-\[\#E6C77A\]:hover {
@@ -293,15 +534,26 @@ html[data-theme] .hover\:ring-\[\#C99A3B\]:hover {
   --tw-ring-color: var(--th-accent);
 }
 
-/* 5. Primary Action Buttons & Info Balloons (Blue -> Theme Primary/Info) */
+/* 5. Primary Action Buttons & Info Balloons */
 html[data-theme] .bg-blue-700,
 html[data-theme] .bg-blue-600 {
   background-color: var(--th-primary);
 }
 
+html[data-color-scheme='dark'] .bg-blue-700,
+html[data-color-scheme='dark'] .bg-blue-600 {
+  background-color: var(--th-accent);
+  color: #FFFFFF;
+}
+
 html[data-theme] .hover\:bg-blue-800:hover,
 html[data-theme] .hover\:bg-blue-700:hover {
   background-color: var(--th-primary-hover);
+}
+
+html[data-color-scheme='dark'] .hover\:bg-blue-800:hover,
+html[data-color-scheme='dark'] .hover\:bg-blue-700:hover {
+  background-color: var(--th-accent-hover);
 }
 
 html[data-theme] .text-blue-700,
@@ -328,7 +580,13 @@ html[data-theme] .border-blue-700:not(.shift-matrix-preserve) {
   border-color: var(--th-primary);
 }
 
-/* 6. Accent & Warning Text Balloons / Callouts (Amber & Sand -> Theme Accent Balloons) */
+html[data-color-scheme='dark'] .border-blue-600:not(.shift-matrix-preserve),
+html[data-color-scheme='dark'] .border-blue-700:not(.shift-matrix-preserve) {
+  border-color: var(--th-accent);
+  --tw-ring-color: var(--th-accent);
+}
+
+/* 6. Accent & Warning Text Balloons / Callouts */
 html[data-theme] .bg-\[\#FBF5E8\],
 html[data-theme] .bg-amber-50:not(.shift-matrix-preserve),
 html[data-theme] .bg-amber-50\/50:not(.shift-matrix-preserve),

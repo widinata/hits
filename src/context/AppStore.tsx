@@ -396,7 +396,7 @@ interface AppContextValue {
     newPassword: string;
     confirmPassword: string;
   }) => Promise<ActionResult>;
-  resetDemoDatabase: () => Promise<ActionResult>;
+  resetDemoDatabase: (confirmationText?: string) => Promise<ActionResult>;
 
   // Role Workflow & CRUD Extensions
   assignStudentTeacher: (studentId: string, teacherId?: string) => Promise<ActionResult>;
@@ -1382,8 +1382,8 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
   const changeOwnPassword: AppContextValue['changeOwnPassword'] = (input) =>
     apiAction('/api/actions/profile/password', 'PATCH', input);
 
-  const resetDemoDatabase = async (): Promise<ActionResult> =>
-    apiAction('/api/actions/reset-demo', 'POST');
+  const resetDemoDatabase = async (confirmationText?: string): Promise<ActionResult> =>
+    apiAction('/api/actions/reset-demo', 'POST', { confirmationText });
 
   const assignStudentTeacher: AppContextValue['assignStudentTeacher'] = (
     studentId,

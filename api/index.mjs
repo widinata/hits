@@ -4205,8 +4205,27 @@ async function ensureSeededIfEmpty() {
   })();
   return seedPromise;
 }
-async function resetAllToSeedData() {
+async function resetAllToSeedData(actor) {
   try {
+    const { snapshot, summary } = await captureFullDatabaseSnapshot();
+    const now = /* @__PURE__ */ new Date();
+    const stamp = now.toISOString().slice(0, 19);
+    const displayStamp = stamp.replace("T", " ");
+    const year = now.getFullYear();
+    const month = now.getMonth() + 1;
+    const academicYear = month >= 7 ? `${year}/${year + 1}` : `${year - 1}/${year}`;
+    const archiveId = `arc-pre-reset-${Date.now()}`;
+    const archiveTitle = `Auto-Backup Sebelum Reset Demo (${displayStamp})`;
+    await db.insert(sessionArchives).values({
+      id: archiveId,
+      title: archiveTitle,
+      academicYear,
+      createdAt: stamp,
+      createdByUserId: actor?.id ?? "system",
+      createdByName: actor?.name ?? "Super Admin",
+      summaryJson: summary,
+      snapshotJson: snapshot
+    });
     await db.delete(journalReviews);
     await db.delete(dailyJournals);
     await db.delete(teacherVisits);
@@ -4229,6 +4248,26 @@ async function resetAllToSeedData() {
     await db.delete(users);
     seedPromise = null;
     await seedDatabaseRows();
+    await db.insert(activityLogs).values({
+      id: `log-reset-${Date.now()}`,
+      timestamp: stamp,
+      userId: actor?.id ?? "usr-super",
+      userName: actor?.name ?? "Super Admin",
+      userRole: actor?.role ?? "super_admin",
+      action: "Reset Data Demo (dengan Auto-Backup)",
+      module: "Sistem",
+      recordId: archiveId,
+      beforeData: `User:${summary.totalUsers}, Siswa:${summary.totalStudents}, Lokasi:${summary.totalLocations}, Absen:${summary.totalAttendance}, Jurnal:${summary.totalJournals}`,
+      afterData: `Auto-backup tersimpan di "${archiveTitle}" \xB7 Database direset ke data awal`,
+      reason: "Konfirmasi manual RESET oleh Super Admin dengan pengaman auto-backup",
+      ipAddress: "server",
+      device: "System Guard",
+      result: "Berhasil",
+      approvalId: null,
+      isFlagged: true,
+      flagLabel: "Auto-Backup & Reset Demo"
+    });
+    return { archiveId, archiveTitle, summary };
   } catch (error) {
     console.error("Failed resetting Cloud SQL seed data:", error);
     throw new Error("Failed to reset database.", { cause: error });
@@ -11266,12 +11305,23 @@ function createApiApp() {
   app.post("/api/actions/reset-demo", requireAuth, async (req, res) => {
     const actor = requireRole(req, res, ["super_admin"]);
     if (!actor) return;
+    const confirmationText = String(req.body?.confirmationText ?? "").trim();
+    if (confirmationText !== "RESET") {
+      return res.status(400).json({
+        ok: false,
+        message: 'Konfirmasi wajib: ketik tepat kata "RESET" untuk menjalankan reset data demo.'
+      });
+    }
     try {
-      await resetAllToSeedData();
+      const backup = await resetAllToSeedData({
+        id: actor.id,
+        name: actor.name,
+        role: actor.role
+      });
       const state = await loadScopedDatabaseState(actor);
       return res.json({
         ok: true,
-        message: "Database direset ke data awal Program HITS.",
+        message: `Auto-backup otomatis tersimpan sebagai "${backup.archiveTitle}". Database telah direset ke data awal Program HITS dan dapat dipulihkan kapan saja dari menu Arsip Sesi.`,
         state,
         user: actor
       });

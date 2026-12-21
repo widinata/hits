@@ -269,8 +269,39 @@ export async function ensureSeededIfEmpty(): Promise<void> {
   return seedPromise;
 }
 
-export async function resetAllToSeedData(): Promise<void> {
+export async function resetAllToSeedData(actor?: {
+  id: string;
+  name: string;
+  role?: RoleCode;
+}): Promise<{
+  archiveId: string;
+  archiveTitle: string;
+  summary: SessionArchiveSummary;
+}> {
   try {
+    // 1. Capture full snapshot and persist auto-backup BEFORE deleting any row.
+    const { snapshot, summary } = await captureFullDatabaseSnapshot();
+    const now = new Date();
+    const stamp = now.toISOString().slice(0, 19);
+    const displayStamp = stamp.replace('T', ' ');
+    const year = now.getFullYear();
+    const month = now.getMonth() + 1;
+    const academicYear = month >= 7 ? `${year}/${year + 1}` : `${year - 1}/${year}`;
+    const archiveId = `arc-pre-reset-${Date.now()}`;
+    const archiveTitle = `Auto-Backup Sebelum Reset Demo (${displayStamp})`;
+
+    await db.insert(sessionArchives).values({
+      id: archiveId,
+      title: archiveTitle,
+      academicYear,
+      createdAt: stamp,
+      createdByUserId: actor?.id ?? 'system',
+      createdByName: actor?.name ?? 'Super Admin',
+      summaryJson: summary,
+      snapshotJson: snapshot as unknown as Record<string, unknown>,
+    });
+
+    // 2. Now safely reset operational & master tables (session_archives is preserved).
     await db.delete(journalReviews);
     await db.delete(dailyJournals);
     await db.delete(teacherVisits);
@@ -293,6 +324,29 @@ export async function resetAllToSeedData(): Promise<void> {
     await db.delete(users);
     seedPromise = null;
     await seedDatabaseRows();
+
+    // 3. Record fresh audit entry pointing directly to the preserved auto-backup.
+    await db.insert(activityLogs).values({
+      id: `log-reset-${Date.now()}`,
+      timestamp: stamp,
+      userId: actor?.id ?? 'usr-super',
+      userName: actor?.name ?? 'Super Admin',
+      userRole: actor?.role ?? 'super_admin',
+      action: 'Reset Data Demo (dengan Auto-Backup)',
+      module: 'Sistem',
+      recordId: archiveId,
+      beforeData: `User:${summary.totalUsers}, Siswa:${summary.totalStudents}, Lokasi:${summary.totalLocations}, Absen:${summary.totalAttendance}, Jurnal:${summary.totalJournals}`,
+      afterData: `Auto-backup tersimpan di "${archiveTitle}" · Database direset ke data awal`,
+      reason: 'Konfirmasi manual RESET oleh Super Admin dengan pengaman auto-backup',
+      ipAddress: 'server',
+      device: 'System Guard',
+      result: 'Berhasil',
+      approvalId: null,
+      isFlagged: true,
+      flagLabel: 'Auto-Backup & Reset Demo',
+    });
+
+    return { archiveId, archiveTitle, summary };
   } catch (error) {
     console.error('Failed resetting Cloud SQL seed data:', error);
     throw new Error('Failed to reset database.', { cause: error });

@@ -35,7 +35,7 @@ export const ThemeSwitcher: React.FC<{
             className="w-full pl-7 pr-2.5 py-2 text-xs font-semibold border border-[#2B486E] rounded-lg bg-[#182E4B] text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#C99A3B] cursor-pointer"
           >
             {THEME_OPTIONS.map((opt) => (
-              <option key={opt.id} value={opt.id} className="bg-white text-slate-900">
+              <option key={opt.id} value={opt.id} className="bg-slate-900 text-slate-100">
                 {opt.label}
               </option>
             ))}
@@ -49,7 +49,7 @@ export const ThemeSwitcher: React.FC<{
 
   return (
     <div
-      className={`inline-flex items-center gap-1.5 rounded-lg border border-[#E7E0D3] bg-[#FAF8F4] ${
+      className={`inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 ${
         isCompact ? 'px-2 py-1' : 'px-2.5 py-1.5'
       } ${className}`}
     >
@@ -63,7 +63,7 @@ export const ThemeSwitcher: React.FC<{
       <span
         className="w-2.5 h-2.5 rounded-full border border-black/20 shrink-0"
         style={{
-          background: `linear-gradient(135deg, ${activeOption.swatches[0]} 50%, ${activeOption.swatches[1]} 50%)`,
+          background: `linear-gradient(135deg, ${activeOption.swatches[0]} 50%, ${activeOption.swatches[2]} 50%)`,
         }}
         aria-hidden="true"
       />
@@ -72,7 +72,7 @@ export const ThemeSwitcher: React.FC<{
         aria-label="Pilih tema warna"
         value={theme}
         onChange={(e) => setTheme(e.target.value as ThemeId)}
-        className={`bg-white text-[#112238] border border-[#D8CEBC] rounded-md font-semibold focus:outline-none focus:ring-2 focus:ring-[#B6862C] cursor-pointer ${
+        className={`bg-white text-slate-900 border border-slate-300 rounded-md font-semibold focus:outline-none focus:ring-2 focus:ring-[#B6862C] cursor-pointer ${
           isCompact ? 'px-2 py-1 text-[11px]' : 'px-2.5 py-1 text-xs'
         }`}
       >
