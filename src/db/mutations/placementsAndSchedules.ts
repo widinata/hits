@@ -3,6 +3,7 @@ import { addDaysIso, getTodayIsoDate } from '../../data/seedData.ts';
 import {
   buildNamedSupervisorReminder,
   detectPlacementAndShiftConflict,
+  generateDefaultPlacementSchedules,
   MAX_ATTENDANCE_RADIUS_METERS,
   normalizeBulkDivisionAssignments,
   normalizeUniqueIdSelection,
@@ -38,6 +39,114 @@ import {
   resolveStudentSupervisorsForReminder,
   type MutationResult,
 } from './shared.ts';
+
+async function syncDefaultSchedulesForPlacement(
+  plc: {
+    id: string;
+    studentId: string;
+    locationId: string;
+    startDate: string;
+    endDate: string;
+    shiftName: string;
+    checkInStart: string;
+    checkOutEnd: string;
+    assignedDivision?: string | null;
+  },
+  options: { replaceFuture: boolean }
+): Promise<{ created: number; updated: number; shiftName: string; startTime: string; endTime: string }> {
+  const today = getTodayIsoDate();
+  const locShiftRows = await db
+    .select()
+    .from(locationShifts)
+    .where(eq(locationShifts.locationId, plc.locationId));
+
+  const matchedShift = locShiftRows.find(
+    (s) => s.shiftName.trim().toLowerCase() === (plc.shiftName ?? '').trim().toLowerCase()
+  );
+  const fallbackShift = matchedShift ?? locShiftRows[0] ?? null;
+
+  const shiftName =
+    matchedShift?.shiftName ||
+    plc.shiftName?.trim() ||
+    fallbackShift?.shiftName ||
+    'Pagi (08:00 - 16:00)';
+  const startTime =
+    matchedShift?.startTime ||
+    plc.checkInStart?.trim() ||
+    fallbackShift?.startTime ||
+    '08:00';
+  const endTime =
+    matchedShift?.endTime ||
+    plc.checkOutEnd?.trim() ||
+    fallbackShift?.endTime ||
+    '16:00';
+
+  const rangeStart = plc.startDate && plc.startDate > today ? plc.startDate : today;
+  const rangeEnd =
+    plc.endDate && plc.endDate >= rangeStart ? plc.endDate : addDaysIso(rangeStart, 60);
+
+  const drafts = generateDefaultPlacementSchedules({
+    startDate: rangeStart,
+    endDate: rangeEnd,
+    shiftName,
+    startTime,
+    endTime,
+    maxDays: 180,
+  });
+  if (drafts.length === 0) {
+    return { created: 0, updated: 0, shiftName, startTime, endTime };
+  }
+
+  const existingRows = await db
+    .select()
+    .from(schedules)
+    .where(eq(schedules.studentId, plc.studentId));
+  const existingByDate = new Map(existingRows.map((row) => [row.date, row]));
+
+  const toInsert: typeof schedules.$inferInsert[] = [];
+  let updated = 0;
+
+  for (const draft of drafts) {
+    const existing = existingByDate.get(draft.date);
+    if (existing) {
+      if (options.replaceFuture) {
+        await db
+          .update(schedules)
+          .set({
+            placementId: plc.id,
+            shiftName: draft.shiftName,
+            startTime: draft.startTime,
+            endTime: draft.endTime,
+            taskRole: draft.isHoliday ? null : plc.assignedDivision ?? existing.taskRole ?? null,
+            isHoliday: draft.isHoliday,
+          })
+          .where(eq(schedules.id, existing.id));
+        updated++;
+      }
+    } else {
+      toInsert.push({
+        id: `sch-${plc.studentId}-${draft.date}-${Math.random().toString(36).slice(2, 6)}`,
+        placementId: plc.id,
+        studentId: plc.studentId,
+        date: draft.date,
+        shiftName: draft.shiftName,
+        startTime: draft.startTime,
+        endTime: draft.endTime,
+        taskRole: draft.isHoliday ? null : plc.assignedDivision ?? null,
+        isHoliday: draft.isHoliday,
+      });
+    }
+  }
+
+  if (toInsert.length > 0) {
+    const chunkSize = 100;
+    for (let i = 0; i < toInsert.length; i += chunkSize) {
+      await db.insert(schedules).values(toInsert.slice(i, i + chunkSize));
+    }
+  }
+
+  return { created: toInsert.length, updated, shiftName, startTime, endTime };
+}
 
 export async function refreshLocationQrDb(
   actor: User,
@@ -765,45 +874,18 @@ export async function savePlacementDb(
       await db.insert(placements).values(payload);
     }
 
-    if (effectiveStatus === 'Aktif') {
-      const [todaySch] = await db
-        .select()
-        .from(schedules)
-        .where(and(eq(schedules.studentId, input.studentId), eq(schedules.date, today)))
-        .limit(1);
-
-      if (todaySch) {
-        await db
-          .update(schedules)
-          .set({
-            placementId: plcId,
-            shiftName: input.shiftName,
-            startTime: input.checkInStart,
-            endTime: input.checkOutEnd,
-            ...(resolvedDivision ? { taskRole: resolvedDivision } : {}),
-          })
-          .where(eq(schedules.id, todaySch.id));
-      } else {
-        await db.insert(schedules).values({
-          id: `sch-${input.studentId}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          placementId: plcId,
-          studentId: input.studentId,
-          date: today,
-          shiftName: input.shiftName,
-          startTime: input.checkInStart,
-          endTime: input.checkOutEnd,
-          taskRole: resolvedDivision,
-          isHoliday: false,
-        });
-      }
-    }
-
     const shiftChanged = Boolean(
       existing &&
         (existing.shiftName !== input.shiftName ||
           existing.checkInStart !== input.checkInStart ||
           existing.checkOutEnd !== input.checkOutEnd)
     );
+    if (effectiveStatus === 'Aktif') {
+      const shouldReplace = Boolean(
+        !existing || existing.status !== 'Aktif' || locationChanged || shiftChanged
+      );
+      await syncDefaultSchedulesForPlacement(payload, { replaceFuture: shouldReplace });
+    }
     const flagLabel =
       pulledLocationsSummary.length > 0
         ? 'Penarikan & Pemindahan Siswa'
@@ -1745,26 +1827,23 @@ export async function validatePlacementByAdminDb(
       })
       .where(eq(placements.id, plc.id));
 
+    let scheduleSyncSummary = '';
     if (nextStatus === 'Aktif') {
-      const today = getTodayIsoDate();
-      const [todaySch] = await db
-        .select()
-        .from(schedules)
-        .where(and(eq(schedules.studentId, plc.studentId), eq(schedules.date, today)))
-        .limit(1);
-      if (!todaySch) {
-        await db.insert(schedules).values({
-          id: `sch-${plc.studentId}-${Date.now()}`,
-          placementId: plc.id,
+      const syncResult = await syncDefaultSchedulesForPlacement(
+        {
+          id: plc.id,
           studentId: plc.studentId,
-          date: today,
+          locationId: plc.locationId,
+          startDate: plc.startDate,
+          endDate: plc.endDate,
           shiftName: plc.shiftName,
-          startTime: plc.checkInStart,
-          endTime: plc.checkOutEnd,
-          taskRole: plc.assignedDivision ?? null,
-          isHoliday: false,
-        });
-      }
+          checkInStart: plc.checkInStart,
+          checkOutEnd: plc.checkOutEnd,
+          assignedDivision: plc.assignedDivision,
+        },
+        { replaceFuture: true }
+      );
+      scheduleSyncSummary = ` · Jadwal default otomatis: ${syncResult.shiftName} (${syncResult.startTime}–${syncResult.endTime}, Minggu Libur, ${syncResult.created} dibuat / ${syncResult.updated} diperbarui)`;
     }
 
     const [stu] = await db
@@ -1779,7 +1858,7 @@ export async function validatePlacementByAdminDb(
         module: 'Penempatan',
         recordId: plc.id,
         beforeData: `Status: ${plc.status}`,
-        afterData: `${stu?.name ?? plc.studentId} · Status: ${nextStatus}`,
+        afterData: `${stu?.name ?? plc.studentId} · Status: ${nextStatus}${scheduleSyncSummary}`,
         reason:
           input.note?.trim() ||
           (actor.role === 'super_admin'
@@ -1800,7 +1879,7 @@ export async function validatePlacementByAdminDb(
       ok: true,
       message:
         nextStatus === 'Aktif'
-          ? `Penempatan ${stu?.name ?? 'siswa'} dikonfirmasi oleh ${confirmerLabel} dan berstatus Aktif.`
+          ? `Penempatan ${stu?.name ?? 'siswa'} dikonfirmasi oleh ${confirmerLabel} dan berstatus Aktif. Jadwal default sesuai shift tempat praktik (hari Minggu Libur) telah dibuat otomatis.`
           : `Penempatan ${stu?.name ?? 'siswa'} ditandai Ditolak oleh ${confirmerLabel}.`,
     };
   } catch (error) {

@@ -77,9 +77,14 @@ import {
 import { students, users } from './db/schema.ts';
 import {
   APP_VERSION,
+  formatStudentClassAndMajor,
+  getNextAdminKeyCode,
   normalizeIdentityKey,
+  STUDENT_CLASS_LEVELS,
+  STUDENT_MAJOR_GROUPS,
   validateRegistrationFields,
-  validateStudentNik,
+  type StudentClassLevel,
+  type StudentMajorGroup,
 } from './domain/rules.ts';
 import type { RoleCode, User } from './domain/types.ts';
 import { verifyCronRequestAuthorization } from './lib/cronScheduler.ts';
@@ -503,14 +508,16 @@ export function createApiApp(): express.Express {
         });
       }
 
-      const rawNik = String(req.body?.nik ?? '').trim();
+      const rawClassName = String(req.body?.className ?? '').trim().toUpperCase();
+      const rawMajor = String(req.body?.major ?? '').trim().toUpperCase();
       const input = {
         name: String(req.body?.name ?? ''),
         email: String(req.body?.email ?? ''),
         phone: String(req.body?.phone ?? ''),
         password: String(req.body?.password ?? ''),
         identityNumber: String(req.body?.identityNumber ?? ''),
-        nik: rawNik,
+        className: rawRole === 'siswa' ? rawClassName : undefined,
+        major: rawRole === 'siswa' ? rawMajor : undefined,
         role: rawRole as RoleCode,
       };
 
@@ -519,19 +526,12 @@ export function createApiApp(): express.Express {
         return res.status(400).json({ ok: false, message: validationErr });
       }
 
-      let normalizedNik: string | null = null;
-      if (input.role === 'siswa') {
-        const nikCheck = validateStudentNik(rawNik, { required: Boolean(rawNik) });
-        if (!nikCheck.valid) {
-          return res.status(400).json({ ok: false, message: nikCheck.error });
-        }
-        normalizedNik = nikCheck.normalized;
-      }
-
       const cleanEmail = input.email.trim().toLowerCase();
       const [existing, allUsers, allStudents] = await Promise.all([
         findUserRecordByEmail(cleanEmail),
-        input.role === 'siswa' ? db.select().from(users) : Promise.resolve([]),
+        input.role === 'siswa' || input.role === 'admin_industri'
+          ? db.select().from(users)
+          : Promise.resolve([]),
         input.role === 'siswa' ? db.select().from(students) : Promise.resolve([]),
       ]);
       if (existing) {
@@ -539,8 +539,13 @@ export function createApiApp(): express.Express {
           .status(400)
           .json({ ok: false, message: 'Email sudah terdaftar di sistem.' });
       }
+
+      let resolvedIdentityNumber = input.identityNumber.trim();
+      let registeredClass: string | null = null;
+      let registeredMajor: string | null = null;
+
       if (input.role === 'siswa') {
-        const nisKey = normalizeIdentityKey(input.identityNumber);
+        const nisKey = normalizeIdentityKey(resolvedIdentityNumber);
         const dupStuNis = allStudents.find((s) => normalizeIdentityKey(s.nis) === nisKey);
         const dupUserNis = allUsers.find(
           (u) => u.role === 'siswa' && normalizeIdentityKey(u.identityNumber) === nisKey
@@ -548,19 +553,20 @@ export function createApiApp(): express.Express {
         if (dupStuNis || dupUserNis) {
           return res.status(409).json({
             ok: false,
-            message: `NIS siswa "${input.identityNumber.trim()}" sudah terdaftar di sistem. Satu siswa tidak boleh memiliki akun ganda.`,
+            message: `NIS siswa "${resolvedIdentityNumber}" sudah terdaftar di sistem. Satu siswa tidak boleh memiliki akun ganda.`,
           });
         }
-        if (normalizedNik) {
-          const dupStuNik = allStudents.find((s) => s.nik === normalizedNik);
-          const dupUserNik = allUsers.find((u) => u.nik === normalizedNik);
-          if (dupStuNik || dupUserNik) {
-            return res.status(409).json({
-              ok: false,
-              message: `NIK siswa "${normalizedNik}" sudah terdaftar di sistem. Satu NIK hanya dapat digunakan untuk satu akun siswa.`,
-            });
-          }
-        }
+        registeredClass = STUDENT_CLASS_LEVELS.includes(rawClassName as StudentClassLevel)
+          ? rawClassName
+          : null;
+        registeredMajor = STUDENT_MAJOR_GROUPS.includes(rawMajor as StudentMajorGroup)
+          ? rawMajor
+          : null;
+      } else if (input.role === 'admin_industri') {
+        const adminCodes = allUsers
+          .filter((u) => u.role === 'admin_industri')
+          .map((u) => u.identityNumber);
+        resolvedIdentityNumber = getNextAdminKeyCode(adminCodes);
       }
 
       const ts = new Date().toISOString().slice(0, 19);
@@ -575,11 +581,20 @@ export function createApiApp(): express.Express {
         passwordHash: hashPassword(input.password),
         role: input.role,
         status: 'pending_approval',
-        identityNumber: input.identityNumber.trim(),
-        nik: normalizedNik,
+        identityNumber: resolvedIdentityNumber,
+        nik: null,
+        registeredClass,
+        registeredMajor,
         otpVerified: true,
         createdAt: ts,
       });
+
+      const detailSummary =
+        input.role === 'siswa'
+          ? `Role: siswa · NIS: ${resolvedIdentityNumber} · Kelas: ${formatStudentClassAndMajor(registeredClass, registeredMajor)}`
+          : input.role === 'admin_industri'
+          ? `Role: admin_industri · Kode Admin: ${resolvedIdentityNumber}`
+          : `Role: guru · NIP: ${resolvedIdentityNumber}`;
 
       await insertActivityLog({
         id: `log-${Date.now()}`,
@@ -591,7 +606,7 @@ export function createApiApp(): express.Express {
         module: 'Akun',
         recordId: targetUserId,
         beforeData: null,
-        afterData: `Role diminta: ${input.role} · NIK: ${normalizedNik ?? '-'} · Status: pending_approval`,
+        afterData: `${detailSummary} · Status: pending_approval`,
         reason: 'Pendaftaran mandiri pengguna menunggu persetujuan Super Admin',
         ipAddress: req.ip || 'web-client',
         device: 'Web Browser',
@@ -601,7 +616,9 @@ export function createApiApp(): express.Express {
       return res.json({
         ok: true,
         message:
-          'Pendaftaran akun berhasil dikirim! Akun Anda kini berstatus Menunggu Persetujuan Super Admin.',
+          input.role === 'admin_industri'
+            ? `Pendaftaran berhasil! Kode unik admin Anda adalah ${resolvedIdentityNumber}. Akun menunggu persetujuan Super Admin.`
+            : 'Pendaftaran akun berhasil dikirim! Akun Anda kini berstatus Menunggu Persetujuan Super Admin.',
       });
     } catch (error: any) {
       console.error('Register error:', error);

@@ -101,6 +101,8 @@ function sanitizeUser(u: {
   status: string;
   identityNumber: string;
   nik?: string | null;
+  registeredClass?: string | null;
+  registeredMajor?: string | null;
   otpVerified: boolean;
   avatarUrl?: string | null;
   createdAt: string;
@@ -117,6 +119,8 @@ function sanitizeUser(u: {
     status: safeStatus,
     identityNumber: u.identityNumber,
     nik: u.nik ?? null,
+    registeredClass: u.registeredClass ?? null,
+    registeredMajor: u.registeredMajor ?? null,
     otpVerified: u.otpVerified,
     avatarUrl: u.avatarUrl ?? null,
     createdAt: u.createdAt,

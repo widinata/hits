@@ -66,6 +66,8 @@ var init_schema = __esm({
         // pending_approval | active | locked
         identityNumber: text("identity_number").notNull(),
         nik: text("nik"),
+        registeredClass: text("registered_class"),
+        registeredMajor: text("registered_major"),
         otpVerified: boolean("otp_verified").notNull().default(false),
         avatarUrl: text("avatar_url"),
         createdAt: text("created_at").notNull()
@@ -729,7 +731,7 @@ function createSeedDatabase() {
       passwordHash: "hits2026",
       role: "admin_industri",
       status: "active",
-      identityNumber: "MENTOR-MAYA-01",
+      identityNumber: "adminhits0001",
       otpVerified: true,
       createdAt: `${dMinus5}T07:15:00`
     },
@@ -741,7 +743,7 @@ function createSeedDatabase() {
       passwordHash: "hits2026",
       role: "admin_industri",
       status: "active",
-      identityNumber: "MENTOR-MULIA-02",
+      identityNumber: "adminhits0002",
       otpVerified: true,
       createdAt: `${dMinus5}T07:20:00`
     },
@@ -753,7 +755,7 @@ function createSeedDatabase() {
       passwordHash: "hits2026",
       role: "admin_industri",
       status: "active",
-      identityNumber: "MENTOR-PADMA-03",
+      identityNumber: "adminhits0003",
       otpVerified: true,
       createdAt: `${dMinus5}T07:22:00`
     },
@@ -825,7 +827,7 @@ function createSeedDatabase() {
       passwordHash: "hits2026",
       role: "admin_industri",
       status: "pending_approval",
-      identityNumber: "MENTOR-MAYA-09",
+      identityNumber: "adminhits0004",
       otpVerified: true,
       createdAt: `${today}T06:45:00`
     }
@@ -2640,6 +2642,60 @@ function validateStudentNik(raw, options) {
   }
   return { valid: true, normalized: digitsOnly, error: null };
 }
+function formatStudentClassAndMajor(classLevel, majorGroup) {
+  const cls = String(classLevel ?? "").trim();
+  const maj = String(majorGroup ?? "").trim();
+  if (cls && maj) return `${cls} ${maj}`;
+  return cls || maj || "XII P1";
+}
+function formatAdminKeyCode(seq) {
+  const safeSeq = Number.isFinite(seq) && seq >= 1 ? Math.floor(seq) : 1;
+  return `adminhits${String(safeSeq).padStart(4, "0")}`;
+}
+function isCanonicalAdminKeyCode(raw) {
+  return /^adminhits\d{4,}$/i.test(String(raw ?? "").trim());
+}
+function getNextAdminKeyCode(existingCodes) {
+  let maxSeq = 0;
+  for (const code of existingCodes) {
+    const match = /^adminhits(\d{4,})$/i.exec(String(code ?? "").trim());
+    if (match) {
+      const parsed = Number.parseInt(match[1], 10);
+      if (Number.isFinite(parsed) && parsed > maxSeq) {
+        maxSeq = parsed;
+      }
+    }
+  }
+  return formatAdminKeyCode(maxSeq + 1);
+}
+function generateDefaultPlacementSchedules(input) {
+  const maxDays = Math.min(366, Math.max(1, input.maxDays ?? 180));
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.startDate) || !/^\d{4}-\d{2}-\d{2}$/.test(input.endDate)) {
+    return [];
+  }
+  const [sy, sm, sd] = input.startDate.split("-").map(Number);
+  const [ey, em, ed] = input.endDate.split("-").map(Number);
+  const cursor = new Date(Date.UTC(sy, sm - 1, sd));
+  const end = new Date(Date.UTC(ey, em - 1, ed));
+  if (end.getTime() < cursor.getTime()) return [];
+  const rows = [];
+  for (let i = 0; i < maxDays && cursor.getTime() <= end.getTime(); i++) {
+    const yyyy = cursor.getUTCFullYear();
+    const mm = String(cursor.getUTCMonth() + 1).padStart(2, "0");
+    const dd = String(cursor.getUTCDate()).padStart(2, "0");
+    const isoDate = `${yyyy}-${mm}-${dd}`;
+    const isSunday = cursor.getUTCDay() === 0;
+    rows.push({
+      date: isoDate,
+      shiftName: isSunday ? "Libur / Off Duty" : input.shiftName,
+      startTime: isSunday ? "00:00" : input.startTime,
+      endTime: isSunday ? "00:00" : input.endTime,
+      isHoliday: isSunday
+    });
+    cursor.setUTCDate(cursor.getUTCDate() + 1);
+  }
+  return rows;
+}
 function validateRegistrationFields(input) {
   if (input.role === "super_admin") {
     return "Role Super Admin tidak tersedia melalui pendaftaran umum.";
@@ -2653,13 +2709,26 @@ function validateRegistrationFields(input) {
   if (input.phone.replace(/\D/g, "").length < 9) {
     return "Nomor HP minimal 9 digit angka.";
   }
-  if (input.identityNumber.trim().length < 4) {
-    return "NIS / NIP / ID identitas wajib diisi.";
+  const cleanId = String(input.identityNumber ?? "").trim();
+  if (input.role === "siswa") {
+    if (cleanId.length < 4) {
+      return "NIS siswa (kunci unik) wajib diisi minimal 4 karakter.";
+    }
+  } else if (input.role === "guru") {
+    if (cleanId.length < 4) {
+      return "NIP guru wajib diisi minimal 4 karakter.";
+    }
   }
-  if (input.role === "siswa" && input.nik !== void 0 && input.nik.trim() !== "") {
-    const nikCheck = validateStudentNik(input.nik, { required: true });
-    if (!nikCheck.valid) {
-      return nikCheck.error || "Format NIK siswa tidak valid.";
+  if (input.role === "siswa" && input.className !== void 0) {
+    const cleanClass = input.className.trim().toUpperCase();
+    if (!STUDENT_CLASS_LEVELS.includes(cleanClass)) {
+      return "Pilih kelas siswa: X, XI, atau XII.";
+    }
+  }
+  if (input.role === "siswa" && input.major !== void 0) {
+    const cleanMajor = input.major.trim().toUpperCase();
+    if (!STUDENT_MAJOR_GROUPS.includes(cleanMajor)) {
+      return "Pilih jurusan siswa: P1 s.d. P8.";
     }
   }
   const passwordErr = validateStrongPassword(input.password, "Kata sandi");
@@ -2905,8 +2974,10 @@ function parseBulkUsersCsv(rawText, defaultPasswordFallback = DEFAULT_TEMP_PASSW
       errors.push(`Baris ${i + 1}: email "${email}" duplikat di daftar impor.`);
       continue;
     }
-    if (identityNumber.length < 4) {
-      errors.push(`Baris ${i + 1}: NIS/NIP/ID "${identityNumber}" minimal 4 karakter.`);
+    if (identityNumber.length < 4 && role !== "admin_industri") {
+      errors.push(
+        `Baris ${i + 1}: ${role === "siswa" ? "NIS" : "NIP"} "${identityNumber}" minimal 4 karakter.`
+      );
       continue;
     }
     let normalizedNik = null;
@@ -3249,7 +3320,7 @@ function addDaysIso2(baseIso, offsetDays) {
   date.setUTCDate(date.getUTCDate() + offsetDays);
   return date.toISOString().slice(0, 10);
 }
-var MAX_ATTENDANCE_RADIUS_METERS, DAILY_ATTENDANCE_MIN_MINUTES, DAILY_ATTENDANCE_MAX_MINUTES, MAX_JOURNAL_UNLOCK_COUNT, WARNING_TRANSITIONS, APP_VERSION, DEFAULT_TEMP_PASSWORD, INDONESIAN_MONTHS;
+var MAX_ATTENDANCE_RADIUS_METERS, DAILY_ATTENDANCE_MIN_MINUTES, DAILY_ATTENDANCE_MAX_MINUTES, MAX_JOURNAL_UNLOCK_COUNT, WARNING_TRANSITIONS, APP_VERSION, DEFAULT_TEMP_PASSWORD, STUDENT_CLASS_LEVELS, STUDENT_MAJOR_GROUPS, INDONESIAN_MONTHS;
 var init_rules = __esm({
   "src/domain/rules.ts"() {
     MAX_ATTENDANCE_RADIUS_METERS = 250;
@@ -3266,6 +3337,17 @@ var init_rules = __esm({
     };
     APP_VERSION = "1.4";
     DEFAULT_TEMP_PASSWORD = "hits2026";
+    STUDENT_CLASS_LEVELS = ["X", "XI", "XII"];
+    STUDENT_MAJOR_GROUPS = [
+      "P1",
+      "P2",
+      "P3",
+      "P4",
+      "P5",
+      "P6",
+      "P7",
+      "P8"
+    ];
     INDONESIAN_MONTHS = [
       "Januari",
       "Februari",
@@ -3413,6 +3495,46 @@ async function ensureRuntimeSchemaSynced() {
         } catch {
         }
       }
+      try {
+        const { rows: adminRows } = await pool.query(
+          `SELECT id, identity_number
+           FROM users
+           WHERE role = 'admin_industri'
+           ORDER BY created_at ASC, id ASC`
+        );
+        const canonicalRe = /^adminhits(\d{4,})$/i;
+        const usedNumbers = /* @__PURE__ */ new Set();
+        for (const row of adminRows) {
+          const m = canonicalRe.exec((row.identity_number ?? "").trim());
+          if (m) {
+            const num = Number.parseInt(m[1], 10);
+            if (Number.isFinite(num) && num > 0) usedNumbers.add(num);
+          }
+        }
+        let nextNum = 1;
+        const seenCanonical = /* @__PURE__ */ new Set();
+        for (const row of adminRows) {
+          const raw = (row.identity_number ?? "").trim();
+          const m = canonicalRe.exec(raw);
+          if (m && !seenCanonical.has(raw.toLowerCase())) {
+            seenCanonical.add(raw.toLowerCase());
+            continue;
+          }
+          while (usedNumbers.has(nextNum)) {
+            nextNum++;
+          }
+          const assigned = `adminhits${String(nextNum).padStart(4, "0")}`;
+          usedNumbers.add(nextNum);
+          seenCanonical.add(assigned.toLowerCase());
+          nextNum++;
+          await pool.query(
+            `UPDATE users SET identity_number = $1 WHERE id = $2`,
+            [assigned, row.id]
+          );
+        }
+      } catch (backfillErr) {
+        console.warn("Admin key code backfill skipped:", backfillErr);
+      }
     } catch (error) {
       schemaSyncPromise = null;
       throw error;
@@ -3441,6 +3563,8 @@ var init_runtimeSchemaSync = __esm({
       status text NOT NULL,
       identity_number text NOT NULL DEFAULT '',
       nik text UNIQUE,
+      registered_class text,
+      registered_major text,
       otp_verified boolean NOT NULL DEFAULT false,
       avatar_url text,
       created_at text NOT NULL DEFAULT ''
@@ -4081,6 +4205,16 @@ var init_runtimeSchemaSync = __esm({
         table: "daily_journals",
         column: "period_end_date",
         ddl: `ALTER TABLE daily_journals ADD COLUMN IF NOT EXISTS period_end_date text`
+      },
+      {
+        table: "users",
+        column: "registered_class",
+        ddl: `ALTER TABLE users ADD COLUMN IF NOT EXISTS registered_class text`
+      },
+      {
+        table: "users",
+        column: "registered_major",
+        ddl: `ALTER TABLE users ADD COLUMN IF NOT EXISTS registered_major text`
       }
     ];
     schemaSyncPromise = null;
@@ -4101,6 +4235,8 @@ function sanitizeUser(u) {
     status: safeStatus,
     identityNumber: u.identityNumber,
     nik: u.nik ?? null,
+    registeredClass: u.registeredClass ?? null,
+    registeredMajor: u.registeredMajor ?? null,
     otpVerified: u.otpVerified,
     avatarUrl: u.avatarUrl ?? null,
     createdAt: u.createdAt
@@ -6959,7 +7095,70 @@ var init_googleMapsUrl = __esm({
 });
 
 // src/db/mutations/placementsAndSchedules.ts
-import { and as and4, eq as eq5, inArray as inArray4 } from "drizzle-orm";
+import { eq as eq5, inArray as inArray4 } from "drizzle-orm";
+async function syncDefaultSchedulesForPlacement(plc, options) {
+  const today = getTodayIsoDate();
+  const locShiftRows = await db.select().from(locationShifts).where(eq5(locationShifts.locationId, plc.locationId));
+  const matchedShift = locShiftRows.find(
+    (s) => s.shiftName.trim().toLowerCase() === (plc.shiftName ?? "").trim().toLowerCase()
+  );
+  const fallbackShift = matchedShift ?? locShiftRows[0] ?? null;
+  const shiftName = matchedShift?.shiftName || plc.shiftName?.trim() || fallbackShift?.shiftName || "Pagi (08:00 - 16:00)";
+  const startTime = matchedShift?.startTime || plc.checkInStart?.trim() || fallbackShift?.startTime || "08:00";
+  const endTime = matchedShift?.endTime || plc.checkOutEnd?.trim() || fallbackShift?.endTime || "16:00";
+  const rangeStart = plc.startDate && plc.startDate > today ? plc.startDate : today;
+  const rangeEnd = plc.endDate && plc.endDate >= rangeStart ? plc.endDate : addDaysIso(rangeStart, 60);
+  const drafts = generateDefaultPlacementSchedules({
+    startDate: rangeStart,
+    endDate: rangeEnd,
+    shiftName,
+    startTime,
+    endTime,
+    maxDays: 180
+  });
+  if (drafts.length === 0) {
+    return { created: 0, updated: 0, shiftName, startTime, endTime };
+  }
+  const existingRows = await db.select().from(schedules).where(eq5(schedules.studentId, plc.studentId));
+  const existingByDate = new Map(existingRows.map((row) => [row.date, row]));
+  const toInsert = [];
+  let updated = 0;
+  for (const draft of drafts) {
+    const existing = existingByDate.get(draft.date);
+    if (existing) {
+      if (options.replaceFuture) {
+        await db.update(schedules).set({
+          placementId: plc.id,
+          shiftName: draft.shiftName,
+          startTime: draft.startTime,
+          endTime: draft.endTime,
+          taskRole: draft.isHoliday ? null : plc.assignedDivision ?? existing.taskRole ?? null,
+          isHoliday: draft.isHoliday
+        }).where(eq5(schedules.id, existing.id));
+        updated++;
+      }
+    } else {
+      toInsert.push({
+        id: `sch-${plc.studentId}-${draft.date}-${Math.random().toString(36).slice(2, 6)}`,
+        placementId: plc.id,
+        studentId: plc.studentId,
+        date: draft.date,
+        shiftName: draft.shiftName,
+        startTime: draft.startTime,
+        endTime: draft.endTime,
+        taskRole: draft.isHoliday ? null : plc.assignedDivision ?? null,
+        isHoliday: draft.isHoliday
+      });
+    }
+  }
+  if (toInsert.length > 0) {
+    const chunkSize = 100;
+    for (let i = 0; i < toInsert.length; i += chunkSize) {
+      await db.insert(schedules).values(toInsert.slice(i, i + chunkSize));
+    }
+  }
+  return { created: toInsert.length, updated, shiftName, startTime, endTime };
+}
 async function refreshLocationQrDb(actor, locationId) {
   try {
     const [loc] = await db.select().from(practiceLocations).where(eq5(practiceLocations.id, locationId)).limit(1);
@@ -7420,33 +7619,15 @@ async function savePlacementDb(actor, input) {
     } else {
       await db.insert(placements).values(payload);
     }
-    if (effectiveStatus === "Aktif") {
-      const [todaySch] = await db.select().from(schedules).where(and4(eq5(schedules.studentId, input.studentId), eq5(schedules.date, today))).limit(1);
-      if (todaySch) {
-        await db.update(schedules).set({
-          placementId: plcId,
-          shiftName: input.shiftName,
-          startTime: input.checkInStart,
-          endTime: input.checkOutEnd,
-          ...resolvedDivision ? { taskRole: resolvedDivision } : {}
-        }).where(eq5(schedules.id, todaySch.id));
-      } else {
-        await db.insert(schedules).values({
-          id: `sch-${input.studentId}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          placementId: plcId,
-          studentId: input.studentId,
-          date: today,
-          shiftName: input.shiftName,
-          startTime: input.checkInStart,
-          endTime: input.checkOutEnd,
-          taskRole: resolvedDivision,
-          isHoliday: false
-        });
-      }
-    }
     const shiftChanged = Boolean(
       existing && (existing.shiftName !== input.shiftName || existing.checkInStart !== input.checkInStart || existing.checkOutEnd !== input.checkOutEnd)
     );
+    if (effectiveStatus === "Aktif") {
+      const shouldReplace = Boolean(
+        !existing || existing.status !== "Aktif" || locationChanged || shiftChanged
+      );
+      await syncDefaultSchedulesForPlacement(payload, { replaceFuture: shouldReplace });
+    }
     const flagLabel = pulledLocationsSummary.length > 0 ? "Penarikan & Pemindahan Siswa" : locationChanged && shiftChanged ? "Perubahan Tempat Praktik & Shift" : locationChanged ? "Perubahan Tempat Praktik" : shiftChanged ? "Perubahan Shift Praktik" : "Penempatan Praktik Baru";
     await insertActivityLog(
       buildAuditEntry(actor, {
@@ -8091,22 +8272,23 @@ async function validatePlacementByAdminDb(actor, input) {
       status: nextStatus,
       practiceAdminId: boundAdminId
     }).where(eq5(placements.id, plc.id));
+    let scheduleSyncSummary = "";
     if (nextStatus === "Aktif") {
-      const today = getTodayIsoDate();
-      const [todaySch] = await db.select().from(schedules).where(and4(eq5(schedules.studentId, plc.studentId), eq5(schedules.date, today))).limit(1);
-      if (!todaySch) {
-        await db.insert(schedules).values({
-          id: `sch-${plc.studentId}-${Date.now()}`,
-          placementId: plc.id,
+      const syncResult = await syncDefaultSchedulesForPlacement(
+        {
+          id: plc.id,
           studentId: plc.studentId,
-          date: today,
+          locationId: plc.locationId,
+          startDate: plc.startDate,
+          endDate: plc.endDate,
           shiftName: plc.shiftName,
-          startTime: plc.checkInStart,
-          endTime: plc.checkOutEnd,
-          taskRole: plc.assignedDivision ?? null,
-          isHoliday: false
-        });
-      }
+          checkInStart: plc.checkInStart,
+          checkOutEnd: plc.checkOutEnd,
+          assignedDivision: plc.assignedDivision
+        },
+        { replaceFuture: true }
+      );
+      scheduleSyncSummary = ` \xB7 Jadwal default otomatis: ${syncResult.shiftName} (${syncResult.startTime}\u2013${syncResult.endTime}, Minggu Libur, ${syncResult.created} dibuat / ${syncResult.updated} diperbarui)`;
     }
     const [stu] = await db.select().from(students).where(eq5(students.id, plc.studentId)).limit(1);
     await insertActivityLog(
@@ -8115,7 +8297,7 @@ async function validatePlacementByAdminDb(actor, input) {
         module: "Penempatan",
         recordId: plc.id,
         beforeData: `Status: ${plc.status}`,
-        afterData: `${stu?.name ?? plc.studentId} \xB7 Status: ${nextStatus}`,
+        afterData: `${stu?.name ?? plc.studentId} \xB7 Status: ${nextStatus}${scheduleSyncSummary}`,
         reason: input.note?.trim() || (actor.role === "super_admin" ? "Konfirmasi penempatan siswa oleh Super Admin" : `Validasi penempatan siswa oleh Admin Tempat Praktik (${actor.name})`),
         result: "Berhasil",
         isFlagged: true,
@@ -8125,7 +8307,7 @@ async function validatePlacementByAdminDb(actor, input) {
     const confirmerLabel = actor.role === "super_admin" ? `Super Admin (${actor.name})` : `Admin Tempat Praktik (${actor.name})`;
     return {
       ok: true,
-      message: nextStatus === "Aktif" ? `Penempatan ${stu?.name ?? "siswa"} dikonfirmasi oleh ${confirmerLabel} dan berstatus Aktif.` : `Penempatan ${stu?.name ?? "siswa"} ditandai Ditolak oleh ${confirmerLabel}.`
+      message: nextStatus === "Aktif" ? `Penempatan ${stu?.name ?? "siswa"} dikonfirmasi oleh ${confirmerLabel} dan berstatus Aktif. Jadwal default sesuai shift tempat praktik (hari Minggu Libur) telah dibuat otomatis.` : `Penempatan ${stu?.name ?? "siswa"} ditandai Ditolak oleh ${confirmerLabel}.`
     };
   } catch (error) {
     console.error("validatePlacementByAdminDb failed:", error);
@@ -8315,14 +8497,16 @@ async function updateUserAccountStatusDb(actor, userId, nextStatus, reason, bind
             }
           }
           const [firstTeacher] = await db.select().from(teachers).limit(1);
+          const regClass = target.registeredClass?.trim() || "XII";
+          const regMajor = target.registeredMajor?.trim() || "P1";
           await db.insert(students).values({
             id: `stu-${Date.now()}`,
             userId: target.id,
             nis: target.identityNumber,
             nik: target.nik ?? null,
             name: target.name,
-            className: "XII Perhotelan HITS 1",
-            major: "Perhotelan (Program HITS)",
+            className: formatStudentClassAndMajor(regClass, regMajor),
+            major: regMajor,
             teacherId: firstTeacher?.id ?? "tch-1"
           });
         }
@@ -8339,6 +8523,13 @@ async function updateUserAccountStatusDb(actor, userId, nextStatus, reason, bind
         }
       } else if (target.role === "admin_industri") {
         const existingAdm = await db.select().from(practiceAdmins).where(eq6(practiceAdmins.userId, target.id)).limit(1);
+        if (!isCanonicalAdminKeyCode(target.identityNumber)) {
+          const allUserRows = await db.select().from(users);
+          const nextAdminCode = getNextAdminKeyCode(
+            allUserRows.filter((u) => u.role === "admin_industri" && u.id !== target.id).map((u) => u.identityNumber)
+          );
+          await db.update(users).set({ identityNumber: nextAdminCode }).where(eq6(users.id, target.id));
+        }
         if (existingAdm.length === 0) {
           const [firstLoc] = await db.select().from(practiceLocations).limit(1);
           await db.insert(practiceAdmins).values({
@@ -8426,7 +8617,7 @@ async function createUserBySuperAdminDb(actor, input) {
     const cleanName = input.name.trim();
     const cleanEmail = input.email.trim().toLowerCase();
     const cleanPhone = input.phone.trim() || "081200000000";
-    const cleanId = input.identityNumber.trim();
+    let cleanId = String(input.identityNumber ?? "").trim();
     const defaultPass = (input.defaultPassword ?? "").trim() || DEFAULT_TEMP_PASSWORD;
     if (cleanName.length < 3) {
       return { ok: false, message: "Nama lengkap minimal 3 karakter." };
@@ -8434,11 +8625,14 @@ async function createUserBySuperAdminDb(actor, input) {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       return { ok: false, message: "Format alamat email tidak valid." };
     }
-    if (cleanId.length < 4) {
-      return { ok: false, message: "NIS / NIP / ID Mentor minimal 4 karakter." };
+    if (input.role !== "admin_industri" && cleanId.length < 4) {
+      return {
+        ok: false,
+        message: input.role === "siswa" ? "NIS siswa (kunci unik) minimal 4 karakter." : "NIP guru minimal 4 karakter."
+      };
     }
     let normalizedNik = null;
-    if (input.role === "siswa") {
+    if (input.role === "siswa" && input.nik && input.nik.trim()) {
       const nikCheck = validateStudentNik(input.nik, { required: false });
       if (!nikCheck.valid) {
         return { ok: false, message: nikCheck.error || "Format NIK siswa tidak valid." };
@@ -8458,6 +8652,11 @@ async function createUserBySuperAdminDb(actor, input) {
     if (allUserRows.some((u) => u.email.toLowerCase() === cleanEmail)) {
       return { ok: false, message: `Email ${cleanEmail} sudah terdaftar di sistem.` };
     }
+    if (input.role === "admin_industri") {
+      cleanId = getNextAdminKeyCode(
+        allUserRows.filter((u) => u.role === "admin_industri").map((u) => u.identityNumber)
+      );
+    }
     if (input.role === "siswa") {
       const nisKey = normalizeIdentityKey(cleanId);
       const dupStuNis = allStuRows.find((s) => normalizeIdentityKey(s.nis) === nisKey);
@@ -8470,19 +8669,11 @@ async function createUserBySuperAdminDb(actor, input) {
           message: `NIS siswa "${cleanId}" sudah terdaftar atas nama ${dupStuNis?.name ?? dupUserNis?.name}. Data siswa ganda tidak diizinkan.`
         };
       }
-      if (normalizedNik) {
-        const dupStuNik = allStuRows.find((s) => s.nik === normalizedNik);
-        const dupUserNik = allUserRows.find((u) => u.nik === normalizedNik);
-        if (dupStuNik || dupUserNik) {
-          return {
-            ok: false,
-            message: `NIK siswa "${normalizedNik}" sudah terdaftar atas nama ${dupStuNik?.name ?? dupUserNik?.name}. Satu NIK hanya boleh digunakan untuk satu siswa.`
-          };
-        }
-      }
     }
     const userId = `usr-${Date.now()}`;
     const ts = nowIso();
+    const resolvedClassLevel = input.role === "siswa" ? input.className?.trim() || "XII" : null;
+    const resolvedMajorGroup = input.role === "siswa" ? input.major?.trim() || "P1" : null;
     await db.insert(users).values({
       id: userId,
       uid: null,
@@ -8494,19 +8685,22 @@ async function createUserBySuperAdminDb(actor, input) {
       status: "active",
       identityNumber: cleanId,
       nik: normalizedNik,
+      registeredClass: resolvedClassLevel,
+      registeredMajor: resolvedMajorGroup,
       otpVerified: true,
       createdAt: ts
     });
     if (input.role === "siswa") {
       const [firstTeacher] = await db.select().from(teachers).limit(1);
+      const formattedClass = resolvedClassLevel && ["X", "XI", "XII"].includes(resolvedClassLevel.toUpperCase()) ? formatStudentClassAndMajor(resolvedClassLevel.toUpperCase(), resolvedMajorGroup?.toUpperCase()) : resolvedClassLevel || "XII P1";
       await db.insert(students).values({
         id: `stu-${Date.now()}`,
         userId,
         nis: cleanId,
         nik: normalizedNik,
         name: cleanName,
-        className: input.className?.trim() || "XII Perhotelan HITS 1",
-        major: input.major?.trim() || "Perhotelan (Program HITS)",
+        className: formattedClass,
+        major: resolvedMajorGroup || "P1",
         teacherId: input.teacherId || firstTeacher?.id || "tch-1"
       });
     } else if (input.role === "guru") {
@@ -8540,7 +8734,7 @@ async function createUserBySuperAdminDb(actor, input) {
     );
     return {
       ok: true,
-      message: `Akun ${cleanName} (${input.role}) berhasil ditambahkan dan aktif dengan sandi default "${defaultPass}".`
+      message: input.role === "admin_industri" ? `Akun Admin Tempat Praktik ${cleanName} berhasil ditambahkan dengan kode unik ${cleanId}.` : `Akun ${cleanName} (${input.role}) berhasil ditambahkan dan aktif dengan sandi default "${defaultPass}".`
     };
   } catch (error) {
     console.error("createUserBySuperAdminDb failed:", error);
@@ -8824,10 +9018,16 @@ async function bulkCreateUsersDb(actor, input) {
     const defaultLocId = allLocs[0]?.id || "loc-1";
     const ts = nowIso();
     let createdCount = 0;
+    const assignedAdminCodes = existingUsers.filter((u) => u.role === "admin_industri").map((u) => u.identityNumber);
     for (let i = 0; i < finalRowsToInsert.length; i++) {
       const row = finalRowsToInsert[i];
       const uidSuffix = `${Date.now()}-${i}`;
       const newUserId = `usr-bulk-${uidSuffix}`;
+      let resolvedId = row.identityNumber;
+      if (row.role === "admin_industri") {
+        resolvedId = getNextAdminKeyCode(assignedAdminCodes);
+        assignedAdminCodes.push(resolvedId);
+      }
       await db.insert(users).values({
         id: newUserId,
         uid: null,
@@ -8837,7 +9037,7 @@ async function bulkCreateUsersDb(actor, input) {
         passwordHash: hashPassword(row.defaultPassword),
         role: row.role,
         status: "active",
-        identityNumber: row.identityNumber,
+        identityNumber: resolvedId,
         nik: row.nik ?? null,
         otpVerified: true,
         createdAt: ts
@@ -8910,10 +9110,16 @@ async function updateUserBySuperAdminDb(actor, userId, input) {
     const cleanName = input.name.trim();
     const cleanEmail = input.email.trim().toLowerCase();
     const cleanPhone = input.phone.trim() || target.phone;
-    const cleanId = input.identityNumber.trim() || target.identityNumber;
+    let cleanId = input.identityNumber.trim() || target.identityNumber;
     const cleanNewPassword = (input.newPassword ?? "").trim();
     if (cleanName.length < 3 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       return { ok: false, message: "Nama lengkap atau email tidak valid." };
+    }
+    if (target.role === "admin_industri" && !isCanonicalAdminKeyCode(cleanId)) {
+      const adminRows = await db.select().from(users);
+      cleanId = getNextAdminKeyCode(
+        adminRows.filter((u) => u.role === "admin_industri" && u.id !== target.id).map((u) => u.identityNumber)
+      );
     }
     if (cleanNewPassword.length > 0) {
       const passErr = validateStrongPassword(cleanNewPassword, "Kata sandi baru");
@@ -10165,39 +10371,36 @@ function createApiApp() {
           message: "Peran pendaftaran tidak diizinkan."
         });
       }
-      const rawNik = String(req.body?.nik ?? "").trim();
+      const rawClassName = String(req.body?.className ?? "").trim().toUpperCase();
+      const rawMajor = String(req.body?.major ?? "").trim().toUpperCase();
       const input = {
         name: String(req.body?.name ?? ""),
         email: String(req.body?.email ?? ""),
         phone: String(req.body?.phone ?? ""),
         password: String(req.body?.password ?? ""),
         identityNumber: String(req.body?.identityNumber ?? ""),
-        nik: rawNik,
+        className: rawRole === "siswa" ? rawClassName : void 0,
+        major: rawRole === "siswa" ? rawMajor : void 0,
         role: rawRole
       };
       const validationErr = validateRegistrationFields(input);
       if (validationErr) {
         return res.status(400).json({ ok: false, message: validationErr });
       }
-      let normalizedNik = null;
-      if (input.role === "siswa") {
-        const nikCheck = validateStudentNik(rawNik, { required: Boolean(rawNik) });
-        if (!nikCheck.valid) {
-          return res.status(400).json({ ok: false, message: nikCheck.error });
-        }
-        normalizedNik = nikCheck.normalized;
-      }
       const cleanEmail = input.email.trim().toLowerCase();
       const [existing, allUsers, allStudents] = await Promise.all([
         findUserRecordByEmail(cleanEmail),
-        input.role === "siswa" ? db.select().from(users) : Promise.resolve([]),
+        input.role === "siswa" || input.role === "admin_industri" ? db.select().from(users) : Promise.resolve([]),
         input.role === "siswa" ? db.select().from(students) : Promise.resolve([])
       ]);
       if (existing) {
         return res.status(400).json({ ok: false, message: "Email sudah terdaftar di sistem." });
       }
+      let resolvedIdentityNumber = input.identityNumber.trim();
+      let registeredClass = null;
+      let registeredMajor = null;
       if (input.role === "siswa") {
-        const nisKey = normalizeIdentityKey(input.identityNumber);
+        const nisKey = normalizeIdentityKey(resolvedIdentityNumber);
         const dupStuNis = allStudents.find((s) => normalizeIdentityKey(s.nis) === nisKey);
         const dupUserNis = allUsers.find(
           (u) => u.role === "siswa" && normalizeIdentityKey(u.identityNumber) === nisKey
@@ -10205,19 +10408,14 @@ function createApiApp() {
         if (dupStuNis || dupUserNis) {
           return res.status(409).json({
             ok: false,
-            message: `NIS siswa "${input.identityNumber.trim()}" sudah terdaftar di sistem. Satu siswa tidak boleh memiliki akun ganda.`
+            message: `NIS siswa "${resolvedIdentityNumber}" sudah terdaftar di sistem. Satu siswa tidak boleh memiliki akun ganda.`
           });
         }
-        if (normalizedNik) {
-          const dupStuNik = allStudents.find((s) => s.nik === normalizedNik);
-          const dupUserNik = allUsers.find((u) => u.nik === normalizedNik);
-          if (dupStuNik || dupUserNik) {
-            return res.status(409).json({
-              ok: false,
-              message: `NIK siswa "${normalizedNik}" sudah terdaftar di sistem. Satu NIK hanya dapat digunakan untuk satu akun siswa.`
-            });
-          }
-        }
+        registeredClass = STUDENT_CLASS_LEVELS.includes(rawClassName) ? rawClassName : null;
+        registeredMajor = STUDENT_MAJOR_GROUPS.includes(rawMajor) ? rawMajor : null;
+      } else if (input.role === "admin_industri") {
+        const adminCodes = allUsers.filter((u) => u.role === "admin_industri").map((u) => u.identityNumber);
+        resolvedIdentityNumber = getNextAdminKeyCode(adminCodes);
       }
       const ts = (/* @__PURE__ */ new Date()).toISOString().slice(0, 19);
       const targetUserId = `usr-${Date.now()}`;
@@ -10230,11 +10428,14 @@ function createApiApp() {
         passwordHash: hashPassword(input.password),
         role: input.role,
         status: "pending_approval",
-        identityNumber: input.identityNumber.trim(),
-        nik: normalizedNik,
+        identityNumber: resolvedIdentityNumber,
+        nik: null,
+        registeredClass,
+        registeredMajor,
         otpVerified: true,
         createdAt: ts
       });
+      const detailSummary = input.role === "siswa" ? `Role: siswa \xB7 NIS: ${resolvedIdentityNumber} \xB7 Kelas: ${formatStudentClassAndMajor(registeredClass, registeredMajor)}` : input.role === "admin_industri" ? `Role: admin_industri \xB7 Kode Admin: ${resolvedIdentityNumber}` : `Role: guru \xB7 NIP: ${resolvedIdentityNumber}`;
       await insertActivityLog({
         id: `log-${Date.now()}`,
         timestamp: ts,
@@ -10245,7 +10446,7 @@ function createApiApp() {
         module: "Akun",
         recordId: targetUserId,
         beforeData: null,
-        afterData: `Role diminta: ${input.role} \xB7 NIK: ${normalizedNik ?? "-"} \xB7 Status: pending_approval`,
+        afterData: `${detailSummary} \xB7 Status: pending_approval`,
         reason: "Pendaftaran mandiri pengguna menunggu persetujuan Super Admin",
         ipAddress: req.ip || "web-client",
         device: "Web Browser",
@@ -10253,7 +10454,7 @@ function createApiApp() {
       });
       return res.json({
         ok: true,
-        message: "Pendaftaran akun berhasil dikirim! Akun Anda kini berstatus Menunggu Persetujuan Super Admin."
+        message: input.role === "admin_industri" ? `Pendaftaran berhasil! Kode unik admin Anda adalah ${resolvedIdentityNumber}. Akun menunggu persetujuan Super Admin.` : "Pendaftaran akun berhasil dikirim! Akun Anda kini berstatus Menunggu Persetujuan Super Admin."
       });
     } catch (error) {
       console.error("Register error:", error);

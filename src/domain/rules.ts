@@ -1150,13 +1150,113 @@ export function matchesStudentSearchQuery(
   return false;
 }
 
+export const STUDENT_CLASS_LEVELS = ['X', 'XI', 'XII'] as const;
+export type StudentClassLevel = (typeof STUDENT_CLASS_LEVELS)[number];
+
+export const STUDENT_MAJOR_GROUPS = [
+  'P1',
+  'P2',
+  'P3',
+  'P4',
+  'P5',
+  'P6',
+  'P7',
+  'P8',
+] as const;
+export type StudentMajorGroup = (typeof STUDENT_MAJOR_GROUPS)[number];
+
+export function formatStudentClassAndMajor(
+  classLevel?: string | null,
+  majorGroup?: string | null
+): string {
+  const cls = String(classLevel ?? '').trim();
+  const maj = String(majorGroup ?? '').trim();
+  if (cls && maj) return `${cls} ${maj}`;
+  return cls || maj || 'XII P1';
+}
+
+export function formatAdminKeyCode(seq: number): string {
+  const safeSeq = Number.isFinite(seq) && seq >= 1 ? Math.floor(seq) : 1;
+  return `adminhits${String(safeSeq).padStart(4, '0')}`;
+}
+
+export function isCanonicalAdminKeyCode(raw: string | null | undefined): boolean {
+  return /^adminhits\d{4,}$/i.test(String(raw ?? '').trim());
+}
+
+export function getNextAdminKeyCode(existingCodes: readonly (string | null | undefined)[]): string {
+  let maxSeq = 0;
+  for (const code of existingCodes) {
+    const match = /^adminhits(\d{4,})$/i.exec(String(code ?? '').trim());
+    if (match) {
+      const parsed = Number.parseInt(match[1], 10);
+      if (Number.isFinite(parsed) && parsed > maxSeq) {
+        maxSeq = parsed;
+      }
+    }
+  }
+  return formatAdminKeyCode(maxSeq + 1);
+}
+
+export interface DefaultPlacementScheduleDraft {
+  date: string;
+  shiftName: string;
+  startTime: string;
+  endTime: string;
+  isHoliday: boolean;
+}
+
+/**
+ * Generates default daily schedules from startDate through endDate (inclusive),
+ * applying the practice location's shift for Monday–Saturday and marking Sunday
+ * (ISO weekday 7) as Libur / Off Duty.
+ */
+export function generateDefaultPlacementSchedules(input: {
+  startDate: string;
+  endDate: string;
+  shiftName: string;
+  startTime: string;
+  endTime: string;
+  maxDays?: number;
+}): DefaultPlacementScheduleDraft[] {
+  const maxDays = Math.min(366, Math.max(1, input.maxDays ?? 180));
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.startDate) || !/^\d{4}-\d{2}-\d{2}$/.test(input.endDate)) {
+    return [];
+  }
+  const [sy, sm, sd] = input.startDate.split('-').map(Number);
+  const [ey, em, ed] = input.endDate.split('-').map(Number);
+  const cursor = new Date(Date.UTC(sy, sm - 1, sd));
+  const end = new Date(Date.UTC(ey, em - 1, ed));
+  if (end.getTime() < cursor.getTime()) return [];
+
+  const rows: DefaultPlacementScheduleDraft[] = [];
+  for (let i = 0; i < maxDays && cursor.getTime() <= end.getTime(); i++) {
+    const yyyy = cursor.getUTCFullYear();
+    const mm = String(cursor.getUTCMonth() + 1).padStart(2, '0');
+    const dd = String(cursor.getUTCDate()).padStart(2, '0');
+    const isoDate = `${yyyy}-${mm}-${dd}`;
+    const isSunday = cursor.getUTCDay() === 0;
+    rows.push({
+      date: isoDate,
+      shiftName: isSunday ? 'Libur / Off Duty' : input.shiftName,
+      startTime: isSunday ? '00:00' : input.startTime,
+      endTime: isSunday ? '00:00' : input.endTime,
+      isHoliday: isSunday,
+    });
+    cursor.setUTCDate(cursor.getUTCDate() + 1);
+  }
+  return rows;
+}
+
 export function validateRegistrationFields(input: {
   name: string;
   email: string;
   phone: string;
   password: string;
-  identityNumber: string;
+  identityNumber?: string;
   nik?: string;
+  className?: string;
+  major?: string;
   role: RoleCode;
 }): string | null {
   if (input.role === 'super_admin') {
@@ -1171,13 +1271,27 @@ export function validateRegistrationFields(input: {
   if (input.phone.replace(/\D/g, '').length < 9) {
     return 'Nomor HP minimal 9 digit angka.';
   }
-  if (input.identityNumber.trim().length < 4) {
-    return 'NIS / NIP / ID identitas wajib diisi.';
+  const cleanId = String(input.identityNumber ?? '').trim();
+  if (input.role === 'siswa') {
+    if (cleanId.length < 4) {
+      return 'NIS siswa (kunci unik) wajib diisi minimal 4 karakter.';
+    }
+  } else if (input.role === 'guru') {
+    if (cleanId.length < 4) {
+      return 'NIP guru wajib diisi minimal 4 karakter.';
+    }
   }
-  if (input.role === 'siswa' && input.nik !== undefined && input.nik.trim() !== '') {
-    const nikCheck = validateStudentNik(input.nik, { required: true });
-    if (!nikCheck.valid) {
-      return nikCheck.error || 'Format NIK siswa tidak valid.';
+  // admin_industri gets auto-generated sequential key code (adminhits0001, dst.)
+  if (input.role === 'siswa' && input.className !== undefined) {
+    const cleanClass = input.className.trim().toUpperCase();
+    if (!STUDENT_CLASS_LEVELS.includes(cleanClass as StudentClassLevel)) {
+      return 'Pilih kelas siswa: X, XI, atau XII.';
+    }
+  }
+  if (input.role === 'siswa' && input.major !== undefined) {
+    const cleanMajor = input.major.trim().toUpperCase();
+    if (!STUDENT_MAJOR_GROUPS.includes(cleanMajor as StudentMajorGroup)) {
+      return 'Pilih jurusan siswa: P1 s.d. P8.';
     }
   }
   const passwordErr = validateStrongPassword(input.password, 'Kata sandi');
@@ -2564,8 +2678,10 @@ export function parseBulkUsersCsv(
       errors.push(`Baris ${i + 1}: email "${email}" duplikat di daftar impor.`);
       continue;
     }
-    if (identityNumber.length < 4) {
-      errors.push(`Baris ${i + 1}: NIS/NIP/ID "${identityNumber}" minimal 4 karakter.`);
+    if (identityNumber.length < 4 && role !== 'admin_industri') {
+      errors.push(
+        `Baris ${i + 1}: ${role === 'siswa' ? 'NIS' : 'NIP'} "${identityNumber}" minimal 4 karakter.`
+      );
       continue;
     }
     let normalizedNik: string | null = null;

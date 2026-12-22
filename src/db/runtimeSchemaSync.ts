@@ -25,6 +25,8 @@ export const REQUIRED_TABLES: readonly TableMigrationSpec[] = [
       status text NOT NULL,
       identity_number text NOT NULL DEFAULT '',
       nik text UNIQUE,
+      registered_class text,
+      registered_major text,
       otp_verified boolean NOT NULL DEFAULT false,
       avatar_url text,
       created_at text NOT NULL DEFAULT ''
@@ -667,6 +669,16 @@ export const REQUIRED_COLUMNS: readonly ColumnMigrationSpec[] = [
     column: 'period_end_date',
     ddl: `ALTER TABLE daily_journals ADD COLUMN IF NOT EXISTS period_end_date text`,
   },
+  {
+    table: 'users',
+    column: 'registered_class',
+    ddl: `ALTER TABLE users ADD COLUMN IF NOT EXISTS registered_class text`,
+  },
+  {
+    table: 'users',
+    column: 'registered_major',
+    ddl: `ALTER TABLE users ADD COLUMN IF NOT EXISTS registered_major text`,
+  },
 ];
 
 let schemaSyncPromise: Promise<void> | null = null;
@@ -731,6 +743,51 @@ export async function ensureRuntimeSchemaSynced(): Promise<void> {
         } catch {
           // Ignore if role lacks DDL permissions or legacy duplicate exists
         }
+      }
+
+      // Idempotently backfill admin_industri identity_number to sequential adminhitsXXXX
+      try {
+        const { rows: adminRows } = await pool.query<{
+          id: string;
+          identity_number: string;
+        }>(
+          `SELECT id, identity_number
+           FROM users
+           WHERE role = 'admin_industri'
+           ORDER BY created_at ASC, id ASC`
+        );
+        const canonicalRe = /^adminhits(\d{4,})$/i;
+        const usedNumbers = new Set<number>();
+        for (const row of adminRows) {
+          const m = canonicalRe.exec((row.identity_number ?? '').trim());
+          if (m) {
+            const num = Number.parseInt(m[1], 10);
+            if (Number.isFinite(num) && num > 0) usedNumbers.add(num);
+          }
+        }
+        let nextNum = 1;
+        const seenCanonical = new Set<string>();
+        for (const row of adminRows) {
+          const raw = (row.identity_number ?? '').trim();
+          const m = canonicalRe.exec(raw);
+          if (m && !seenCanonical.has(raw.toLowerCase())) {
+            seenCanonical.add(raw.toLowerCase());
+            continue;
+          }
+          while (usedNumbers.has(nextNum)) {
+            nextNum++;
+          }
+          const assigned = `adminhits${String(nextNum).padStart(4, '0')}`;
+          usedNumbers.add(nextNum);
+          seenCanonical.add(assigned.toLowerCase());
+          nextNum++;
+          await pool.query(
+            `UPDATE users SET identity_number = $1 WHERE id = $2`,
+            [assigned, row.id]
+          );
+        }
+      } catch (backfillErr) {
+        console.warn('Admin key code backfill skipped:', backfillErr);
       }
     } catch (error) {
       schemaSyncPromise = null;

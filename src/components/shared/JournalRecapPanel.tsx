@@ -17,6 +17,12 @@ import type {
 import { BalineseBrandLockup } from './BalineseBrandLockup';
 import { StarRatingDisplay } from './StarRatingControl';
 import { StatusLabel } from './StatusLabel';
+import {
+  compareTableValues,
+  SortableTh,
+  TableToolbar,
+  type SortDirection,
+} from './TableControls';
 
 export const JournalRecapPanel: React.FC<{
   journals: DailyJournal[];
@@ -47,6 +53,9 @@ export const JournalRecapPanel: React.FC<{
   const [studentFilter, setStudentFilter] = useState<string>(defaultStudentId);
   const [locationFilter, setLocationFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [tableSearch, setTableSearch] = useState('');
+  const [sortKey, setSortKey] = useState('date');
+  const [sortDir, setSortDir] = useState<SortDirection>('desc');
 
   const preFiltered = useMemo(() => {
     return journals.filter((j) => {
@@ -385,38 +394,90 @@ export const JournalRecapPanel: React.FC<{
           </div>
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-700">
-                <th className="py-3 px-4">Tanggal &amp; Shift</th>
-                <th className="py-3 px-4">Siswa &amp; Tempat Praktik</th>
-                <th className="py-3 px-4">Kompetensi &amp; Kegiatan</th>
-                <th className="py-3 px-4">Bukti Foto (Link)</th>
-                <th className="py-3 px-4">Monitoring Bintang</th>
-                <th className="py-3 px-4">Status</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 text-xs">
-              {items.length === 0 ? (
-                <tr>
-                  <td colSpan={6} className="py-8 px-4 text-center text-slate-500">
-                    Tidak ada jurnal pada periode dan filter yang dipilih.
-                  </td>
-                </tr>
-              ) : (
-                items.map((j) => {
-                  const stu = students.find((s) => s.id === j.studentId);
-                  const loc = locations.find((l) => l.id === j.locationId);
-                  const jRevs = reviews.filter((r) => r.journalId === j.id);
-                  const stars = computeJournalStarSummary(jRevs);
-                  const urlCheck = sanitizeExternalHttpUrl(j.evidenceUrl);
-                  return (
-                    <tr key={j.id} className="align-top hover:bg-slate-50">
-                      <td className="py-3 px-4 whitespace-nowrap">
-                        <div className="font-mono font-semibold text-slate-900 tabular-nums">
-                          {j.date}
-                        </div>
+        {(() => {
+          const q = tableSearch.trim().toLowerCase();
+          const displayedItems = items
+            .filter((j) => {
+              if (!q) return true;
+              const stu = students.find((s) => s.id === j.studentId);
+              const loc = locations.find((l) => l.id === j.locationId);
+              return [j.date, j.shiftName, stu?.name ?? '', loc?.name ?? '', j.competency, j.activities, j.status]
+                .join(' ')
+                .toLowerCase()
+                .includes(q);
+            })
+            .sort((a, b) => {
+              const getVal = (j: DailyJournal) => {
+                if (sortKey === 'student') return students.find((s) => s.id === j.studentId)?.name ?? '';
+                if (sortKey === 'competency') return j.competency;
+                if (sortKey === 'status') return j.status;
+                return j.date;
+              };
+              return compareTableValues(getVal(a), getVal(b), sortDir);
+            });
+          const handleSort = (key: string) => {
+            if (sortKey === key) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+            else {
+              setSortKey(key);
+              setSortDir('asc');
+            }
+          };
+          return (
+            <>
+              <div className="print:hidden">
+                <TableToolbar
+                  searchQuery={tableSearch}
+                  onSearchChange={setTableSearch}
+                  sortKey={sortKey}
+                  sortDir={sortDir}
+                  onSortKeyChange={setSortKey}
+                  onToggleSortDir={() => setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))}
+                  sortOptions={[
+                    { key: 'date', label: 'Tanggal' },
+                    { key: 'student', label: 'Siswa' },
+                    { key: 'competency', label: 'Kompetensi' },
+                    { key: 'status', label: 'Status' },
+                  ]}
+                  filteredCount={displayedItems.length}
+                  totalCount={items.length}
+                  placeholder="Cari siswa, lokasi, kompetensi, tanggal..."
+                  onReset={() => setTableSearch('')}
+                />
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-700">
+                      <th className="py-3 px-3 w-10 text-center">No</th>
+                      <SortableTh label="Tanggal & Shift" sortKey="date" activeSortKey={sortKey} sortDir={sortDir} onSort={handleSort} className="py-3 px-4" />
+                      <SortableTh label="Siswa & Tempat Praktik" sortKey="student" activeSortKey={sortKey} sortDir={sortDir} onSort={handleSort} className="py-3 px-4" />
+                      <SortableTh label="Kompetensi & Kegiatan" sortKey="competency" activeSortKey={sortKey} sortDir={sortDir} onSort={handleSort} className="py-3 px-4" />
+                      <th className="py-3 px-4">Bukti Foto (Link)</th>
+                      <th className="py-3 px-4">Monitoring Bintang</th>
+                      <SortableTh label="Status" sortKey="status" activeSortKey={sortKey} sortDir={sortDir} onSort={handleSort} className="py-3 px-4" />
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-xs">
+                    {displayedItems.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="py-8 px-4 text-center text-slate-500">
+                          Tidak ada jurnal pada periode dan filter yang dipilih.
+                        </td>
+                      </tr>
+                    ) : (
+                      displayedItems.map((j, idx) => {
+                        const stu = students.find((s) => s.id === j.studentId);
+                        const loc = locations.find((l) => l.id === j.locationId);
+                        const jRevs = reviews.filter((r) => r.journalId === j.id);
+                        const stars = computeJournalStarSummary(jRevs);
+                        const urlCheck = sanitizeExternalHttpUrl(j.evidenceUrl);
+                        return (
+                          <tr key={j.id} className="align-top hover:bg-slate-50">
+                            <td className="py-3 px-3 text-center font-mono text-slate-500">{idx + 1}</td>
+                            <td className="py-3 px-4 whitespace-nowrap">
+                              <div className="font-mono font-semibold text-slate-900 tabular-nums">
+                                {j.date}
+                              </div>
                         <div className="text-slate-600 mt-0.5">{j.shiftName}</div>
                         <div className="font-mono text-slate-500 tabular-nums">
                           Periode 5 Hari: {j.periodStartDate || j.date} s.d.{' '}
@@ -492,9 +553,12 @@ export const JournalRecapPanel: React.FC<{
                   );
                 })
               )}
-            </tbody>
-          </table>
-        </div>
+                </tbody>
+              </table>
+            </div>
+            </>
+          );
+        })()}
       </section>
     </div>
   );

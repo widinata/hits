@@ -6,6 +6,11 @@ import type {
   StudentPlacement,
   Teacher,
 } from '../../../domain/types';
+import {
+  compareTableValues,
+  SortableTh,
+  type SortDirection,
+} from '../../shared/TableControls';
 import type { FeedbackBanner } from '../../shared/ToastBanner';
 
 export interface BulkGuidanceCardProps {
@@ -36,6 +41,16 @@ export const BulkGuidanceCard: React.FC<BulkGuidanceCardProps> = ({
   const [claimSearch, setClaimSearch] = useState('');
   const [selectedClaimIds, setSelectedClaimIds] = useState<string[]>([]);
   const [claimingBusy, setClaimingBusy] = useState(false);
+  const [sortKey, setSortKey] = useState('name');
+  const [sortDir, setSortDir] = useState<SortDirection>('asc');
+
+  const handleSort = (key: string) => {
+    if (sortKey === key) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+    else {
+      setSortKey(key);
+      setSortDir('asc');
+    }
+  };
 
   const otherStudents = useMemo(
     () => (teacher ? students.filter((s) => s.teacherId !== teacher.id) : students),
@@ -45,14 +60,27 @@ export const BulkGuidanceCard: React.FC<BulkGuidanceCardProps> = ({
   const claimTableStudents = useMemo(() => {
     const base = claimFilter === 'available' ? otherStudents : students;
     const q = claimSearch.trim().toLowerCase();
-    if (!q) return base;
-    return base.filter(
-      (s) =>
-        s.name.toLowerCase().includes(q) ||
-        s.nis.toLowerCase().includes(q) ||
-        s.className.toLowerCase().includes(q)
-    );
-  }, [claimFilter, otherStudents, students, claimSearch]);
+    const filtered = q
+      ? base.filter(
+          (s) =>
+            s.name.toLowerCase().includes(q) ||
+            s.nis.toLowerCase().includes(q) ||
+            s.className.toLowerCase().includes(q)
+        )
+      : [...base];
+    return filtered.sort((a, b) => {
+      const getVal = (s: Student) => {
+        if (sortKey === 'class') return `${s.className} ${s.nis}`;
+        if (sortKey === 'teacher') return teachers.find((t) => t.id === s.teacherId)?.name ?? '';
+        if (sortKey === 'location') {
+          const plc = placements.find((p) => p.studentId === s.id);
+          return locations.find((l) => l.id === plc?.locationId)?.name ?? '';
+        }
+        return s.name;
+      };
+      return compareTableValues(getVal(a), getVal(b), sortDir);
+    });
+  }, [claimFilter, otherStudents, students, claimSearch, sortKey, sortDir, teachers, placements, locations]);
 
   return (
     <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
@@ -121,23 +149,24 @@ export const BulkGuidanceCard: React.FC<BulkGuidanceCardProps> = ({
                   className="rounded border-slate-300"
                 />
               </th>
-              <th className="py-2.5 px-3">Nama Siswa</th>
-              <th className="py-2.5 px-3">Kelas &amp; NIS</th>
-              <th className="py-2.5 px-3">Pembimbing Saat Ini</th>
-              <th className="py-2.5 px-3">Penempatan Praktik</th>
+              <th className="py-2.5 px-2 w-10 text-center">No</th>
+              <SortableTh label="Nama Siswa" sortKey="name" activeSortKey={sortKey} sortDir={sortDir} onSort={handleSort} className="py-2.5 px-3" />
+              <SortableTh label="Kelas & NIS" sortKey="class" activeSortKey={sortKey} sortDir={sortDir} onSort={handleSort} className="py-2.5 px-3" />
+              <SortableTh label="Pembimbing Saat Ini" sortKey="teacher" activeSortKey={sortKey} sortDir={sortDir} onSort={handleSort} className="py-2.5 px-3" />
+              <SortableTh label="Penempatan Praktik" sortKey="location" activeSortKey={sortKey} sortDir={sortDir} onSort={handleSort} className="py-2.5 px-3" />
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100 text-xs">
             {claimTableStudents.length === 0 ? (
               <tr>
-                <td colSpan={5} className="py-6 px-4 text-center text-slate-500">
+                <td colSpan={6} className="py-6 px-4 text-center text-slate-500">
                   {otherStudents.length === 0 && claimFilter === 'available'
                     ? 'Seluruh siswa terdaftar sudah masuk dalam bimbingan Anda.'
                     : 'Tidak ada siswa yang sesuai dengan kata kunci pencarian.'}
                 </td>
               </tr>
             ) : (
-              claimTableStudents.map((s) => {
+              claimTableStudents.map((s, idx) => {
                 const currTch = teachers.find((t) => t.id === s.teacherId);
                 const isMine = Boolean(teacher && s.teacherId === teacher.id);
                 const plc =
@@ -172,6 +201,7 @@ export const BulkGuidanceCard: React.FC<BulkGuidanceCardProps> = ({
                         className="rounded border-slate-300"
                       />
                     </td>
+                    <td className="py-2.5 px-2 text-center font-mono text-slate-500">{idx + 1}</td>
                     <td className="py-2.5 px-3 font-semibold text-slate-900">{s.name}</td>
                     <td className="py-2.5 px-3 text-slate-600 font-mono">
                       {s.className} · {s.nis}

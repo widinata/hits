@@ -27,6 +27,12 @@ import type {
 } from '../../../domain/types';
 import { ConfirmDialog } from '../../shared/ConfirmDialog';
 import { EmptyState } from '../../shared/EmptyState';
+import {
+  compareTableValues,
+  SortableTh,
+  TableToolbar,
+  type SortDirection,
+} from '../../shared/TableControls';
 import type { FeedbackBanner } from '../../shared/ToastBanner';
 
 const VISIT_SCORE_OPTIONS = [
@@ -93,6 +99,12 @@ export const TeacherVisitPanel: React.FC<TeacherVisitPanelProps> = ({
   onDeleteVisit,
   onFeedback,
 }) => {
+  const [rosterSearch, setRosterSearch] = useState('');
+  const [rosterSortKey, setRosterSortKey] = useState('name');
+  const [rosterSortDir, setRosterSortDir] = useState<SortDirection>('asc');
+  const [histSearch, setHistSearch] = useState('');
+  const [histSortKey, setHistSortKey] = useState('name');
+  const [histSortDir, setHistSortDir] = useState<SortDirection>('asc');
   const defaultLocationId = useMemo(() => {
     if (teacher) {
       const guidedStudentIds = new Set(
@@ -545,31 +557,67 @@ export const TeacherVisitPanel: React.FC<TeacherVisitPanelProps> = ({
                 Belum ada siswa berstatus penempatan Aktif di lokasi ini.
               </div>
             ) : (
-              <div className="overflow-x-auto border border-slate-200 rounded-xl">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-600">
-                      <th className="py-2.5 px-3">Siswa &amp; Kelas</th>
-                      <th className="py-2.5 px-3">Posisi Terakhir Saat Absen</th>
-                      <th className="py-2.5 px-2.5 min-w-[130px]">Kedisiplinan (1–5)</th>
-                      <th className="py-2.5 px-2.5 min-w-[135px]">Sikap Kerja &amp; Etika</th>
-                      <th className="py-2.5 px-2.5 min-w-[140px]">Inisiatif &amp; Kemampuan Belajar</th>
-                      <th className="py-2.5 px-2.5 min-w-[145px]">Kesesuaian Kompetensi &amp; Kinerja</th>
-                      <th className="py-2.5 px-3 min-w-[150px]">Catatan Siswa</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 text-xs">
-                    {roster.map((item) => {
-                      const sc = scoresByStudent[item.studentId] ?? {
-                        disciplineScore: 4,
-                        workAttitudeEthicsScore: 4,
-                        initiativeLearningScore: 4,
-                        competencyPerformanceScore: 4,
-                        note: '',
-                      };
-                      return (
-                        <tr key={item.studentId} className="hover:bg-slate-50">
-                          <td className="py-2.5 px-3">
+              <div className="border border-slate-200 rounded-xl overflow-hidden">
+                <TableToolbar
+                  compact
+                  searchQuery={rosterSearch}
+                  onSearchChange={setRosterSearch}
+                  sortKey={rosterSortKey}
+                  sortDir={rosterSortDir}
+                  onSortKeyChange={setRosterSortKey}
+                  onToggleSortDir={() => setRosterSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))}
+                  sortOptions={[
+                    { key: 'name', label: 'Nama Siswa' },
+                    { key: 'class', label: 'Kelas / NIS' },
+                    { key: 'pos', label: 'Posisi' },
+                  ]}
+                  filteredCount={roster.filter((item) => {
+                    const q = rosterSearch.trim().toLowerCase();
+                    if (!q) return true;
+                    return [item.studentName, item.className, item.nis, item.lastAttendancePosition].join(' ').toLowerCase().includes(q);
+                  }).length}
+                  totalCount={roster.length}
+                  placeholder="Cari siswa kunjungan..."
+                  onReset={() => setRosterSearch('')}
+                />
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-600">
+                        <th className="py-2.5 px-2.5 w-10 text-center">No</th>
+                        <SortableTh label="Siswa & Kelas" sortKey="name" activeSortKey={rosterSortKey} sortDir={rosterSortDir} onSort={(k) => { if (rosterSortKey === k) setRosterSortDir((d) => (d === 'asc' ? 'desc' : 'asc')); else { setRosterSortKey(k); setRosterSortDir('asc'); } }} className="py-2.5 px-3" />
+                        <SortableTh label="Posisi Terakhir Saat Absen" sortKey="pos" activeSortKey={rosterSortKey} sortDir={rosterSortDir} onSort={(k) => { if (rosterSortKey === k) setRosterSortDir((d) => (d === 'asc' ? 'desc' : 'asc')); else { setRosterSortKey(k); setRosterSortDir('asc'); } }} className="py-2.5 px-3" />
+                        <th className="py-2.5 px-2.5 min-w-[130px]">Kedisiplinan (1–5)</th>
+                        <th className="py-2.5 px-2.5 min-w-[135px]">Sikap Kerja &amp; Etika</th>
+                        <th className="py-2.5 px-2.5 min-w-[140px]">Inisiatif &amp; Kemampuan Belajar</th>
+                        <th className="py-2.5 px-2.5 min-w-[145px]">Kesesuaian Kompetensi &amp; Kinerja</th>
+                        <th className="py-2.5 px-3 min-w-[150px]">Catatan Siswa</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 text-xs">
+                      {[...roster]
+                        .filter((item) => {
+                          const q = rosterSearch.trim().toLowerCase();
+                          if (!q) return true;
+                          return [item.studentName, item.className, item.nis, item.lastAttendancePosition].join(' ').toLowerCase().includes(q);
+                        })
+                        .sort((a, b) => {
+                          const val = (it: (typeof roster)[number]) =>
+                            rosterSortKey === 'class' ? `${it.className} ${it.nis}` : rosterSortKey === 'pos' ? it.lastAttendancePosition : it.studentName;
+                          return compareTableValues(val(a), val(b), rosterSortDir);
+                        })
+                        .map((item, idx) => {
+                        const sc = scoresByStudent[item.studentId] ?? {
+                          disciplineScore: 4,
+                          workAttitudeEthicsScore: 4,
+                          initiativeLearningScore: 4,
+                          competencyPerformanceScore: 4,
+                          note: '',
+                        };
+                        return (
+                          <tr key={item.studentId} className="hover:bg-slate-50">
+                            <td className="py-2.5 px-2.5 text-center font-mono text-slate-500">{idx + 1}</td>
+                            <td className="py-2.5 px-3">
                             <div className="font-semibold text-slate-900">{item.studentName}</div>
                             <div className="text-[11px] text-slate-500 font-mono">
                               {item.className} · {item.nis}
@@ -674,6 +722,7 @@ export const TeacherVisitPanel: React.FC<TeacherVisitPanelProps> = ({
                     })}
                   </tbody>
                 </table>
+                </div>
               </div>
             )}
           </div>
@@ -803,23 +852,59 @@ export const TeacherVisitPanel: React.FC<TeacherVisitPanelProps> = ({
                 </div>
               </div>
 
-              <div className="overflow-x-auto border border-slate-200 rounded-lg">
-                <table className="w-full text-left border-collapse text-xs">
-                  <thead>
-                    <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-600">
-                      <th className="py-2 px-3">Siswa</th>
-                      <th className="py-2 px-3">Posisi Terakhir Saat Absen</th>
-                      <th className="py-2 px-2.5 text-center">Kedisiplinan</th>
-                      <th className="py-2 px-2.5 text-center">Sikap &amp; Etika</th>
-                      <th className="py-2 px-2.5 text-center">Inisiatif &amp; Belajar</th>
-                      <th className="py-2 px-2.5 text-center">Kompetensi &amp; Kinerja</th>
-                      <th className="py-2 px-3">Catatan</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {v.observations.map((obs) => (
-                      <tr key={obs.studentId}>
-                        <td className="py-2 px-3 font-semibold text-slate-900">
+              <div className="border border-slate-200 rounded-lg overflow-hidden">
+                <TableToolbar
+                  compact
+                  searchQuery={histSearch}
+                  onSearchChange={setHistSearch}
+                  sortKey={histSortKey}
+                  sortDir={histSortDir}
+                  onSortKeyChange={setHistSortKey}
+                  onToggleSortDir={() => setHistSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))}
+                  sortOptions={[
+                    { key: 'name', label: 'Siswa' },
+                    { key: 'discipline', label: 'Disiplin' },
+                    { key: 'competency', label: 'Kompetensi' },
+                  ]}
+                  filteredCount={v.observations.filter((o) => {
+                    const q = histSearch.trim().toLowerCase();
+                    if (!q) return true;
+                    return [o.studentName, o.className, o.lastAttendancePosition, o.note ?? ''].join(' ').toLowerCase().includes(q);
+                  }).length}
+                  totalCount={v.observations.length}
+                  placeholder="Cari observasi siswa..."
+                  onReset={() => setHistSearch('')}
+                />
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-600">
+                        <th className="py-2 px-2.5 w-10 text-center">No</th>
+                        <SortableTh label="Siswa" sortKey="name" activeSortKey={histSortKey} sortDir={histSortDir} onSort={(k) => { if (histSortKey === k) setHistSortDir((d) => (d === 'asc' ? 'desc' : 'asc')); else { setHistSortKey(k); setHistSortDir('asc'); } }} className="py-2 px-3" />
+                        <th className="py-2 px-3">Posisi Terakhir Saat Absen</th>
+                        <SortableTh label="Kedisiplinan" sortKey="discipline" activeSortKey={histSortKey} sortDir={histSortDir} onSort={(k) => { if (histSortKey === k) setHistSortDir((d) => (d === 'asc' ? 'desc' : 'asc')); else { setHistSortKey(k); setHistSortDir('asc'); } }} align="center" className="py-2 px-2.5" />
+                        <th className="py-2 px-2.5 text-center">Sikap &amp; Etika</th>
+                        <th className="py-2 px-2.5 text-center">Inisiatif &amp; Belajar</th>
+                        <SortableTh label="Kompetensi & Kinerja" sortKey="competency" activeSortKey={histSortKey} sortDir={histSortDir} onSort={(k) => { if (histSortKey === k) setHistSortDir((d) => (d === 'asc' ? 'desc' : 'asc')); else { setHistSortKey(k); setHistSortDir('asc'); } }} align="center" className="py-2 px-2.5" />
+                        <th className="py-2 px-3">Catatan</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {[...v.observations]
+                        .filter((o) => {
+                          const q = histSearch.trim().toLowerCase();
+                          if (!q) return true;
+                          return [o.studentName, o.className, o.lastAttendancePosition, o.note ?? ''].join(' ').toLowerCase().includes(q);
+                        })
+                        .sort((a, b) => {
+                          const val = (o: (typeof v.observations)[number]) =>
+                            histSortKey === 'discipline' ? o.disciplineScore : histSortKey === 'competency' ? o.competencyPerformanceScore : o.studentName;
+                          return compareTableValues(val(a), val(b), histSortDir);
+                        })
+                        .map((obs, idx) => (
+                        <tr key={obs.studentId}>
+                          <td className="py-2 px-2.5 text-center font-mono text-slate-500">{idx + 1}</td>
+                          <td className="py-2 px-3 font-semibold text-slate-900">
                           {obs.studentName}{' '}
                           <span className="font-normal text-slate-500">({obs.className})</span>
                         </td>
@@ -846,8 +931,9 @@ export const TeacherVisitPanel: React.FC<TeacherVisitPanelProps> = ({
                         <td className="py-2 px-3 text-slate-600">{obs.note || '—'}</td>
                       </tr>
                     ))}
-                  </tbody>
-                </table>
+                    </tbody>
+                  </table>
+                </div>
               </div>
             </article>
           ))

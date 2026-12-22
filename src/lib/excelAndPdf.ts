@@ -199,9 +199,8 @@ export async function parseSpreadsheetFile(
         const idxPhone = findIdx(['telepon', 'telp', 'hp', 'phone', 'wa']);
         const idxClass = findIdx(['kelas', 'jabatan', 'extra']);
         const idxPass = findIdx(['password', 'sandi']);
-        const idxNik = findIdx(['nik']);
         finalRows = [
-          ['Role', 'Nama', 'Email', 'NIS/NIP/ID', 'Telepon', 'Kelas/Jabatan', 'Password', 'NIK'],
+          ['Role', 'Nama', 'Email', 'NIS/NIP', 'Telepon', 'Kelas/Jabatan', 'Password'],
           ...nonEmpty.slice(1).map((r) => [
             'siswa',
             idxName >= 0 ? r[idxName] ?? '' : '',
@@ -210,7 +209,6 @@ export async function parseSpreadsheetFile(
             idxPhone >= 0 ? r[idxPhone] ?? '' : '',
             idxClass >= 0 ? r[idxClass] ?? '' : '',
             idxPass >= 0 ? r[idxPass] ?? '' : '',
-            idxNik >= 0 ? r[idxNik] ?? '' : '',
           ]),
         ];
       }
@@ -240,11 +238,10 @@ export function downloadBulkStudentsTemplateExcel(): void {
         'Role',
         'Nama Lengkap',
         'Email',
-        'NIS',
+        'NIS (Kunci Unik Siswa)',
         'Telepon',
-        'Kelas / Jurusan',
+        'Kelas / Jurusan (X-XII P1-P8)',
         'Password Awal',
-        'NIK (16 Digit)',
       ],
       rows: [
         [
@@ -253,9 +250,8 @@ export function downloadBulkStudentsTemplateExcel(): void {
           'ayu.lestari@smkn1kubutambahan.sch.id',
           '26101',
           '081234567890',
-          'XII Perhotelan 1',
+          'XII P1',
           'Hits2026!',
-          '5108015001080001',
         ],
         [
           'siswa',
@@ -263,9 +259,8 @@ export function downloadBulkStudentsTemplateExcel(): void {
           'bagus.pratama@smkn1kubutambahan.sch.id',
           '26102',
           '081298765432',
-          'XII Perhotelan 2',
+          'XI P2',
           'Hits2026!',
-          '5108011502080002',
         ],
       ],
     },
@@ -276,11 +271,10 @@ export function downloadBulkStudentsTemplateExcel(): void {
         ['Role', 'Isi "siswa" (atau "guru" / "admin_industri" jika impor multi-role).'],
         ['Nama Lengkap', 'Minimal 3 karakter.'],
         ['Email', 'Harus unik dan berformat email valid.'],
-        ['NIS', 'Nomor Induk Siswa minimal 4 karakter, tidak boleh duplikat.'],
-        ['Telepon', 'Nomor aktif / WhatsApp siswa.'],
-        ['Kelas / Jurusan', 'Contoh: XII Perhotelan 1.'],
+        ['NIS (Kunci Unik Siswa)', 'Nomor Induk Siswa minimal 4 karakter dan unik anti-duplikat. Untuk admin_industri boleh dikosongkan karena kode unik dibuat otomatis (adminhits0001, dst.).'],
+        ['Telepon', 'Nomor aktif / WhatsApp.'],
+        ['Kelas / Jurusan', 'Contoh: X P1, XI P4, XII P8.'],
         ['Password Awal', 'Kosongkan untuk memakai kata sandi sementara standar.'],
-        ['NIK (16 Digit)', 'Kunci unik siswa 16 digit angka untuk mencegah data ganda.'],
       ],
     },
   ]);
@@ -460,8 +454,8 @@ export function downloadStudentHistoryPdf(params: StudentHistoryPdfParams): stri
       3: { cellWidth: 'auto' },
     },
     body: [
-      ['Nama Lengkap', params.student.name, 'NIS', params.student.nis],
-      ['NIK', params.student.nik || 'Belum dilengkapi', 'Kelas', params.student.className],
+      ['Nama Lengkap', params.student.name, 'NIS (Kunci Unik)', params.student.nis],
+      ['Kelas', params.student.className, 'Jurusan', params.student.major || '-'],
       [
         'Tempat Praktik',
         params.location?.name || 'Belum ditempatkan',

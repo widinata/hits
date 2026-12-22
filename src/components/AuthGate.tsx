@@ -10,7 +10,11 @@ import {
 import { useAppStore } from '../context/AppStore';
 import {
   APP_VERSION,
+  STUDENT_CLASS_LEVELS,
+  STUDENT_MAJOR_GROUPS,
   type PublicHighlightsData,
+  type StudentClassLevel,
+  type StudentMajorGroup,
 } from '../domain/rules';
 import {
   BalineseBrandLockup,
@@ -32,7 +36,6 @@ import { ToastBanner, type FeedbackBanner } from './shared/ToastBanner';
 
 export const AuthGate: React.FC = () => {
   const {
-    loginWithGoogle,
     loginWithCredentials,
     registerAccount,
   } = useAppStore();
@@ -54,7 +57,8 @@ export const AuthGate: React.FC = () => {
   const [regEmail, setRegEmail] = useState('');
   const [regPhone, setRegPhone] = useState('');
   const [regIdentity, setRegIdentity] = useState('');
-  const [regNik, setRegNik] = useState('');
+  const [regClassLevel, setRegClassLevel] = useState<StudentClassLevel>('XII');
+  const [regMajorGroup, setRegMajorGroup] = useState<StudentMajorGroup>('P1');
   const [regRole, setRegRole] = useState<'siswa' | 'guru' | 'admin_industri'>('siswa');
   const [regPassword, setRegPassword] = useState('');
 
@@ -83,13 +87,6 @@ export const AuthGate: React.FC = () => {
     };
   }, []);
 
-  const handleGoogleSignIn = async () => {
-    setSubmitting(true);
-    const res = await loginWithGoogle();
-    setSubmitting(false);
-    if (!res.ok) setFeedback({ ok: false, message: res.message });
-  };
-
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitting(true);
@@ -108,8 +105,9 @@ export const AuthGate: React.FC = () => {
       email: regEmail,
       phone: regPhone,
       password: regPassword,
-      identityNumber: regIdentity,
-      nik: regRole === 'siswa' ? regNik : undefined,
+      identityNumber: regRole === 'admin_industri' ? '' : regIdentity,
+      className: regRole === 'siswa' ? regClassLevel : undefined,
+      major: regRole === 'siswa' ? regMajorGroup : undefined,
       role: regRole,
     });
     setSubmitting(false);
@@ -119,7 +117,8 @@ export const AuthGate: React.FC = () => {
       setRegEmail('');
       setRegPhone('');
       setRegIdentity('');
-      setRegNik('');
+      setRegClassLevel('XII');
+      setRegMajorGroup('P1');
       setRegPassword('');
       setMode('login');
     }
@@ -301,7 +300,7 @@ export const AuthGate: React.FC = () => {
               {mode === 'login' ? 'Masuk ke Portal Praktik' : 'Pendaftaran Akun Baru'}
             </h2>
             <p className="text-xs text-slate-600 mt-0.5">
-              Gunakan akun sekolah resmi atau Google Sign-In yang sudah disetujui.
+              Gunakan email &amp; kata sandi akun resmi yang sudah disetujui Super Admin.
             </p>
           </div>
 
@@ -343,43 +342,7 @@ export const AuthGate: React.FC = () => {
           />
 
           {mode === 'login' && (
-            <div className="space-y-4">
-              <button
-                type="button"
-                disabled={submitting}
-                onClick={() => void handleGoogleSignIn()}
-                className="w-full min-h-[44px] inline-flex items-center justify-center gap-2.5 px-4 py-2.5 text-sm font-semibold text-[#142033] bg-white border border-[#D8CEBC] hover:bg-[#FAF8F4] rounded-lg transition-colors disabled:opacity-60"
-              >
-                <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
-                  <path
-                    fill="#4285F4"
-                    d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
-                  />
-                  <path
-                    fill="#34A853"
-                    d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
-                  />
-                  <path
-                    fill="#FBBC05"
-                    d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
-                  />
-                  <path
-                    fill="#EA4335"
-                    d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
-                  />
-                </svg>
-                Masuk dengan Google
-              </button>
-
-              <div className="relative flex py-1 items-center">
-                <div className="flex-grow border-t border-[#E7E0D3]" />
-                <span className="shrink mx-3 text-[11px] font-medium text-slate-500">
-                  atau masuk dengan email terdaftar
-                </span>
-                <div className="flex-grow border-t border-[#E7E0D3]" />
-              </div>
-
-              <form onSubmit={handleLogin} className="space-y-4">
+            <form onSubmit={handleLogin} className="space-y-4">
                 <div>
                   <label
                     htmlFor="login-email"
@@ -423,47 +386,10 @@ export const AuthGate: React.FC = () => {
                   {submitting ? 'Memverifikasi...' : 'Masuk ke Sistem'}
                 </button>
               </form>
-            </div>
           )}
 
           {mode === 'register' && (
-            <div className="space-y-4">
-              <button
-                type="button"
-                disabled={submitting}
-                onClick={() => void handleGoogleSignIn()}
-                className="w-full min-h-[44px] inline-flex items-center justify-center gap-2.5 px-4 py-2.5 text-sm font-semibold text-[#142033] bg-white border border-[#D8CEBC] hover:bg-[#FAF8F4] rounded-lg transition-colors disabled:opacity-60"
-              >
-                <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
-                  <path
-                    fill="#4285F4"
-                    d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
-                  />
-                  <path
-                    fill="#34A853"
-                    d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
-                  />
-                  <path
-                    fill="#FBBC05"
-                    d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
-                  />
-                  <path
-                    fill="#EA4335"
-                    d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
-                  />
-                </svg>
-                Daftar Cepat dengan Google (Email Otomatis Aktif)
-              </button>
-
-              <div className="relative flex py-0.5 items-center">
-                <div className="flex-grow border-t border-[#E7E0D3]" />
-                <span className="shrink mx-3 text-[11px] font-medium text-slate-500">
-                  atau isi formulir pendaftaran langsung di bawah
-                </span>
-                <div className="flex-grow border-t border-[#E7E0D3]" />
-              </div>
-
-              <form onSubmit={handleRegister} className="space-y-4">
+            <form onSubmit={handleRegister} className="space-y-4">
               <div>
                 <label
                   htmlFor="reg-role"
@@ -504,49 +430,81 @@ export const AuthGate: React.FC = () => {
                     className="w-full px-3.5 py-2.5 text-sm border border-[#D8CEBC] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#B6862C]"
                   />
                 </div>
-                <div>
-                  <label
-                    htmlFor="reg-id"
-                    className="block text-xs font-semibold text-slate-700 mb-1.5"
-                  >
-                    {regRole === 'siswa'
-                      ? 'NIS'
-                      : regRole === 'guru'
-                      ? 'NIP'
-                      : 'ID Mentor Industri'}
-                  </label>
-                  <input
-                    id="reg-id"
-                    type="text"
-                    required
-                    value={regIdentity}
-                    onChange={(e) => setRegIdentity(e.target.value)}
-                    placeholder="Nomor identitas"
-                    className="w-full px-3.5 py-2.5 text-sm border border-[#D8CEBC] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#B6862C]"
-                  />
-                </div>
+                {regRole === 'admin_industri' ? (
+                  <div>
+                    <span className="block text-xs font-semibold text-slate-700 mb-1.5">
+                      Kode Unik Admin Praktik
+                    </span>
+                    <div className="w-full px-3.5 py-2.5 text-xs font-mono text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg">
+                      Dibuat otomatis (contoh: adminhits0001)
+                    </div>
+                  </div>
+                ) : (
+                  <div>
+                    <label
+                      htmlFor="reg-id"
+                      className="block text-xs font-semibold text-slate-700 mb-1.5"
+                    >
+                      {regRole === 'siswa' ? 'NIS (Kunci Unik Siswa)' : 'NIP Guru'}
+                    </label>
+                    <input
+                      id="reg-id"
+                      type="text"
+                      required
+                      value={regIdentity}
+                      onChange={(e) => setRegIdentity(e.target.value)}
+                      placeholder={
+                        regRole === 'siswa' ? 'Contoh: 20241099' : 'Masukkan NIP resmi'
+                      }
+                      className="w-full px-3.5 py-2.5 text-sm font-mono border border-[#D8CEBC] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#B6862C]"
+                    />
+                  </div>
+                )}
               </div>
               {regRole === 'siswa' && (
-                <div>
-                  <label
-                    htmlFor="reg-nik"
-                    className="block text-xs font-semibold text-slate-700 mb-1.5"
-                  >
-                    NIK Siswa (16 Digit — Kunci Unik Anti-Duplikat)
-                  </label>
-                  <input
-                    id="reg-nik"
-                    type="text"
-                    inputMode="numeric"
-                    required
-                    maxLength={16}
-                    value={regNik}
-                    onChange={(e) => setRegNik(e.target.value.replace(/\D/g, '').slice(0, 16))}
-                    placeholder="Contoh: 5108010101080001"
-                    className="w-full px-3.5 py-2.5 text-sm font-mono border border-[#D8CEBC] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#B6862C]"
-                  />
-                  <p className="text-[11px] text-slate-500 mt-1">
-                    1 NIK hanya dapat digunakan oleh 1 akun siswa agar tidak terjadi data ganda.
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label
+                      htmlFor="reg-class"
+                      className="block text-xs font-semibold text-slate-700 mb-1.5"
+                    >
+                      Kelas
+                    </label>
+                    <select
+                      id="reg-class"
+                      value={regClassLevel}
+                      onChange={(e) => setRegClassLevel(e.target.value as StudentClassLevel)}
+                      className="w-full px-3.5 py-2.5 text-sm border border-[#D8CEBC] rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#B6862C]"
+                    >
+                      {STUDENT_CLASS_LEVELS.map((cls) => (
+                        <option key={cls} value={cls}>
+                          Kelas {cls}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="reg-major"
+                      className="block text-xs font-semibold text-slate-700 mb-1.5"
+                    >
+                      Jurusan
+                    </label>
+                    <select
+                      id="reg-major"
+                      value={regMajorGroup}
+                      onChange={(e) => setRegMajorGroup(e.target.value as StudentMajorGroup)}
+                      className="w-full px-3.5 py-2.5 text-sm border border-[#D8CEBC] rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#B6862C]"
+                    >
+                      {STUDENT_MAJOR_GROUPS.map((grp) => (
+                        <option key={grp} value={grp}>
+                          {grp}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <p className="sm:col-span-2 text-[11px] text-slate-500 -mt-2">
+                    NIS berfungsi sebagai kunci unik siswa agar tidak terjadi data ganda.
                   </p>
                 </div>
               )}
@@ -614,7 +572,6 @@ export const AuthGate: React.FC = () => {
                 {submitting ? 'Mengirim Pendaftaran...' : 'Daftar Akun Baru'}
               </button>
               </form>
-            </div>
           )}
           <div className="mt-6 pt-3 border-t border-[#E7E0D3] text-center text-[11px] font-mono text-slate-500">
             SimaPraktik HITS · Versi {APP_VERSION}

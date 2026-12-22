@@ -3,6 +3,11 @@ import { Download, FileSpreadsheet, Flag, Shield } from 'lucide-react';
 import { formatCsvExport, formatExcelHtmlExport } from '../../../domain/rules';
 import type { ActivityLog, LoginLog } from '../../../domain/types';
 import { StatusLabel } from '../../shared/StatusLabel';
+import {
+  compareTableValues,
+  SortableTh,
+  type SortDirection,
+} from '../../shared/TableControls';
 import type { FeedbackBanner } from '../../shared/ToastBanner';
 
 export interface SuperAdminAuditTabProps {
@@ -21,9 +26,11 @@ export const SuperAdminAuditTab: React.FC<SuperAdminAuditTabProps> = ({
   const [auditQuery, setAuditQuery] = useState('');
   const [auditModule, setAuditModule] = useState('all');
   const [onlyFlagged, setOnlyFlagged] = useState(false);
+  const [sortKey, setSortKey] = useState('timestamp');
+  const [sortDir, setSortDir] = useState<SortDirection>('desc');
 
   const filteredLogs = useMemo(() => {
-    return activityLogs.filter((l) => {
+    const filtered = activityLogs.filter((l) => {
       if (auditModule !== 'all' && l.module !== auditModule) return false;
       if (onlyFlagged && !l.isFlagged) return false;
       if (!auditQuery.trim()) return true;
@@ -36,7 +43,24 @@ export const SuperAdminAuditTab: React.FC<SuperAdminAuditTabProps> = ({
         (l.beforeData ?? '').toLowerCase().includes(q)
       );
     });
-  }, [activityLogs, auditModule, auditQuery, onlyFlagged]);
+    return filtered.sort((a, b) => {
+      const getVal = (l: ActivityLog) => {
+        if (sortKey === 'user') return l.userName;
+        if (sortKey === 'module') return `${l.module} ${l.action}`;
+        if (sortKey === 'reason') return l.reason;
+        return l.timestamp;
+      };
+      return compareTableValues(getVal(a), getVal(b), sortDir);
+    });
+  }, [activityLogs, auditModule, auditQuery, onlyFlagged, sortKey, sortDir]);
+
+  const handleSort = (key: string) => {
+    if (sortKey === key) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+    else {
+      setSortKey(key);
+      setSortDir('asc');
+    }
+  };
 
   const handleExportAuditCsv = () => {
     const headers = [
@@ -222,21 +246,30 @@ export const SuperAdminAuditTab: React.FC<SuperAdminAuditTabProps> = ({
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                <th className="py-3 px-4">Waktu Server</th>
-                <th className="py-3 px-4">Aktor &amp; Role</th>
-                <th className="py-3 px-4">Modul · Aksi</th>
+                <th className="py-3 px-3 w-10 text-center">No</th>
+                <SortableTh label="Waktu Server" sortKey="timestamp" activeSortKey={sortKey} sortDir={sortDir} onSort={handleSort} className="py-3 px-4" />
+                <SortableTh label="Aktor & Role" sortKey="user" activeSortKey={sortKey} sortDir={sortDir} onSort={handleSort} className="py-3 px-4" />
+                <SortableTh label="Modul · Aksi" sortKey="module" activeSortKey={sortKey} sortDir={sortDir} onSort={handleSort} className="py-3 px-4" />
                 <th className="py-3 px-4">Perubahan (Sebelum → Sesudah)</th>
-                <th className="py-3 px-4">Alasan</th>
+                <SortableTh label="Alasan" sortKey="reason" activeSortKey={sortKey} sortDir={sortDir} onSort={handleSort} className="py-3 px-4" />
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-xs">
-              {filteredLogs.map((log) => (
+              {filteredLogs.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-6 px-4 text-center text-slate-500">
+                    Tidak ada log audit yang sesuai pencarian.
+                  </td>
+                </tr>
+              ) : (
+                filteredLogs.map((log, idx) => (
                 <tr
                   key={log.id}
                   className={`align-top ${
                     log.isFlagged ? 'bg-amber-50/60 hover:bg-amber-50' : 'hover:bg-slate-50'
                   }`}
                 >
+                  <td className="py-3 px-3 text-center font-mono text-slate-500">{idx + 1}</td>
                   <td className="py-3 px-4 font-mono tabular-nums text-slate-700 whitespace-nowrap">
                     {log.timestamp.replace('T', ' ')}
                   </td>
@@ -272,7 +305,8 @@ export const SuperAdminAuditTab: React.FC<SuperAdminAuditTabProps> = ({
                   </td>
                   <td className="py-3 px-4 text-slate-600 max-w-xs">{log.reason}</td>
                 </tr>
-              ))}
+                ))
+              )}
             </tbody>
           </table>
         </div>

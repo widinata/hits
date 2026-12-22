@@ -35,6 +35,8 @@ import {
   swapScheduleShifts,
   validateAvatarImageUrl,
   APP_VERSION,
+  STUDENT_CLASS_LEVELS,
+  STUDENT_MAJOR_GROUPS,
   DAILY_ATTENDANCE_MAX_MINUTES,
   DAILY_ATTENDANCE_MIN_MINUTES,
   DEFAULT_TEMP_PASSWORD,
@@ -46,9 +48,14 @@ import {
   evaluateDailyAttendanceTimeWindow,
   evaluatePasswordStrength,
   evaluateStudentJournalAndLockoutState,
+  formatAdminKeyCode,
+  formatStudentClassAndMajor,
+  generateDefaultPlacementSchedules,
   getEffectiveAttendanceStatus,
+  getNextAdminKeyCode,
   hasAdminValidatedJournal,
   hasTeacherValidatedJournal,
+  isCanonicalAdminKeyCode,
   matchesStudentSearchQuery,
   isMatrixScheduleRows,
   normalizeBulkDivisionAssignments,
@@ -65,6 +72,7 @@ import {
   validateStudentNik,
   validateVisitAttachmentDataUrl,
 } from './rules';
+import { compareTableValues } from '../components/shared/TableControls';
 import type {
   AttendanceRecord,
   AttendanceValidation,
@@ -1797,19 +1805,22 @@ test('NIK unique key helpers normalize/validate 16-digit NIK and block duplicate
       phone: '081234567890',
       password: 'HitsStrong2026',
       identityNumber: '20261234',
-      nik: '5108010101080001',
+      className: 'XI',
+      major: 'P2',
       role: 'siswa',
     }),
     null
   );
+  // Missing NIS for siswa must be rejected
   assert.ok(
     validateRegistrationFields({
       name: 'Kadek Test',
       email: 'kadek@smkhits.sch.id',
       phone: '081234567890',
       password: 'HitsStrong2026',
-      identityNumber: '20261234',
-      nik: '12345',
+      identityNumber: '',
+      className: 'XI',
+      major: 'P2',
       role: 'siswa',
     }) !== null
   );
@@ -1972,4 +1983,121 @@ test('v1.4 matrix Excel parser handles title rows, Tgl headers, numeric NIS, sho
   assert.equal(byDate.get('2026-12-07')?.startTime, '14:00');
 });
 
+test('sequential adminhits key codes, student class/major validation, and blank admin_industri registration', () => {
+  assert.equal(formatAdminKeyCode(1), 'adminhits0001');
+  assert.equal(formatAdminKeyCode(42), 'adminhits0042');
+  assert.equal(isCanonicalAdminKeyCode('adminhits0001'), true);
+  assert.equal(isCanonicalAdminKeyCode('ADMINHITS0012'), true);
+  assert.equal(isCanonicalAdminKeyCode('ADM-001'), false);
+  assert.equal(getNextAdminKeyCode([]), 'adminhits0001');
+  assert.equal(
+    getNextAdminKeyCode(['adminhits0001', 'ADM-OLD', 'adminhits0004', null]),
+    'adminhits0005'
+  );
 
+  assert.deepEqual([...STUDENT_CLASS_LEVELS], ['X', 'XI', 'XII']);
+  assert.deepEqual([...STUDENT_MAJOR_GROUPS], ['P1', 'P2', 'P3', 'P4', 'P5', 'P6', 'P7', 'P8']);
+  assert.equal(formatStudentClassAndMajor('XII', 'P4'), 'XII P4');
+  assert.equal(formatStudentClassAndMajor('X', null), 'X');
+
+  // Invalid class/major rejected for siswa
+  assert.ok(
+    validateRegistrationFields({
+      name: 'Siswa Salah Kelas',
+      email: 'salah@smkhits.sch.id',
+      phone: '081234567890',
+      password: 'HitsStrong2026',
+      identityNumber: '20269991',
+      className: 'XIII',
+      major: 'P2',
+      role: 'siswa',
+    }) !== null
+  );
+  assert.ok(
+    validateRegistrationFields({
+      name: 'Siswa Salah Jurusan',
+      email: 'salah2@smkhits.sch.id',
+      phone: '081234567890',
+      password: 'HitsStrong2026',
+      identityNumber: '20269992',
+      className: 'XII',
+      major: 'P9',
+      role: 'siswa',
+    }) !== null
+  );
+
+  // admin_industri allows blank identityNumber (auto-assigned as adminhitsXXXX on server)
+  assert.equal(
+    validateRegistrationFields({
+      name: 'Admin Hotel Baru',
+      email: 'hr@hotelbaru.com',
+      phone: '081234567890',
+      password: 'HitsStrong2026',
+      identityNumber: '',
+      role: 'admin_industri',
+    }),
+    null
+  );
+
+  const csvWithAdmin = [
+    'Role,Nama,Email,Identitas,Telepon,Kelas/Bidang/Lokasi,Password',
+    'admin_industri,Mentor Baru,mentor@hotel.com,,081234567800,Hotel Maya Sanur,',
+  ].join('\n');
+  const parsedAdmin = parseBulkUsersCsv(csvWithAdmin, DEFAULT_TEMP_PASSWORD);
+  assert.equal(parsedAdmin.errors.length, 0);
+  assert.equal(parsedAdmin.validRows.length, 1);
+  assert.equal(parsedAdmin.validRows[0].role, 'admin_industri');
+});
+
+test('generateDefaultPlacementSchedules assigns location shift Mon-Sat and Libur on Sunday', () => {
+  // 2026-12-21 is Monday, 2026-12-27 is Sunday
+  const drafts = generateDefaultPlacementSchedules({
+    startDate: '2026-12-21',
+    endDate: '2026-12-27',
+    shiftName: 'Shift Pagi',
+    startTime: '08:00',
+    endTime: '16:00',
+  });
+  assert.equal(drafts.length, 7);
+  for (let i = 0; i < 6; i++) {
+    assert.equal(drafts[i].isHoliday, false);
+    assert.equal(drafts[i].shiftName, 'Shift Pagi');
+    assert.equal(drafts[i].startTime, '08:00');
+    assert.equal(drafts[i].endTime, '16:00');
+  }
+  assert.equal(drafts[6].date, '2026-12-27');
+  assert.equal(drafts[6].isHoliday, true);
+  assert.equal(drafts[6].shiftName, 'Libur / Off Duty');
+  assert.equal(drafts[6].startTime, '00:00');
+  assert.equal(drafts[6].endTime, '00:00');
+
+  assert.deepEqual(
+    generateDefaultPlacementSchedules({
+      startDate: '2026-12-28',
+      endDate: '2026-12-21',
+      shiftName: 'Shift Pagi',
+      startTime: '08:00',
+      endTime: '16:00',
+    }),
+    []
+  );
+});
+
+test('compareTableValues sorts strings, numbers, and keeps empty values at the end', () => {
+  assert.deepEqual(
+    ['Putu', 'Ayu', '', 'Kadek', null].sort((a, b) => compareTableValues(a, b, 'asc')),
+    ['Ayu', 'Kadek', 'Putu', '', null]
+  );
+  assert.deepEqual(
+    ['Putu', 'Ayu', '', 'Kadek', undefined].sort((a, b) => compareTableValues(a, b, 'desc')),
+    ['Putu', 'Kadek', 'Ayu', '', undefined]
+  );
+  assert.deepEqual(
+    [10, 2, 100, 1].sort((a, b) => compareTableValues(a, b, 'asc')),
+    [1, 2, 10, 100]
+  );
+  assert.deepEqual(
+    [10, 2, 100, 1].sort((a, b) => compareTableValues(a, b, 'desc')),
+    [100, 10, 2, 1]
+  );
+});

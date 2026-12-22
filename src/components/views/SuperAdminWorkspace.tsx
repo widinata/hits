@@ -32,8 +32,13 @@ import {
   deriveCheckOutStatusForRecord,
   evaluateStudentJournalAndLockoutState,
   formatPendingAdminConfirmationText,
+  formatStudentClassAndMajor,
   getEffectiveAttendanceStatus,
   sanitizeExternalHttpUrl,
+  STUDENT_CLASS_LEVELS,
+  STUDENT_MAJOR_GROUPS,
+  type StudentClassLevel,
+  type StudentMajorGroup,
 } from '../../domain/rules';
 import {
   downloadBulkStudentsTemplateExcel,
@@ -82,6 +87,12 @@ import { ScheduleManagerPanel } from '../shared/ScheduleManagerPanel';
 import { StatusLabel } from '../shared/StatusLabel';
 import { StudentPortfolioRecapPanel } from '../shared/StudentPortfolioRecapPanel';
 import { StudentSearchDetailPanel } from '../shared/StudentSearchDetailPanel';
+import {
+  compareTableValues,
+  SortableTh,
+  TableToolbar,
+  type SortDirection,
+} from '../shared/TableControls';
 import { ToastBanner, type FeedbackBanner } from '../shared/ToastBanner';
 import { UserAvatar } from '../shared/UserAvatar';
 import {
@@ -124,6 +135,25 @@ export const SuperAdminWorkspace: React.FC = () => {
   const [downloadingUsers, setDownloadingUsers] = useState<'full' | 'credentials' | null>(null);
   const [detailLocationId, setDetailLocationId] = useState<string | null>(null);
   const [focusedSearchStudentId, setFocusedSearchStudentId] = useState<string | null>(null);
+  const [userTableQuery, setUserTableQuery] = useState('');
+  const [userTableSort, setUserTableSort] = useState<{ key: string; dir: SortDirection }>({
+    key: 'name',
+    dir: 'asc',
+  });
+  const [bulkPlaceSort, setBulkPlaceSort] = useState<{ key: string; dir: SortDirection }>({
+    key: 'name',
+    dir: 'asc',
+  });
+  const [placementTableQuery, setPlacementTableQuery] = useState('');
+  const [placementTableSort, setPlacementTableSort] = useState<{ key: string; dir: SortDirection }>({
+    key: 'student',
+    dir: 'asc',
+  });
+  const [attTableQuery, setAttTableQuery] = useState('');
+  const [attTableSort, setAttTableSort] = useState<{ key: string; dir: SortDirection }>({
+    key: 'date',
+    dir: 'desc',
+  });
 
   const showcaseLocations = useMemo(
     () =>
@@ -158,9 +188,9 @@ export const SuperAdminWorkspace: React.FC = () => {
   const [newUserEmail, setNewUserEmail] = useState('');
   const [newUserPhone, setNewUserPhone] = useState('081234567890');
   const [newUserIdNo, setNewUserIdNo] = useState('');
-  const [newStuNik, setNewStuNik] = useState('');
   const [newUserPass, setNewUserPass] = useState(DEFAULT_TEMP_PASSWORD);
-  const [newStuClass, setNewStuClass] = useState('XI Perhotelan 1');
+  const [newStuClass, setNewStuClass] = useState<StudentClassLevel>('XII');
+  const [newStuMajor, setNewStuMajor] = useState<StudentMajorGroup>('P1');
   const [newStuTeacherId, setNewStuTeacherId] = useState(db.teachers[0]?.id ?? '');
   const [newTeacherDept, setNewTeacherDept] = useState('Perhotelan (HITS)');
   const [newAdminLocId, setNewAdminLocId] = useState(db.practiceLocations[0]?.id ?? '');
@@ -202,9 +232,9 @@ export const SuperAdminWorkspace: React.FC = () => {
   const [editUserEmail, setEditUserEmail] = useState('');
   const [editUserPhone, setEditUserPhone] = useState('');
   const [editUserIdNo, setEditUserIdNo] = useState('');
-  const [editStuNik, setEditStuNik] = useState('');
   const [editUserNewPassword, setEditUserNewPassword] = useState('');
-  const [editStuClass, setEditStuClass] = useState('');
+  const [editStuClass, setEditStuClass] = useState<StudentClassLevel>('XII');
+  const [editStuMajor, setEditStuMajor] = useState<StudentMajorGroup>('P1');
   const [editStuTeacherId, setEditStuTeacherId] = useState('');
   const [editTeacherDept, setEditTeacherDept] = useState('');
   const [editAdminLocId, setEditAdminLocId] = useState('');
@@ -415,12 +445,11 @@ export const SuperAdminWorkspace: React.FC = () => {
       name: newUserName,
       email: newUserEmail,
       phone: newUserPhone,
-      identityNumber: newUserIdNo,
-      nik: newUserRole === 'siswa' ? newStuNik.trim() || undefined : undefined,
+      identityNumber: newUserRole === 'admin_industri' ? '' : newUserIdNo,
       role: newUserRole,
       defaultPassword: newUserPass || DEFAULT_TEMP_PASSWORD,
       className: newUserRole === 'siswa' ? newStuClass : undefined,
-      major: 'Perhotelan (Program HITS)',
+      major: newUserRole === 'siswa' ? newStuMajor : undefined,
       teacherId: newUserRole === 'siswa' ? newStuTeacherId : undefined,
       department: newUserRole === 'guru' ? newTeacherDept : undefined,
       locationId: newUserRole === 'admin_industri' ? newAdminLocId : undefined,
@@ -432,7 +461,8 @@ export const SuperAdminWorkspace: React.FC = () => {
       setNewUserName('');
       setNewUserEmail('');
       setNewUserIdNo('');
-      setNewStuNik('');
+      setNewStuClass('XII');
+      setNewStuMajor('P1');
       setNewUserPass(DEFAULT_TEMP_PASSWORD);
     }
   };
@@ -441,14 +471,20 @@ export const SuperAdminWorkspace: React.FC = () => {
     const stu = db.students.find((s) => s.userId === u.id);
     const tch = db.teachers.find((t) => t.userId === u.id);
     const adm = db.practiceAdmins.find((a) => a.userId === u.id);
+    const rawCls = (stu?.className ?? u.registeredClass ?? '').toUpperCase();
+    const detectedLevel =
+      STUDENT_CLASS_LEVELS.find((lvl) => rawCls.startsWith(`${lvl} `) || rawCls === lvl) ?? 'XII';
+    const rawMaj = (stu?.major ?? u.registeredMajor ?? '').toUpperCase();
+    const detectedMajor =
+      STUDENT_MAJOR_GROUPS.find((grp) => rawMaj === grp || rawCls.includes(` ${grp}`)) ?? 'P1';
     setEditingUser(u);
     setEditUserName(u.name);
     setEditUserEmail(u.email);
     setEditUserPhone(u.phone);
     setEditUserIdNo(u.identityNumber);
-    setEditStuNik(stu?.nik ?? u.nik ?? '');
     setEditUserNewPassword('');
-    setEditStuClass(stu?.className ?? 'XI Perhotelan 1');
+    setEditStuClass(detectedLevel);
+    setEditStuMajor(detectedMajor);
     setEditStuTeacherId(stu?.teacherId ?? '');
     setEditTeacherDept(tch?.department ?? 'Perhotelan (HITS)');
     setEditAdminLocId(adm?.locationId ?? db.practiceLocations[0]?.id ?? '');
@@ -465,9 +501,12 @@ export const SuperAdminWorkspace: React.FC = () => {
         email: editUserEmail,
         phone: editUserPhone,
         identityNumber: editUserIdNo,
-        nik: editingUser.role === 'siswa' ? editStuNik.trim() || null : undefined,
         newPassword: editUserNewPassword.trim() || undefined,
-        className: editingUser.role === 'siswa' ? editStuClass : undefined,
+        className:
+          editingUser.role === 'siswa'
+            ? formatStudentClassAndMajor(editStuClass, editStuMajor)
+            : undefined,
+        major: editingUser.role === 'siswa' ? editStuMajor : undefined,
         teacherId: editingUser.role === 'siswa' ? editStuTeacherId : undefined,
         department: editingUser.role === 'guru' ? editTeacherDept : undefined,
         locationId: editingUser.role === 'admin_industri' ? editAdminLocId : undefined,
@@ -530,9 +569,9 @@ export const SuperAdminWorkspace: React.FC = () => {
       const loc = plc ? db.practiceLocations.find((l) => l.id === plc.locationId) : undefined;
       return [
         stu.nis,
-        stu.nik ?? '',
         stu.name,
         stu.className,
+        stu.major,
         usr?.email ?? '',
         usr?.phone ?? '',
         usr?.status ?? 'active',
@@ -546,10 +585,10 @@ export const SuperAdminWorkspace: React.FC = () => {
       {
         name: 'Data Siswa',
         headers: [
-          'NIS',
-          'NIK',
+          'NIS (Kunci Unik)',
           'Nama Siswa',
           'Kelas',
+          'Jurusan',
           'Email',
           'Telepon',
           'Status Akun',
@@ -917,191 +956,304 @@ export const SuperAdminWorkspace: React.FC = () => {
                 </span>
               </div>
             </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                    <th className="py-3 px-4">Nama &amp; Identitas</th>
-                    <th className="py-3 px-4">Email</th>
-                    <th className="py-3 px-4">Role</th>
-                    <th className="py-3 px-4">Status</th>
-                    <th className="py-3 px-4 text-right">Kontrol Akun</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 text-sm">
-                  {filteredUsers.map((u) => {
-                    const stuRecord =
-                      u.role === 'siswa' ? db.students.find((s) => s.userId === u.id) : undefined;
-                    const stuNik = stuRecord?.nik ?? u.nik ?? null;
-                    return (
-                    <tr key={u.id} className="hover:bg-slate-50">
-                      <td className="py-3 px-4">
-                        <div className="flex items-center gap-2.5">
-                          <UserAvatar
-                            name={u.name}
-                            avatarUrl={u.avatarUrl}
-                            size="sm"
+            {(() => {
+              const q = userTableQuery.trim().toLowerCase();
+              const toggleUserSort = (key: string) =>
+                setUserTableSort((prev) =>
+                  prev.key === key
+                    ? { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' }
+                    : { key, dir: 'asc' }
+                );
+              const rows = filteredUsers
+                .filter((u) => {
+                  if (!q) return true;
+                  const stuRecord =
+                    u.role === 'siswa' ? db.students.find((s) => s.userId === u.id) : undefined;
+                  const classInfo =
+                    stuRecord?.className ??
+                    formatStudentClassAndMajor(u.registeredClass, u.registeredMajor);
+                  return [u.name, u.identityNumber, u.email, u.role, u.status, classInfo]
+                    .filter(Boolean)
+                    .join(' ')
+                    .toLowerCase()
+                    .includes(q);
+                })
+                .sort((a, b) => {
+                  const getVal = (u: typeof a) => {
+                    switch (userTableSort.key) {
+                      case 'email':
+                        return u.email;
+                      case 'role':
+                        return u.role;
+                      case 'status':
+                        return u.status;
+                      case 'identity':
+                        return u.identityNumber ?? '';
+                      case 'name':
+                      default:
+                        return u.name;
+                    }
+                  };
+                  return compareTableValues(getVal(a), getVal(b), userTableSort.dir);
+                });
+              return (
+                <>
+                  <TableToolbar
+                    searchQuery={userTableQuery}
+                    onSearchChange={setUserTableQuery}
+                    sortKey={userTableSort.key}
+                    sortDir={userTableSort.dir}
+                    sortOptions={[
+                      { key: 'name', label: 'Nama' },
+                      { key: 'identity', label: 'NIS / Kode / NIP' },
+                      { key: 'email', label: 'Email' },
+                      { key: 'role', label: 'Role' },
+                      { key: 'status', label: 'Status' },
+                    ]}
+                    onSortKeyChange={(key) => setUserTableSort((p) => ({ ...p, key }))}
+                    onToggleSortDir={() =>
+                      setUserTableSort((p) => ({
+                        ...p,
+                        dir: p.dir === 'asc' ? 'desc' : 'asc',
+                      }))
+                    }
+                    filteredCount={rows.length}
+                    totalCount={filteredUsers.length}
+                    placeholder="Cari nama, NIS, kode admin, NIP, email, kelas..."
+                    onReset={() => {
+                      setUserTableQuery('');
+                      setUserTableSort({ key: 'name', dir: 'asc' });
+                    }}
+                  />
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse">
+                      <thead>
+                        <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                          <th className="py-3 px-3 w-12 text-center">No</th>
+                          <SortableTh
+                            label="Nama & Identitas"
+                            sortKey="name"
+                            activeSortKey={userTableSort.key}
+                            sortDir={userTableSort.dir}
+                            onSort={toggleUserSort}
+                            className="py-3 px-4"
                           />
-                          <div className="min-w-0">
-                            <div className="font-semibold text-slate-900 truncate">{u.name}</div>
-                            <div className="text-xs font-mono text-slate-500">
-                              {u.identityNumber}
-                            </div>
-                            {u.role === 'siswa' && (
-                              <div className="text-[11px] font-mono mt-0.5">
-                                {stuNik ? (
-                                  <span className="text-emerald-700">NIK: {stuNik}</span>
-                                ) : (
-                                  <span className="text-amber-700">NIK belum dilengkapi</span>
-                                )}
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      </td>
-                      <td className="py-3 px-4 text-xs text-slate-700">{u.email}</td>
-                      <td className="py-3 px-4">
-                        <select
-                          aria-label={`Ubah role ${u.name}`}
-                          value={u.role}
-                          disabled={isReadOnlyArchive || u.id === currentUser?.id}
-                          onChange={(e) => {
-                            const nextRole = e.target.value as RoleCode;
-                            if (nextRole === u.role) return;
-                            const roleLabelMap: Record<RoleCode, string> = {
-                              siswa: 'Siswa',
-                              admin_industri: 'Admin Industri',
-                              guru: 'Guru Pembimbing',
-                              super_admin: 'Super Admin',
-                            };
-                            setConfirmDialog({
-                              title: 'Konfirmasi Perubahan Role',
-                              message: `Ubah role akun ${u.name} (${u.email}) dari "${roleLabelMap[u.role]}" menjadi "${roleLabelMap[nextRole]}"? Perubahan hak akses akan langsung tersimpan ke server.`,
-                              confirmLabel: 'Ya, Simpan Perubahan Role',
-                              tone: 'warning',
-                              withReason: true,
-                              defaultReason: `Perubahan role menjadi ${roleLabelMap[nextRole]} oleh Super Admin`,
-                              onConfirm: async (reason) => {
-                                const res = await changeUserRole(
-                                  u.id,
-                                  nextRole,
-                                  reason || 'Penyesuaian role oleh Super Admin'
-                                );
-                                setFeedback({ ok: res.ok, message: res.message });
-                              },
-                            });
-                          }}
-                          className="px-2 py-1 text-xs border border-slate-300 rounded bg-white disabled:bg-slate-100 cursor-pointer"
-                        >
-                          <option value="siswa">Siswa</option>
-                          <option value="admin_industri">Admin Industri</option>
-                          <option value="guru">Guru</option>
-                          <option value="super_admin">Super Admin</option>
-                        </select>
-                      </td>
-                      <td className="py-3 px-4">
-                        <StatusLabel value={u.status} />
-                      </td>
-                      <td className="py-3 px-4 text-right whitespace-nowrap">
-                        <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
-                          {stuRecord && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setFocusedSearchStudentId(stuRecord.id);
-                                setActiveTab('cari_siswa');
-                              }}
-                              className="px-2.5 py-1.5 text-xs font-semibold text-blue-800 border border-blue-200 bg-blue-50 rounded-lg hover:bg-blue-100"
-                            >
-                              Detail
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            disabled={isReadOnlyArchive}
-                            onClick={() => openEditUserModal(u)}
-                            className="px-2.5 py-1.5 text-xs font-semibold text-amber-800 border border-amber-300 bg-amber-50 rounded-lg hover:bg-amber-100 disabled:opacity-50"
-                          >
-                            Edit
-                          </button>
-                          <button
-                            type="button"
-                            disabled={isReadOnlyArchive}
-                            onClick={() =>
-                              setConfirmDialog({
-                                title: 'Reset Kata Sandi Akun',
-                                message: `Reset kata sandi ${u.name} (${u.email}) ke kata sandi default (${DEFAULT_TEMP_PASSWORD})?`,
-                                confirmLabel: 'Ya, Reset Sandi',
-                                tone: 'warning',
-                                onConfirm: async () => {
-                                  const res = await resetUserPassword(u.id);
-                                  setFeedback({ ok: res.ok, message: res.message });
-                                },
-                              })
-                            }
-                            className="px-2.5 py-1.5 text-xs font-semibold text-amber-800 border border-amber-300 bg-amber-50 rounded-lg hover:bg-amber-100 disabled:opacity-50"
-                          >
-                            Reset Sandi
-                          </button>
-                          {u.status === 'active' ? (
-                            <button
-                              type="button"
-                              disabled={isReadOnlyArchive || u.id === currentUser?.id}
-                              onClick={() =>
-                                setConfirmDialog({
-                                  title: 'Bekukan Akun Pengguna',
-                                  message: `Bekukan akses masuk akun ${u.name} (${u.email})?`,
-                                  confirmLabel: 'Ya, Bekukan Akun',
-                                  tone: 'warning',
-                                  withReason: true,
-                                  defaultReason: 'Dibekukan oleh Super Admin',
-                                  onConfirm: async (reason) => {
-                                    const res = await updateUserAccountStatus(
-                                      u.id,
-                                      'locked',
-                                      reason || 'Dibekukan oleh Super Admin'
-                                    );
-                                    setFeedback({ ok: res.ok, message: res.message });
-                                  },
-                                })
-                              }
-                              className="px-2.5 py-1.5 text-xs font-semibold text-amber-800 border border-amber-300 bg-amber-50 rounded-lg hover:bg-amber-100 disabled:opacity-50"
-                            >
-                              Bekukan
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              disabled={isReadOnlyArchive}
-                              onClick={async () => {
-                                const res = await updateUserAccountStatus(
-                                  u.id,
-                                  'active',
-                                  'Diaktifkan kembali oleh Super Admin'
-                                );
-                                setFeedback({ ok: res.ok, message: res.message });
-                              }}
-                              className="px-2.5 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-50"
-                            >
-                              Aktifkan
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            disabled={isReadOnlyArchive || u.id === currentUser?.id}
-                            onClick={() => setDeletingUser(u)}
-                            className="px-2.5 py-1.5 text-xs font-semibold text-red-700 border border-red-200 bg-red-50 rounded-lg hover:bg-red-100 disabled:opacity-50"
-                          >
-                            Hapus
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                  })}
-                </tbody>
-              </table>
-            </div>
+                          <SortableTh
+                            label="Email"
+                            sortKey="email"
+                            activeSortKey={userTableSort.key}
+                            sortDir={userTableSort.dir}
+                            onSort={toggleUserSort}
+                            className="py-3 px-4"
+                          />
+                          <SortableTh
+                            label="Role"
+                            sortKey="role"
+                            activeSortKey={userTableSort.key}
+                            sortDir={userTableSort.dir}
+                            onSort={toggleUserSort}
+                            className="py-3 px-4"
+                          />
+                          <SortableTh
+                            label="Status"
+                            sortKey="status"
+                            activeSortKey={userTableSort.key}
+                            sortDir={userTableSort.dir}
+                            onSort={toggleUserSort}
+                            className="py-3 px-4"
+                          />
+                          <th className="py-3 px-4 text-right">Kontrol Akun</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 text-sm">
+                        {rows.length === 0 ? (
+                          <tr>
+                            <td colSpan={6} className="py-6 px-4 text-center text-xs text-slate-500">
+                              Tidak ada akun pengguna yang sesuai pencarian.
+                            </td>
+                          </tr>
+                        ) : (
+                          rows.map((u, idx) => {
+                            const stuRecord =
+                              u.role === 'siswa' ? db.students.find((s) => s.userId === u.id) : undefined;
+                            return (
+                              <tr key={u.id} className="hover:bg-slate-50">
+                                <td className="py-3 px-3 text-center font-mono tabular-nums text-xs text-slate-500">
+                                  {idx + 1}
+                                </td>
+                                <td className="py-3 px-4">
+                                  <div className="flex items-center gap-2.5">
+                                    <UserAvatar
+                                      name={u.name}
+                                      avatarUrl={u.avatarUrl}
+                                      size="sm"
+                                    />
+                                    <div className="min-w-0">
+                                      <div className="font-semibold text-slate-900 truncate">{u.name}</div>
+                                      <div className="text-xs font-mono text-slate-500">
+                                        {u.role === 'siswa'
+                                          ? `NIS: ${u.identityNumber}`
+                                          : u.role === 'admin_industri'
+                                          ? `Kode: ${u.identityNumber}`
+                                          : `NIP: ${u.identityNumber}`}
+                                      </div>
+                                      {u.role === 'siswa' && (
+                                        <div className="text-[11px] text-slate-600 mt-0.5">
+                                          {stuRecord
+                                            ? stuRecord.className
+                                            : formatStudentClassAndMajor(u.registeredClass, u.registeredMajor)}
+                                        </div>
+                                      )}
+                                    </div>
+                                  </div>
+                                </td>
+                                <td className="py-3 px-4 text-xs text-slate-700">{u.email}</td>
+                                <td className="py-3 px-4">
+                                  <select
+                                    aria-label={`Ubah role ${u.name}`}
+                                    value={u.role}
+                                    disabled={isReadOnlyArchive || u.id === currentUser?.id}
+                                    onChange={(e) => {
+                                      const nextRole = e.target.value as RoleCode;
+                                      if (nextRole === u.role) return;
+                                      const roleLabelMap: Record<RoleCode, string> = {
+                                        siswa: 'Siswa',
+                                        admin_industri: 'Admin Industri',
+                                        guru: 'Guru Pembimbing',
+                                        super_admin: 'Super Admin',
+                                      };
+                                      setConfirmDialog({
+                                        title: 'Konfirmasi Perubahan Role',
+                                        message: `Ubah role akun ${u.name} (${u.email}) dari "${roleLabelMap[u.role]}" menjadi "${roleLabelMap[nextRole]}"? Perubahan hak akses akan langsung tersimpan ke server.`,
+                                        confirmLabel: 'Ya, Simpan Perubahan Role',
+                                        tone: 'warning',
+                                        withReason: true,
+                                        defaultReason: `Perubahan role menjadi ${roleLabelMap[nextRole]} oleh Super Admin`,
+                                        onConfirm: async (reason) => {
+                                          const res = await changeUserRole(
+                                            u.id,
+                                            nextRole,
+                                            reason || 'Penyesuaian role oleh Super Admin'
+                                          );
+                                          setFeedback({ ok: res.ok, message: res.message });
+                                        },
+                                      });
+                                    }}
+                                    className="px-2 py-1 text-xs border border-slate-300 rounded bg-white disabled:bg-slate-100 cursor-pointer"
+                                  >
+                                    <option value="siswa">Siswa</option>
+                                    <option value="admin_industri">Admin Industri</option>
+                                    <option value="guru">Guru</option>
+                                    <option value="super_admin">Super Admin</option>
+                                  </select>
+                                </td>
+                                <td className="py-3 px-4">
+                                  <StatusLabel value={u.status} />
+                                </td>
+                                <td className="py-3 px-4 text-right whitespace-nowrap">
+                                  <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                                    {stuRecord && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setFocusedSearchStudentId(stuRecord.id);
+                                          setActiveTab('cari_siswa');
+                                        }}
+                                        className="px-2.5 py-1.5 text-xs font-semibold text-blue-800 border border-blue-200 bg-blue-50 rounded-lg hover:bg-blue-100"
+                                      >
+                                        Detail
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      disabled={isReadOnlyArchive}
+                                      onClick={() => openEditUserModal(u)}
+                                      className="px-2.5 py-1.5 text-xs font-semibold text-amber-800 border border-amber-300 bg-amber-50 rounded-lg hover:bg-amber-100 disabled:opacity-50"
+                                    >
+                                      Edit
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={isReadOnlyArchive}
+                                      onClick={() =>
+                                        setConfirmDialog({
+                                          title: 'Reset Kata Sandi Akun',
+                                          message: `Reset kata sandi ${u.name} (${u.email}) ke kata sandi default (${DEFAULT_TEMP_PASSWORD})?`,
+                                          confirmLabel: 'Ya, Reset Sandi',
+                                          tone: 'warning',
+                                          onConfirm: async () => {
+                                            const res = await resetUserPassword(u.id);
+                                            setFeedback({ ok: res.ok, message: res.message });
+                                          },
+                                        })
+                                      }
+                                      className="px-2.5 py-1.5 text-xs font-semibold text-amber-800 border border-amber-300 bg-amber-50 rounded-lg hover:bg-amber-100 disabled:opacity-50"
+                                    >
+                                      Reset Sandi
+                                    </button>
+                                    {u.status === 'active' ? (
+                                      <button
+                                        type="button"
+                                        disabled={isReadOnlyArchive || u.id === currentUser?.id}
+                                        onClick={() =>
+                                          setConfirmDialog({
+                                            title: 'Bekukan Akun Pengguna',
+                                            message: `Bekukan akses masuk akun ${u.name} (${u.email})?`,
+                                            confirmLabel: 'Ya, Bekukan Akun',
+                                            tone: 'warning',
+                                            withReason: true,
+                                            defaultReason: 'Dibekukan oleh Super Admin',
+                                            onConfirm: async (reason) => {
+                                              const res = await updateUserAccountStatus(
+                                                u.id,
+                                                'locked',
+                                                reason || 'Dibekukan oleh Super Admin'
+                                              );
+                                              setFeedback({ ok: res.ok, message: res.message });
+                                            },
+                                          })
+                                        }
+                                        className="px-2.5 py-1.5 text-xs font-semibold text-amber-800 border border-amber-300 bg-amber-50 rounded-lg hover:bg-amber-100 disabled:opacity-50"
+                                      >
+                                        Bekukan
+                                      </button>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        disabled={isReadOnlyArchive}
+                                        onClick={async () => {
+                                          const res = await updateUserAccountStatus(
+                                            u.id,
+                                            'active',
+                                            'Diaktifkan kembali oleh Super Admin'
+                                          );
+                                          setFeedback({ ok: res.ok, message: res.message });
+                                        }}
+                                        className="px-2.5 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-50"
+                                      >
+                                        Aktifkan
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      disabled={isReadOnlyArchive || u.id === currentUser?.id}
+                                      onClick={() => setDeletingUser(u)}
+                                      className="px-2.5 py-1.5 text-xs font-semibold text-red-700 border border-red-200 bg-red-50 rounded-lg hover:bg-red-100 disabled:opacity-50"
+                                    >
+                                      Hapus
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              );
+            })()}
           </div>
         </div>
       )}
@@ -1249,254 +1401,476 @@ export const SuperAdminWorkspace: React.FC = () => {
                 </button>
               </div>
             </div>
-            <div className="overflow-x-auto max-h-64 overflow-y-auto">
-              <table className="w-full text-left border-collapse">
-                <thead className="sticky top-0 bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600 z-10">
-                  <tr>
-                    <th className="py-2.5 px-4 w-10">
-                      <input
-                        type="checkbox"
-                        aria-label="Pilih semua siswa untuk penempatan masal"
-                        disabled={isReadOnlyArchive || db.students.length === 0}
-                        checked={(() => {
-                          const q = bulkPlaceSearch.trim().toLowerCase();
-                          const list = q
-                            ? db.students.filter(
-                                (s) =>
-                                  s.name.toLowerCase().includes(q) ||
-                                  s.className.toLowerCase().includes(q)
-                              )
-                            : db.students;
-                          return (
-                            list.length > 0 &&
-                            list.every((s) => selectedBulkPlaceStudentIds.includes(s.id))
-                          );
-                        })()}
-                        onChange={(e) => {
-                          const q = bulkPlaceSearch.trim().toLowerCase();
-                          const list = q
-                            ? db.students.filter(
-                                (s) =>
-                                  s.name.toLowerCase().includes(q) ||
-                                  s.className.toLowerCase().includes(q)
-                              )
-                            : db.students;
-                          if (e.target.checked) {
-                            setSelectedBulkPlaceStudentIds(list.map((s) => s.id));
-                          } else {
-                            setSelectedBulkPlaceStudentIds([]);
-                          }
-                        }}
-                        className="rounded border-slate-300"
-                      />
-                    </th>
-                    <th className="py-2.5 px-3">Siswa &amp; Kelas</th>
-                    <th className="py-2.5 px-3">Pembimbing</th>
-                    <th className="py-2.5 px-3">Lokasi &amp; Bagian Saat Ini</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 text-xs">
-                  {db.students
-                    .filter((s) => {
-                      const q = bulkPlaceSearch.trim().toLowerCase();
-                      if (!q) return true;
-                      return (
-                        s.name.toLowerCase().includes(q) ||
-                        s.className.toLowerCase().includes(q) ||
-                        s.nis.toLowerCase().includes(q)
-                      );
-                    })
-                    .map((stu) => {
-                      const tch = db.teachers.find((t) => t.id === stu.teacherId);
-                      const plc =
-                        db.placements.find((p) => p.studentId === stu.id && p.status === 'Aktif') ??
-                        db.placements.find((p) => p.studentId === stu.id);
-                      const loc = db.practiceLocations.find((l) => l.id === plc?.locationId);
-                      const checked = selectedBulkPlaceStudentIds.includes(stu.id);
-                      return (
-                        <tr
-                          key={stu.id}
-                          onClick={() => {
-                            if (isReadOnlyArchive) return;
-                            setSelectedBulkPlaceStudentIds((prev) =>
-                              prev.includes(stu.id)
-                                ? prev.filter((id) => id !== stu.id)
-                                : [...prev, stu.id]
-                            );
-                          }}
-                          className={`cursor-pointer ${checked ? 'bg-emerald-50/70' : 'hover:bg-slate-50'}`}
-                        >
-                          <td className="py-2 px-4" onClick={(e) => e.stopPropagation()}>
-                            <input
-                              type="checkbox"
-                              aria-label={`Centang penempatan ${stu.name}`}
-                              disabled={isReadOnlyArchive}
-                              checked={checked}
-                              onChange={(e) => {
-                                if (e.target.checked) {
-                                  setSelectedBulkPlaceStudentIds((prev) => [...prev, stu.id]);
-                                } else {
-                                  setSelectedBulkPlaceStudentIds((prev) =>
-                                    prev.filter((id) => id !== stu.id)
-                                  );
-                                }
-                              }}
-                              className="rounded border-slate-300"
-                            />
-                          </td>
-                          <td className="py-2 px-3 font-semibold text-slate-900">
-                            {stu.name}{' '}
-                            <span className="font-normal text-slate-500">({stu.className})</span>
-                          </td>
-                          <td className="py-2 px-3 text-slate-700">{tch?.name ?? '—'}</td>
-                          <td className="py-2 px-3 text-slate-700">
-                            {loc
-                              ? `${loc.name}${plc?.assignedDivision ? ` · ${plc.assignedDivision}` : ''}`
-                              : 'Belum ditempatkan'}
+            {(() => {
+              const q = bulkPlaceSearch.trim().toLowerCase();
+              const toggleBulkSort = (key: string) =>
+                setBulkPlaceSort((prev) =>
+                  prev.key === key
+                    ? { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' }
+                    : { key, dir: 'asc' }
+                );
+              const rows = db.students
+                .filter((s) => {
+                  if (!q) return true;
+                  return (
+                    s.name.toLowerCase().includes(q) ||
+                    s.className.toLowerCase().includes(q) ||
+                    s.nis.toLowerCase().includes(q)
+                  );
+                })
+                .sort((a, b) => {
+                  const getVal = (stu: typeof a) => {
+                    const tch = db.teachers.find((t) => t.id === stu.teacherId);
+                    const plc =
+                      db.placements.find((p) => p.studentId === stu.id && p.status === 'Aktif') ??
+                      db.placements.find((p) => p.studentId === stu.id);
+                    const loc = db.practiceLocations.find((l) => l.id === plc?.locationId);
+                    switch (bulkPlaceSort.key) {
+                      case 'teacher':
+                        return tch?.name ?? '';
+                      case 'location':
+                        return loc?.name ?? '';
+                      case 'name':
+                      default:
+                        return stu.name;
+                    }
+                  };
+                  return compareTableValues(getVal(a), getVal(b), bulkPlaceSort.dir);
+                });
+              return (
+                <div className="overflow-x-auto max-h-72 overflow-y-auto">
+                  <div className="px-4 py-1.5 border-b border-slate-100 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-mono tabular-nums text-slate-600">
+                      Menampilkan {rows.length}/{db.students.length} siswa
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <select
+                        aria-label="Urutkan tabel penempatan masal"
+                        value={bulkPlaceSort.key}
+                        onChange={(e) => setBulkPlaceSort((p) => ({ ...p, key: e.target.value }))}
+                        className="px-2 py-1 text-xs border border-slate-300 rounded-lg bg-white"
+                      >
+                        <option value="name">Urutkan: Nama Siswa</option>
+                        <option value="teacher">Urutkan: Pembimbing</option>
+                        <option value="location">Urutkan: Lokasi</option>
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setBulkPlaceSort((p) => ({
+                            ...p,
+                            dir: p.dir === 'asc' ? 'desc' : 'asc',
+                          }))
+                        }
+                        className="px-2.5 py-1 text-xs font-semibold border border-slate-300 bg-white hover:bg-slate-100 rounded-lg cursor-pointer"
+                      >
+                        {bulkPlaceSort.dir === 'asc' ? '↑ ASC' : '↓ DESC'}
+                      </button>
+                    </div>
+                  </div>
+                  <table className="w-full text-left border-collapse">
+                    <thead className="sticky top-0 bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600 z-10">
+                      <tr>
+                        <th className="py-2.5 px-4 w-10">
+                          <input
+                            type="checkbox"
+                            aria-label="Pilih semua siswa untuk penempatan masal"
+                            disabled={isReadOnlyArchive || rows.length === 0}
+                            checked={
+                              rows.length > 0 &&
+                              rows.every((s) => selectedBulkPlaceStudentIds.includes(s.id))
+                            }
+                            onChange={(e) => {
+                              if (e.target.checked) {
+                                setSelectedBulkPlaceStudentIds(rows.map((s) => s.id));
+                              } else {
+                                setSelectedBulkPlaceStudentIds([]);
+                              }
+                            }}
+                            className="rounded border-slate-300"
+                          />
+                        </th>
+                        <th className="py-2.5 px-2 w-10 text-center">No</th>
+                        <SortableTh
+                          label="Siswa & Kelas"
+                          sortKey="name"
+                          activeSortKey={bulkPlaceSort.key}
+                          sortDir={bulkPlaceSort.dir}
+                          onSort={toggleBulkSort}
+                          className="py-2.5 px-3"
+                        />
+                        <SortableTh
+                          label="Pembimbing"
+                          sortKey="teacher"
+                          activeSortKey={bulkPlaceSort.key}
+                          sortDir={bulkPlaceSort.dir}
+                          onSort={toggleBulkSort}
+                          className="py-2.5 px-3"
+                        />
+                        <SortableTh
+                          label="Lokasi & Bagian Saat Ini"
+                          sortKey="location"
+                          activeSortKey={bulkPlaceSort.key}
+                          sortDir={bulkPlaceSort.dir}
+                          onSort={toggleBulkSort}
+                          className="py-2.5 px-3"
+                        />
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 text-xs">
+                      {rows.length === 0 ? (
+                        <tr>
+                          <td colSpan={5} className="py-5 px-3 text-center text-slate-500">
+                            Tidak ada siswa yang sesuai pencarian.
                           </td>
                         </tr>
-                      );
-                    })}
-                </tbody>
-              </table>
-            </div>
+                      ) : (
+                        rows.map((stu, idx) => {
+                          const tch = db.teachers.find((t) => t.id === stu.teacherId);
+                          const plc =
+                            db.placements.find((p) => p.studentId === stu.id && p.status === 'Aktif') ??
+                            db.placements.find((p) => p.studentId === stu.id);
+                          const loc = db.practiceLocations.find((l) => l.id === plc?.locationId);
+                          const checked = selectedBulkPlaceStudentIds.includes(stu.id);
+                          return (
+                            <tr
+                              key={stu.id}
+                              onClick={() => {
+                                if (isReadOnlyArchive) return;
+                                setSelectedBulkPlaceStudentIds((prev) =>
+                                  prev.includes(stu.id)
+                                    ? prev.filter((id) => id !== stu.id)
+                                    : [...prev, stu.id]
+                                );
+                              }}
+                              className={`cursor-pointer ${checked ? 'bg-emerald-50/70' : 'hover:bg-slate-50'}`}
+                            >
+                              <td className="py-2 px-4" onClick={(e) => e.stopPropagation()}>
+                                <input
+                                  type="checkbox"
+                                  aria-label={`Centang penempatan ${stu.name}`}
+                                  disabled={isReadOnlyArchive}
+                                  checked={checked}
+                                  onChange={(e) => {
+                                    if (e.target.checked) {
+                                      setSelectedBulkPlaceStudentIds((prev) => [...prev, stu.id]);
+                                    } else {
+                                      setSelectedBulkPlaceStudentIds((prev) =>
+                                        prev.filter((id) => id !== stu.id)
+                                      );
+                                    }
+                                  }}
+                                  className="rounded border-slate-300"
+                                />
+                              </td>
+                              <td className="py-2 px-2 text-center font-mono tabular-nums text-slate-500">
+                                {idx + 1}
+                              </td>
+                              <td className="py-2 px-3 font-semibold text-slate-900">
+                                {stu.name}{' '}
+                                <span className="font-normal text-slate-500">({stu.className})</span>
+                              </td>
+                              <td className="py-2 px-3 text-slate-700">{tch?.name ?? '—'}</td>
+                              <td className="py-2 px-3 text-slate-700">
+                                {loc
+                                  ? `${loc.name}${plc?.assignedDivision ? ` · ${plc.assignedDivision}` : ''}`
+                                  : 'Belum ditempatkan'}
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              );
+            })()}
           </section>
 
           {/* Placements Table */}
-          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                    <th className="py-3 px-4">Siswa</th>
-                    <th className="py-3 px-4">Tempat Praktik</th>
-                    <th className="py-3 px-4">Bagian / Divisi</th>
-                    <th className="py-3 px-4">Mentor Industri</th>
-                    <th className="py-3 px-4">Guru Pembimbing</th>
-                    <th className="py-3 px-4">Shift &amp; Jam</th>
-                    <th className="py-3 px-4">Status</th>
-                    <th className="py-3 px-4 text-right">Aksi</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 text-sm">
-                  {db.placements.map((plc) => {
-                    const stu = db.students.find((s) => s.id === plc.studentId);
-                    const loc = db.practiceLocations.find((l) => l.id === plc.locationId);
-                    const adm = db.practiceAdmins.find((a) => a.id === plc.practiceAdminId);
-                    const tch = db.teachers.find((t) => t.id === plc.teacherId);
-                    const lockState = stu
-                      ? evaluateStudentJournalAndLockoutState({
-                          studentId: stu.id,
-                          attendanceRecords: db.attendanceRecords,
-                          dailyJournals: db.dailyJournals,
-                          journalReviews: db.journalReviews,
-                          leaveRequests: db.leaveRequests,
-                          student: stu,
-                          today,
-                        })
-                      : null;
-                    return (
-                      <tr key={plc.id} className="hover:bg-slate-50">
-                        <td className="py-3 px-4 font-semibold text-slate-900">
-                          {stu?.name}
-                        </td>
-                        <td className="py-3 px-4 text-xs text-slate-700">{loc?.name}</td>
-                        <td className="py-3 px-4 text-xs text-slate-700">
-                          {plc.assignedDivision || '—'}
-                        </td>
-                        <td className="py-3 px-4 text-xs text-slate-700">{adm?.name}</td>
-                        <td className="py-3 px-4 text-xs text-slate-700">{tch?.name}</td>
-                        <td className="py-3 px-4 font-mono tabular-nums text-xs text-slate-700">
-                          {plc.shiftName} ({plc.checkInStart}–{plc.checkOutEnd})
-                        </td>
-                        <td className="py-3 px-4">
-                          <div className="space-y-0.5">
-                            <StatusLabel value={plc.status} />
-                            {plc.status === 'Menunggu Validasi Admin' && (
-                              <div className="text-[11px] text-amber-800 font-medium">
-                                {formatPendingAdminConfirmationText({
-                                  locationId: plc.locationId,
-                                  practiceAdminId: plc.practiceAdminId,
-                                  practiceAdmins: db.practiceAdmins,
-                                })}
-                              </div>
-                            )}
-                          </div>
-                        </td>
-                        <td className="py-3 px-4 text-right whitespace-nowrap">
-                          <div className="inline-flex items-center justify-end gap-1.5">
-                            {plc.status === 'Menunggu Validasi Admin' && (
-                              <button
-                                type="button"
-                                disabled={isReadOnlyArchive || confirmingPlacementId === plc.id}
-                                onClick={() =>
-                                  setConfirmDialog({
-                                    title: 'Konfirmasi Penempatan Siswa',
-                                    message: `Konfirmasi dan aktifkan penempatan ${stu?.name ?? 'siswa'} di ${loc?.name ?? plc.locationId}? (Admin lokasi: ${adm?.name ?? 'Admin Tempat Praktik'})`,
-                                    confirmLabel: 'Ya, Konfirmasi & Aktifkan',
-                                    tone: 'success',
-                                    onConfirm: async () => {
-                                      setConfirmingPlacementId(plc.id);
-                                      try {
-                                        const res = await validatePlacementByAdmin(
-                                          plc.id,
-                                          'Aktif',
-                                          'Dikonfirmasi dan diaktifkan oleh Super Admin'
-                                        );
-                                        setFeedback({ ok: res.ok, message: res.message });
-                                      } finally {
-                                        setConfirmingPlacementId(null);
-                                      }
-                                    },
-                                  })
-                                }
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-50 cursor-pointer"
-                              >
-                                {confirmingPlacementId === plc.id ? (
-                                  <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-                                ) : (
-                                  <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-                                )}
-                                Konfirmasi
-                              </button>
-                            )}
-                            {stu && lockState?.rawAttendanceLocked && (
-                              <button
-                                type="button"
-                                disabled={
-                                  isReadOnlyArchive ||
-                                  lockState.remainingUnlockChances <= 0 ||
-                                  lockState.isUnlockedToday
-                                }
-                                onClick={async () => {
-                                  const res = await unlockStudentJournalLock(stu.id);
-                                  setFeedback({ ok: res.ok, message: res.message });
-                                }}
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 rounded-lg disabled:opacity-50"
-                              >
-                                <LockOpen className="w-3.5 h-3.5" aria-hidden="true" />
-                                {lockState.isUnlockedToday
-                                  ? 'Terbuka'
-                                  : `Buka Kunci (${lockState.remainingUnlockChances}/3)`}
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => setEditingPlacement(plc)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-amber-800 border border-amber-300 bg-amber-50 hover:bg-amber-100 rounded-lg"
-                            >
-                              <Edit3 className="w-3.5 h-3.5" aria-hidden="true" />
-                              Ubah
-                            </button>
-                          </div>
-                        </td>
+          {(() => {
+            const q = placementTableQuery.trim().toLowerCase();
+            const togglePlcSort = (key: string) =>
+              setPlacementTableSort((prev) =>
+                prev.key === key
+                  ? { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' }
+                  : { key, dir: 'asc' }
+              );
+            const rows = db.placements
+              .filter((plc) => {
+                if (!q) return true;
+                const stu = db.students.find((s) => s.id === plc.studentId);
+                const loc = db.practiceLocations.find((l) => l.id === plc.locationId);
+                const adm = db.practiceAdmins.find((a) => a.id === plc.practiceAdminId);
+                const tch = db.teachers.find((t) => t.id === plc.teacherId);
+                return [
+                  stu?.name,
+                  stu?.nis,
+                  loc?.name,
+                  plc.assignedDivision,
+                  adm?.name,
+                  tch?.name,
+                  plc.shiftName,
+                  plc.status,
+                ]
+                  .filter(Boolean)
+                  .join(' ')
+                  .toLowerCase()
+                  .includes(q);
+              })
+              .sort((a, b) => {
+                const getVal = (plc: typeof a) => {
+                  const stu = db.students.find((s) => s.id === plc.studentId);
+                  const loc = db.practiceLocations.find((l) => l.id === plc.locationId);
+                  const adm = db.practiceAdmins.find((x) => x.id === plc.practiceAdminId);
+                  const tch = db.teachers.find((t) => t.id === plc.teacherId);
+                  switch (placementTableSort.key) {
+                    case 'location':
+                      return loc?.name ?? '';
+                    case 'division':
+                      return plc.assignedDivision ?? '';
+                    case 'admin':
+                      return adm?.name ?? '';
+                    case 'teacher':
+                      return tch?.name ?? '';
+                    case 'shift':
+                      return plc.shiftName;
+                    case 'status':
+                      return plc.status;
+                    case 'student':
+                    default:
+                      return stu?.name ?? '';
+                  }
+                };
+                return compareTableValues(getVal(a), getVal(b), placementTableSort.dir);
+              });
+            return (
+              <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+                <TableToolbar
+                  searchQuery={placementTableQuery}
+                  onSearchChange={setPlacementTableQuery}
+                  sortKey={placementTableSort.key}
+                  sortDir={placementTableSort.dir}
+                  sortOptions={[
+                    { key: 'student', label: 'Siswa' },
+                    { key: 'location', label: 'Tempat Praktik' },
+                    { key: 'division', label: 'Divisi' },
+                    { key: 'admin', label: 'Mentor Industri' },
+                    { key: 'teacher', label: 'Guru Pembimbing' },
+                    { key: 'shift', label: 'Shift' },
+                    { key: 'status', label: 'Status' },
+                  ]}
+                  onSortKeyChange={(key) => setPlacementTableSort((p) => ({ ...p, key }))}
+                  onToggleSortDir={() =>
+                    setPlacementTableSort((p) => ({
+                      ...p,
+                      dir: p.dir === 'asc' ? 'desc' : 'asc',
+                    }))
+                  }
+                  filteredCount={rows.length}
+                  totalCount={db.placements.length}
+                  placeholder="Cari siswa, tempat praktik, mentor, guru, status..."
+                  onReset={() => {
+                    setPlacementTableQuery('');
+                    setPlacementTableSort({ key: 'student', dir: 'asc' });
+                  }}
+                />
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                        <th className="py-3 px-3 w-12 text-center">No</th>
+                        <SortableTh
+                          label="Siswa"
+                          sortKey="student"
+                          activeSortKey={placementTableSort.key}
+                          sortDir={placementTableSort.dir}
+                          onSort={togglePlcSort}
+                          className="py-3 px-4"
+                        />
+                        <SortableTh
+                          label="Tempat Praktik"
+                          sortKey="location"
+                          activeSortKey={placementTableSort.key}
+                          sortDir={placementTableSort.dir}
+                          onSort={togglePlcSort}
+                          className="py-3 px-4"
+                        />
+                        <SortableTh
+                          label="Bagian / Divisi"
+                          sortKey="division"
+                          activeSortKey={placementTableSort.key}
+                          sortDir={placementTableSort.dir}
+                          onSort={togglePlcSort}
+                          className="py-3 px-4"
+                        />
+                        <SortableTh
+                          label="Mentor Industri"
+                          sortKey="admin"
+                          activeSortKey={placementTableSort.key}
+                          sortDir={placementTableSort.dir}
+                          onSort={togglePlcSort}
+                          className="py-3 px-4"
+                        />
+                        <SortableTh
+                          label="Guru Pembimbing"
+                          sortKey="teacher"
+                          activeSortKey={placementTableSort.key}
+                          sortDir={placementTableSort.dir}
+                          onSort={togglePlcSort}
+                          className="py-3 px-4"
+                        />
+                        <SortableTh
+                          label="Shift & Jam"
+                          sortKey="shift"
+                          activeSortKey={placementTableSort.key}
+                          sortDir={placementTableSort.dir}
+                          onSort={togglePlcSort}
+                          className="py-3 px-4"
+                        />
+                        <SortableTh
+                          label="Status"
+                          sortKey="status"
+                          activeSortKey={placementTableSort.key}
+                          sortDir={placementTableSort.dir}
+                          onSort={togglePlcSort}
+                          className="py-3 px-4"
+                        />
+                        <th className="py-3 px-4 text-right">Aksi</th>
                       </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 text-sm">
+                      {rows.length === 0 ? (
+                        <tr>
+                          <td colSpan={9} className="py-6 px-4 text-center text-xs text-slate-500">
+                            Tidak ada data penempatan yang sesuai pencarian.
+                          </td>
+                        </tr>
+                      ) : (
+                        rows.map((plc, idx) => {
+                          const stu = db.students.find((s) => s.id === plc.studentId);
+                          const loc = db.practiceLocations.find((l) => l.id === plc.locationId);
+                          const adm = db.practiceAdmins.find((a) => a.id === plc.practiceAdminId);
+                          const tch = db.teachers.find((t) => t.id === plc.teacherId);
+                          const lockState = stu
+                            ? evaluateStudentJournalAndLockoutState({
+                                studentId: stu.id,
+                                attendanceRecords: db.attendanceRecords,
+                                dailyJournals: db.dailyJournals,
+                                journalReviews: db.journalReviews,
+                                leaveRequests: db.leaveRequests,
+                                student: stu,
+                                today,
+                              })
+                            : null;
+                          return (
+                            <tr key={plc.id} className="hover:bg-slate-50">
+                              <td className="py-3 px-3 text-center font-mono tabular-nums text-xs text-slate-500">
+                                {idx + 1}
+                              </td>
+                              <td className="py-3 px-4 font-semibold text-slate-900">
+                                {stu?.name}
+                              </td>
+                              <td className="py-3 px-4 text-xs text-slate-700">{loc?.name}</td>
+                              <td className="py-3 px-4 text-xs text-slate-700">
+                                {plc.assignedDivision || '—'}
+                              </td>
+                              <td className="py-3 px-4 text-xs text-slate-700">{adm?.name}</td>
+                              <td className="py-3 px-4 text-xs text-slate-700">{tch?.name}</td>
+                              <td className="py-3 px-4 font-mono tabular-nums text-xs text-slate-700">
+                                {plc.shiftName} ({plc.checkInStart}–{plc.checkOutEnd})
+                              </td>
+                              <td className="py-3 px-4">
+                                <div className="space-y-0.5">
+                                  <StatusLabel value={plc.status} />
+                                  {plc.status === 'Menunggu Validasi Admin' && (
+                                    <div className="text-[11px] text-amber-800 font-medium">
+                                      {formatPendingAdminConfirmationText({
+                                        locationId: plc.locationId,
+                                        practiceAdminId: plc.practiceAdminId,
+                                        practiceAdmins: db.practiceAdmins,
+                                      })}
+                                    </div>
+                                  )}
+                                </div>
+                              </td>
+                              <td className="py-3 px-4 text-right whitespace-nowrap">
+                                <div className="inline-flex items-center justify-end gap-1.5">
+                                  {plc.status === 'Menunggu Validasi Admin' && (
+                                    <button
+                                      type="button"
+                                      disabled={isReadOnlyArchive || confirmingPlacementId === plc.id}
+                                      onClick={() =>
+                                        setConfirmDialog({
+                                          title: 'Konfirmasi Penempatan Siswa',
+                                          message: `Konfirmasi dan aktifkan penempatan ${stu?.name ?? 'siswa'} di ${loc?.name ?? plc.locationId}? (Admin lokasi: ${adm?.name ?? 'Admin Tempat Praktik'})`,
+                                          confirmLabel: 'Ya, Konfirmasi & Aktifkan',
+                                          tone: 'success',
+                                          onConfirm: async () => {
+                                            setConfirmingPlacementId(plc.id);
+                                            try {
+                                              const res = await validatePlacementByAdmin(
+                                                plc.id,
+                                                'Aktif',
+                                                'Dikonfirmasi dan diaktifkan oleh Super Admin'
+                                              );
+                                              setFeedback({ ok: res.ok, message: res.message });
+                                            } finally {
+                                              setConfirmingPlacementId(null);
+                                            }
+                                          },
+                                        })
+                                      }
+                                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-50 cursor-pointer"
+                                    >
+                                      {confirmingPlacementId === plc.id ? (
+                                        <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                                      ) : (
+                                        <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                      )}
+                                      Konfirmasi
+                                    </button>
+                                  )}
+                                  {stu && lockState?.rawAttendanceLocked && (
+                                    <button
+                                      type="button"
+                                      disabled={
+                                        isReadOnlyArchive ||
+                                        lockState.remainingUnlockChances <= 0 ||
+                                        lockState.isUnlockedToday
+                                      }
+                                      onClick={async () => {
+                                        const res = await unlockStudentJournalLock(stu.id);
+                                        setFeedback({ ok: res.ok, message: res.message });
+                                      }}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 rounded-lg disabled:opacity-50"
+                                    >
+                                      <LockOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                                      {lockState.isUnlockedToday
+                                        ? 'Terbuka'
+                                        : `Buka Kunci (${lockState.remainingUnlockChances}/3)`}
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingPlacement(plc)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-amber-800 border border-amber-300 bg-amber-50 hover:bg-amber-100 rounded-lg"
+                                  >
+                                    <Edit3 className="w-3.5 h-3.5" aria-hidden="true" />
+                                    Ubah
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            );
+          })()}
 
           <ScheduleManagerPanel
             students={db.students}
@@ -1741,155 +2115,282 @@ export const SuperAdminWorkspace: React.FC = () => {
             </div>
           )}
 
-          {recordSubTab === 'attendance' && (
-            <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                      <th className="py-3 px-4">Tanggal</th>
-                      <th className="py-3 px-4">Siswa</th>
-                      <th className="py-3 px-4">Lokasi</th>
-                      <th className="py-3 px-4">In / Out</th>
-                      <th className="py-3 px-4">Status</th>
-                      <th className="py-3 px-4">Validasi</th>
-                      <th className="py-3 px-4 text-right">Edit / Hapus Data</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 text-sm">
-                    {db.attendanceRecords.length === 0 ? (
-                      <tr>
-                        <td colSpan={7} className="py-6 px-4 text-center text-xs text-slate-500">
-                          Belum ada data absensi pada sesi ini.
-                        </td>
+          {recordSubTab === 'attendance' && (() => {
+            const q = attTableQuery.trim().toLowerCase();
+            const toggleAttSort = (key: string) =>
+              setAttTableSort((prev) =>
+                prev.key === key
+                  ? { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' }
+                  : { key, dir: 'asc' }
+              );
+            const rows = db.attendanceRecords
+              .filter((att) => {
+                if (!q) return true;
+                const stu = db.students.find((s) => s.id === att.studentId);
+                const loc = db.practiceLocations.find((l) => l.id === att.locationId);
+                const eff = getEffectiveAttendanceStatus(att, today);
+                return [
+                  att.date,
+                  stu?.name,
+                  stu?.nis,
+                  loc?.name,
+                  att.externalTaskDetail,
+                  eff,
+                  att.validationStatus,
+                ]
+                  .filter(Boolean)
+                  .join(' ')
+                  .toLowerCase()
+                  .includes(q);
+              })
+              .sort((a, b) => {
+                const getVal = (att: typeof a) => {
+                  const stu = db.students.find((s) => s.id === att.studentId);
+                  const loc = db.practiceLocations.find((l) => l.id === att.locationId);
+                  switch (attTableSort.key) {
+                    case 'student':
+                      return stu?.name ?? att.studentId;
+                    case 'location':
+                      return loc?.name ?? att.locationId;
+                    case 'time':
+                      return att.checkInTime ?? '';
+                    case 'status':
+                      return getEffectiveAttendanceStatus(att, today);
+                    case 'validation':
+                      return att.validationStatus;
+                    case 'date':
+                    default:
+                      return att.date;
+                  }
+                };
+                return compareTableValues(getVal(a), getVal(b), attTableSort.dir);
+              });
+            return (
+              <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+                <TableToolbar
+                  searchQuery={attTableQuery}
+                  onSearchChange={setAttTableQuery}
+                  sortKey={attTableSort.key}
+                  sortDir={attTableSort.dir}
+                  sortOptions={[
+                    { key: 'date', label: 'Tanggal' },
+                    { key: 'student', label: 'Siswa' },
+                    { key: 'location', label: 'Lokasi' },
+                    { key: 'time', label: 'Check-in' },
+                    { key: 'status', label: 'Status' },
+                    { key: 'validation', label: 'Validasi' },
+                  ]}
+                  onSortKeyChange={(key) => setAttTableSort((p) => ({ ...p, key }))}
+                  onToggleSortDir={() =>
+                    setAttTableSort((p) => ({
+                      ...p,
+                      dir: p.dir === 'asc' ? 'desc' : 'asc',
+                    }))
+                  }
+                  filteredCount={rows.length}
+                  totalCount={db.attendanceRecords.length}
+                  placeholder="Cari tanggal, siswa, lokasi, status..."
+                  onReset={() => {
+                    setAttTableQuery('');
+                    setAttTableSort({ key: 'date', dir: 'desc' });
+                  }}
+                />
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                        <th className="py-3 px-3 w-12 text-center">No</th>
+                        <SortableTh
+                          label="Tanggal"
+                          sortKey="date"
+                          activeSortKey={attTableSort.key}
+                          sortDir={attTableSort.dir}
+                          onSort={toggleAttSort}
+                          className="py-3 px-4"
+                        />
+                        <SortableTh
+                          label="Siswa"
+                          sortKey="student"
+                          activeSortKey={attTableSort.key}
+                          sortDir={attTableSort.dir}
+                          onSort={toggleAttSort}
+                          className="py-3 px-4"
+                        />
+                        <SortableTh
+                          label="Lokasi"
+                          sortKey="location"
+                          activeSortKey={attTableSort.key}
+                          sortDir={attTableSort.dir}
+                          onSort={toggleAttSort}
+                          className="py-3 px-4"
+                        />
+                        <SortableTh
+                          label="In / Out"
+                          sortKey="time"
+                          activeSortKey={attTableSort.key}
+                          sortDir={attTableSort.dir}
+                          onSort={toggleAttSort}
+                          className="py-3 px-4"
+                        />
+                        <SortableTh
+                          label="Status"
+                          sortKey="status"
+                          activeSortKey={attTableSort.key}
+                          sortDir={attTableSort.dir}
+                          onSort={toggleAttSort}
+                          className="py-3 px-4"
+                        />
+                        <SortableTh
+                          label="Validasi"
+                          sortKey="validation"
+                          activeSortKey={attTableSort.key}
+                          sortDir={attTableSort.dir}
+                          onSort={toggleAttSort}
+                          className="py-3 px-4"
+                        />
+                        <th className="py-3 px-4 text-right">Edit / Hapus Data</th>
                       </tr>
-                    ) : (
-                      db.attendanceRecords.map((att) => {
-                        const stu = db.students.find((s) => s.id === att.studentId);
-                        const loc = db.practiceLocations.find((l) => l.id === att.locationId);
-                        const existingVal = db.attendanceValidations.find(
-                          (v) => v.attendanceId === att.id
-                        );
-                        const outStatus = deriveCheckOutStatusForRecord(att);
-                        const effectiveStatus = getEffectiveAttendanceStatus(att, today);
-                        return (
-                          <tr key={att.id} className="hover:bg-slate-50">
-                            <td className="py-3 px-4 font-mono tabular-nums text-xs whitespace-nowrap">
-                              {att.date}
-                            </td>
-                            <td className="py-3 px-4 font-medium text-slate-900 whitespace-nowrap">
-                              {stu?.name ?? att.studentId}
-                              {att.externalTaskDetail && (
-                                <span className="block text-[11px] font-normal text-indigo-700 mt-0.5">
-                                  Tugas Luar: {att.externalTaskDetail}
-                                </span>
-                              )}
-                            </td>
-                            <td className="py-3 px-4 text-xs text-slate-600">
-                              {loc?.name ?? att.locationId}
-                            </td>
-                            <td className="py-3 px-4 font-mono tabular-nums text-xs whitespace-nowrap">
-                              {att.checkInTime ?? '—'} / {att.checkOutTime ?? '—'}
-                              {att.overtimeMinutes ? (
-                                <span className="block text-[11px] font-sans text-purple-700 mt-0.5">
-                                  Lembur +{att.overtimeMinutes}m
-                                </span>
-                              ) : null}
-                            </td>
-                            <td className="py-3 px-4">
-                              <div className="flex flex-wrap items-center gap-1">
-                                <StatusLabel value={effectiveStatus} />
-                                {effectiveStatus !== 'Alpa' &&
-                                  outStatus &&
-                                  outStatus !== 'Tugas Luar' && (
-                                    <StatusLabel value={outStatus} />
-                                  )}
-                              </div>
-                            </td>
-                            <td className="py-3 px-4">
-                              <StatusLabel value={att.validationStatus} />
-                            </td>
-                            <td className="py-3 px-4 text-right whitespace-nowrap">
-                              <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
-                                <button
-                                  type="button"
-                                  disabled={isReadOnlyArchive}
-                                  onClick={() => setEditingAtt(att)}
-                                  className="px-2 py-1 text-xs font-semibold text-amber-800 border border-amber-300 bg-amber-50 hover:bg-amber-100 rounded-lg disabled:opacity-50"
-                                >
-                                  Edit Absen
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={isReadOnlyArchive}
-                                  onClick={() =>
-                                    setConfirmDialog({
-                                      title: 'Hapus Data Absensi',
-                                      message: `Hapus catatan absensi tanggal ${att.date} untuk ${stu?.name ?? att.studentId}?`,
-                                      confirmLabel: 'Ya, Hapus Absensi',
-                                      tone: 'danger',
-                                      withReason: true,
-                                      defaultReason: 'Dihapus oleh Super Admin',
-                                      onConfirm: async (reason) => {
-                                        const res = await deleteAttendanceRecord(
-                                          att.id,
-                                          reason || 'Dihapus oleh Super Admin'
-                                        );
-                                        setFeedback({ ok: res.ok, message: res.message });
-                                      },
-                                    })
-                                  }
-                                  className="px-2 py-1 text-xs font-semibold text-red-700 border border-red-200 bg-red-50 hover:bg-red-100 rounded-lg disabled:opacity-50"
-                                >
-                                  Hapus
-                                </button>
-                                {existingVal && (
-                                  <>
-                                    <button
-                                      type="button"
-                                      disabled={isReadOnlyArchive}
-                                      onClick={() => setEditingVal(existingVal)}
-                                      className="px-2 py-1 text-xs font-semibold text-amber-800 border border-amber-300 bg-amber-50 hover:bg-amber-100 rounded-lg disabled:opacity-50"
-                                    >
-                                      Edit Nilai
-                                    </button>
-                                    <button
-                                      type="button"
-                                      disabled={isReadOnlyArchive}
-                                      onClick={() =>
-                                        setConfirmDialog({
-                                          title: 'Hapus Nilai Kompetensi',
-                                          message: `Hapus nilai kompetensi tanggal ${att.date} untuk ${stu?.name ?? att.studentId}?`,
-                                          confirmLabel: 'Ya, Hapus Nilai',
-                                          tone: 'danger',
-                                          withReason: true,
-                                          defaultReason: 'Dihapus oleh Super Admin',
-                                          onConfirm: async (reason) => {
-                                            const res = await deleteValidationScore(
-                                              existingVal.id,
-                                              reason || 'Dihapus oleh Super Admin'
-                                            );
-                                            setFeedback({ ok: res.ok, message: res.message });
-                                          },
-                                        })
-                                      }
-                                      className="px-2 py-1 text-xs font-semibold text-red-700 border border-red-200 bg-red-50 hover:bg-red-100 rounded-lg disabled:opacity-50"
-                                    >
-                                      Hapus Nilai
-                                    </button>
-                                  </>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 text-sm">
+                      {rows.length === 0 ? (
+                        <tr>
+                          <td colSpan={8} className="py-6 px-4 text-center text-xs text-slate-500">
+                            {db.attendanceRecords.length === 0
+                              ? 'Belum ada data absensi pada sesi ini.'
+                              : 'Tidak ada data absensi yang sesuai pencarian.'}
+                          </td>
+                        </tr>
+                      ) : (
+                        rows.map((att, idx) => {
+                          const stu = db.students.find((s) => s.id === att.studentId);
+                          const loc = db.practiceLocations.find((l) => l.id === att.locationId);
+                          const existingVal = db.attendanceValidations.find(
+                            (v) => v.attendanceId === att.id
+                          );
+                          const outStatus = deriveCheckOutStatusForRecord(att);
+                          const effectiveStatus = getEffectiveAttendanceStatus(att, today);
+                          return (
+                            <tr key={att.id} className="hover:bg-slate-50">
+                              <td className="py-3 px-3 text-center font-mono tabular-nums text-xs text-slate-500">
+                                {idx + 1}
+                              </td>
+                              <td className="py-3 px-4 font-mono tabular-nums text-xs whitespace-nowrap">
+                                {att.date}
+                              </td>
+                              <td className="py-3 px-4 font-medium text-slate-900 whitespace-nowrap">
+                                {stu?.name ?? att.studentId}
+                                {att.externalTaskDetail && (
+                                  <span className="block text-[11px] font-normal text-indigo-700 mt-0.5">
+                                    Tugas Luar: {att.externalTaskDetail}
+                                  </span>
                                 )}
-                              </div>
-                            </td>
-                          </tr>
-                        );
-                      })
-                    )}
-                  </tbody>
-                </table>
+                              </td>
+                              <td className="py-3 px-4 text-xs text-slate-600">
+                                {loc?.name ?? att.locationId}
+                              </td>
+                              <td className="py-3 px-4 font-mono tabular-nums text-xs whitespace-nowrap">
+                                {att.checkInTime ?? '—'} / {att.checkOutTime ?? '—'}
+                                {att.overtimeMinutes ? (
+                                  <span className="block text-[11px] font-sans text-purple-700 mt-0.5">
+                                    Lembur +{att.overtimeMinutes}m
+                                  </span>
+                                ) : null}
+                              </td>
+                              <td className="py-3 px-4">
+                                <div className="flex flex-wrap items-center gap-1">
+                                  <StatusLabel value={effectiveStatus} />
+                                  {effectiveStatus !== 'Alpa' &&
+                                    outStatus &&
+                                    outStatus !== 'Tugas Luar' && (
+                                      <StatusLabel value={outStatus} />
+                                    )}
+                                </div>
+                              </td>
+                              <td className="py-3 px-4">
+                                <StatusLabel value={att.validationStatus} />
+                              </td>
+                              <td className="py-3 px-4 text-right whitespace-nowrap">
+                                <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                                  <button
+                                    type="button"
+                                    disabled={isReadOnlyArchive}
+                                    onClick={() => setEditingAtt(att)}
+                                    className="px-2 py-1 text-xs font-semibold text-amber-800 border border-amber-300 bg-amber-50 hover:bg-amber-100 rounded-lg disabled:opacity-50"
+                                  >
+                                    Edit Absen
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isReadOnlyArchive}
+                                    onClick={() =>
+                                      setConfirmDialog({
+                                        title: 'Hapus Data Absensi',
+                                        message: `Hapus catatan absensi tanggal ${att.date} untuk ${stu?.name ?? att.studentId}?`,
+                                        confirmLabel: 'Ya, Hapus Absensi',
+                                        tone: 'danger',
+                                        withReason: true,
+                                        defaultReason: 'Dihapus oleh Super Admin',
+                                        onConfirm: async (reason) => {
+                                          const res = await deleteAttendanceRecord(
+                                            att.id,
+                                            reason || 'Dihapus oleh Super Admin'
+                                          );
+                                          setFeedback({ ok: res.ok, message: res.message });
+                                        },
+                                      })
+                                    }
+                                    className="px-2 py-1 text-xs font-semibold text-red-700 border border-red-200 bg-red-50 hover:bg-red-100 rounded-lg disabled:opacity-50"
+                                  >
+                                    Hapus
+                                  </button>
+                                  {existingVal && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        disabled={isReadOnlyArchive}
+                                        onClick={() => setEditingVal(existingVal)}
+                                        className="px-2 py-1 text-xs font-semibold text-amber-800 border border-amber-300 bg-amber-50 hover:bg-amber-100 rounded-lg disabled:opacity-50"
+                                      >
+                                        Edit Nilai
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={isReadOnlyArchive}
+                                        onClick={() =>
+                                          setConfirmDialog({
+                                            title: 'Hapus Nilai Kompetensi',
+                                            message: `Hapus nilai kompetensi tanggal ${att.date} untuk ${stu?.name ?? att.studentId}?`,
+                                            confirmLabel: 'Ya, Hapus Nilai',
+                                            tone: 'danger',
+                                            withReason: true,
+                                            defaultReason: 'Dihapus oleh Super Admin',
+                                            onConfirm: async (reason) => {
+                                              const res = await deleteValidationScore(
+                                                existingVal.id,
+                                                reason || 'Dihapus oleh Super Admin'
+                                              );
+                                              setFeedback({ ok: res.ok, message: res.message });
+                                            },
+                                          })
+                                        }
+                                        className="px-2 py-1 text-xs font-semibold text-red-700 border border-red-200 bg-red-50 hover:bg-red-100 rounded-lg disabled:opacity-50"
+                                      >
+                                        Hapus Nilai
+                                      </button>
+                                    </>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
         </div>
       )}
 
@@ -2064,7 +2565,7 @@ export const SuperAdminWorkspace: React.FC = () => {
           today={today}
           initialStudentId={focusedSearchStudentId}
           heading="Pencarian & Detail Lengkap Siswa (Seluruh Sekolah)"
-          subheading="Cari siswa berdasarkan Nama, NIK (16 digit), NIS, Kelas, Tempat Praktik, atau Guru Pembimbing."
+          subheading="Cari siswa berdasarkan Nama, NIS (kunci unik), Kelas, Jurusan, Tempat Praktik, atau Guru Pembimbing."
           canEditUser
           onEditUser={openEditUserModal}
           canUnlockJournal
@@ -2420,30 +2921,31 @@ export const SuperAdminWorkspace: React.FC = () => {
                 <option value="admin_industri">Admin Tempat Praktik</option>
               </select>
             </div>
-            <div>
-              <label htmlFor="nu-id" className="block text-xs font-semibold text-slate-700 mb-1">
-                {newUserRole === 'siswa'
-                  ? 'NIS Siswa'
-                  : newUserRole === 'guru'
-                  ? 'NIP Guru'
-                  : 'Kode Identitas Admin'}
-              </label>
-              <input
-                id="nu-id"
-                type="text"
-                required
-                value={newUserIdNo}
-                onChange={(e) => setNewUserIdNo(e.target.value)}
-                placeholder={
-                  newUserRole === 'siswa'
-                    ? '20260110'
-                    : newUserRole === 'guru'
-                    ? '198801012015031001'
-                    : 'IND-BALI-09'
-                }
-                className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
-              />
-            </div>
+            {newUserRole === 'admin_industri' ? (
+              <div>
+                <span className="block text-xs font-semibold text-slate-700 mb-1">
+                  Kode Unik Admin Praktik
+                </span>
+                <div className="w-full px-3 py-2 text-xs font-mono text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg">
+                  Otomatis (adminhits0001, dst.)
+                </div>
+              </div>
+            ) : (
+              <div>
+                <label htmlFor="nu-id" className="block text-xs font-semibold text-slate-700 mb-1">
+                  {newUserRole === 'siswa' ? 'NIS Siswa (Kunci Unik)' : 'NIP Guru'}
+                </label>
+                <input
+                  id="nu-id"
+                  type="text"
+                  required
+                  value={newUserIdNo}
+                  onChange={(e) => setNewUserIdNo(e.target.value)}
+                  placeholder={newUserRole === 'siswa' ? '20260110' : '198801012015031001'}
+                  className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
+                />
+              </div>
+            )}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -2511,37 +3013,40 @@ export const SuperAdminWorkspace: React.FC = () => {
 
           {newUserRole === 'siswa' && (
             <div className="space-y-3 pt-2 border-t border-slate-100">
-              <div>
-                <label htmlFor="nu-nik" className="block text-xs font-semibold text-slate-700 mb-1">
-                  NIK Siswa (16 Digit — Kunci Unik Anti-Duplikat)
-                </label>
-                <input
-                  id="nu-nik"
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={16}
-                  required
-                  value={newStuNik}
-                  onChange={(e) => setNewStuNik(e.target.value.replace(/\D/g, '').slice(0, 16))}
-                  placeholder="5108010101080001"
-                  className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
-                />
-                <p className="text-[11px] text-slate-500 mt-1">
-                  Digunakan sebagai kunci utama agar satu siswa tidak terdaftar ganda (double).
-                </p>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label htmlFor="nu-cls" className="block text-xs font-semibold text-slate-700 mb-1">
-                    Kelas HITS
+                    Kelas
                   </label>
-                  <input
+                  <select
                     id="nu-cls"
-                    type="text"
                     value={newStuClass}
-                    onChange={(e) => setNewStuClass(e.target.value)}
-                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
-                  />
+                    onChange={(e) => setNewStuClass(e.target.value as StudentClassLevel)}
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                  >
+                    {STUDENT_CLASS_LEVELS.map((lvl) => (
+                      <option key={lvl} value={lvl}>
+                        Kelas {lvl}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="nu-major" className="block text-xs font-semibold text-slate-700 mb-1">
+                    Jurusan
+                  </label>
+                  <select
+                    id="nu-major"
+                    value={newStuMajor}
+                    onChange={(e) => setNewStuMajor(e.target.value as StudentMajorGroup)}
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                  >
+                    {STUDENT_MAJOR_GROUPS.map((grp) => (
+                      <option key={grp} value={grp}>
+                        {grp}
+                      </option>
+                    ))}
+                  </select>
                 </div>
                 <div>
                   <label htmlFor="nu-tch" className="block text-xs font-semibold text-slate-700 mb-1">
@@ -2689,7 +3194,7 @@ export const SuperAdminWorkspace: React.FC = () => {
               onClick={() => {
                 setBulkFileName('');
                 setBulkCsvText(
-                  'Role,Nama,Email,Identitas,Telepon,Kelas/Bidang/Lokasi,Password,NIK\nsiswa,Kadek Putra,kadek.putra@smkhits.sch.id,20260901,08123456001,XI Perhotelan 1,,5108010101080001\nguru,Ni Luh Sari,sari.guru@smkhits.sch.id,199004122020122003,08123456002,Perhotelan (HITS),,\nadmin_industri,I Wayan Budi,budi.hotel@thelovina.com,IND-LOV-01,08123456003,loc-1,,'
+                  'Role,Nama,Email,Identitas,Telepon,Kelas/Bidang/Lokasi,Password\nsiswa,Kadek Putra,kadek.putra@smkhits.sch.id,20260901,08123456001,XII P1,\nguru,Ni Luh Sari,sari.guru@smkhits.sch.id,199004122020122003,08123456002,Perhotelan (HITS),\nadmin_industri,I Wayan Budi,budi.hotel@thelovina.com,,08123456003,loc-1,'
                 );
               }}
               className="text-xs font-semibold text-blue-700 hover:underline cursor-pointer"
@@ -2778,15 +3283,22 @@ export const SuperAdminWorkspace: React.FC = () => {
             </div>
             <div>
               <label htmlFor="eu-id" className="block text-xs font-semibold text-slate-700 mb-1">
-                NIS / NIP / Kode Identitas
+                {editingUser?.role === 'siswa'
+                  ? 'NIS (Kunci Unik Siswa)'
+                  : editingUser?.role === 'admin_industri'
+                  ? 'Kode Unik Admin (Otomatis)'
+                  : 'NIP Guru'}
               </label>
               <input
                 id="eu-id"
                 type="text"
                 required
+                readOnly={editingUser?.role === 'admin_industri'}
                 value={editUserIdNo}
                 onChange={(e) => setEditUserIdNo(e.target.value)}
-                className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
+                className={`w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg ${
+                  editingUser?.role === 'admin_industri' ? 'bg-slate-100 text-slate-600' : ''
+                }`}
               />
             </div>
           </div>
@@ -2836,33 +3348,40 @@ export const SuperAdminWorkspace: React.FC = () => {
           </div>
           {editingUser?.role === 'siswa' && (
             <div className="space-y-3 pt-2 border-t border-slate-100">
-              <div>
-                <label htmlFor="eu-nik" className="block text-xs font-semibold text-slate-700 mb-1">
-                  NIK Siswa (16 Digit — Kunci Unik Anti-Duplikat)
-                </label>
-                <input
-                  id="eu-nik"
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={16}
-                  value={editStuNik}
-                  onChange={(e) => setEditStuNik(e.target.value.replace(/\D/g, '').slice(0, 16))}
-                  placeholder="Kosongkan sementara jika belum tersedia, atau isi 16 digit NIK"
-                  className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
-                />
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label htmlFor="eu-cls" className="block text-xs font-semibold text-slate-700 mb-1">
-                    Kelas HITS
+                    Kelas
                   </label>
-                  <input
+                  <select
                     id="eu-cls"
-                    type="text"
                     value={editStuClass}
-                    onChange={(e) => setEditStuClass(e.target.value)}
-                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
-                  />
+                    onChange={(e) => setEditStuClass(e.target.value as StudentClassLevel)}
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                  >
+                    {STUDENT_CLASS_LEVELS.map((lvl) => (
+                      <option key={lvl} value={lvl}>
+                        Kelas {lvl}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="eu-major" className="block text-xs font-semibold text-slate-700 mb-1">
+                    Jurusan
+                  </label>
+                  <select
+                    id="eu-major"
+                    value={editStuMajor}
+                    onChange={(e) => setEditStuMajor(e.target.value as StudentMajorGroup)}
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                  >
+                    {STUDENT_MAJOR_GROUPS.map((grp) => (
+                      <option key={grp} value={grp}>
+                        {grp}
+                      </option>
+                    ))}
+                  </select>
                 </div>
                 <div>
                   <label htmlFor="eu-tch" className="block text-xs font-semibold text-slate-700 mb-1">

@@ -63,6 +63,12 @@ import { RoleTutorialAndMindMapPage } from '../shared/RoleTutorialAndMindMapPage
 import { JournalStarSummaryStrip } from '../shared/StarRatingControl';
 import { PriorityLabel, StatusLabel } from '../shared/StatusLabel';
 import { StudentPortfolioRecapPanel } from '../shared/StudentPortfolioRecapPanel';
+import {
+  compareTableValues,
+  SortableTh,
+  TableToolbar,
+  type SortDirection,
+} from '../shared/TableControls';
 import { ToastBanner, type FeedbackBanner } from '../shared/ToastBanner';
 
 export const StudentWorkspace: React.FC = () => {
@@ -81,6 +87,11 @@ export const StudentWorkspace: React.FC = () => {
 
   const [activeTab, setActiveTab] = useState<string>('dashboard');
   const [feedback, setFeedback] = useState<FeedbackBanner | null>(null);
+  const [attTableQuery, setAttTableQuery] = useState('');
+  const [attTableSort, setAttTableSort] = useState<{ key: string; dir: SortDirection }>({
+    key: 'date',
+    dir: 'desc',
+  });
 
   const student = useMemo(
     () => db.students.find((s) => s.userId === currentUser?.id) ?? db.students[0],
@@ -1459,104 +1470,258 @@ export const StudentWorkspace: React.FC = () => {
             </p>
           </div>
 
-          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                    <th className="py-3 px-4">Tanggal</th>
-                    <th className="py-3 px-4">Shift</th>
-                    <th className="py-3 px-4">Peran Tugas &amp; Jenis</th>
-                    <th className="py-3 px-4">Check-in</th>
-                    <th className="py-3 px-4">Check-out</th>
-                    <th className="py-3 px-4">Jarak GPS</th>
-                    <th className="py-3 px-4">Status Datang / Pulang</th>
-                    <th className="py-3 px-4">Validasi</th>
-                    <th className="py-3 px-4 text-right">Aksi</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 text-sm">
-                  {studentAttendance.map((att) => {
-                    const outStatus = deriveCheckOutStatusForRecord(att);
-                    const effectiveStatus = getEffectiveAttendanceStatus(att, today);
-                    const autoAlpaNoOut =
-                      effectiveStatus === 'Alpa' && Boolean(att.checkInTime) && !att.checkOutTime;
-                    const valObj = db.attendanceValidations.find(
-                      (v) => v.attendanceId === att.id
-                    );
-                    return (
-                      <tr key={att.id} className="hover:bg-slate-50">
-                        <td className="py-3 px-4 font-mono tabular-nums text-slate-900 whitespace-nowrap">
-                          {att.date}
-                        </td>
-                        <td className="py-3 px-4 text-slate-700 whitespace-nowrap">
-                          {att.shiftName}
-                        </td>
-                        <td className="py-3 px-4 text-xs text-slate-700">
-                          <span className="font-semibold text-slate-900 block">{att.taskRole}</span>
-                          {att.externalTaskDetail && (
-                            <span className="text-[11px] text-indigo-700 block mt-0.5">
-                              Tugas Luar: {att.externalTaskDetail}
-                            </span>
-                          )}
-                        </td>
-                        <td className="py-3 px-4 font-mono tabular-nums text-slate-900">
-                          {att.checkInTime ?? '—'}
-                        </td>
-                        <td className="py-3 px-4 font-mono tabular-nums text-slate-900">
-                          {att.checkOutTime ?? (
-                            <span className="text-amber-700 font-sans text-xs font-medium">
-                              Belum check-out
-                            </span>
-                          )}
-                        </td>
-                        <td className="py-3 px-4 font-mono tabular-nums text-xs text-slate-600">
-                          {att.distanceMeters !== null ? `${att.distanceMeters} m` : '—'}
-                        </td>
-                        <td className="py-3 px-4">
-                          <div className="flex flex-wrap items-center gap-1">
-                            <StatusLabel value={effectiveStatus} />
-                            {outStatus && outStatus !== 'Tugas Luar' && effectiveStatus !== 'Alpa' && (
-                              <StatusLabel value={outStatus} />
-                            )}
-                          </div>
-                          {autoAlpaNoOut && (
-                            <span className="block text-[11px] text-red-700 mt-0.5">
-                              Tidak absen pulang hingga akhir hari
-                            </span>
-                          )}
-                        </td>
-                        <td className="py-3 px-4">
-                          <div className="space-y-1">
-                            <StatusLabel value={att.validationStatus} />
-                            {valObj?.teacherVerdict ? (
-                              <span className="block text-[11px] text-blue-800 font-medium">
-                                Guru: {valObj.teacherVerdict}
-                                {valObj.teacherNotes ? ` (${valObj.teacherNotes})` : ''}
-                              </span>
-                            ) : valObj ? (
-                              <span className="block text-[11px] text-slate-500">
-                                Menunggu validasi guru
-                              </span>
-                            ) : null}
-                          </div>
-                        </td>
-                        <td className="py-3 px-4 text-right whitespace-nowrap">
-                          <button
-                            type="button"
-                            onClick={() => openCorrectionModal(att)}
-                            className="px-3 py-1.5 text-xs font-semibold text-amber-800 border border-amber-300 bg-amber-50 hover:bg-amber-100 rounded-lg transition-colors"
-                          >
-                            Ajukan Koreksi
-                          </button>
-                        </td>
+          {(() => {
+            const q = attTableQuery.trim().toLowerCase();
+            const toggleAttSort = (key: string) =>
+              setAttTableSort((prev) =>
+                prev.key === key
+                  ? { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' }
+                  : { key, dir: 'asc' }
+              );
+            const rows = studentAttendance
+              .filter((att) => {
+                if (!q) return true;
+                const eff = getEffectiveAttendanceStatus(att, today);
+                const valObj = db.attendanceValidations.find((v) => v.attendanceId === att.id);
+                return [
+                  att.date,
+                  att.shiftName,
+                  att.taskRole,
+                  att.externalTaskDetail,
+                  att.checkInTime,
+                  att.checkOutTime,
+                  eff,
+                  att.validationStatus,
+                  valObj?.teacherVerdict,
+                ]
+                  .filter(Boolean)
+                  .join(' ')
+                  .toLowerCase()
+                  .includes(q);
+              })
+              .sort((a, b) => {
+                const getVal = (att: typeof a) => {
+                  switch (attTableSort.key) {
+                    case 'shift':
+                      return att.shiftName;
+                    case 'role':
+                      return att.taskRole;
+                    case 'checkIn':
+                      return att.checkInTime ?? '';
+                    case 'checkOut':
+                      return att.checkOutTime ?? '';
+                    case 'distance':
+                      return att.distanceMeters ?? null;
+                    case 'status':
+                      return getEffectiveAttendanceStatus(att, today);
+                    case 'validation':
+                      return att.validationStatus;
+                    case 'date':
+                    default:
+                      return att.date;
+                  }
+                };
+                return compareTableValues(getVal(a), getVal(b), attTableSort.dir);
+              });
+            return (
+              <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+                <TableToolbar
+                  searchQuery={attTableQuery}
+                  onSearchChange={setAttTableQuery}
+                  sortKey={attTableSort.key}
+                  sortDir={attTableSort.dir}
+                  sortOptions={[
+                    { key: 'date', label: 'Tanggal' },
+                    { key: 'shift', label: 'Shift' },
+                    { key: 'role', label: 'Peran Tugas' },
+                    { key: 'checkIn', label: 'Check-in' },
+                    { key: 'checkOut', label: 'Check-out' },
+                    { key: 'distance', label: 'Jarak GPS' },
+                    { key: 'status', label: 'Status' },
+                    { key: 'validation', label: 'Validasi' },
+                  ]}
+                  onSortKeyChange={(key) => setAttTableSort((p) => ({ ...p, key }))}
+                  onToggleSortDir={() =>
+                    setAttTableSort((p) => ({
+                      ...p,
+                      dir: p.dir === 'asc' ? 'desc' : 'asc',
+                    }))
+                  }
+                  filteredCount={rows.length}
+                  totalCount={studentAttendance.length}
+                  placeholder="Cari tanggal, shift, peran tugas, status..."
+                  onReset={() => {
+                    setAttTableQuery('');
+                    setAttTableSort({ key: 'date', dir: 'desc' });
+                  }}
+                />
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                        <th className="py-3 px-3 w-12 text-center">No</th>
+                        <SortableTh
+                          label="Tanggal"
+                          sortKey="date"
+                          activeSortKey={attTableSort.key}
+                          sortDir={attTableSort.dir}
+                          onSort={toggleAttSort}
+                          className="py-3 px-4"
+                        />
+                        <SortableTh
+                          label="Shift"
+                          sortKey="shift"
+                          activeSortKey={attTableSort.key}
+                          sortDir={attTableSort.dir}
+                          onSort={toggleAttSort}
+                          className="py-3 px-4"
+                        />
+                        <SortableTh
+                          label="Peran Tugas & Jenis"
+                          sortKey="role"
+                          activeSortKey={attTableSort.key}
+                          sortDir={attTableSort.dir}
+                          onSort={toggleAttSort}
+                          className="py-3 px-4"
+                        />
+                        <SortableTh
+                          label="Check-in"
+                          sortKey="checkIn"
+                          activeSortKey={attTableSort.key}
+                          sortDir={attTableSort.dir}
+                          onSort={toggleAttSort}
+                          className="py-3 px-4"
+                        />
+                        <SortableTh
+                          label="Check-out"
+                          sortKey="checkOut"
+                          activeSortKey={attTableSort.key}
+                          sortDir={attTableSort.dir}
+                          onSort={toggleAttSort}
+                          className="py-3 px-4"
+                        />
+                        <SortableTh
+                          label="Jarak GPS"
+                          sortKey="distance"
+                          activeSortKey={attTableSort.key}
+                          sortDir={attTableSort.dir}
+                          onSort={toggleAttSort}
+                          className="py-3 px-4"
+                        />
+                        <SortableTh
+                          label="Status Datang / Pulang"
+                          sortKey="status"
+                          activeSortKey={attTableSort.key}
+                          sortDir={attTableSort.dir}
+                          onSort={toggleAttSort}
+                          className="py-3 px-4"
+                        />
+                        <SortableTh
+                          label="Validasi"
+                          sortKey="validation"
+                          activeSortKey={attTableSort.key}
+                          sortDir={attTableSort.dir}
+                          onSort={toggleAttSort}
+                          className="py-3 px-4"
+                        />
+                        <th className="py-3 px-4 text-right">Aksi</th>
                       </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 text-sm">
+                      {rows.length === 0 ? (
+                        <tr>
+                          <td colSpan={10} className="py-6 px-4 text-center text-xs text-slate-500">
+                            Tidak ada riwayat absensi yang sesuai pencarian.
+                          </td>
+                        </tr>
+                      ) : (
+                        rows.map((att, idx) => {
+                          const outStatus = deriveCheckOutStatusForRecord(att);
+                          const effectiveStatus = getEffectiveAttendanceStatus(att, today);
+                          const autoAlpaNoOut =
+                            effectiveStatus === 'Alpa' && Boolean(att.checkInTime) && !att.checkOutTime;
+                          const valObj = db.attendanceValidations.find(
+                            (v) => v.attendanceId === att.id
+                          );
+                          return (
+                            <tr key={att.id} className="hover:bg-slate-50">
+                              <td className="py-3 px-3 text-center font-mono tabular-nums text-xs text-slate-500">
+                                {idx + 1}
+                              </td>
+                              <td className="py-3 px-4 font-mono tabular-nums text-slate-900 whitespace-nowrap">
+                                {att.date}
+                              </td>
+                              <td className="py-3 px-4 text-slate-700 whitespace-nowrap">
+                                {att.shiftName}
+                              </td>
+                              <td className="py-3 px-4 text-xs text-slate-700">
+                                <span className="font-semibold text-slate-900 block">{att.taskRole}</span>
+                                {att.externalTaskDetail && (
+                                  <span className="text-[11px] text-indigo-700 block mt-0.5">
+                                    Tugas Luar: {att.externalTaskDetail}
+                                  </span>
+                                )}
+                              </td>
+                              <td className="py-3 px-4 font-mono tabular-nums text-slate-900">
+                                {att.checkInTime ?? '—'}
+                              </td>
+                              <td className="py-3 px-4 font-mono tabular-nums text-slate-900">
+                                {att.checkOutTime ?? (
+                                  <span className="text-amber-700 font-sans text-xs font-medium">
+                                    Belum check-out
+                                  </span>
+                                )}
+                              </td>
+                              <td className="py-3 px-4 font-mono tabular-nums text-xs text-slate-600">
+                                {att.distanceMeters !== null ? `${att.distanceMeters} m` : '—'}
+                              </td>
+                              <td className="py-3 px-4">
+                                <div className="flex flex-wrap items-center gap-1">
+                                  <StatusLabel value={effectiveStatus} />
+                                  {outStatus && outStatus !== 'Tugas Luar' && effectiveStatus !== 'Alpa' && (
+                                    <StatusLabel value={outStatus} />
+                                  )}
+                                </div>
+                                {autoAlpaNoOut && (
+                                  <span className="block text-[11px] text-red-700 mt-0.5">
+                                    Tidak absen pulang hingga akhir hari
+                                  </span>
+                                )}
+                              </td>
+                              <td className="py-3 px-4">
+                                <div className="space-y-1">
+                                  <StatusLabel value={att.validationStatus} />
+                                  {valObj?.teacherVerdict ? (
+                                    <span className="block text-[11px] text-blue-800 font-medium">
+                                      Guru: {valObj.teacherVerdict}
+                                      {valObj.teacherNotes ? ` (${valObj.teacherNotes})` : ''}
+                                    </span>
+                                  ) : valObj ? (
+                                    <span className="block text-[11px] text-slate-500">
+                                      Menunggu validasi guru
+                                    </span>
+                                  ) : null}
+                                </div>
+                              </td>
+                              <td className="py-3 px-4 text-right whitespace-nowrap">
+                                <button
+                                  type="button"
+                                  onClick={() => openCorrectionModal(att)}
+                                  className="px-3 py-1.5 text-xs font-semibold text-amber-800 border border-amber-300 bg-amber-50 hover:bg-amber-100 rounded-lg transition-colors"
+                                >
+                                  Ajukan Koreksi
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Correction Requests List */}
           <div className="bg-white border border-slate-200 rounded-xl p-5">

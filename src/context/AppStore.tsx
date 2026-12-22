@@ -7,7 +7,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
+import { onAuthStateChanged, signOut } from 'firebase/auth';
 import {
   getTodayIsoDate,
   type AppDatabaseState,
@@ -34,7 +34,7 @@ import type {
   WarningStatus,
 } from '../domain/types';
 import { apiUrl } from '../lib/api';
-import { auth, googleAuthProvider } from '../lib/firebase';
+import { auth } from '../lib/firebase';
 import { useOnlineStatus } from '../hooks/usePWAInstall';
 import {
   buildQueuedPayloadWithRecordedTimestamp,
@@ -123,7 +123,6 @@ interface AppContextValue {
   dismissOfflineQueueItem: (itemId: string) => void;
   refreshState: () => Promise<void>;
   // Auth & Registration
-  loginWithGoogle: () => Promise<ActionResult>;
   loginAsUserId: (userId: string) => Promise<ActionResult>;
   exitSimulationMode: () => Promise<ActionResult>;
   loginWithCredentials: (email: string, password: string) => Promise<ActionResult>;
@@ -133,8 +132,7 @@ interface AppContextValue {
     email: string;
     phone: string;
     password: string;
-    identityNumber: string;
-    nik?: string;
+    identityNumber?: string;
     role: RoleCode;
     locationId?: string;
     className?: string;
@@ -963,65 +961,6 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
     }
   }, [isOnline, currentUser, offlineQueue, syncOfflineQueueNow]);
 
-  const loginWithGoogle = async (): Promise<ActionResult> => {
-    try {
-      const cred = await signInWithPopup(auth, googleAuthProvider);
-      const idToken = await cred.user.getIdToken();
-      tokenRef.current = idToken;
-      isFirebaseSessionRef.current = true;
-
-      const res = await fetch(apiUrl('/api/state'), {
-        headers: {
-          Authorization: `Bearer ${idToken}`,
-        },
-      });
-      const data = await res.json();
-      if (!res.ok || !data?.ok) {
-        await signOut(auth);
-        tokenRef.current = null;
-        isFirebaseSessionRef.current = false;
-        return {
-          ok: false,
-          message:
-            data?.error ||
-            data?.message ||
-            'Akun Google Anda belum aktif atau menunggu persetujuan Super Admin.',
-        };
-      }
-      setDb(data.state);
-      setCurrentUser(data.user);
-      setIsUsingOfflineCache(false);
-      saveOfflineDatabaseCache(data.user, data.state);
-      setOfflineQueue(readOfflineQueue(data.user.id));
-      setSimOriginSuperAdminId(null);
-      if (data.user.role === 'super_admin') {
-        void loadDemoDirectory(idToken);
-      } else {
-        setDemoDirectory([]);
-      }
-      return {
-        ok: true,
-        message: `Selamat datang, ${data.user.name}.`,
-      };
-    } catch (error: any) {
-      const code = String(error?.code || '');
-      const message =
-        code === 'auth/popup-closed-by-user'
-          ? 'Login Google dibatalkan.'
-          : code === 'auth/unauthorized-domain'
-          ? 'Domain Vercel belum diizinkan di Firebase Authentication. Tambahkan domain Anda di Firebase Console → Authentication → Settings → Authorized domains.'
-          : code === 'auth/popup-blocked'
-          ? 'Popup login Google diblokir oleh browser. Izinkan popup untuk situs ini lalu coba lagi.'
-          : code
-          ? `Gagal masuk dengan Google Sign-In (${code}).`
-          : 'Gagal masuk dengan Google Sign-In.';
-      return {
-        ok: false,
-        message,
-      };
-    }
-  };
-
   const loginWithCredentials = async (
     email: string,
     password: string
@@ -1569,7 +1508,6 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
         syncOfflineQueueNow,
         dismissOfflineQueueItem,
         refreshState,
-        loginWithGoogle,
         loginAsUserId,
         exitSimulationMode,
         loginWithCredentials,

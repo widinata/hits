@@ -80,6 +80,12 @@ import { JournalStarSummaryStrip, StarRatingPicker } from '../shared/StarRatingC
 import { StatusLabel } from '../shared/StatusLabel';
 import { StudentPortfolioRecapPanel } from '../shared/StudentPortfolioRecapPanel';
 import { StudentSearchDetailPanel } from '../shared/StudentSearchDetailPanel';
+import {
+  compareTableValues,
+  SortableTh,
+  TableToolbar,
+  type SortDirection,
+} from '../shared/TableControls';
 import { ToastBanner, type FeedbackBanner } from '../shared/ToastBanner';
 import { UserAvatar } from '../shared/UserAvatar';
 import { OverallDivisionTableCard } from './industry/OverallDivisionTableCard';
@@ -117,6 +123,16 @@ export const IndustryAdminWorkspace: React.FC = () => {
   const [activeTab, setActiveTab] = useState<string>('dashboard');
   const [feedback, setFeedback] = useState<FeedbackBanner | null>(null);
   const [detailLocationId, setDetailLocationId] = useState<string | null>(null);
+  const [attTableQuery, setAttTableQuery] = useState('');
+  const [attTableSort, setAttTableSort] = useState<{ key: string; dir: SortDirection }>({
+    key: 'date',
+    dir: 'desc',
+  });
+  const [reportTableQuery, setReportTableQuery] = useState('');
+  const [reportTableSort, setReportTableSort] = useState<{ key: string; dir: SortDirection }>({
+    key: 'name',
+    dir: 'asc',
+  });
 
   const showcaseLocations = useMemo(
     () =>
@@ -1063,153 +1079,260 @@ export const IndustryAdminWorkspace: React.FC = () => {
             </section>
           )}
 
-          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                    <th className="py-3 px-4">Tanggal</th>
-                    <th className="py-3 px-4">Siswa</th>
-                    <th className="py-3 px-4">Peran Tugas</th>
-                    <th className="py-3 px-4">Check-in / Out</th>
-                    <th className="py-3 px-4">GPS &amp; QR</th>
-                    <th className="py-3 px-4">Kehadiran</th>
-                    <th className="py-3 px-4">Validasi</th>
-                    <th className="py-3 px-4 text-right">Aksi &amp; Nilai</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 text-sm">
-                  {(attFilter === 'pending' ? pendingValidations : localAttendance).map(
-                    (att) => {
-                      const stu = localStudents.find((s) => s.id === att.studentId);
-                      const plc = localPlacements.find((p) => p.id === att.placementId) ??
-                        localPlacements.find((p) => p.studentId === att.studentId);
-                      const existingVal = db.attendanceValidations.find(
-                        (v) => v.attendanceId === att.id
-                      );
-                      const roleDiffersFromDivision = Boolean(
-                        plc?.assignedDivision &&
-                          plc.assignedDivision.trim() !== att.taskRole.trim()
-                      );
-                      const outStatus = deriveCheckOutStatusForRecord(att);
-                      const effectiveStatus = getEffectiveAttendanceStatus(att, today);
-                      return (
-                        <tr key={att.id} className="hover:bg-slate-50">
-                          <td className="py-3 px-4 font-mono tabular-nums text-slate-900 whitespace-nowrap">
-                            {att.date}
+          {(() => {
+            const sourceRows = attFilter === 'pending' ? pendingValidations : localAttendance;
+            const q = attTableQuery.trim().toLowerCase();
+            const toggleAttSort = (key: string) =>
+              setAttTableSort((prev) =>
+                prev.key === key
+                  ? { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' }
+                  : { key, dir: 'asc' }
+              );
+            const rows = sourceRows
+              .filter((att) => {
+                if (!q) return true;
+                const stu = localStudents.find((s) => s.id === att.studentId);
+                const eff = getEffectiveAttendanceStatus(att, today);
+                return [
+                  att.date,
+                  stu?.name,
+                  stu?.nis,
+                  att.taskRole,
+                  att.externalTaskDetail,
+                  eff,
+                  att.validationStatus,
+                ]
+                  .filter(Boolean)
+                  .join(' ')
+                  .toLowerCase()
+                  .includes(q);
+              })
+              .sort((a, b) => {
+                const getVal = (att: typeof a) => {
+                  const stu = localStudents.find((s) => s.id === att.studentId);
+                  switch (attTableSort.key) {
+                    case 'student':
+                      return stu?.name ?? att.studentId;
+                    case 'role':
+                      return att.taskRole;
+                    case 'time':
+                      return att.checkInTime ?? '';
+                    case 'distance':
+                      return att.distanceMeters ?? null;
+                    case 'status':
+                      return getEffectiveAttendanceStatus(att, today);
+                    case 'validation':
+                      return att.validationStatus;
+                    case 'date':
+                    default:
+                      return att.date;
+                  }
+                };
+                return compareTableValues(getVal(a), getVal(b), attTableSort.dir);
+              });
+            return (
+              <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+                <TableToolbar
+                  searchQuery={attTableQuery}
+                  onSearchChange={setAttTableQuery}
+                  sortKey={attTableSort.key}
+                  sortDir={attTableSort.dir}
+                  sortOptions={[
+                    { key: 'date', label: 'Tanggal' },
+                    { key: 'student', label: 'Siswa' },
+                    { key: 'role', label: 'Peran Tugas' },
+                    { key: 'time', label: 'Check-in' },
+                    { key: 'distance', label: 'Jarak GPS' },
+                    { key: 'status', label: 'Kehadiran' },
+                    { key: 'validation', label: 'Validasi' },
+                  ]}
+                  onSortKeyChange={(key) => setAttTableSort((p) => ({ ...p, key }))}
+                  onToggleSortDir={() =>
+                    setAttTableSort((p) => ({
+                      ...p,
+                      dir: p.dir === 'asc' ? 'desc' : 'asc',
+                    }))
+                  }
+                  filteredCount={rows.length}
+                  totalCount={sourceRows.length}
+                  placeholder="Cari tanggal, siswa, peran tugas, status..."
+                  onReset={() => {
+                    setAttTableQuery('');
+                    setAttTableSort({ key: 'date', dir: 'desc' });
+                  }}
+                />
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                        <th className="py-3 px-3 w-12 text-center">No</th>
+                        <SortableTh
+                          label="Tanggal"
+                          sortKey="date"
+                          activeSortKey={attTableSort.key}
+                          sortDir={attTableSort.dir}
+                          onSort={toggleAttSort}
+                          className="py-3 px-4"
+                        />
+                        <SortableTh
+                          label="Siswa"
+                          sortKey="student"
+                          activeSortKey={attTableSort.key}
+                          sortDir={attTableSort.dir}
+                          onSort={toggleAttSort}
+                          className="py-3 px-4"
+                        />
+                        <SortableTh
+                          label="Peran Tugas"
+                          sortKey="role"
+                          activeSortKey={attTableSort.key}
+                          sortDir={attTableSort.dir}
+                          onSort={toggleAttSort}
+                          className="py-3 px-4"
+                        />
+                        <SortableTh
+                          label="Check-in / Out"
+                          sortKey="time"
+                          activeSortKey={attTableSort.key}
+                          sortDir={attTableSort.dir}
+                          onSort={toggleAttSort}
+                          className="py-3 px-4"
+                        />
+                        <SortableTh
+                          label="GPS & QR"
+                          sortKey="distance"
+                          activeSortKey={attTableSort.key}
+                          sortDir={attTableSort.dir}
+                          onSort={toggleAttSort}
+                          className="py-3 px-4"
+                        />
+                        <SortableTh
+                          label="Kehadiran"
+                          sortKey="status"
+                          activeSortKey={attTableSort.key}
+                          sortDir={attTableSort.dir}
+                          onSort={toggleAttSort}
+                          className="py-3 px-4"
+                        />
+                        <SortableTh
+                          label="Validasi"
+                          sortKey="validation"
+                          activeSortKey={attTableSort.key}
+                          sortDir={attTableSort.dir}
+                          onSort={toggleAttSort}
+                          className="py-3 px-4"
+                        />
+                        <th className="py-3 px-4 text-right">Aksi &amp; Nilai</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 text-sm">
+                      {rows.length === 0 ? (
+                        <tr>
+                          <td colSpan={9} className="py-6 px-4 text-center text-xs text-slate-500">
+                            Tidak ada data absensi yang sesuai pencarian.
                           </td>
-                          <td className="py-3 px-4 font-medium text-slate-900 whitespace-nowrap">
-                            {stu?.name ?? att.studentId}
-                          </td>
-                          <td className="py-3 px-4 text-xs text-slate-700">
-                            <span className="font-medium text-slate-900">{att.taskRole}</span>
-                            {att.externalTaskDetail && (
-                              <span className="block text-[11px] text-indigo-700 mt-0.5">
-                                Tugas Luar: {att.externalTaskDetail}
-                              </span>
-                            )}
-                            {roleDiffersFromDivision && (
-                              <span className="block text-[11px] text-amber-700 mt-0.5">
-                                Divisi penempatan: {plc?.assignedDivision}
-                              </span>
-                            )}
-                          </td>
-                          <td className="py-3 px-4 font-mono tabular-nums text-xs text-slate-700 whitespace-nowrap">
-                            {att.checkInTime ?? '—'} / {att.checkOutTime ?? '—'}
-                            {att.overtimeMinutes ? (
-                              <span className="block text-[11px] font-sans text-purple-700 mt-0.5">
-                                Lembur +{att.overtimeMinutes}m
-                              </span>
-                            ) : null}
-                          </td>
-                          <td className="py-3 px-4 text-xs text-slate-600 whitespace-nowrap">
-                            {att.distanceMeters !== null
-                              ? `${att.distanceMeters}m (±${att.checkInAccuracyMeters}m)`
-                              : '—'}{' '}
-                            · {att.qrVerified ? 'QR OK' : 'Tanpa QR'}
-                          </td>
-                          <td className="py-3 px-4">
-                            <div className="flex flex-wrap items-center gap-1">
-                              <StatusLabel value={effectiveStatus} />
-                              {outStatus && outStatus !== 'Tugas Luar' && effectiveStatus !== 'Alpa' && (
-                                <StatusLabel value={outStatus} />
-                              )}
-                            </div>
-                          </td>
-                          <td className="py-3 px-4">
-                            <StatusLabel value={att.validationStatus} />
-                          </td>
-                          <td className="py-3 px-4 text-right whitespace-nowrap">
-                            <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
-                              <button
-                                type="button"
-                                disabled={isReadOnlyArchive}
-                                onClick={() => openValidationModal(att)}
-                                className={`px-2.5 py-1.5 text-xs font-semibold rounded-lg disabled:opacity-50 ${
-                                  existingVal
-                                    ? 'text-amber-800 border border-amber-300 bg-amber-50 hover:bg-amber-100'
-                                    : 'text-white bg-emerald-700 hover:bg-emerald-800'
-                                }`}
-                              >
-                                {existingVal ? 'Ubah Validasi' : 'Validasi & Nilai'}
-                              </button>
-                              <button
-                                type="button"
-                                disabled={isReadOnlyArchive}
-                                onClick={() => setEditingAtt(att)}
-                                className="px-2 py-1.5 text-xs font-semibold text-amber-800 border border-amber-300 bg-amber-50 hover:bg-amber-100 rounded-lg disabled:opacity-50"
-                              >
-                                Edit Absen
-                              </button>
-                              <button
-                                type="button"
-                                disabled={isReadOnlyArchive}
-                                onClick={() =>
-                                  setConfirmDialog({
-                                    title: 'Hapus Data Absensi',
-                                    message: `Hapus catatan absensi tanggal ${att.date} untuk ${stu?.name ?? 'siswa'}?`,
-                                    confirmLabel: 'Ya, Hapus Absensi',
-                                    tone: 'danger',
-                                    withReason: true,
-                                    defaultReason: 'Dihapus oleh Admin Tempat Praktik',
-                                    onConfirm: async (reason) => {
-                                      const res = await deleteAttendanceRecord(
-                                        att.id,
-                                        reason || 'Dihapus oleh Admin Tempat Praktik'
-                                      );
-                                      setFeedback({ ok: res.ok, message: res.message });
-                                    },
-                                  })
-                                }
-                                className="px-2 py-1.5 text-xs font-semibold text-red-700 border border-red-200 bg-red-50 hover:bg-red-100 rounded-lg disabled:opacity-50"
-                              >
-                                Hapus
-                              </button>
-                              {existingVal && (
-                                <>
+                        </tr>
+                      ) : (
+                        rows.map((att, idx) => {
+                          const stu = localStudents.find((s) => s.id === att.studentId);
+                          const plc =
+                            localPlacements.find((p) => p.id === att.placementId) ??
+                            localPlacements.find((p) => p.studentId === att.studentId);
+                          const existingVal = db.attendanceValidations.find(
+                            (v) => v.attendanceId === att.id
+                          );
+                          const roleDiffersFromDivision = Boolean(
+                            plc?.assignedDivision &&
+                              plc.assignedDivision.trim() !== att.taskRole.trim()
+                          );
+                          const outStatus = deriveCheckOutStatusForRecord(att);
+                          const effectiveStatus = getEffectiveAttendanceStatus(att, today);
+                          return (
+                            <tr key={att.id} className="hover:bg-slate-50">
+                              <td className="py-3 px-3 text-center font-mono tabular-nums text-xs text-slate-500">
+                                {idx + 1}
+                              </td>
+                              <td className="py-3 px-4 font-mono tabular-nums text-slate-900 whitespace-nowrap">
+                                {att.date}
+                              </td>
+                              <td className="py-3 px-4 font-medium text-slate-900 whitespace-nowrap">
+                                {stu?.name ?? att.studentId}
+                              </td>
+                              <td className="py-3 px-4 text-xs text-slate-700">
+                                <span className="font-medium text-slate-900">{att.taskRole}</span>
+                                {att.externalTaskDetail && (
+                                  <span className="block text-[11px] text-indigo-700 mt-0.5">
+                                    Tugas Luar: {att.externalTaskDetail}
+                                  </span>
+                                )}
+                                {roleDiffersFromDivision && (
+                                  <span className="block text-[11px] text-amber-700 mt-0.5">
+                                    Divisi penempatan: {plc?.assignedDivision}
+                                  </span>
+                                )}
+                              </td>
+                              <td className="py-3 px-4 font-mono tabular-nums text-xs text-slate-700 whitespace-nowrap">
+                                {att.checkInTime ?? '—'} / {att.checkOutTime ?? '—'}
+                                {att.overtimeMinutes ? (
+                                  <span className="block text-[11px] font-sans text-purple-700 mt-0.5">
+                                    Lembur +{att.overtimeMinutes}m
+                                  </span>
+                                ) : null}
+                              </td>
+                              <td className="py-3 px-4 text-xs text-slate-600 whitespace-nowrap">
+                                {att.distanceMeters !== null
+                                  ? `${att.distanceMeters}m (±${att.checkInAccuracyMeters}m)`
+                                  : '—'}{' '}
+                                · {att.qrVerified ? 'QR OK' : 'Tanpa QR'}
+                              </td>
+                              <td className="py-3 px-4">
+                                <div className="flex flex-wrap items-center gap-1">
+                                  <StatusLabel value={effectiveStatus} />
+                                  {outStatus && outStatus !== 'Tugas Luar' && effectiveStatus !== 'Alpa' && (
+                                    <StatusLabel value={outStatus} />
+                                  )}
+                                </div>
+                              </td>
+                              <td className="py-3 px-4">
+                                <StatusLabel value={att.validationStatus} />
+                              </td>
+                              <td className="py-3 px-4 text-right whitespace-nowrap">
+                                <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
                                   <button
                                     type="button"
                                     disabled={isReadOnlyArchive}
-                                    onClick={() => setEditingVal(existingVal)}
+                                    onClick={() => openValidationModal(att)}
+                                    className={`px-2.5 py-1.5 text-xs font-semibold rounded-lg disabled:opacity-50 ${
+                                      existingVal
+                                        ? 'text-amber-800 border border-amber-300 bg-amber-50 hover:bg-amber-100'
+                                        : 'text-white bg-emerald-700 hover:bg-emerald-800'
+                                    }`}
+                                  >
+                                    {existingVal ? 'Ubah Validasi' : 'Validasi & Nilai'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isReadOnlyArchive}
+                                    onClick={() => setEditingAtt(att)}
                                     className="px-2 py-1.5 text-xs font-semibold text-amber-800 border border-amber-300 bg-amber-50 hover:bg-amber-100 rounded-lg disabled:opacity-50"
                                   >
-                                    Edit Nilai
+                                    Edit Absen
                                   </button>
                                   <button
                                     type="button"
                                     disabled={isReadOnlyArchive}
                                     onClick={() =>
                                       setConfirmDialog({
-                                        title: 'Hapus Nilai Kompetensi',
-                                        message: `Hapus nilai kompetensi tanggal ${att.date} untuk ${stu?.name ?? 'siswa'}?`,
-                                        confirmLabel: 'Ya, Hapus Nilai',
+                                        title: 'Hapus Data Absensi',
+                                        message: `Hapus catatan absensi tanggal ${att.date} untuk ${stu?.name ?? 'siswa'}?`,
+                                        confirmLabel: 'Ya, Hapus Absensi',
                                         tone: 'danger',
                                         withReason: true,
-                                        defaultReason: 'Hapus nilai kompetensi oleh Admin Tempat Praktik',
+                                        defaultReason: 'Dihapus oleh Admin Tempat Praktik',
                                         onConfirm: async (reason) => {
-                                          const res = await deleteValidationScore(
-                                            existingVal.id,
-                                            reason || 'Hapus nilai kompetensi oleh Admin Tempat Praktik'
+                                          const res = await deleteAttendanceRecord(
+                                            att.id,
+                                            reason || 'Dihapus oleh Admin Tempat Praktik'
                                           );
                                           setFeedback({ ok: res.ok, message: res.message });
                                         },
@@ -1217,20 +1340,56 @@ export const IndustryAdminWorkspace: React.FC = () => {
                                     }
                                     className="px-2 py-1.5 text-xs font-semibold text-red-700 border border-red-200 bg-red-50 hover:bg-red-100 rounded-lg disabled:opacity-50"
                                   >
-                                    Hapus Nilai
+                                    Hapus
                                   </button>
-                                </>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    }
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
+                                  {existingVal && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        disabled={isReadOnlyArchive}
+                                        onClick={() => setEditingVal(existingVal)}
+                                        className="px-2 py-1.5 text-xs font-semibold text-amber-800 border border-amber-300 bg-amber-50 hover:bg-amber-100 rounded-lg disabled:opacity-50"
+                                      >
+                                        Edit Nilai
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={isReadOnlyArchive}
+                                        onClick={() =>
+                                          setConfirmDialog({
+                                            title: 'Hapus Nilai Kompetensi',
+                                            message: `Hapus nilai kompetensi tanggal ${att.date} untuk ${stu?.name ?? 'siswa'}?`,
+                                            confirmLabel: 'Ya, Hapus Nilai',
+                                            tone: 'danger',
+                                            withReason: true,
+                                            defaultReason: 'Hapus nilai kompetensi oleh Admin Tempat Praktik',
+                                            onConfirm: async (reason) => {
+                                              const res = await deleteValidationScore(
+                                                existingVal.id,
+                                                reason || 'Hapus nilai kompetensi oleh Admin Tempat Praktik'
+                                              );
+                                              setFeedback({ ok: res.ok, message: res.message });
+                                            },
+                                          })
+                                        }
+                                        className="px-2 py-1.5 text-xs font-semibold text-red-700 border border-red-200 bg-red-50 hover:bg-red-100 rounded-lg disabled:opacity-50"
+                                      >
+                                        Hapus Nilai
+                                      </button>
+                                    </>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Pending Correction Requests */}
           <section className="bg-white border border-slate-200 rounded-xl p-5">
@@ -1815,9 +1974,9 @@ export const IndustryAdminWorkspace: React.FC = () => {
                     const avg = avgObj.count > 0 ? avgObj.overall : '';
                     return [
                       stu.nis,
-                      stu.nik ?? '',
                       stu.name,
                       stu.className,
+                      stu.major,
                       sum.hadir,
                       sum.terlambat,
                       sum.izin,
@@ -1848,7 +2007,7 @@ export const IndustryAdminWorkspace: React.FC = () => {
                     [
                       {
                         name: 'Rekap Siswa & Nilai',
-                        headers: ['NIS', 'NIK', 'Nama Siswa', 'Kelas', 'Hadir', 'Terlambat', 'Izin', 'Sakit', 'Alpa', '% Hadir', 'Rata Nilai'],
+                        headers: ['NIS (Kunci Unik)', 'Nama Siswa', 'Kelas', 'Jurusan', 'Hadir', 'Terlambat', 'Izin', 'Sakit', 'Alpa', '% Hadir', 'Rata Nilai'],
                         rows: summaryRows,
                       },
                       {
@@ -2090,67 +2249,213 @@ export const IndustryAdminWorkspace: React.FC = () => {
             </form>
           </section>
 
-          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                    <th className="py-3 px-4">Siswa</th>
-                    <th className="py-3 px-4">Kelas</th>
-                    <th className="py-3 px-4 text-right">Hadir</th>
-                    <th className="py-3 px-4 text-right">Terlambat</th>
-                    <th className="py-3 px-4 text-right">Izin/Sakit</th>
-                    <th className="py-3 px-4 text-right">Alpa</th>
-                    <th className="py-3 px-4 text-right">% Kehadiran</th>
-                    <th className="py-3 px-4 text-right">Rata-rata Skor</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 text-sm">
-                  {localStudents.map((stu) => {
-                    const recs = localAttendance.filter((a) => a.studentId === stu.id);
-                    const sum = calculateAttendanceSummary(recs, {
-                      countLateAsPresent: db.settings.countLateAsPresent,
-                      excludeExcusedFromDenominator:
-                        db.settings.excludeExcusedFromDenominator,
-                      referenceDate: today,
-                    });
-                    const attIds = new Set(recs.map((r) => r.id));
-                    const avg = computeCompetencyAverages(
-                      db.attendanceValidations.filter((v) =>
-                        attIds.has(v.attendanceId)
-                      )
-                    );
-                    return (
-                      <tr key={stu.id} className="hover:bg-slate-50">
-                        <td className="py-3 px-4 font-semibold text-slate-900">
-                          {stu.name}
-                        </td>
-                        <td className="py-3 px-4 text-slate-600">{stu.className}</td>
-                        <td className="py-3 px-4 text-right font-mono tabular-nums">
-                          {sum.hadir}
-                        </td>
-                        <td className="py-3 px-4 text-right font-mono tabular-nums">
-                          {sum.terlambat}
-                        </td>
-                        <td className="py-3 px-4 text-right font-mono tabular-nums">
-                          {sum.izin + sum.sakit}
-                        </td>
-                        <td className="py-3 px-4 text-right font-mono tabular-nums">
-                          {sum.alpa}
-                        </td>
-                        <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold">
-                          {sum.attendancePercentage}%
-                        </td>
-                        <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold text-blue-700">
-                          {avg.overall > 0 ? `${avg.overall}/5` : '—'}
-                        </td>
+          {(() => {
+            const enriched = localStudents.map((stu) => {
+              const recs = localAttendance.filter((a) => a.studentId === stu.id);
+              const sum = calculateAttendanceSummary(recs, {
+                countLateAsPresent: db.settings.countLateAsPresent,
+                excludeExcusedFromDenominator: db.settings.excludeExcusedFromDenominator,
+                referenceDate: today,
+              });
+              const attIds = new Set(recs.map((r) => r.id));
+              const avg = computeCompetencyAverages(
+                db.attendanceValidations.filter((v) => attIds.has(v.attendanceId))
+              );
+              return { stu, sum, avg };
+            });
+            const q = reportTableQuery.trim().toLowerCase();
+            const toggleReportSort = (key: string) =>
+              setReportTableSort((prev) =>
+                prev.key === key
+                  ? { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' }
+                  : { key, dir: 'asc' }
+              );
+            const rows = enriched
+              .filter(({ stu }) => {
+                if (!q) return true;
+                return [stu.name, stu.nis, stu.className]
+                  .filter(Boolean)
+                  .join(' ')
+                  .toLowerCase()
+                  .includes(q);
+              })
+              .sort((a, b) => {
+                const getVal = (row: typeof a) => {
+                  switch (reportTableSort.key) {
+                    case 'class':
+                      return row.stu.className;
+                    case 'hadir':
+                      return row.sum.hadir;
+                    case 'terlambat':
+                      return row.sum.terlambat;
+                    case 'excused':
+                      return row.sum.izin + row.sum.sakit;
+                    case 'alpa':
+                      return row.sum.alpa;
+                    case 'pct':
+                      return row.sum.attendancePercentage;
+                    case 'score':
+                      return row.avg.overall;
+                    case 'name':
+                    default:
+                      return row.stu.name;
+                  }
+                };
+                return compareTableValues(getVal(a), getVal(b), reportTableSort.dir);
+              });
+            return (
+              <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+                <TableToolbar
+                  searchQuery={reportTableQuery}
+                  onSearchChange={setReportTableQuery}
+                  sortKey={reportTableSort.key}
+                  sortDir={reportTableSort.dir}
+                  sortOptions={[
+                    { key: 'name', label: 'Siswa' },
+                    { key: 'class', label: 'Kelas' },
+                    { key: 'hadir', label: 'Hadir' },
+                    { key: 'terlambat', label: 'Terlambat' },
+                    { key: 'excused', label: 'Izin/Sakit' },
+                    { key: 'alpa', label: 'Alpa' },
+                    { key: 'pct', label: '% Kehadiran' },
+                    { key: 'score', label: 'Rata-rata Skor' },
+                  ]}
+                  onSortKeyChange={(key) => setReportTableSort((p) => ({ ...p, key }))}
+                  onToggleSortDir={() =>
+                    setReportTableSort((p) => ({
+                      ...p,
+                      dir: p.dir === 'asc' ? 'desc' : 'asc',
+                    }))
+                  }
+                  filteredCount={rows.length}
+                  totalCount={enriched.length}
+                  placeholder="Cari nama, NIS, atau kelas siswa..."
+                  onReset={() => {
+                    setReportTableQuery('');
+                    setReportTableSort({ key: 'name', dir: 'asc' });
+                  }}
+                />
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                        <th className="py-3 px-3 w-12 text-center">No</th>
+                        <SortableTh
+                          label="Siswa"
+                          sortKey="name"
+                          activeSortKey={reportTableSort.key}
+                          sortDir={reportTableSort.dir}
+                          onSort={toggleReportSort}
+                          className="py-3 px-4"
+                        />
+                        <SortableTh
+                          label="Kelas"
+                          sortKey="class"
+                          activeSortKey={reportTableSort.key}
+                          sortDir={reportTableSort.dir}
+                          onSort={toggleReportSort}
+                          className="py-3 px-4"
+                        />
+                        <SortableTh
+                          label="Hadir"
+                          sortKey="hadir"
+                          activeSortKey={reportTableSort.key}
+                          sortDir={reportTableSort.dir}
+                          onSort={toggleReportSort}
+                          align="right"
+                          className="py-3 px-4"
+                        />
+                        <SortableTh
+                          label="Terlambat"
+                          sortKey="terlambat"
+                          activeSortKey={reportTableSort.key}
+                          sortDir={reportTableSort.dir}
+                          onSort={toggleReportSort}
+                          align="right"
+                          className="py-3 px-4"
+                        />
+                        <SortableTh
+                          label="Izin/Sakit"
+                          sortKey="excused"
+                          activeSortKey={reportTableSort.key}
+                          sortDir={reportTableSort.dir}
+                          onSort={toggleReportSort}
+                          align="right"
+                          className="py-3 px-4"
+                        />
+                        <SortableTh
+                          label="Alpa"
+                          sortKey="alpa"
+                          activeSortKey={reportTableSort.key}
+                          sortDir={reportTableSort.dir}
+                          onSort={toggleReportSort}
+                          align="right"
+                          className="py-3 px-4"
+                        />
+                        <SortableTh
+                          label="% Kehadiran"
+                          sortKey="pct"
+                          activeSortKey={reportTableSort.key}
+                          sortDir={reportTableSort.dir}
+                          onSort={toggleReportSort}
+                          align="right"
+                          className="py-3 px-4"
+                        />
+                        <SortableTh
+                          label="Rata-rata Skor"
+                          sortKey="score"
+                          activeSortKey={reportTableSort.key}
+                          sortDir={reportTableSort.dir}
+                          onSort={toggleReportSort}
+                          align="right"
+                          className="py-3 px-4"
+                        />
                       </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 text-sm">
+                      {rows.length === 0 ? (
+                        <tr>
+                          <td colSpan={9} className="py-6 px-4 text-center text-xs text-slate-500">
+                            Tidak ada siswa yang sesuai pencarian.
+                          </td>
+                        </tr>
+                      ) : (
+                        rows.map(({ stu, sum, avg }, idx) => (
+                          <tr key={stu.id} className="hover:bg-slate-50">
+                            <td className="py-3 px-3 text-center font-mono tabular-nums text-xs text-slate-500">
+                              {idx + 1}
+                            </td>
+                            <td className="py-3 px-4 font-semibold text-slate-900">
+                              {stu.name}
+                            </td>
+                            <td className="py-3 px-4 text-slate-600">{stu.className}</td>
+                            <td className="py-3 px-4 text-right font-mono tabular-nums">
+                              {sum.hadir}
+                            </td>
+                            <td className="py-3 px-4 text-right font-mono tabular-nums">
+                              {sum.terlambat}
+                            </td>
+                            <td className="py-3 px-4 text-right font-mono tabular-nums">
+                              {sum.izin + sum.sakit}
+                            </td>
+                            <td className="py-3 px-4 text-right font-mono tabular-nums">
+                              {sum.alpa}
+                            </td>
+                            <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold">
+                              {sum.attendancePercentage}%
+                            </td>
+                            <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold text-blue-700">
+                              {avg.overall > 0 ? `${avg.overall}/5` : '—'}
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            );
+          })()}
         </div>
       )}
 
@@ -2160,7 +2465,7 @@ export const IndustryAdminWorkspace: React.FC = () => {
           students={localStudents}
           today={today}
           heading="Pencarian & Detail Lengkap Siswa di Lokasi Ini"
-          subheading="Cari siswa aktif di tempat praktik ini berdasarkan Nama, NIK (16 digit), NIS, Kelas, atau Guru Pembimbing."
+          subheading="Cari siswa aktif di tempat praktik ini berdasarkan Nama, NIS (kunci unik), Kelas, Jurusan, atau Guru Pembimbing."
           canUnlockJournal
           onUnlockJournal={async (studentId) => {
             const res = await unlockStudentJournalLock(studentId);

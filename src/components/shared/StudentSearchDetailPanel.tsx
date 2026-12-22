@@ -36,10 +36,16 @@ import {
 } from '../../domain/rules';
 import type { Student, User } from '../../domain/types';
 import { PriorityLabel, StatusLabel } from './StatusLabel';
+import {
+  compareTableValues,
+  SortableTh,
+  TableToolbar,
+  type SortDirection,
+} from './TableControls';
 import { UserAvatar } from './UserAvatar';
 
 type DetailTabId = 'identitas' | 'absensi' | 'jurnal' | 'perkembangan';
-type QuickFilterId = 'all' | 'active_placement' | 'locked' | 'missing_nik' | 'has_warning';
+type QuickFilterId = 'all' | 'active_placement' | 'locked' | 'has_warning';
 
 export interface StudentSearchDetailPanelProps {
   db: AppDatabaseState;
@@ -62,7 +68,7 @@ export const StudentSearchDetailPanel: React.FC<StudentSearchDetailPanelProps> =
   students,
   today,
   heading = 'Pencarian & Detail Lengkap Siswa',
-  subheading = 'Cari siswa berdasarkan Nama, NIK, NIS, Kelas, Tempat Praktik, atau Pembimbing untuk meninjau identitas, absensi, jurnal, dan perkembangannya.',
+  subheading = 'Cari siswa berdasarkan Nama, NIS (kunci unik), Kelas, Jurusan, Tempat Praktik, atau Pembimbing untuk meninjau identitas, absensi, jurnal, dan perkembangannya.',
   initialStudentId = null,
   canEditUser = false,
   onEditUser,
@@ -78,6 +84,16 @@ export const StudentSearchDetailPanel: React.FC<StudentSearchDetailPanelProps> =
     initialStudentId ?? students[0]?.id ?? null
   );
   const [detailTab, setDetailTab] = useState<DetailTabId>('identitas');
+  const [attTableQuery, setAttTableQuery] = useState('');
+  const [attSort, setAttSort] = useState<{ key: string; dir: SortDirection }>({
+    key: 'date',
+    dir: 'desc',
+  });
+  const [obsTableQuery, setObsTableQuery] = useState('');
+  const [obsSort, setObsSort] = useState<{ key: string; dir: SortDirection }>({
+    key: 'date',
+    dir: 'desc',
+  });
 
   const userById = useMemo(() => new Map(db.users.map((u) => [u.id, u])), [db.users]);
   const teacherById = useMemo(() => new Map(db.teachers.map((t) => [t.id, t])), [db.teachers]);
@@ -155,12 +171,10 @@ export const StudentSearchDetailPanel: React.FC<StudentSearchDetailPanelProps> =
         .sort((a, b) => b.visitDate.localeCompare(a.visitDate));
 
       const totalStars = reviews.reduce((acc, r) => acc + (r.starRating || 0), 0);
-      const effectiveNik = stu.nik || user?.nik || null;
 
       return {
         student: stu,
         user,
-        effectiveNik,
         teacher,
         activePlacement,
         location,
@@ -189,9 +203,6 @@ export const StudentSearchDetailPanel: React.FC<StudentSearchDetailPanelProps> =
       if (quickFilter === 'locked' && !entry.lockState.attendanceLocked) {
         return false;
       }
-      if (quickFilter === 'missing_nik' && Boolean(entry.effectiveNik)) {
-        return false;
-      }
       if (quickFilter === 'has_warning' && entry.openWarningsCount === 0) {
         return false;
       }
@@ -199,7 +210,6 @@ export const StudentSearchDetailPanel: React.FC<StudentSearchDetailPanelProps> =
         {
           name: entry.student.name,
           nis: entry.student.nis,
-          nik: entry.effectiveNik,
           className: entry.student.className,
           major: entry.student.major,
         },
@@ -226,7 +236,6 @@ export const StudentSearchDetailPanel: React.FC<StudentSearchDetailPanelProps> =
     return filteredStudents[0] ?? null;
   }, [filteredStudents, enrichedStudents, selectedStudentId, searchQuery, quickFilter]);
 
-  const missingNikCount = enrichedStudents.filter((e) => !e.effectiveNik).length;
   const lockedCount = enrichedStudents.filter((e) => e.lockState.attendanceLocked).length;
   const warningStudentCount = enrichedStudents.filter((e) => e.openWarningsCount > 0).length;
 
@@ -256,7 +265,7 @@ export const StudentSearchDetailPanel: React.FC<StudentSearchDetailPanelProps> =
             role="searchbox"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Ketik Nama Siswa, NIK (16 digit), NIS, Kelas, Tempat Praktik, Divisi, atau Guru Pembimbing..."
+            placeholder="Ketik Nama Siswa, NIS (kunci unik), Kelas, Jurusan, Tempat Praktik, Divisi, atau Guru Pembimbing..."
             className="w-full pl-10 pr-10 py-2.5 text-sm border border-[#D8CEBC] rounded-xl bg-[#FAF8F4]/60 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#C99A3B]"
           />
           {searchQuery && (
@@ -280,7 +289,6 @@ export const StudentSearchDetailPanel: React.FC<StudentSearchDetailPanelProps> =
                 label: `Aktif Praktik (${enrichedStudents.filter((e) => e.activePlacement?.status === 'Aktif').length})`,
               },
               { id: 'locked', label: `Absen Terkunci (${lockedCount})` },
-              { id: 'missing_nik', label: `NIK Belum Diisi (${missingNikCount})` },
               { id: 'has_warning', label: `Ada Warning (${warningStudentCount})` },
             ] as Array<{ id: QuickFilterId; label: string }>
           ).map((f) => (
@@ -350,15 +358,6 @@ export const StudentSearchDetailPanel: React.FC<StudentSearchDetailPanelProps> =
                           }`}
                         >
                           NIS: {entry.student.nis} · {entry.student.className}
-                        </div>
-                        <div
-                          className={`text-[11px] font-mono truncate mt-0.5 ${
-                            isSelected ? 'text-slate-200' : 'text-slate-600'
-                          }`}
-                        >
-                          {entry.effectiveNik
-                            ? `NIK: ${entry.effectiveNik}`
-                            : 'NIK: Belum dilengkapi'}
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5 mt-1.5 text-[11px]">
                           <span
@@ -431,11 +430,7 @@ export const StudentSearchDetailPanel: React.FC<StudentSearchDetailPanelProps> =
                   <div className="min-w-0 space-y-1">
                     <h2 className="text-lg font-bold truncate">{selectedEntry.student.name}</h2>
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#E6C77A] font-mono">
-                      <span>NIS: {selectedEntry.student.nis}</span>
-                      <span>·</span>
-                      <span>
-                        NIK: {selectedEntry.effectiveNik ?? 'Belum dilengkapi'}
-                      </span>
+                      <span>NIS (Kunci Unik): {selectedEntry.student.nis}</span>
                     </div>
                     <div className="text-xs text-slate-300">
                       {selectedEntry.student.className} · {selectedEntry.student.major}
@@ -466,7 +461,7 @@ export const StudentSearchDetailPanel: React.FC<StudentSearchDetailPanelProps> =
                       className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-[#1C3557] text-[#F5DC93] border border-[#C99A3B]/50 hover:bg-[#24436E] disabled:opacity-50 cursor-pointer"
                     >
                       <Edit3 className="w-3.5 h-3.5" aria-hidden="true" />
-                      Edit Data / NIK
+                      Edit Data Siswa
                     </button>
                   )}
                   <button
@@ -476,12 +471,12 @@ export const StudentSearchDetailPanel: React.FC<StudentSearchDetailPanelProps> =
                       downloadExcelWorkbook(`riwayat-siswa-${stu.nis}.xlsx`, [
                         {
                           name: 'Ringkasan',
-                          headers: ['NIS', 'NIK', 'Nama', 'Kelas', 'Tempat Praktik', 'Guru Pembimbing', 'Admin Industri', 'Hadir', 'Terlambat', 'Izin', 'Sakit', 'Alpa', '% Hadir', 'Rata Nilai', 'Total Bintang'],
+                          headers: ['NIS (Kunci Unik)', 'Nama', 'Kelas', 'Jurusan', 'Tempat Praktik', 'Guru Pembimbing', 'Admin Industri', 'Hadir', 'Terlambat', 'Izin', 'Sakit', 'Alpa', '% Hadir', 'Rata Nilai', 'Total Bintang'],
                           rows: [[
                             stu.nis,
-                            selectedEntry.effectiveNik ?? '',
                             stu.name,
                             stu.className,
+                            stu.major,
                             selectedEntry.location?.name ?? '-',
                             selectedEntry.teacher?.name ?? '-',
                             selectedEntry.practiceAdmin?.name ?? '-',
@@ -663,30 +658,12 @@ export const StudentSearchDetailPanel: React.FC<StudentSearchDetailPanelProps> =
               <div className="p-5 space-y-4">
                 {detailTab === 'identitas' && (
                   <div className="space-y-4">
-                    {!selectedEntry.effectiveNik && (
-                      <div className="rounded-xl border border-amber-300 bg-amber-50 p-3.5 flex items-start gap-2.5 text-xs text-amber-950">
-                        <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
-                        <div>
-                          <p className="font-bold">NIK Siswa Belum Dilengkapi</p>
-                          <p>
-                            Mohon lengkapi NIK 16 digit sebagai kunci unik agar tidak terjadi data siswa ganda.
-                          </p>
-                        </div>
-                      </div>
-                    )}
-
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
                       <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 space-y-2.5">
                         <h3 className="font-bold text-[#112238] text-sm">Data Identitas Siswa</h3>
                         <dl className="space-y-2">
                           <div className="flex justify-between gap-2">
-                            <dt className="text-slate-500">NIK (Kunci Unik)</dt>
-                            <dd className="font-mono font-semibold text-slate-900 text-right">
-                              {selectedEntry.effectiveNik ?? 'Belum diisi'}
-                            </dd>
-                          </div>
-                          <div className="flex justify-between gap-2">
-                            <dt className="text-slate-500">NIS</dt>
+                            <dt className="text-slate-500">NIS (Kunci Unik)</dt>
                             <dd className="font-mono font-semibold text-slate-900">
                               {selectedEntry.student.nis}
                             </dd>
@@ -815,72 +792,199 @@ export const StudentSearchDetailPanel: React.FC<StudentSearchDetailPanelProps> =
                       <div className="p-6 text-center text-xs text-slate-500 border border-dashed border-slate-300 rounded-xl">
                         Belum ada catatan absensi untuk siswa ini.
                       </div>
-                    ) : (
-                      <div className="overflow-x-auto border border-slate-200 rounded-xl">
-                        <table className="w-full text-left border-collapse text-xs">
-                          <thead>
-                            <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">
-                              <th className="py-2.5 px-3">Tanggal</th>
-                              <th className="py-2.5 px-3">Shift / Peran</th>
-                              <th className="py-2.5 px-3">Datang / Pulang</th>
-                              <th className="py-2.5 px-3">Status</th>
-                              <th className="py-2.5 px-3">Validasi</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-slate-100">
-                            {selectedEntry.attendanceList.map((rec) => {
-                              const effStatus = getEffectiveAttendanceStatus(rec, today);
-                              const matchedSchedule =
-                                db.schedules.find(
-                                  (sch) => sch.studentId === rec.studentId && sch.date === rec.date
-                                ) ?? null;
-                              const checkOutState = deriveCheckOutStatusForRecord(rec, matchedSchedule);
-                              const val = selectedEntry.validations.find(
-                                (v) => v.attendanceId === rec.id
-                              );
-                              return (
-                                <tr key={rec.id} className="hover:bg-slate-50">
-                                  <td className="py-2.5 px-3 font-mono whitespace-nowrap">
-                                    {rec.date}
-                                  </td>
-                                  <td className="py-2.5 px-3">
-                                    <div className="font-semibold text-slate-900">
-                                      {rec.taskRole}
-                                    </div>
-                                    <div className="text-[11px] text-slate-500">
-                                      {rec.attendanceType === 'tugas_luar'
-                                        ? `Tugas Luar${rec.externalTaskDetail ? ` · ${rec.externalTaskDetail}` : ''}`
-                                        : rec.shiftName}
-                                    </div>
-                                  </td>
-                                  <td className="py-2.5 px-3 font-mono whitespace-nowrap">
-                                    <div>
-                                      {rec.checkInTime ?? '—'} → {rec.checkOutTime ?? '—'}
-                                    </div>
-                                    {checkOutState && (
-                                      <div className="text-[10px] text-slate-500">
-                                        {checkOutState}
-                                      </div>
-                                    )}
-                                  </td>
-                                  <td className="py-2.5 px-3">
-                                    <StatusLabel value={effStatus} />
-                                  </td>
-                                  <td className="py-2.5 px-3">
-                                    <div>{rec.validationStatus}</div>
-                                    {val?.teacherVerdict && (
-                                      <div className="text-[10px] text-emerald-700 font-semibold">
-                                        Guru: {val.teacherVerdict}
-                                      </div>
-                                    )}
-                                  </td>
+                    ) : (() => {
+                      const q = attTableQuery.trim().toLowerCase();
+                      const toggleAttSort = (key: string) =>
+                        setAttSort((prev) =>
+                          prev.key === key
+                            ? { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' }
+                            : { key, dir: 'asc' }
+                        );
+                      const rows = selectedEntry.attendanceList
+                        .filter((rec) => {
+                          if (!q) return true;
+                          const eff = getEffectiveAttendanceStatus(rec, today);
+                          const val = selectedEntry.validations.find(
+                            (v) => v.attendanceId === rec.id
+                          );
+                          return [
+                            rec.date,
+                            rec.taskRole,
+                            rec.shiftName,
+                            rec.externalTaskDetail,
+                            rec.checkInTime,
+                            rec.checkOutTime,
+                            eff,
+                            rec.validationStatus,
+                            val?.teacherVerdict,
+                          ]
+                            .filter(Boolean)
+                            .join(' ')
+                            .toLowerCase()
+                            .includes(q);
+                        })
+                        .sort((a, b) => {
+                          const getVal = (rec: typeof a) => {
+                            switch (attSort.key) {
+                              case 'role':
+                                return rec.taskRole ?? '';
+                              case 'time':
+                                return rec.checkInTime ?? '';
+                              case 'status':
+                                return getEffectiveAttendanceStatus(rec, today);
+                              case 'validation':
+                                return rec.validationStatus ?? '';
+                              case 'date':
+                              default:
+                                return rec.date;
+                            }
+                          };
+                          return compareTableValues(getVal(a), getVal(b), attSort.dir);
+                        });
+                      return (
+                        <div className="border border-slate-200 rounded-xl overflow-hidden">
+                          <TableToolbar
+                            compact
+                            searchQuery={attTableQuery}
+                            onSearchChange={setAttTableQuery}
+                            sortKey={attSort.key}
+                            sortDir={attSort.dir}
+                            sortOptions={[
+                              { key: 'date', label: 'Tanggal' },
+                              { key: 'role', label: 'Shift / Peran' },
+                              { key: 'time', label: 'Jam Datang' },
+                              { key: 'status', label: 'Status' },
+                              { key: 'validation', label: 'Validasi' },
+                            ]}
+                            onSortKeyChange={(key) => setAttSort((p) => ({ ...p, key }))}
+                            onToggleSortDir={() =>
+                              setAttSort((p) => ({
+                                ...p,
+                                dir: p.dir === 'asc' ? 'desc' : 'asc',
+                              }))
+                            }
+                            filteredCount={rows.length}
+                            totalCount={selectedEntry.attendanceList.length}
+                            placeholder="Cari tanggal, shift, peran, status..."
+                            onReset={() => {
+                              setAttTableQuery('');
+                              setAttSort({ key: 'date', dir: 'desc' });
+                            }}
+                          />
+                          <div className="overflow-x-auto">
+                            <table className="w-full text-left border-collapse text-xs">
+                              <thead>
+                                <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">
+                                  <th className="py-2.5 px-3 w-10 text-center">No</th>
+                                  <SortableTh
+                                    label="Tanggal"
+                                    sortKey="date"
+                                    activeSortKey={attSort.key}
+                                    sortDir={attSort.dir}
+                                    onSort={toggleAttSort}
+                                    className="py-2.5 px-3"
+                                  />
+                                  <SortableTh
+                                    label="Shift / Peran"
+                                    sortKey="role"
+                                    activeSortKey={attSort.key}
+                                    sortDir={attSort.dir}
+                                    onSort={toggleAttSort}
+                                    className="py-2.5 px-3"
+                                  />
+                                  <SortableTh
+                                    label="Datang / Pulang"
+                                    sortKey="time"
+                                    activeSortKey={attSort.key}
+                                    sortDir={attSort.dir}
+                                    onSort={toggleAttSort}
+                                    className="py-2.5 px-3"
+                                  />
+                                  <SortableTh
+                                    label="Status"
+                                    sortKey="status"
+                                    activeSortKey={attSort.key}
+                                    sortDir={attSort.dir}
+                                    onSort={toggleAttSort}
+                                    className="py-2.5 px-3"
+                                  />
+                                  <SortableTh
+                                    label="Validasi"
+                                    sortKey="validation"
+                                    activeSortKey={attSort.key}
+                                    sortDir={attSort.dir}
+                                    onSort={toggleAttSort}
+                                    className="py-2.5 px-3"
+                                  />
                                 </tr>
-                              );
-                            })}
-                          </tbody>
-                        </table>
-                      </div>
-                    )}
+                              </thead>
+                              <tbody className="divide-y divide-slate-100">
+                                {rows.length === 0 ? (
+                                  <tr>
+                                    <td colSpan={6} className="py-5 px-3 text-center text-slate-500">
+                                      Tidak ada catatan absensi yang sesuai pencarian.
+                                    </td>
+                                  </tr>
+                                ) : (
+                                  rows.map((rec, idx) => {
+                                    const effStatus = getEffectiveAttendanceStatus(rec, today);
+                                    const matchedSchedule =
+                                      db.schedules.find(
+                                        (sch) => sch.studentId === rec.studentId && sch.date === rec.date
+                                      ) ?? null;
+                                    const checkOutState = deriveCheckOutStatusForRecord(rec, matchedSchedule);
+                                    const val = selectedEntry.validations.find(
+                                      (v) => v.attendanceId === rec.id
+                                    );
+                                    return (
+                                      <tr key={rec.id} className="hover:bg-slate-50">
+                                        <td className="py-2.5 px-3 text-center font-mono tabular-nums text-slate-500">
+                                          {idx + 1}
+                                        </td>
+                                        <td className="py-2.5 px-3 font-mono whitespace-nowrap">
+                                          {rec.date}
+                                        </td>
+                                        <td className="py-2.5 px-3">
+                                          <div className="font-semibold text-slate-900">
+                                            {rec.taskRole}
+                                          </div>
+                                          <div className="text-[11px] text-slate-500">
+                                            {rec.attendanceType === 'tugas_luar'
+                                              ? `Tugas Luar${rec.externalTaskDetail ? ` · ${rec.externalTaskDetail}` : ''}`
+                                              : rec.shiftName}
+                                          </div>
+                                        </td>
+                                        <td className="py-2.5 px-3 font-mono whitespace-nowrap">
+                                          <div>
+                                            {rec.checkInTime ?? '—'} → {rec.checkOutTime ?? '—'}
+                                          </div>
+                                          {checkOutState && (
+                                            <div className="text-[10px] text-slate-500">
+                                              {checkOutState}
+                                            </div>
+                                          )}
+                                        </td>
+                                        <td className="py-2.5 px-3">
+                                          <StatusLabel value={effStatus} />
+                                        </td>
+                                        <td className="py-2.5 px-3">
+                                          <div>{rec.validationStatus}</div>
+                                          {val?.teacherVerdict && (
+                                            <div className="text-[10px] text-emerald-700 font-semibold">
+                                              Guru: {val.teacherVerdict}
+                                            </div>
+                                          )}
+                                        </td>
+                                      </tr>
+                                    );
+                                  })
+                                )}
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+                      );
+                    })()}
 
                     {selectedEntry.leaveList.length > 0 && (
                       <div className="space-y-2 pt-2 border-t border-slate-100">
@@ -1087,41 +1191,168 @@ export const StudentSearchDetailPanel: React.FC<StudentSearchDetailPanelProps> =
                         <div className="p-4 border border-dashed border-slate-300 rounded-xl text-slate-500 text-center">
                           Belum ada nilai observasi kunjungan guru untuk siswa ini.
                         </div>
-                      ) : (
-                        <div className="overflow-x-auto border border-slate-200 rounded-xl">
-                          <table className="w-full text-left border-collapse">
-                            <thead>
-                              <tr className="bg-slate-50 border-b border-slate-200 font-semibold text-slate-600">
-                                <th className="py-2 px-3">Tanggal &amp; Guru</th>
-                                <th className="py-2 px-3 text-center">Disiplin</th>
-                                <th className="py-2 px-3 text-center">Sikap &amp; Etika</th>
-                                <th className="py-2 px-3 text-center">Inisiatif</th>
-                                <th className="py-2 px-3 text-center">Kompetensi</th>
-                                <th className="py-2 px-3">Catatan</th>
-                              </tr>
-                            </thead>
-                            <tbody className="divide-y divide-slate-100">
-                              {selectedEntry.visitObservations.map((obs) => (
-                                <tr key={`${obs.visitId}-${obs.studentId}`}>
-                                  <td className="py-2 px-3">
-                                    <div className="font-mono font-semibold text-slate-900">
-                                      {obs.visitDate}
-                                    </div>
-                                    <div className="text-[11px] text-slate-500">
-                                      {obs.teacherName} · {obs.locationName}
-                                    </div>
-                                  </td>
-                                  <td className="py-2 px-3 text-center font-mono font-bold">{obs.disciplineScore}</td>
-                                  <td className="py-2 px-3 text-center font-mono font-bold">{obs.workAttitudeEthicsScore}</td>
-                                  <td className="py-2 px-3 text-center font-mono font-bold">{obs.initiativeLearningScore}</td>
-                                  <td className="py-2 px-3 text-center font-mono font-bold">{obs.competencyPerformanceScore}</td>
-                                  <td className="py-2 px-3 text-slate-700">{obs.note || '—'}</td>
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        </div>
-                      )}
+                      ) : (() => {
+                        const q = obsTableQuery.trim().toLowerCase();
+                        const toggleObsSort = (key: string) =>
+                          setObsSort((prev) =>
+                            prev.key === key
+                              ? { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' }
+                              : { key, dir: 'asc' }
+                          );
+                        const rows = selectedEntry.visitObservations
+                          .filter((obs) => {
+                            if (!q) return true;
+                            return [obs.visitDate, obs.teacherName, obs.locationName, obs.note]
+                              .filter(Boolean)
+                              .join(' ')
+                              .toLowerCase()
+                              .includes(q);
+                          })
+                          .sort((a, b) => {
+                            const getVal = (obs: typeof a) => {
+                              switch (obsSort.key) {
+                                case 'discipline':
+                                  return obs.disciplineScore;
+                                case 'attitude':
+                                  return obs.workAttitudeEthicsScore;
+                                case 'initiative':
+                                  return obs.initiativeLearningScore;
+                                case 'competency':
+                                  return obs.competencyPerformanceScore;
+                                case 'note':
+                                  return obs.note ?? '';
+                                case 'date':
+                                default:
+                                  return obs.visitDate;
+                              }
+                            };
+                            return compareTableValues(getVal(a), getVal(b), obsSort.dir);
+                          });
+                        return (
+                          <div className="border border-slate-200 rounded-xl overflow-hidden">
+                            <TableToolbar
+                              compact
+                              searchQuery={obsTableQuery}
+                              onSearchChange={setObsTableQuery}
+                              sortKey={obsSort.key}
+                              sortDir={obsSort.dir}
+                              sortOptions={[
+                                { key: 'date', label: 'Tanggal' },
+                                { key: 'discipline', label: 'Disiplin' },
+                                { key: 'attitude', label: 'Sikap & Etika' },
+                                { key: 'initiative', label: 'Inisiatif' },
+                                { key: 'competency', label: 'Kompetensi' },
+                                { key: 'note', label: 'Catatan' },
+                              ]}
+                              onSortKeyChange={(key) => setObsSort((p) => ({ ...p, key }))}
+                              onToggleSortDir={() =>
+                                setObsSort((p) => ({
+                                  ...p,
+                                  dir: p.dir === 'asc' ? 'desc' : 'asc',
+                                }))
+                              }
+                              filteredCount={rows.length}
+                              totalCount={selectedEntry.visitObservations.length}
+                              placeholder="Cari tanggal, guru, lokasi, catatan..."
+                              onReset={() => {
+                                setObsTableQuery('');
+                                setObsSort({ key: 'date', dir: 'desc' });
+                              }}
+                            />
+                            <div className="overflow-x-auto">
+                              <table className="w-full text-left border-collapse">
+                                <thead>
+                                  <tr className="bg-slate-50 border-b border-slate-200 font-semibold text-slate-600">
+                                    <th className="py-2 px-3 w-10 text-center">No</th>
+                                    <SortableTh
+                                      label="Tanggal & Guru"
+                                      sortKey="date"
+                                      activeSortKey={obsSort.key}
+                                      sortDir={obsSort.dir}
+                                      onSort={toggleObsSort}
+                                      className="py-2 px-3"
+                                    />
+                                    <SortableTh
+                                      label="Disiplin"
+                                      sortKey="discipline"
+                                      activeSortKey={obsSort.key}
+                                      sortDir={obsSort.dir}
+                                      onSort={toggleObsSort}
+                                      align="center"
+                                      className="py-2 px-3"
+                                    />
+                                    <SortableTh
+                                      label="Sikap & Etika"
+                                      sortKey="attitude"
+                                      activeSortKey={obsSort.key}
+                                      sortDir={obsSort.dir}
+                                      onSort={toggleObsSort}
+                                      align="center"
+                                      className="py-2 px-3"
+                                    />
+                                    <SortableTh
+                                      label="Inisiatif"
+                                      sortKey="initiative"
+                                      activeSortKey={obsSort.key}
+                                      sortDir={obsSort.dir}
+                                      onSort={toggleObsSort}
+                                      align="center"
+                                      className="py-2 px-3"
+                                    />
+                                    <SortableTh
+                                      label="Kompetensi"
+                                      sortKey="competency"
+                                      activeSortKey={obsSort.key}
+                                      sortDir={obsSort.dir}
+                                      onSort={toggleObsSort}
+                                      align="center"
+                                      className="py-2 px-3"
+                                    />
+                                    <SortableTh
+                                      label="Catatan"
+                                      sortKey="note"
+                                      activeSortKey={obsSort.key}
+                                      sortDir={obsSort.dir}
+                                      onSort={toggleObsSort}
+                                      className="py-2 px-3"
+                                    />
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-slate-100">
+                                  {rows.length === 0 ? (
+                                    <tr>
+                                      <td colSpan={7} className="py-4 px-3 text-center text-slate-500">
+                                        Tidak ada observasi yang sesuai pencarian.
+                                      </td>
+                                    </tr>
+                                  ) : (
+                                    rows.map((obs, idx) => (
+                                      <tr key={`${obs.visitId}-${obs.studentId}`}>
+                                        <td className="py-2 px-3 text-center font-mono tabular-nums text-slate-500">
+                                          {idx + 1}
+                                        </td>
+                                        <td className="py-2 px-3">
+                                          <div className="font-mono font-semibold text-slate-900">
+                                            {obs.visitDate}
+                                          </div>
+                                          <div className="text-[11px] text-slate-500">
+                                            {obs.teacherName} · {obs.locationName}
+                                          </div>
+                                        </td>
+                                        <td className="py-2 px-3 text-center font-mono font-bold">{obs.disciplineScore}</td>
+                                        <td className="py-2 px-3 text-center font-mono font-bold">{obs.workAttitudeEthicsScore}</td>
+                                        <td className="py-2 px-3 text-center font-mono font-bold">{obs.initiativeLearningScore}</td>
+                                        <td className="py-2 px-3 text-center font-mono font-bold">{obs.competencyPerformanceScore}</td>
+                                        <td className="py-2 px-3 text-slate-700">{obs.note || '—'}</td>
+                                      </tr>
+                                    ))
+                                  )}
+                                </tbody>
+                              </table>
+                            </div>
+                          </div>
+                        );
+                      })()}
                     </div>
 
                     {/* Warnings & Follow-up */}

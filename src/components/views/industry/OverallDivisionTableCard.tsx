@@ -8,6 +8,11 @@ import type {
   Teacher,
 } from '../../../domain/types';
 import { StatusLabel } from '../../shared/StatusLabel';
+import {
+  compareTableValues,
+  SortableTh,
+  type SortDirection,
+} from '../../shared/TableControls';
 import type { FeedbackBanner } from '../../shared/ToastBanner';
 
 export interface OverallDivisionTableCardProps {
@@ -40,6 +45,16 @@ export const OverallDivisionTableCard: React.FC<OverallDivisionTableCardProps> =
   const [divisionDrafts, setDivisionDrafts] = useState<Record<string, string>>({});
   const [savingAllDivisions, setSavingAllDivisions] = useState(false);
   const [savingSinglePlcId, setSavingSinglePlcId] = useState<string | null>(null);
+  const [sortKey, setSortKey] = useState('name');
+  const [sortDir, setSortDir] = useState<SortDirection>('asc');
+
+  const handleSort = (key: string) => {
+    if (sortKey === key) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+    else {
+      setSortKey(key);
+      setSortDir('asc');
+    }
+  };
 
   // Admin Tempat Praktik hanya melihat siswa yang ditempatkan di lokasi ini
   // (tidak melihat dan tidak dapat menambahkan siswa yang sudah memiliki tempat praktik di lokasi lain).
@@ -83,7 +98,7 @@ export const OverallDivisionTableCard: React.FC<OverallDivisionTableCardProps> =
 
   const filteredRows = useMemo(() => {
     const q = divisionSearch.trim().toLowerCase();
-    return localStudentRows.filter((row) => {
+    const list = localStudentRows.filter((row) => {
       if (divisionFilter === 'active' && row.localPlc.status !== 'Aktif') return false;
       if (
         divisionFilter === 'pending' &&
@@ -100,7 +115,16 @@ export const OverallDivisionTableCard: React.FC<OverallDivisionTableCardProps> =
         row.localPlc.shiftName.toLowerCase().includes(q)
       );
     });
-  }, [localStudentRows, divisionFilter, divisionSearch]);
+    return list.sort((a, b) => {
+      const getVal = (row: (typeof list)[number]) => {
+        if (sortKey === 'teacher') return row.teacher?.name ?? '';
+        if (sortKey === 'shift') return `${row.localPlc.shiftName} ${row.localPlc.status}`;
+        if (sortKey === 'division') return row.localPlc.assignedDivision ?? '';
+        return row.stu.name;
+      };
+      return compareTableValues(getVal(a), getVal(b), sortDir);
+    });
+  }, [localStudentRows, divisionFilter, divisionSearch, sortKey, sortDir]);
 
   return (
     <section
@@ -229,28 +253,30 @@ export const OverallDivisionTableCard: React.FC<OverallDivisionTableCardProps> =
         <table className="w-full text-left border-collapse">
           <thead className="sticky top-0 bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600 z-10">
             <tr>
-              <th className="py-2.5 px-4">Siswa &amp; Kelas</th>
-              <th className="py-2.5 px-3">Guru Pembimbing</th>
-              <th className="py-2.5 px-3">Shift &amp; Status Praktik</th>
-              <th className="py-2.5 px-3 min-w-[240px]">Kolom Isian Bagian / Divisi Bertugas</th>
+              <th className="py-2.5 px-3 w-10 text-center">No</th>
+              <SortableTh label="Siswa & Kelas" sortKey="name" activeSortKey={sortKey} sortDir={sortDir} onSort={handleSort} className="py-2.5 px-4" />
+              <SortableTh label="Guru Pembimbing" sortKey="teacher" activeSortKey={sortKey} sortDir={sortDir} onSort={handleSort} className="py-2.5 px-3" />
+              <SortableTh label="Shift & Status Praktik" sortKey="shift" activeSortKey={sortKey} sortDir={sortDir} onSort={handleSort} className="py-2.5 px-3" />
+              <SortableTh label="Kolom Isian Bagian / Divisi Bertugas" sortKey="division" activeSortKey={sortKey} sortDir={sortDir} onSort={handleSort} className="py-2.5 px-3 min-w-[240px]" />
               <th className="py-2.5 px-4 text-right">Aksi</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100 text-xs">
             {filteredRows.length === 0 ? (
               <tr>
-                <td colSpan={5} className="py-6 px-4 text-center text-slate-500">
+                <td colSpan={6} className="py-6 px-4 text-center text-slate-500">
                   Belum ada siswa yang ditempatkan di lokasi ini atau sesuai filter saat ini.
                 </td>
               </tr>
             ) : (
-              filteredRows.map(({ stu, localPlc, plcLoc, teacher }) => {
+              filteredRows.map(({ stu, localPlc, plcLoc, teacher }, idx) => {
                 const draftVal =
                   localPlc.id in divisionDrafts
                     ? divisionDrafts[localPlc.id]
                     : (localPlc.assignedDivision ?? '');
                 return (
                   <tr key={stu.id} className="hover:bg-slate-50">
+                    <td className="py-2.5 px-3 text-center font-mono text-slate-500">{idx + 1}</td>
                     <td className="py-2.5 px-4">
                       <div className="font-semibold text-slate-900">{stu.name}</div>
                       <div className="text-[11px] text-slate-500 font-mono">

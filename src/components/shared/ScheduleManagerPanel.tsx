@@ -52,6 +52,12 @@ import { ConfirmDialog } from './ConfirmDialog';
 import { MatrixAttendanceModal, type MatrixCellTarget } from './MatrixAttendanceModal';
 import { Modal } from './Modal';
 import { MonthlyAttendanceCalendarPanel } from './MonthlyAttendanceCalendarPanel';
+import {
+  compareTableValues,
+  SortableTh,
+  TableToolbar,
+  type SortDirection,
+} from './TableControls';
 import type { FeedbackBanner } from './ToastBanner';
 
 const SHIFT_PRESETS = [
@@ -231,6 +237,21 @@ export const ScheduleManagerPanel: React.FC<{
   const [adminFilter, setAdminFilter] = useState<string>('all');
   const [studentFilter, setStudentFilter] = useState<string>('all');
   const [viewMode, setViewMode] = useState<'matrix' | 'calendar' | 'table'>('matrix');
+  const [previewQuery, setPreviewQuery] = useState('');
+  const [previewSort, setPreviewSort] = useState<{ key: string; dir: SortDirection }>({
+    key: 'date',
+    dir: 'asc',
+  });
+  const [matrixQuery, setMatrixQuery] = useState('');
+  const [matrixSort, setMatrixSort] = useState<{ key: string; dir: SortDirection }>({
+    key: 'name',
+    dir: 'asc',
+  });
+  const [listQuery, setListQuery] = useState('');
+  const [listSort, setListSort] = useState<{ key: string; dir: SortDirection }>({
+    key: 'date',
+    dir: 'asc',
+  });
 
   // Location Shift Config State
   const [shiftPanelOpen, setShiftPanelOpen] = useState<boolean>(false);
@@ -1104,34 +1125,146 @@ export const ScheduleManagerPanel: React.FC<{
               </ul>
             )}
 
-            {parsedRows.length > 0 && (
-              <div className="overflow-x-auto border border-slate-200 rounded-lg bg-white">
-                <table className="w-full text-left text-xs border-collapse">
-                  <thead>
-                    <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
-                      <th className="py-2 px-3">Tanggal</th>
-                      <th className="py-2 px-3">Siswa</th>
-                      <th className="py-2 px-3">Shift</th>
-                      <th className="py-2 px-3">Jam</th>
-                      <th className="py-2 px-3">Peran Tugas</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {parsedRows.slice(0, 6).map((r, i) => (
-                      <tr key={`${r.studentId}-${r.date}-${i}`}>
-                        <td className="py-2 px-3 font-mono tabular-nums">{r.date}</td>
-                        <td className="py-2 px-3 font-medium text-slate-900">{r.studentName}</td>
-                        <td className="py-2 px-3">{r.isHoliday ? 'Libur' : r.shiftName}</td>
-                        <td className="py-2 px-3 font-mono tabular-nums">
-                          {r.isHoliday ? '—' : `${r.startTime}–${r.endTime}`}
-                        </td>
-                        <td className="py-2 px-3">{r.isHoliday ? '—' : r.taskRole}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
+            {parsedRows.length > 0 && (() => {
+              const q = previewQuery.trim().toLowerCase();
+              const togglePreviewSort = (key: string) =>
+                setPreviewSort((prev) =>
+                  prev.key === key
+                    ? { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' }
+                    : { key, dir: 'asc' }
+                );
+              const filteredRows = parsedRows
+                .filter((r) => {
+                  if (!q) return true;
+                  return [r.date, r.studentName, r.isHoliday ? 'Libur' : r.shiftName, r.taskRole]
+                    .filter(Boolean)
+                    .join(' ')
+                    .toLowerCase()
+                    .includes(q);
+                })
+                .sort((a, b) => {
+                  const getVal = (r: typeof a) => {
+                    switch (previewSort.key) {
+                      case 'student':
+                        return r.studentName;
+                      case 'shift':
+                        return r.isHoliday ? 'Libur' : r.shiftName;
+                      case 'time':
+                        return r.isHoliday ? '' : r.startTime;
+                      case 'role':
+                        return r.isHoliday ? '' : r.taskRole;
+                      case 'date':
+                      default:
+                        return r.date;
+                    }
+                  };
+                  return compareTableValues(getVal(a), getVal(b), previewSort.dir);
+                });
+              return (
+                <div className="border border-slate-200 rounded-lg bg-white overflow-hidden">
+                  <TableToolbar
+                    compact
+                    searchQuery={previewQuery}
+                    onSearchChange={setPreviewQuery}
+                    sortKey={previewSort.key}
+                    sortDir={previewSort.dir}
+                    sortOptions={[
+                      { key: 'date', label: 'Tanggal' },
+                      { key: 'student', label: 'Siswa' },
+                      { key: 'shift', label: 'Shift' },
+                      { key: 'time', label: 'Jam' },
+                      { key: 'role', label: 'Peran Tugas' },
+                    ]}
+                    onSortKeyChange={(key) => setPreviewSort((p) => ({ ...p, key }))}
+                    onToggleSortDir={() =>
+                      setPreviewSort((p) => ({
+                        ...p,
+                        dir: p.dir === 'asc' ? 'desc' : 'asc',
+                      }))
+                    }
+                    filteredCount={filteredRows.length}
+                    totalCount={parsedRows.length}
+                    placeholder="Cari pratinjau jadwal..."
+                    onReset={() => {
+                      setPreviewQuery('');
+                      setPreviewSort({ key: 'date', dir: 'asc' });
+                    }}
+                  />
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs border-collapse">
+                      <thead>
+                        <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
+                          <th className="py-2 px-3 w-10 text-center">No</th>
+                          <SortableTh
+                            label="Tanggal"
+                            sortKey="date"
+                            activeSortKey={previewSort.key}
+                            sortDir={previewSort.dir}
+                            onSort={togglePreviewSort}
+                            className="py-2 px-3"
+                          />
+                          <SortableTh
+                            label="Siswa"
+                            sortKey="student"
+                            activeSortKey={previewSort.key}
+                            sortDir={previewSort.dir}
+                            onSort={togglePreviewSort}
+                            className="py-2 px-3"
+                          />
+                          <SortableTh
+                            label="Shift"
+                            sortKey="shift"
+                            activeSortKey={previewSort.key}
+                            sortDir={previewSort.dir}
+                            onSort={togglePreviewSort}
+                            className="py-2 px-3"
+                          />
+                          <SortableTh
+                            label="Jam"
+                            sortKey="time"
+                            activeSortKey={previewSort.key}
+                            sortDir={previewSort.dir}
+                            onSort={togglePreviewSort}
+                            className="py-2 px-3"
+                          />
+                          <SortableTh
+                            label="Peran Tugas"
+                            sortKey="role"
+                            activeSortKey={previewSort.key}
+                            sortDir={previewSort.dir}
+                            onSort={togglePreviewSort}
+                            className="py-2 px-3"
+                          />
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {filteredRows.slice(0, 20).map((r, i) => (
+                          <tr key={`${r.studentId}-${r.date}-${i}`}>
+                            <td className="py-2 px-3 text-center font-mono tabular-nums text-slate-500">
+                              {i + 1}
+                            </td>
+                            <td className="py-2 px-3 font-mono tabular-nums">{r.date}</td>
+                            <td className="py-2 px-3 font-medium text-slate-900">{r.studentName}</td>
+                            <td className="py-2 px-3">{r.isHoliday ? 'Libur' : r.shiftName}</td>
+                            <td className="py-2 px-3 font-mono tabular-nums">
+                              {r.isHoliday ? '—' : `${r.startTime}–${r.endTime}`}
+                            </td>
+                            <td className="py-2 px-3">{r.isHoliday ? '—' : r.taskRole}</td>
+                          </tr>
+                        ))}
+                        {filteredRows.length === 0 && (
+                          <tr>
+                            <td colSpan={6} className="py-4 px-3 text-center text-slate-500">
+                              Tidak ada baris pratinjau yang sesuai pencarian.
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         )}
 
@@ -1405,173 +1538,255 @@ export const ScheduleManagerPanel: React.FC<{
                       <div className="p-5 text-xs text-slate-500 text-center">
                         Belum ada siswa yang ditempatkan di {loc.name}.
                       </div>
-                    ) : (
-                      <div className="overflow-x-auto">
-                        <table className="w-full border-collapse text-left">
-                          <thead>
-                            <tr className="border-b border-slate-200 bg-slate-50 text-[11px]">
-                              <th className="sticky left-0 z-20 bg-slate-50 border-r border-slate-200 py-2.5 px-3 font-bold text-slate-800 min-w-[175px] sm:min-w-[205px]">
-                                Nama Siswa
-                              </th>
-                              {matrixDateColumns.map((col) => {
-                                const isToday = col.date === today;
-                                return (
-                                  <th
-                                    key={col.date}
-                                    className={`py-2 px-1 text-center font-mono border-r border-slate-100 min-w-[56px] ${
-                                      isToday
-                                        ? 'bg-blue-100 text-blue-950 font-bold'
-                                        : col.isWeekend
-                                        ? 'bg-rose-50/70 text-rose-800'
-                                        : 'text-slate-600'
-                                    }`}
-                                    title={col.date}
-                                  >
-                                    <div className="text-[11px] leading-none">{col.dayNum}</div>
-                                    <div className="text-[9px] font-sans font-medium mt-0.5 opacity-80">
-                                      {col.weekdayShort}
-                                    </div>
+                    ) : (() => {
+                      const q = matrixQuery.trim().toLowerCase();
+                      const toggleMatrixSort = (key: string) =>
+                        setMatrixSort((prev) =>
+                          prev.key === key
+                            ? { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' }
+                            : { key, dir: 'asc' }
+                        );
+                      const sortedLocStudents = locStudents
+                        .filter((stu) => {
+                          if (!q) return true;
+                          return [stu.name, stu.nis, stu.className]
+                            .filter(Boolean)
+                            .join(' ')
+                            .toLowerCase()
+                            .includes(q);
+                        })
+                        .sort((a, b) => {
+                          const getVal = (stu: typeof a) => {
+                            switch (matrixSort.key) {
+                              case 'nis':
+                                return stu.nis;
+                              case 'class':
+                                return stu.className;
+                              case 'name':
+                              default:
+                                return stu.name;
+                            }
+                          };
+                          return compareTableValues(getVal(a), getVal(b), matrixSort.dir);
+                        });
+                      return (
+                        <>
+                          <TableToolbar
+                            compact
+                            searchQuery={matrixQuery}
+                            onSearchChange={setMatrixQuery}
+                            sortKey={matrixSort.key}
+                            sortDir={matrixSort.dir}
+                            sortOptions={[
+                              { key: 'name', label: 'Nama Siswa' },
+                              { key: 'nis', label: 'NIS' },
+                              { key: 'class', label: 'Kelas' },
+                            ]}
+                            onSortKeyChange={(key) => setMatrixSort((p) => ({ ...p, key }))}
+                            onToggleSortDir={() =>
+                              setMatrixSort((p) => ({
+                                ...p,
+                                dir: p.dir === 'asc' ? 'desc' : 'asc',
+                              }))
+                            }
+                            filteredCount={sortedLocStudents.length}
+                            totalCount={locStudents.length}
+                            placeholder="Cari nama, NIS, atau kelas di matriks..."
+                            onReset={() => {
+                              setMatrixQuery('');
+                              setMatrixSort({ key: 'name', dir: 'asc' });
+                            }}
+                          />
+                          <div className="overflow-x-auto">
+                            <table className="w-full border-collapse text-left">
+                              <thead>
+                                <tr className="border-b border-slate-200 bg-slate-50 text-[11px]">
+                                  <th className="sticky left-0 z-20 bg-slate-50 border-r border-slate-200 py-2.5 px-2 font-bold text-slate-700 w-10 text-center">
+                                    No
                                   </th>
-                                );
-                              })}
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-slate-100 text-xs">
-                            {locStudents.map((stu) => (
-                              <tr key={stu.id} className="hover:bg-slate-50/60">
-                                <td className="sticky left-0 z-10 bg-white border-r border-slate-200 py-2 px-3 align-middle">
-                                  <div className="font-semibold text-slate-900 truncate max-w-[160px] sm:max-w-[190px]">
-                                    {stu.name}
-                                  </div>
-                                  <div className="text-[10px] font-mono text-slate-500 truncate">
-                                    {stu.nis} · {stu.className}
-                                  </div>
-                                </td>
-                                {matrixDateColumns.map((col) => {
-                                  const sch = scheduleByStudentAndDate.get(
-                                    `${stu.id}::${col.date}`
-                                  );
-                                  const att = attendanceByStudentDate.get(
-                                    `${stu.id}::${col.date}`
-                                  ) ?? null;
-                                  const val = att ? validationByAttendanceId.get(att.id) ?? null : null;
-                                  const lv = findApprovedLeave(stu.id, col.date);
-                                  const effectiveStatus: AttendanceStatus | null = att
-                                    ? att.attendanceStatus
-                                    : lv
-                                    ? lv.kind === 'sakit'
-                                      ? 'Sakit'
-                                      : 'Izin'
-                                    : null;
-                                  const badgeMeta = effectiveStatus
-                                    ? ATTENDANCE_BADGE_META[effectiveStatus]
-                                    : null;
-                                  const valInd = getValidationIndicator(att, val);
-                                  const isToday = col.date === today;
-
-                                  const tooltipParts = [`${stu.name} · ${col.date}`];
-                                  tooltipParts.push(
-                                    sch
-                                      ? sch.isHoliday
-                                        ? 'Shift: Libur / Off Duty'
-                                        : `Shift: ${sch.shiftName} (${sch.startTime}–${sch.endTime}) · ${sch.taskRole ?? '-'}`
-                                      : 'Shift: Belum dijadwalkan'
-                                  );
-                                  if (att) {
-                                    tooltipParts.push(
-                                      `Absen: ${att.attendanceStatus} (${att.checkInTime ?? '--:--'}–${att.checkOutTime ?? '--:--'})`
-                                    );
-                                    tooltipParts.push(`Validasi: ${att.validationStatus}`);
-                                    if (val?.teacherVerdict) {
-                                      tooltipParts.push(`Validasi Guru: ${val.teacherVerdict}`);
-                                    }
-                                  } else if (lv) {
-                                    tooltipParts.push(
-                                      `Surat ${lv.kind === 'sakit' ? 'Sakit' : 'Izin'} disetujui`
-                                    );
-                                  }
-                                  tooltipParts.push('Klik untuk edit absen / validasi / shift');
-
-                                  if (!sch) {
+                                  <SortableTh
+                                    label="Nama Siswa"
+                                    sortKey="name"
+                                    activeSortKey={matrixSort.key}
+                                    sortDir={matrixSort.dir}
+                                    onSort={toggleMatrixSort}
+                                    className="sticky left-10 z-20 bg-slate-50 border-r border-slate-200 py-2.5 px-3 font-bold text-slate-800 min-w-[175px] sm:min-w-[205px]"
+                                  />
+                                  {matrixDateColumns.map((col) => {
+                                    const isToday = col.date === today;
                                     return (
-                                      <td
+                                      <th
                                         key={col.date}
-                                        className={`p-1 border-r border-slate-100 text-center align-middle ${
+                                        className={`py-2 px-1 text-center font-mono border-r border-slate-100 min-w-[56px] ${
                                           isToday
-                                            ? 'bg-blue-50/40'
+                                            ? 'bg-blue-100 text-blue-950 font-bold'
                                             : col.isWeekend
-                                            ? 'bg-rose-50/30'
-                                            : ''
+                                            ? 'bg-rose-50/70 text-rose-800'
+                                            : 'text-slate-600'
                                         }`}
+                                        title={col.date}
                                       >
-                                        <button
-                                          type="button"
-                                          onClick={() => openMatrixCell(stu.id, col.date, 'attendance')}
-                                          title={tooltipParts.join('\n')}
-                                          className="w-full min-h-[34px] rounded-md border border-dashed border-transparent hover:border-blue-300 hover:bg-blue-50/70 flex flex-col items-center justify-center gap-0.5 cursor-pointer"
-                                        >
-                                          {badgeMeta ? (
-                                            <span
-                                              className={`shift-matrix-preserve inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-bold border leading-none ${badgeMeta.className}`}
-                                            >
-                                              {badgeMeta.code}
-                                              {valInd && (
-                                                <span className={valInd.toneClass}>{valInd.symbol}</span>
-                                              )}
-                                            </span>
-                                          ) : (
-                                            <span className="text-[10px] text-slate-300 select-none">
-                                              —
-                                            </span>
-                                          )}
-                                        </button>
-                                      </td>
+                                        <div className="text-[11px] leading-none">{col.dayNum}</div>
+                                        <div className="text-[9px] font-sans font-medium mt-0.5 opacity-80">
+                                          {col.weekdayShort}
+                                        </div>
+                                      </th>
                                     );
-                                  }
-
-                                  const cls = classifyShiftCategory({
-                                    shiftName: sch.shiftName,
-                                    startTime: sch.startTime,
-                                    isHoliday: sch.isHoliday,
-                                  });
-                                  const st = SHIFT_CELL_STYLES[cls.category];
-                                  return (
+                                  })}
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-slate-100 text-xs">
+                                {sortedLocStudents.length === 0 ? (
+                                  <tr>
                                     <td
-                                      key={col.date}
-                                      className={`p-1 border-r border-slate-100 text-center align-middle ${
-                                        isToday ? 'bg-blue-50/60' : ''
-                                      }`}
+                                      colSpan={matrixDateColumns.length + 2}
+                                      className="py-5 px-4 text-center text-slate-500"
                                     >
-                                      <button
-                                        type="button"
-                                        onClick={() => openMatrixCell(stu.id, col.date, 'attendance')}
-                                        title={tooltipParts.join('\n')}
-                                        className={`shift-matrix-preserve w-full px-1 py-1 rounded-md border text-[10px] leading-tight font-semibold transition-colors cursor-pointer flex flex-col items-center gap-0.5 ${st.cell}`}
-                                      >
-                                        <span className="block truncate max-w-full">{cls.shortLabel}</span>
-                                        <span className="block text-[9px] font-mono opacity-80 tabular-nums">
-                                          {sch.isHoliday ? 'OFF' : sch.startTime}
-                                        </span>
-                                        {badgeMeta && (
-                                          <span
-                                            className={`shift-matrix-preserve inline-flex items-center gap-0.5 px-1 py-[1px] rounded text-[8px] font-bold border leading-none ${badgeMeta.className}`}
-                                          >
-                                            {badgeMeta.code}
-                                            {valInd && (
-                                              <span className={valInd.toneClass}>{valInd.symbol}</span>
-                                            )}
-                                          </span>
-                                        )}
-                                      </button>
+                                      Tidak ada siswa yang cocok dengan pencarian di {loc.name}.
                                     </td>
-                                  );
-                                })}
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    )}
+                                  </tr>
+                                ) : (
+                                  sortedLocStudents.map((stu, stuIdx) => (
+                                    <tr key={stu.id} className="hover:bg-slate-50/60">
+                                      <td className="sticky left-0 z-10 bg-white border-r border-slate-200 py-2 px-2 text-center font-mono tabular-nums text-slate-500 align-middle">
+                                        {stuIdx + 1}
+                                      </td>
+                                      <td className="sticky left-10 z-10 bg-white border-r border-slate-200 py-2 px-3 align-middle">
+                                        <div className="font-semibold text-slate-900 truncate max-w-[160px] sm:max-w-[190px]">
+                                          {stu.name}
+                                        </div>
+                                        <div className="text-[10px] font-mono text-slate-500 truncate">
+                                          {stu.nis} · {stu.className}
+                                        </div>
+                                      </td>
+                                      {matrixDateColumns.map((col) => {
+                                        const sch = scheduleByStudentAndDate.get(
+                                          `${stu.id}::${col.date}`
+                                        );
+                                        const att = attendanceByStudentDate.get(
+                                          `${stu.id}::${col.date}`
+                                        ) ?? null;
+                                        const val = att ? validationByAttendanceId.get(att.id) ?? null : null;
+                                        const lv = findApprovedLeave(stu.id, col.date);
+                                        const effectiveStatus: AttendanceStatus | null = att
+                                          ? att.attendanceStatus
+                                          : lv
+                                          ? lv.kind === 'sakit'
+                                            ? 'Sakit'
+                                            : 'Izin'
+                                          : null;
+                                        const badgeMeta = effectiveStatus
+                                          ? ATTENDANCE_BADGE_META[effectiveStatus]
+                                          : null;
+                                        const valInd = getValidationIndicator(att, val);
+                                        const isToday = col.date === today;
+
+                                        const tooltipParts = [`${stu.name} · ${col.date}`];
+                                        tooltipParts.push(
+                                          sch
+                                            ? sch.isHoliday
+                                              ? 'Shift: Libur / Off Duty'
+                                              : `Shift: ${sch.shiftName} (${sch.startTime}–${sch.endTime}) · ${sch.taskRole ?? '-'}`
+                                            : 'Shift: Belum dijadwalkan'
+                                        );
+                                        if (att) {
+                                          tooltipParts.push(
+                                            `Absen: ${att.attendanceStatus} (${att.checkInTime ?? '--:--'}–${att.checkOutTime ?? '--:--'})`
+                                          );
+                                          tooltipParts.push(`Validasi: ${att.validationStatus}`);
+                                          if (val?.teacherVerdict) {
+                                            tooltipParts.push(`Validasi Guru: ${val.teacherVerdict}`);
+                                          }
+                                        } else if (lv) {
+                                          tooltipParts.push(
+                                            `Surat ${lv.kind === 'sakit' ? 'Sakit' : 'Izin'} disetujui`
+                                          );
+                                        }
+                                        tooltipParts.push('Klik untuk edit absen / validasi / shift');
+
+                                        if (!sch) {
+                                          return (
+                                            <td
+                                              key={col.date}
+                                              className={`p-1 border-r border-slate-100 text-center align-middle ${
+                                                isToday
+                                                  ? 'bg-blue-50/40'
+                                                  : col.isWeekend
+                                                  ? 'bg-rose-50/30'
+                                                  : ''
+                                              }`}
+                                            >
+                                              <button
+                                                type="button"
+                                                onClick={() => openMatrixCell(stu.id, col.date, 'attendance')}
+                                                title={tooltipParts.join('\n')}
+                                                className="w-full min-h-[34px] rounded-md border border-dashed border-transparent hover:border-blue-300 hover:bg-blue-50/70 flex flex-col items-center justify-center gap-0.5 cursor-pointer"
+                                              >
+                                                {badgeMeta ? (
+                                                  <span
+                                                    className={`shift-matrix-preserve inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-bold border leading-none ${badgeMeta.className}`}
+                                                  >
+                                                    {badgeMeta.code}
+                                                    {valInd && (
+                                                      <span className={valInd.toneClass}>{valInd.symbol}</span>
+                                                    )}
+                                                  </span>
+                                                ) : (
+                                                  <span className="text-[10px] text-slate-300 select-none">
+                                                    —
+                                                  </span>
+                                                )}
+                                              </button>
+                                            </td>
+                                          );
+                                        }
+
+                                        const cls = classifyShiftCategory({
+                                          shiftName: sch.shiftName,
+                                          startTime: sch.startTime,
+                                          isHoliday: sch.isHoliday,
+                                        });
+                                        const st = SHIFT_CELL_STYLES[cls.category];
+                                        return (
+                                          <td
+                                            key={col.date}
+                                            className={`p-1 border-r border-slate-100 text-center align-middle ${
+                                              isToday ? 'bg-blue-50/60' : ''
+                                            }`}
+                                          >
+                                            <button
+                                              type="button"
+                                              onClick={() => openMatrixCell(stu.id, col.date, 'attendance')}
+                                              title={tooltipParts.join('\n')}
+                                              className={`shift-matrix-preserve w-full px-1 py-1 rounded-md border text-[10px] leading-tight font-semibold transition-colors cursor-pointer flex flex-col items-center gap-0.5 ${st.cell}`}
+                                            >
+                                              <span className="block truncate max-w-full">{cls.shortLabel}</span>
+                                              <span className="block text-[9px] font-mono opacity-80 tabular-nums">
+                                                {sch.isHoliday ? 'OFF' : sch.startTime}
+                                              </span>
+                                              {badgeMeta && (
+                                                <span
+                                                  className={`shift-matrix-preserve inline-flex items-center gap-0.5 px-1 py-[1px] rounded text-[8px] font-bold border leading-none ${badgeMeta.className}`}
+                                                >
+                                                  {badgeMeta.code}
+                                                  {valInd && (
+                                                    <span className={valInd.toneClass}>{valInd.symbol}</span>
+                                                  )}
+                                                </span>
+                                              )}
+                                            </button>
+                                          </td>
+                                        );
+                                      })}
+                                    </tr>
+                                  ))
+                                )}
+                              </tbody>
+                            </table>
+                          </div>
+                        </>
+                      );
+                    })()}
                   </section>
                 ))}
               </div>
@@ -1601,129 +1816,255 @@ export const ScheduleManagerPanel: React.FC<{
               title={`Histori Absen Bulanan Siswa (${effectiveMatrixMonth})`}
             />
           </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                  <th className="py-3 px-4">Tanggal</th>
-                  <th className="py-3 px-4">Siswa</th>
-                  <th className="py-3 px-4">Tempat Praktik</th>
-                  <th className="py-3 px-4">Shift &amp; Jam</th>
-                  <th className="py-3 px-4">Absensi &amp; Validasi</th>
-                  <th className="py-3 px-4 text-right">Aksi</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-sm">
-                {scopedSchedules.length === 0 ? (
-                  <tr>
-                    <td colSpan={6} className="py-6 px-4 text-center text-xs text-slate-500">
-                      Tidak ada jadwal pada bulan/tempat/filter ini. Gunakan Susun Jadwal 1 Bulan
-                      atau Upload Excel / CSV untuk menambahkan jadwal.
-                    </td>
-                  </tr>
-                ) : (
-                  scopedSchedules.map((sch) => {
-                    const stu = students.find((s) => s.id === sch.studentId);
-                    const plc =
-                      placementById.get(sch.placementId) ??
-                      activePlacementByStudent.get(sch.studentId);
-                    const loc = resolvedLocations.find((l) => l.id === plc?.locationId);
-                    const att = attendanceByStudentDate.get(`${sch.studentId}::${sch.date}`) ?? null;
-                    const val = att ? validationByAttendanceId.get(att.id) ?? null : null;
-                    const badgeMeta = att ? ATTENDANCE_BADGE_META[att.attendanceStatus] : null;
-                    return (
-                      <tr key={sch.id} className="hover:bg-slate-50">
-                        <td className="py-3 px-4 font-mono tabular-nums text-xs text-slate-900 whitespace-nowrap">
-                          {sch.date}
-                          {sch.date === today && (
-                            <span className="ml-2 text-blue-700 font-sans font-semibold">
-                              Hari Ini
-                            </span>
-                          )}
-                        </td>
-                        <td className="py-3 px-4 whitespace-nowrap">
-                          <div className="font-medium text-slate-900 text-xs">
-                            {stu?.name ?? sch.studentId}
-                          </div>
-                          {plc && (
-                            <div className="text-[10px] text-slate-500">
-                              Guru: {teacherNameById.get(plc.teacherId) ?? '—'}
-                            </div>
-                          )}
-                        </td>
-                        <td className="py-3 px-4 text-xs text-slate-700 whitespace-nowrap">
-                          {loc?.name ?? 'Belum ditempatkan'}
-                        </td>
-                        <td className="py-3 px-4 text-xs text-slate-700 whitespace-nowrap">
-                          {sch.isHoliday ? (
-                            <span className="text-slate-500">Jadwal Libur / Off</span>
-                          ) : (
-                            <>
-                              <span className="font-medium text-slate-900">{sch.shiftName}</span>{' '}
-                              <span className="font-mono tabular-nums text-slate-600">
-                                ({sch.startTime}–{sch.endTime})
-                              </span>
-                            </>
-                          )}
-                        </td>
-                        <td className="py-3 px-4 text-xs whitespace-nowrap">
-                          {att && badgeMeta ? (
-                            <div className="space-y-0.5">
-                              <div className="flex items-center gap-1.5">
-                                <span
-                                  className={`shift-matrix-preserve inline-flex px-1.5 py-0.5 rounded text-[10px] font-bold border ${badgeMeta.className}`}
-                                >
-                                  {att.attendanceStatus}
-                                </span>
-                                <span className="font-mono text-[11px] text-slate-600">
-                                  {att.checkInTime ?? '--:--'}–{att.checkOutTime ?? '--:--'}
-                                </span>
-                              </div>
-                              <div className="text-[10px] text-slate-600">
-                                {att.validationStatus}
-                                {val?.teacherVerdict ? ` · Guru: ${val.teacherVerdict}` : ''}
-                              </div>
-                            </div>
-                          ) : (
-                            <span className="text-[11px] text-slate-400">
-                              {sch.isHoliday ? 'Libur' : 'Belum ada data absen'}
-                            </span>
-                          )}
-                        </td>
-                        <td className="py-3 px-4 text-right whitespace-nowrap space-x-1.5">
-                          <button
-                            type="button"
-                            onClick={() => openMatrixCell(sch.studentId, sch.date, 'attendance')}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 rounded-lg cursor-pointer"
-                          >
-                            <ClipboardCheck className="w-3.5 h-3.5" aria-hidden="true" />
-                            Absen / Validasi
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => openMatrixCell(sch.studentId, sch.date, 'shift')}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-amber-800 border border-amber-200 bg-amber-50 hover:bg-amber-100 rounded-lg cursor-pointer"
-                          >
-                            <Edit3 className="w-3.5 h-3.5" aria-hidden="true" />
-                            Shift
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => openSwapModal(sch.id)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-blue-700 border border-blue-200 hover:bg-blue-50 rounded-lg cursor-pointer"
-                          >
-                            Tukar
-                          </button>
+        ) : (() => {
+          const q = listQuery.trim().toLowerCase();
+          const toggleListSort = (key: string) =>
+            setListSort((prev) =>
+              prev.key === key
+                ? { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' }
+                : { key, dir: 'asc' }
+            );
+          const rows = scopedSchedules
+            .filter((sch) => {
+              if (!q) return true;
+              const stu = students.find((s) => s.id === sch.studentId);
+              const plc =
+                placementById.get(sch.placementId) ??
+                activePlacementByStudent.get(sch.studentId);
+              const loc = resolvedLocations.find((l) => l.id === plc?.locationId);
+              const att = attendanceByStudentDate.get(`${sch.studentId}::${sch.date}`) ?? null;
+              return [
+                sch.date,
+                stu?.name,
+                stu?.nis,
+                loc?.name,
+                sch.isHoliday ? 'Libur' : sch.shiftName,
+                att?.attendanceStatus,
+                att?.validationStatus,
+                plc ? teacherNameById.get(plc.teacherId) : '',
+              ]
+                .filter(Boolean)
+                .join(' ')
+                .toLowerCase()
+                .includes(q);
+            })
+            .sort((a, b) => {
+              const getVal = (sch: typeof a) => {
+                const stu = students.find((s) => s.id === sch.studentId);
+                const plc =
+                  placementById.get(sch.placementId) ??
+                  activePlacementByStudent.get(sch.studentId);
+                const loc = resolvedLocations.find((l) => l.id === plc?.locationId);
+                const att = attendanceByStudentDate.get(`${sch.studentId}::${sch.date}`) ?? null;
+                switch (listSort.key) {
+                  case 'student':
+                    return stu?.name ?? sch.studentId;
+                  case 'location':
+                    return loc?.name ?? '';
+                  case 'shift':
+                    return sch.isHoliday ? 'Libur' : sch.shiftName;
+                  case 'attendance':
+                    return att?.attendanceStatus ?? '';
+                  case 'date':
+                  default:
+                    return sch.date;
+                }
+              };
+              return compareTableValues(getVal(a), getVal(b), listSort.dir);
+            });
+          return (
+            <div>
+              <TableToolbar
+                searchQuery={listQuery}
+                onSearchChange={setListQuery}
+                sortKey={listSort.key}
+                sortDir={listSort.dir}
+                sortOptions={[
+                  { key: 'date', label: 'Tanggal' },
+                  { key: 'student', label: 'Siswa' },
+                  { key: 'location', label: 'Tempat Praktik' },
+                  { key: 'shift', label: 'Shift & Jam' },
+                  { key: 'attendance', label: 'Absensi' },
+                ]}
+                onSortKeyChange={(key) => setListSort((p) => ({ ...p, key }))}
+                onToggleSortDir={() =>
+                  setListSort((p) => ({
+                    ...p,
+                    dir: p.dir === 'asc' ? 'desc' : 'asc',
+                  }))
+                }
+                filteredCount={rows.length}
+                totalCount={scopedSchedules.length}
+                placeholder="Cari tanggal, siswa, tempat, shift, status..."
+                onReset={() => {
+                  setListQuery('');
+                  setListSort({ key: 'date', dir: 'asc' });
+                }}
+              />
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                      <th className="py-3 px-3 w-12 text-center">No</th>
+                      <SortableTh
+                        label="Tanggal"
+                        sortKey="date"
+                        activeSortKey={listSort.key}
+                        sortDir={listSort.dir}
+                        onSort={toggleListSort}
+                        className="py-3 px-4"
+                      />
+                      <SortableTh
+                        label="Siswa"
+                        sortKey="student"
+                        activeSortKey={listSort.key}
+                        sortDir={listSort.dir}
+                        onSort={toggleListSort}
+                        className="py-3 px-4"
+                      />
+                      <SortableTh
+                        label="Tempat Praktik"
+                        sortKey="location"
+                        activeSortKey={listSort.key}
+                        sortDir={listSort.dir}
+                        onSort={toggleListSort}
+                        className="py-3 px-4"
+                      />
+                      <SortableTh
+                        label="Shift & Jam"
+                        sortKey="shift"
+                        activeSortKey={listSort.key}
+                        sortDir={listSort.dir}
+                        onSort={toggleListSort}
+                        className="py-3 px-4"
+                      />
+                      <SortableTh
+                        label="Absensi & Validasi"
+                        sortKey="attendance"
+                        activeSortKey={listSort.key}
+                        sortDir={listSort.dir}
+                        onSort={toggleListSort}
+                        className="py-3 px-4"
+                      />
+                      <th className="py-3 px-4 text-right">Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-sm">
+                    {rows.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="py-6 px-4 text-center text-xs text-slate-500">
+                          {scopedSchedules.length === 0
+                            ? 'Tidak ada jadwal pada bulan/tempat/filter ini. Gunakan Susun Jadwal 1 Bulan atau Upload Excel / CSV untuk menambahkan jadwal.'
+                            : 'Tidak ada jadwal yang sesuai pencarian.'}
                         </td>
                       </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
-        )}
+                    ) : (
+                      rows.map((sch, idx) => {
+                        const stu = students.find((s) => s.id === sch.studentId);
+                        const plc =
+                          placementById.get(sch.placementId) ??
+                          activePlacementByStudent.get(sch.studentId);
+                        const loc = resolvedLocations.find((l) => l.id === plc?.locationId);
+                        const att = attendanceByStudentDate.get(`${sch.studentId}::${sch.date}`) ?? null;
+                        const val = att ? validationByAttendanceId.get(att.id) ?? null : null;
+                        const badgeMeta = att ? ATTENDANCE_BADGE_META[att.attendanceStatus] : null;
+                        return (
+                          <tr key={sch.id} className="hover:bg-slate-50">
+                            <td className="py-3 px-3 text-center font-mono tabular-nums text-xs text-slate-500">
+                              {idx + 1}
+                            </td>
+                            <td className="py-3 px-4 font-mono tabular-nums text-xs text-slate-900 whitespace-nowrap">
+                              {sch.date}
+                              {sch.date === today && (
+                                <span className="ml-2 text-blue-700 font-sans font-semibold">
+                                  Hari Ini
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-3 px-4 whitespace-nowrap">
+                              <div className="font-medium text-slate-900 text-xs">
+                                {stu?.name ?? sch.studentId}
+                              </div>
+                              {plc && (
+                                <div className="text-[10px] text-slate-500">
+                                  Guru: {teacherNameById.get(plc.teacherId) ?? '—'}
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-3 px-4 text-xs text-slate-700 whitespace-nowrap">
+                              {loc?.name ?? 'Belum ditempatkan'}
+                            </td>
+                            <td className="py-3 px-4 text-xs text-slate-700 whitespace-nowrap">
+                              {sch.isHoliday ? (
+                                <span className="text-slate-500">Jadwal Libur / Off</span>
+                              ) : (
+                                <>
+                                  <span className="font-medium text-slate-900">{sch.shiftName}</span>{' '}
+                                  <span className="font-mono tabular-nums text-slate-600">
+                                    ({sch.startTime}–{sch.endTime})
+                                  </span>
+                                </>
+                              )}
+                            </td>
+                            <td className="py-3 px-4 text-xs whitespace-nowrap">
+                              {att && badgeMeta ? (
+                                <div className="space-y-0.5">
+                                  <div className="flex items-center gap-1.5">
+                                    <span
+                                      className={`shift-matrix-preserve inline-flex px-1.5 py-0.5 rounded text-[10px] font-bold border ${badgeMeta.className}`}
+                                    >
+                                      {att.attendanceStatus}
+                                    </span>
+                                    <span className="font-mono text-[11px] text-slate-600">
+                                      {att.checkInTime ?? '--:--'}–{att.checkOutTime ?? '--:--'}
+                                    </span>
+                                  </div>
+                                  <div className="text-[10px] text-slate-600">
+                                    {att.validationStatus}
+                                    {val?.teacherVerdict ? ` · Guru: ${val.teacherVerdict}` : ''}
+                                  </div>
+                                </div>
+                              ) : (
+                                <span className="text-[11px] text-slate-400">
+                                  {sch.isHoliday ? 'Libur' : 'Belum ada data absen'}
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-3 px-4 text-right whitespace-nowrap space-x-1.5">
+                              <button
+                                type="button"
+                                onClick={() => openMatrixCell(sch.studentId, sch.date, 'attendance')}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 rounded-lg cursor-pointer"
+                              >
+                                <ClipboardCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                                Absen / Validasi
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openMatrixCell(sch.studentId, sch.date, 'shift')}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-amber-800 border border-amber-200 bg-amber-50 hover:bg-amber-100 rounded-lg cursor-pointer"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" aria-hidden="true" />
+                                Shift
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openSwapModal(sch.id)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-blue-700 border border-blue-200 hover:bg-blue-50 rounded-lg cursor-pointer"
+                              >
+                                Tukar
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          );
+        })()}
       </div>
 
       {/* Histori Perubahan Jadwal & Data Praktik Ditandai */}

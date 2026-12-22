@@ -11,7 +11,9 @@ export interface User {
   role: RoleCode;
   status: AccountStatus;
   identityNumber: string; // NIS / NIP / ID Mentor
-  nik?: string | null; // NIK 16 digit (kunci unik siswa)
+  nik?: string | null; // legacy nullable column (deprecated in UI, NIS is key code)
+  registeredClass?: string | null;
+  registeredMajor?: string | null;
   otpVerified: boolean;
   avatarUrl?: string | null;
   createdAt: string;

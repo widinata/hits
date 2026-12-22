@@ -39,6 +39,12 @@ import type {
 import { BalineseBrandLockup } from './BalineseBrandLockup';
 import { StarRatingDisplay } from './StarRatingControl';
 import { StatusLabel } from './StatusLabel';
+import {
+  compareTableValues,
+  SortableTh,
+  TableToolbar,
+  type SortDirection,
+} from './TableControls';
 import { UserAvatar } from './UserAvatar';
 
 export interface StudentPortfolioRecapPanelProps {
@@ -83,6 +89,12 @@ export const StudentPortfolioRecapPanel: React.FC<StudentPortfolioRecapPanelProp
   const [yearMonth, setYearMonth] = useState<string>(today.slice(0, 7));
   const [customStart, setCustomStart] = useState<string>(`${today.slice(0, 7)}-01`);
   const [customEnd, setCustomEnd] = useState<string>(today);
+  const [plcSearch, setPlcSearch] = useState('');
+  const [plcSortKey, setPlcSortKey] = useState('startDate');
+  const [plcSortDir, setPlcSortDir] = useState<SortDirection>('desc');
+  const [jrnSearch, setJrnSearch] = useState('');
+  const [jrnSortKey, setJrnSortKey] = useState('date');
+  const [jrnSortDir, setJrnSortDir] = useState<SortDirection>('desc');
 
   const activeStudent = useMemo(
     () => students.find((s) => s.id === selectedStudentId) ?? students[0] ?? null,
@@ -713,63 +725,123 @@ export const StudentPortfolioRecapPanel: React.FC<StudentPortfolioRecapPanelProp
               <Briefcase className="w-3.5 h-3.5 text-[#9A6E1C]" aria-hidden="true" />
               Riwayat Penempatan Tempat Praktik ({studentPlacements.length})
             </h4>
-            <div className="border border-slate-200 rounded-xl overflow-hidden">
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-xs">
-                  <thead>
-                    <tr className="bg-slate-50 border-b border-slate-200 font-semibold text-slate-700">
-                      <th className="py-2.5 px-3">Tempat Praktik (DUDI)</th>
-                      <th className="py-2.5 px-3">Pembimbing Industri</th>
-                      <th className="py-2.5 px-3">Periode &amp; Shift</th>
-                      <th className="py-2.5 px-3">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {studentPlacements.length === 0 ? (
-                      <tr>
-                        <td colSpan={4} className="py-4 px-3 text-center text-slate-500">
-                          Siswa belum memiliki riwayat penempatan tempat praktik.
-                        </td>
-                      </tr>
-                    ) : (
-                      studentPlacements.map((plc) => {
-                        const loc = locations.find((l) => l.id === plc.locationId);
-                        const adm = practiceAdmins.find((a) => a.id === plc.practiceAdminId);
-                        return (
-                          <tr key={plc.id}>
-                            <td className="py-2.5 px-3">
-                              <div className="font-semibold text-slate-900">
-                                {loc?.name ?? plc.locationId}
-                              </div>
-                              <div className="text-[11px] text-slate-500">
-                                {loc?.industrySector} · {loc?.address}
-                              </div>
-                            </td>
-                            <td className="py-2.5 px-3">
-                              <div className="font-medium text-slate-900">
-                                {adm?.name ?? plc.practiceAdminId}
-                              </div>
-                              <div className="text-[11px] text-slate-500">{adm?.position}</div>
-                            </td>
-                            <td className="py-2.5 px-3 font-mono tabular-nums text-slate-700">
-                              <div>
-                                {plc.startDate} s.d. {plc.endDate}
-                              </div>
-                              <div className="text-[11px] text-slate-500">
-                                {plc.shiftName} ({plc.checkInStart}–{plc.checkOutEnd})
-                              </div>
-                            </td>
-                            <td className="py-2.5 px-3 whitespace-nowrap">
-                              <StatusLabel value={plc.status} />
+            {(() => {
+              const q = plcSearch.trim().toLowerCase();
+              const filteredPlc = studentPlacements
+                .filter((plc) => {
+                  if (!q) return true;
+                  const loc = locations.find((l) => l.id === plc.locationId);
+                  const adm = practiceAdmins.find((a) => a.id === plc.practiceAdminId);
+                  return [
+                    loc?.name ?? '',
+                    loc?.industrySector ?? '',
+                    adm?.name ?? '',
+                    plc.startDate,
+                    plc.endDate,
+                    plc.shiftName,
+                    plc.status,
+                  ]
+                    .join(' ')
+                    .toLowerCase()
+                    .includes(q);
+                })
+                .sort((a, b) => {
+                  const getVal = (p: StudentPlacement) => {
+                    if (plcSortKey === 'location') return locations.find((l) => l.id === p.locationId)?.name ?? '';
+                    if (plcSortKey === 'admin') return practiceAdmins.find((ad) => ad.id === p.practiceAdminId)?.name ?? '';
+                    if (plcSortKey === 'status') return p.status;
+                    return p.startDate;
+                  };
+                  return compareTableValues(getVal(a), getVal(b), plcSortDir);
+                });
+              const togglePlcSort = (key: string) => {
+                if (plcSortKey === key) setPlcSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+                else {
+                  setPlcSortKey(key);
+                  setPlcSortDir('asc');
+                }
+              };
+              return (
+                <div className="border border-slate-200 rounded-xl overflow-hidden">
+                  <TableToolbar
+                    compact
+                    searchQuery={plcSearch}
+                    onSearchChange={setPlcSearch}
+                    sortKey={plcSortKey}
+                    sortDir={plcSortDir}
+                    onSortKeyChange={setPlcSortKey}
+                    onToggleSortDir={() => setPlcSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))}
+                    sortOptions={[
+                      { key: 'startDate', label: 'Periode' },
+                      { key: 'location', label: 'Tempat Praktik' },
+                      { key: 'admin', label: 'Pembimbing' },
+                      { key: 'status', label: 'Status' },
+                    ]}
+                    filteredCount={filteredPlc.length}
+                    totalCount={studentPlacements.length}
+                    placeholder="Cari penempatan..."
+                    onReset={() => setPlcSearch('')}
+                  />
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="bg-slate-50 border-b border-slate-200 font-semibold text-slate-700">
+                          <th className="py-2.5 px-3 w-10 text-center">No</th>
+                          <SortableTh label="Tempat Praktik (DUDI)" sortKey="location" activeSortKey={plcSortKey} sortDir={plcSortDir} onSort={togglePlcSort} className="py-2.5 px-3" />
+                          <SortableTh label="Pembimbing Industri" sortKey="admin" activeSortKey={plcSortKey} sortDir={plcSortDir} onSort={togglePlcSort} className="py-2.5 px-3" />
+                          <SortableTh label="Periode & Shift" sortKey="startDate" activeSortKey={plcSortKey} sortDir={plcSortDir} onSort={togglePlcSort} className="py-2.5 px-3" />
+                          <SortableTh label="Status" sortKey="status" activeSortKey={plcSortKey} sortDir={plcSortDir} onSort={togglePlcSort} className="py-2.5 px-3" />
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {filteredPlc.length === 0 ? (
+                          <tr>
+                            <td colSpan={5} className="py-4 px-3 text-center text-slate-500">
+                              Tidak ada riwayat penempatan yang cocok.
                             </td>
                           </tr>
-                        );
-                      })
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
+                        ) : (
+                          filteredPlc.map((plc, idx) => {
+                            const loc = locations.find((l) => l.id === plc.locationId);
+                            const adm = practiceAdmins.find((a) => a.id === plc.practiceAdminId);
+                            return (
+                              <tr key={plc.id}>
+                                <td className="py-2.5 px-3 text-center font-mono text-slate-500">{idx + 1}</td>
+                                <td className="py-2.5 px-3">
+                                  <div className="font-semibold text-slate-900">
+                                    {loc?.name ?? plc.locationId}
+                                  </div>
+                                  <div className="text-[11px] text-slate-500">
+                                    {loc?.industrySector} · {loc?.address}
+                                  </div>
+                                </td>
+                                <td className="py-2.5 px-3">
+                                  <div className="font-medium text-slate-900">
+                                    {adm?.name ?? plc.practiceAdminId}
+                                  </div>
+                                  <div className="text-[11px] text-slate-500">{adm?.position}</div>
+                                </td>
+                                <td className="py-2.5 px-3 font-mono tabular-nums text-slate-700">
+                                  <div>
+                                    {plc.startDate} s.d. {plc.endDate}
+                                  </div>
+                                  <div className="text-[11px] text-slate-500">
+                                    {plc.shiftName} ({plc.checkInStart}–{plc.checkOutEnd})
+                                  </div>
+                                </td>
+                                <td className="py-2.5 px-3 whitespace-nowrap">
+                                  <StatusLabel value={plc.status} />
+                                </td>
+                              </tr>
+                            );
+                          })
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              );
+            })()}
           </section>
 
           {/* 5. Detailed Journal & Evidence Log */}
@@ -778,15 +850,37 @@ export const StudentPortfolioRecapPanel: React.FC<StudentPortfolioRecapPanelProp
               Portofolio Kegiatan Jurnal Harian ({scopedJournals.length} Entri)
             </h4>
             <div className="border border-slate-200 rounded-xl overflow-hidden">
+              <TableToolbar
+                compact
+                searchQuery={jrnSearch}
+                onSearchChange={setJrnSearch}
+                sortKey={jrnSortKey}
+                sortDir={jrnSortDir}
+                onSortKeyChange={setJrnSortKey}
+                onToggleSortDir={() => setJrnSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))}
+                sortOptions={[
+                  { key: 'date', label: 'Tanggal' },
+                  { key: 'competency', label: 'Kompetensi' },
+                  { key: 'status', label: 'Status' },
+                ]}
+                filteredCount={scopedJournals.filter((j) => {
+                  const q = jrnSearch.trim().toLowerCase();
+                  if (!q) return true;
+                  return [j.date, j.competency, j.activities, j.outcomes, j.status].join(' ').toLowerCase().includes(q);
+                }).length}
+                totalCount={scopedJournals.length}
+                placeholder="Cari jurnal harian..."
+                onReset={() => setJrnSearch('')}
+              />
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
                     <tr className="bg-slate-50 border-b border-slate-200 font-semibold text-slate-700">
-                      <th className="py-2.5 px-3 w-8">No</th>
-                      <th className="py-2.5 px-3">Tanggal &amp; Lokasi</th>
-                      <th className="py-2.5 px-3">Kompetensi, Uraian &amp; Hasil</th>
+                      <th className="py-2.5 px-3 w-10 text-center">No</th>
+                      <SortableTh label="Tanggal & Lokasi" sortKey="date" activeSortKey={jrnSortKey} sortDir={jrnSortDir} onSort={(k) => { if (jrnSortKey === k) setJrnSortDir((d) => (d === 'asc' ? 'desc' : 'asc')); else { setJrnSortKey(k); setJrnSortDir('asc'); } }} className="py-2.5 px-3" />
+                      <SortableTh label="Kompetensi, Uraian & Hasil" sortKey="competency" activeSortKey={jrnSortKey} sortDir={jrnSortDir} onSort={(k) => { if (jrnSortKey === k) setJrnSortDir((d) => (d === 'asc' ? 'desc' : 'asc')); else { setJrnSortKey(k); setJrnSortDir('asc'); } }} className="py-2.5 px-3" />
                       <th className="py-2.5 px-3">Bukti</th>
-                      <th className="py-2.5 px-3">Bintang &amp; Status</th>
+                      <SortableTh label="Bintang & Status" sortKey="status" activeSortKey={jrnSortKey} sortDir={jrnSortDir} onSort={(k) => { if (jrnSortKey === k) setJrnSortDir((d) => (d === 'asc' ? 'desc' : 'asc')); else { setJrnSortKey(k); setJrnSortDir('asc'); } }} className="py-2.5 px-3" />
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -797,7 +891,18 @@ export const StudentPortfolioRecapPanel: React.FC<StudentPortfolioRecapPanelProp
                         </td>
                       </tr>
                     ) : (
-                      scopedJournals.map((j, idx) => {
+                      [...scopedJournals]
+                        .filter((j) => {
+                          const q = jrnSearch.trim().toLowerCase();
+                          if (!q) return true;
+                          return [j.date, j.competency, j.activities, j.outcomes, j.status].join(' ').toLowerCase().includes(q);
+                        })
+                        .sort((a, b) => {
+                          const val = (j: DailyJournal) =>
+                            jrnSortKey === 'competency' ? j.competency : jrnSortKey === 'status' ? j.status : j.date;
+                          return compareTableValues(val(a), val(b), jrnSortDir);
+                        })
+                        .map((j, idx) => {
                         const loc = locations.find((l) => l.id === j.locationId);
                         const stars = computeJournalStarSummary(
                           journalReviews.filter((r) => r.journalId === j.id)
@@ -805,7 +910,7 @@ export const StudentPortfolioRecapPanel: React.FC<StudentPortfolioRecapPanelProp
                         const urlCheck = sanitizeExternalHttpUrl(j.evidenceUrl);
                         return (
                           <tr key={j.id} className="align-top">
-                            <td className="py-2.5 px-3 font-mono text-slate-500">{idx + 1}</td>
+                            <td className="py-2.5 px-3 text-center font-mono text-slate-500">{idx + 1}</td>
                             <td className="py-2.5 px-3 whitespace-nowrap">
                               <div className="font-mono font-semibold text-slate-900 tabular-nums">
                                 {j.date}

@@ -67,6 +67,12 @@ import { JournalStarSummaryStrip, StarRatingPicker } from '../shared/StarRatingC
 import { PriorityLabel, StatusLabel } from '../shared/StatusLabel';
 import { StudentPortfolioRecapPanel } from '../shared/StudentPortfolioRecapPanel';
 import { StudentSearchDetailPanel } from '../shared/StudentSearchDetailPanel';
+import {
+  compareTableValues,
+  SortableTh,
+  TableToolbar,
+  type SortDirection,
+} from '../shared/TableControls';
 import { ToastBanner, type FeedbackBanner } from '../shared/ToastBanner';
 import { UserAvatar } from '../shared/UserAvatar';
 import {
@@ -103,6 +109,15 @@ export const TeacherWorkspace: React.FC = () => {
   const [activeTab, setActiveTab] = useState<string>('dashboard');
   const [feedback, setFeedback] = useState<FeedbackBanner | null>(null);
   const [detailLocationId, setDetailLocationId] = useState<string | null>(null);
+  const [placeSort, setPlaceSort] = useState<{ key: string; dir: SortDirection }>({
+    key: 'name',
+    dir: 'asc',
+  });
+  const [rekapTableQuery, setRekapTableQuery] = useState('');
+  const [rekapSort, setRekapSort] = useState<{ key: string; dir: SortDirection }>({
+    key: 'date',
+    dir: 'desc',
+  });
 
   const showcaseLocations = useMemo(
     () =>
@@ -1014,139 +1029,250 @@ export const TeacherWorkspace: React.FC = () => {
             </div>
           </div>
 
-          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-            <div className="px-5 py-3.5 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div className="text-sm font-semibold text-slate-900">
-                Penempatan Siswa Bimbingan ({myStudents.length} siswa) — centang siswa untuk penempatan masal
-              </div>
-              <input
-                type="text"
-                aria-label="Cari siswa bimbingan untuk penempatan"
-                value={placeSearch}
-                onChange={(e) => setPlaceSearch(e.target.value)}
-                placeholder="Cari siswa bimbingan..."
-                className="px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white min-w-[190px]"
-              />
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                    <th className="py-3 px-4 w-10">
-                      <input
-                        type="checkbox"
-                        aria-label="Pilih semua siswa bimbingan"
-                        disabled={isReadOnlyArchive || placeTableStudents.length === 0}
-                        checked={
-                          placeTableStudents.length > 0 &&
-                          placeTableStudents.every((s) => selectedPlaceIds.includes(s.id))
-                        }
-                        onChange={(e) => {
-                          if (e.target.checked) {
-                            setSelectedPlaceIds(placeTableStudents.map((s) => s.id));
-                          } else {
-                            setSelectedPlaceIds([]);
-                          }
-                        }}
-                        className="rounded border-slate-300"
-                      />
-                    </th>
-                    <th className="py-3 px-4">Siswa</th>
-                    <th className="py-3 px-4">Tempat Praktik</th>
-                    <th className="py-3 px-4">Bagian / Divisi</th>
-                    <th className="py-3 px-4">Shift &amp; Pedoman Jam</th>
-                    <th className="py-3 px-4">Status</th>
-                    <th className="py-3 px-4 text-right">Penempatan</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 text-sm">
-                  {placeTableStudents.map((stu) => {
-                    const plc =
-                      db.placements.find(
-                        (p) => p.studentId === stu.id && p.status === 'Aktif'
-                      ) ?? db.placements.find((p) => p.studentId === stu.id);
-                    const loc = db.practiceLocations.find((l) => l.id === plc?.locationId);
-                    const checked = selectedPlaceIds.includes(stu.id);
-                    return (
-                      <tr key={stu.id} className={checked ? 'bg-emerald-50/60' : 'hover:bg-slate-50'}>
-                        <td className="py-3 px-4">
+          {(() => {
+            const togglePlaceSort = (key: string) =>
+              setPlaceSort((prev) =>
+                prev.key === key
+                  ? { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' }
+                  : { key, dir: 'asc' }
+              );
+            const sortedPlaceStudents = [...placeTableStudents].sort((a, b) => {
+              const getPlc = (stuId: string) =>
+                db.placements.find((p) => p.studentId === stuId && p.status === 'Aktif') ??
+                db.placements.find((p) => p.studentId === stuId);
+              const getVal = (stu: typeof a) => {
+                const plc = getPlc(stu.id);
+                const loc = db.practiceLocations.find((l) => l.id === plc?.locationId);
+                switch (placeSort.key) {
+                  case 'location':
+                    return loc?.name ?? '';
+                  case 'division':
+                    return plc?.assignedDivision ?? '';
+                  case 'shift':
+                    return plc?.shiftName ?? '';
+                  case 'status':
+                    return plc?.status ?? 'Pending';
+                  case 'name':
+                  default:
+                    return stu.name;
+                }
+              };
+              return compareTableValues(getVal(a), getVal(b), placeSort.dir);
+            });
+            return (
+              <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+                <div className="px-5 py-3.5 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="text-sm font-semibold text-slate-900">
+                    Penempatan Siswa Bimbingan ({myStudents.length} siswa) — centang siswa untuk penempatan masal
+                  </div>
+                  <input
+                    type="text"
+                    aria-label="Cari siswa bimbingan untuk penempatan"
+                    value={placeSearch}
+                    onChange={(e) => setPlaceSearch(e.target.value)}
+                    placeholder="Cari siswa bimbingan..."
+                    className="px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white min-w-[190px]"
+                  />
+                </div>
+                <div className="px-5 py-2 border-b border-slate-100 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="text-slate-600 font-mono tabular-nums">
+                    Menampilkan {sortedPlaceStudents.length}/{myStudents.length} siswa
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <select
+                      aria-label="Urutkan tabel penempatan siswa"
+                      value={placeSort.key}
+                      onChange={(e) => setPlaceSort((p) => ({ ...p, key: e.target.value }))}
+                      className="px-2 py-1 text-xs border border-slate-300 rounded-lg bg-white"
+                    >
+                      <option value="name">Urutkan: Nama Siswa</option>
+                      <option value="location">Urutkan: Tempat Praktik</option>
+                      <option value="division">Urutkan: Divisi</option>
+                      <option value="shift">Urutkan: Shift</option>
+                      <option value="status">Urutkan: Status</option>
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPlaceSort((p) => ({
+                          ...p,
+                          dir: p.dir === 'asc' ? 'desc' : 'asc',
+                        }))
+                      }
+                      className="px-2.5 py-1 text-xs font-semibold border border-slate-300 bg-white hover:bg-slate-100 rounded-lg cursor-pointer"
+                    >
+                      {placeSort.dir === 'asc' ? '↑ ASC' : '↓ DESC'}
+                    </button>
+                  </div>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                        <th className="py-3 px-4 w-10">
                           <input
                             type="checkbox"
-                            aria-label={`Centang penempatan ${stu.name}`}
-                            disabled={isReadOnlyArchive}
-                            checked={checked}
+                            aria-label="Pilih semua siswa bimbingan"
+                            disabled={isReadOnlyArchive || sortedPlaceStudents.length === 0}
+                            checked={
+                              sortedPlaceStudents.length > 0 &&
+                              sortedPlaceStudents.every((s) => selectedPlaceIds.includes(s.id))
+                            }
                             onChange={(e) => {
                               if (e.target.checked) {
-                                setSelectedPlaceIds((prev) => [...prev, stu.id]);
+                                setSelectedPlaceIds(sortedPlaceStudents.map((s) => s.id));
                               } else {
-                                setSelectedPlaceIds((prev) => prev.filter((id) => id !== stu.id));
+                                setSelectedPlaceIds([]);
                               }
                             }}
                             className="rounded border-slate-300"
                           />
-                        </td>
-                        <td className="py-3 px-4 font-semibold text-slate-900">
-                          {stu.name}{' '}
-                          <span className="text-xs font-normal text-slate-500">
-                            ({stu.className})
-                          </span>
-                        </td>
-                        <td className="py-3 px-4 text-xs text-slate-700">
-                          {loc?.name ?? 'Belum ditempatkan'}
-                        </td>
-                        <td className="py-3 px-4 text-xs text-slate-700">
-                          {plc?.assignedDivision || '—'}
-                        </td>
-                        <td className="py-3 px-4 text-xs font-mono tabular-nums text-slate-700">
-                          {plc ? `${plc.shiftName} (${plc.checkInStart}–${plc.checkOutEnd})` : '—'}
-                        </td>
-                        <td className="py-3 px-4">
-                          <div className="space-y-0.5">
-                            <StatusLabel value={plc?.status ?? 'Pending'} />
-                            {plc?.status === 'Menunggu Validasi Admin' && (
-                              <div className="text-[11px] text-amber-800 font-medium">
-                                {formatPendingAdminConfirmationText({
-                                  locationId: plc.locationId,
-                                  practiceAdminId: plc.practiceAdminId,
-                                  practiceAdmins: db.practiceAdmins,
-                                })}
-                              </div>
-                            )}
-                          </div>
-                        </td>
-                        <td className="py-3 px-4 text-right whitespace-nowrap">
-                          {plc ? (
-                            <button
-                              type="button"
-                              disabled={isReadOnlyArchive}
-                              onClick={() => setEditingPlacement(plc)}
-                              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-amber-800 border border-amber-300 bg-amber-50 hover:bg-amber-100 rounded-lg disabled:opacity-50"
-                            >
-                              <Edit3 className="w-3.5 h-3.5" aria-hidden="true" />
-                              Ubah Tempat / Shift
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              disabled={isReadOnlyArchive}
-                              onClick={() => {
-                                setNewPlacementStudentId(stu.id);
-                                setNewPlacementOpen(true);
-                              }}
-                              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-50"
-                            >
-                              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                              Tempatkan
-                            </button>
-                          )}
-                        </td>
+                        </th>
+                        <th className="py-3 px-3 w-12 text-center">No</th>
+                        <SortableTh
+                          label="Siswa"
+                          sortKey="name"
+                          activeSortKey={placeSort.key}
+                          sortDir={placeSort.dir}
+                          onSort={togglePlaceSort}
+                          className="py-3 px-4"
+                        />
+                        <SortableTh
+                          label="Tempat Praktik"
+                          sortKey="location"
+                          activeSortKey={placeSort.key}
+                          sortDir={placeSort.dir}
+                          onSort={togglePlaceSort}
+                          className="py-3 px-4"
+                        />
+                        <SortableTh
+                          label="Bagian / Divisi"
+                          sortKey="division"
+                          activeSortKey={placeSort.key}
+                          sortDir={placeSort.dir}
+                          onSort={togglePlaceSort}
+                          className="py-3 px-4"
+                        />
+                        <SortableTh
+                          label="Shift & Pedoman Jam"
+                          sortKey="shift"
+                          activeSortKey={placeSort.key}
+                          sortDir={placeSort.dir}
+                          onSort={togglePlaceSort}
+                          className="py-3 px-4"
+                        />
+                        <SortableTh
+                          label="Status"
+                          sortKey="status"
+                          activeSortKey={placeSort.key}
+                          sortDir={placeSort.dir}
+                          onSort={togglePlaceSort}
+                          className="py-3 px-4"
+                        />
+                        <th className="py-3 px-4 text-right">Penempatan</th>
                       </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 text-sm">
+                      {sortedPlaceStudents.length === 0 ? (
+                        <tr>
+                          <td colSpan={8} className="py-6 px-4 text-center text-xs text-slate-500">
+                            Tidak ada siswa bimbingan yang sesuai pencarian.
+                          </td>
+                        </tr>
+                      ) : (
+                        sortedPlaceStudents.map((stu, idx) => {
+                          const plc =
+                            db.placements.find(
+                              (p) => p.studentId === stu.id && p.status === 'Aktif'
+                            ) ?? db.placements.find((p) => p.studentId === stu.id);
+                          const loc = db.practiceLocations.find((l) => l.id === plc?.locationId);
+                          const checked = selectedPlaceIds.includes(stu.id);
+                          return (
+                            <tr key={stu.id} className={checked ? 'bg-emerald-50/60' : 'hover:bg-slate-50'}>
+                              <td className="py-3 px-4">
+                                <input
+                                  type="checkbox"
+                                  aria-label={`Centang penempatan ${stu.name}`}
+                                  disabled={isReadOnlyArchive}
+                                  checked={checked}
+                                  onChange={(e) => {
+                                    if (e.target.checked) {
+                                      setSelectedPlaceIds((prev) => [...prev, stu.id]);
+                                    } else {
+                                      setSelectedPlaceIds((prev) => prev.filter((id) => id !== stu.id));
+                                    }
+                                  }}
+                                  className="rounded border-slate-300"
+                                />
+                              </td>
+                              <td className="py-3 px-3 text-center font-mono tabular-nums text-xs text-slate-500">
+                                {idx + 1}
+                              </td>
+                              <td className="py-3 px-4 font-semibold text-slate-900">
+                                {stu.name}{' '}
+                                <span className="text-xs font-normal text-slate-500">
+                                  ({stu.className})
+                                </span>
+                              </td>
+                              <td className="py-3 px-4 text-xs text-slate-700">
+                                {loc?.name ?? 'Belum ditempatkan'}
+                              </td>
+                              <td className="py-3 px-4 text-xs text-slate-700">
+                                {plc?.assignedDivision || '—'}
+                              </td>
+                              <td className="py-3 px-4 text-xs font-mono tabular-nums text-slate-700">
+                                {plc ? `${plc.shiftName} (${plc.checkInStart}–${plc.checkOutEnd})` : '—'}
+                              </td>
+                              <td className="py-3 px-4">
+                                <div className="space-y-0.5">
+                                  <StatusLabel value={plc?.status ?? 'Pending'} />
+                                  {plc?.status === 'Menunggu Validasi Admin' && (
+                                    <div className="text-[11px] text-amber-800 font-medium">
+                                      {formatPendingAdminConfirmationText({
+                                        locationId: plc.locationId,
+                                        practiceAdminId: plc.practiceAdminId,
+                                        practiceAdmins: db.practiceAdmins,
+                                      })}
+                                    </div>
+                                  )}
+                                </div>
+                              </td>
+                              <td className="py-3 px-4 text-right whitespace-nowrap">
+                                {plc ? (
+                                  <button
+                                    type="button"
+                                    disabled={isReadOnlyArchive}
+                                    onClick={() => setEditingPlacement(plc)}
+                                    className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-amber-800 border border-amber-300 bg-amber-50 hover:bg-amber-100 rounded-lg disabled:opacity-50"
+                                  >
+                                    <Edit3 className="w-3.5 h-3.5" aria-hidden="true" />
+                                    Ubah Tempat / Shift
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    disabled={isReadOnlyArchive}
+                                    onClick={() => {
+                                      setNewPlacementStudentId(stu.id);
+                                      setNewPlacementOpen(true);
+                                    }}
+                                    className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-50"
+                                  >
+                                    <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                                    Tempatkan
+                                  </button>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            );
+          })()}
 
           <ScheduleManagerPanel
             students={myStudents}
@@ -1782,207 +1908,353 @@ export const TeacherWorkspace: React.FC = () => {
             </div>
           </div>
 
-          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                    <th className="py-3 px-4">Tanggal</th>
-                    <th className="py-3 px-4">Siswa</th>
-                    <th className="py-3 px-4">Tempat Praktik</th>
-                    <th className="py-3 px-4">Peran Tugas</th>
-                    <th className="py-3 px-4">Check-in / Out</th>
-                    <th className="py-3 px-4">Kehadiran</th>
-                    <th className="py-3 px-4">Validasi</th>
-                    <th className="py-3 px-4 text-right">Kelola Data</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 text-sm">
-                  {filteredRekap.map((att) => {
-                    const stu = myStudents.find((s) => s.id === att.studentId);
-                    const loc = db.practiceLocations.find((l) => l.id === att.locationId);
-                    const existingVal = db.attendanceValidations.find(
-                      (v) => v.attendanceId === att.id
-                    );
-                    const outStatus = deriveCheckOutStatusForRecord(att);
-                    const effectiveStatus = getEffectiveAttendanceStatus(att, today);
-                    return (
-                      <tr key={att.id} className="hover:bg-slate-50">
-                        <td className="py-3 px-4 font-mono tabular-nums whitespace-nowrap">
-                          {att.date}
-                        </td>
-                        <td className="py-3 px-4 font-medium text-slate-900 whitespace-nowrap">
-                          {stu?.name}
-                        </td>
-                        <td className="py-3 px-4 text-xs text-slate-600">
-                          {loc?.name}
-                        </td>
-                        <td className="py-3 px-4 text-xs text-slate-700">
-                          <span className="font-medium text-slate-900 block">{att.taskRole}</span>
-                          {att.externalTaskDetail && (
-                            <span className="block text-[11px] text-indigo-700 mt-0.5">
-                              Tugas Luar: {att.externalTaskDetail}
-                            </span>
-                          )}
-                        </td>
-                        <td className="py-3 px-4 font-mono tabular-nums text-xs whitespace-nowrap">
-                          {att.checkInTime ?? '—'} / {att.checkOutTime ?? '—'}
-                          {att.overtimeMinutes ? (
-                            <span className="block text-[11px] font-sans text-purple-700 mt-0.5">
-                              Lembur +{att.overtimeMinutes}m
-                            </span>
-                          ) : null}
-                        </td>
-                        <td className="py-3 px-4">
-                          <div className="flex flex-wrap items-center gap-1">
-                            <StatusLabel value={effectiveStatus} />
-                            {effectiveStatus !== 'Alpa' &&
-                              outStatus &&
-                              outStatus !== 'Tugas Luar' && (
-                                <StatusLabel value={outStatus} />
-                              )}
-                          </div>
-                        </td>
-                        <td className="py-3 px-4">
-                          <div className="space-y-1">
-                            <StatusLabel value={att.validationStatus} />
-                            {existingVal ? (
-                              <span
-                                className={`block text-[11px] font-semibold ${
-                                  existingVal.teacherVerdict
-                                    ? existingVal.teacherVerdict === 'Valid'
-                                      ? 'text-emerald-700'
-                                      : 'text-amber-700'
-                                    : 'text-blue-700'
-                                }`}
-                              >
-                                {existingVal.teacherVerdict
-                                  ? `Guru: ${existingVal.teacherVerdict}`
-                                  : 'Guru: Siap Divalidasi'}
-                              </span>
-                            ) : (
-                              <span className="block text-[11px] text-slate-500">
-                                Menunggu Admin:{' '}
-                                {resolveLocationAdminNames({
-                                  locationId: att.locationId,
-                                  practiceAdmins: db.practiceAdmins,
-                                })}
-                              </span>
-                            )}
-                            {existingVal?.teacherNotes && (
-                              <span className="block text-[11px] text-slate-600 max-w-[180px] truncate" title={existingVal.teacherNotes}>
-                                {existingVal.teacherNotes}
-                              </span>
-                            )}
-                          </div>
-                        </td>
-                        <td className="py-3 px-4 text-right whitespace-nowrap">
-                          <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
-                            {existingVal ? (
-                              <button
-                                type="button"
-                                disabled={isReadOnlyArchive}
-                                onClick={() => {
-                                  setTeacherValTarget({ attendance: att, validation: existingVal });
-                                  setTeacherVerdict(existingVal.teacherVerdict ?? 'Valid');
-                                  setTeacherValNotes(existingVal.teacherNotes ?? '');
-                                }}
-                                className="px-2 py-1 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-50"
-                              >
-                                {existingVal.teacherVerdict ? 'Ubah Validasi Guru' : 'Validasi Guru'}
-                              </button>
-                            ) : (
-                              <span
-                                title={`Menunggu konfirmasi Admin: ${resolveLocationAdminNames({
-                                  locationId: att.locationId,
-                                  practiceAdmins: db.practiceAdmins,
-                                })}`}
-                                className="px-2 py-1 text-[11px] font-medium text-slate-500 bg-slate-100 rounded-lg"
-                              >
-                                Tunggu{' '}
-                                {resolveLocationAdminNames({
-                                  locationId: att.locationId,
-                                  practiceAdmins: db.practiceAdmins,
-                                })}
-                              </span>
-                            )}
-                            <button
-                              type="button"
-                              disabled={isReadOnlyArchive}
-                              onClick={() => setEditingAtt(att)}
-                              className="px-2 py-1 text-xs font-semibold text-amber-800 border border-amber-300 bg-amber-50 hover:bg-amber-100 rounded-lg disabled:opacity-50"
-                            >
-                              Edit Absen
-                            </button>
-                            <button
-                              type="button"
-                              disabled={isReadOnlyArchive}
-                              onClick={() =>
-                                setConfirmDialog({
-                                  title: 'Hapus Data Absensi',
-                                  message: `Hapus catatan absensi tanggal ${att.date} untuk ${stu?.name ?? 'siswa'}?`,
-                                  confirmLabel: 'Ya, Hapus Absensi',
-                                  tone: 'danger',
-                                  withReason: true,
-                                  defaultReason: 'Dihapus oleh Guru Pembimbing',
-                                  onConfirm: async (reason) => {
-                                    const res = await deleteAttendanceRecord(
-                                      att.id,
-                                      reason || 'Dihapus oleh Guru Pembimbing'
-                                    );
-                                    setFeedback({ ok: res.ok, message: res.message });
-                                  },
-                                })
-                              }
-                              className="px-2 py-1 text-xs font-semibold text-red-700 border border-red-200 bg-red-50 hover:bg-red-100 rounded-lg disabled:opacity-50"
-                            >
-                              Hapus
-                            </button>
-                            {existingVal && (
-                              <>
-                                <button
-                                  type="button"
-                                  disabled={isReadOnlyArchive}
-                                  onClick={() => setEditingVal(existingVal)}
-                                  className="px-2 py-1 text-xs font-semibold text-amber-800 border border-amber-300 bg-amber-50 hover:bg-amber-100 rounded-lg disabled:opacity-50"
-                                >
-                                  Edit Nilai
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={isReadOnlyArchive}
-                                  onClick={() =>
-                                    setConfirmDialog({
-                                      title: 'Hapus Penilaian Kompetensi',
-                                      message: `Hapus nilai kompetensi tanggal ${att.date} untuk ${stu?.name ?? 'siswa'}?`,
-                                      confirmLabel: 'Ya, Hapus Nilai',
-                                      tone: 'danger',
-                                      withReason: true,
-                                      defaultReason: 'Dihapus oleh Guru Pembimbing',
-                                      onConfirm: async (reason) => {
-                                        const res = await deleteValidationScore(
-                                          existingVal.id,
-                                          reason || 'Dihapus oleh Guru Pembimbing'
-                                        );
-                                        setFeedback({ ok: res.ok, message: res.message });
-                                      },
-                                    })
-                                  }
-                                  className="px-2 py-1 text-xs font-semibold text-red-700 border border-red-200 bg-red-50 hover:bg-red-100 rounded-lg disabled:opacity-50"
-                                >
-                                  Hapus Nilai
-                                </button>
-                              </>
-                            )}
-                          </div>
-                        </td>
+          {(() => {
+            const q = rekapTableQuery.trim().toLowerCase();
+            const toggleRekapSort = (key: string) =>
+              setRekapSort((prev) =>
+                prev.key === key
+                  ? { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' }
+                  : { key, dir: 'asc' }
+              );
+            const rows = filteredRekap
+              .filter((att) => {
+                if (!q) return true;
+                const stu = myStudents.find((s) => s.id === att.studentId);
+                const loc = db.practiceLocations.find((l) => l.id === att.locationId);
+                const eff = getEffectiveAttendanceStatus(att, today);
+                return [
+                  att.date,
+                  stu?.name,
+                  stu?.nis,
+                  loc?.name,
+                  att.taskRole,
+                  att.externalTaskDetail,
+                  eff,
+                  att.validationStatus,
+                ]
+                  .filter(Boolean)
+                  .join(' ')
+                  .toLowerCase()
+                  .includes(q);
+              })
+              .sort((a, b) => {
+                const getVal = (att: typeof a) => {
+                  const stu = myStudents.find((s) => s.id === att.studentId);
+                  const loc = db.practiceLocations.find((l) => l.id === att.locationId);
+                  switch (rekapSort.key) {
+                    case 'student':
+                      return stu?.name ?? '';
+                    case 'location':
+                      return loc?.name ?? '';
+                    case 'role':
+                      return att.taskRole;
+                    case 'time':
+                      return att.checkInTime ?? '';
+                    case 'status':
+                      return getEffectiveAttendanceStatus(att, today);
+                    case 'validation':
+                      return att.validationStatus;
+                    case 'date':
+                    default:
+                      return att.date;
+                  }
+                };
+                return compareTableValues(getVal(a), getVal(b), rekapSort.dir);
+              });
+            return (
+              <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+                <TableToolbar
+                  searchQuery={rekapTableQuery}
+                  onSearchChange={setRekapTableQuery}
+                  sortKey={rekapSort.key}
+                  sortDir={rekapSort.dir}
+                  sortOptions={[
+                    { key: 'date', label: 'Tanggal' },
+                    { key: 'student', label: 'Siswa' },
+                    { key: 'location', label: 'Tempat Praktik' },
+                    { key: 'role', label: 'Peran Tugas' },
+                    { key: 'time', label: 'Check-in' },
+                    { key: 'status', label: 'Kehadiran' },
+                    { key: 'validation', label: 'Validasi' },
+                  ]}
+                  onSortKeyChange={(key) => setRekapSort((p) => ({ ...p, key }))}
+                  onToggleSortDir={() =>
+                    setRekapSort((p) => ({
+                      ...p,
+                      dir: p.dir === 'asc' ? 'desc' : 'asc',
+                    }))
+                  }
+                  filteredCount={rows.length}
+                  totalCount={filteredRekap.length}
+                  placeholder="Cari tanggal, siswa, tempat, peran, status..."
+                  onReset={() => {
+                    setRekapTableQuery('');
+                    setRekapSort({ key: 'date', dir: 'desc' });
+                  }}
+                />
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                        <th className="py-3 px-3 w-12 text-center">No</th>
+                        <SortableTh
+                          label="Tanggal"
+                          sortKey="date"
+                          activeSortKey={rekapSort.key}
+                          sortDir={rekapSort.dir}
+                          onSort={toggleRekapSort}
+                          className="py-3 px-4"
+                        />
+                        <SortableTh
+                          label="Siswa"
+                          sortKey="student"
+                          activeSortKey={rekapSort.key}
+                          sortDir={rekapSort.dir}
+                          onSort={toggleRekapSort}
+                          className="py-3 px-4"
+                        />
+                        <SortableTh
+                          label="Tempat Praktik"
+                          sortKey="location"
+                          activeSortKey={rekapSort.key}
+                          sortDir={rekapSort.dir}
+                          onSort={toggleRekapSort}
+                          className="py-3 px-4"
+                        />
+                        <SortableTh
+                          label="Peran Tugas"
+                          sortKey="role"
+                          activeSortKey={rekapSort.key}
+                          sortDir={rekapSort.dir}
+                          onSort={toggleRekapSort}
+                          className="py-3 px-4"
+                        />
+                        <SortableTh
+                          label="Check-in / Out"
+                          sortKey="time"
+                          activeSortKey={rekapSort.key}
+                          sortDir={rekapSort.dir}
+                          onSort={toggleRekapSort}
+                          className="py-3 px-4"
+                        />
+                        <SortableTh
+                          label="Kehadiran"
+                          sortKey="status"
+                          activeSortKey={rekapSort.key}
+                          sortDir={rekapSort.dir}
+                          onSort={toggleRekapSort}
+                          className="py-3 px-4"
+                        />
+                        <SortableTh
+                          label="Validasi"
+                          sortKey="validation"
+                          activeSortKey={rekapSort.key}
+                          sortDir={rekapSort.dir}
+                          onSort={toggleRekapSort}
+                          className="py-3 px-4"
+                        />
+                        <th className="py-3 px-4 text-right">Kelola Data</th>
                       </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 text-sm">
+                      {rows.length === 0 ? (
+                        <tr>
+                          <td colSpan={9} className="py-6 px-4 text-center text-xs text-slate-500">
+                            Tidak ada data absensi yang sesuai pencarian.
+                          </td>
+                        </tr>
+                      ) : (
+                        rows.map((att, idx) => {
+                          const stu = myStudents.find((s) => s.id === att.studentId);
+                          const loc = db.practiceLocations.find((l) => l.id === att.locationId);
+                          const existingVal = db.attendanceValidations.find(
+                            (v) => v.attendanceId === att.id
+                          );
+                          const outStatus = deriveCheckOutStatusForRecord(att);
+                          const effectiveStatus = getEffectiveAttendanceStatus(att, today);
+                          return (
+                            <tr key={att.id} className="hover:bg-slate-50">
+                              <td className="py-3 px-3 text-center font-mono tabular-nums text-xs text-slate-500">
+                                {idx + 1}
+                              </td>
+                              <td className="py-3 px-4 font-mono tabular-nums whitespace-nowrap">
+                                {att.date}
+                              </td>
+                              <td className="py-3 px-4 font-medium text-slate-900 whitespace-nowrap">
+                                {stu?.name}
+                              </td>
+                              <td className="py-3 px-4 text-xs text-slate-600">
+                                {loc?.name}
+                              </td>
+                              <td className="py-3 px-4 text-xs text-slate-700">
+                                <span className="font-medium text-slate-900 block">{att.taskRole}</span>
+                                {att.externalTaskDetail && (
+                                  <span className="block text-[11px] text-indigo-700 mt-0.5">
+                                    Tugas Luar: {att.externalTaskDetail}
+                                  </span>
+                                )}
+                              </td>
+                              <td className="py-3 px-4 font-mono tabular-nums text-xs whitespace-nowrap">
+                                {att.checkInTime ?? '—'} / {att.checkOutTime ?? '—'}
+                                {att.overtimeMinutes ? (
+                                  <span className="block text-[11px] font-sans text-purple-700 mt-0.5">
+                                    Lembur +{att.overtimeMinutes}m
+                                  </span>
+                                ) : null}
+                              </td>
+                              <td className="py-3 px-4">
+                                <div className="flex flex-wrap items-center gap-1">
+                                  <StatusLabel value={effectiveStatus} />
+                                  {effectiveStatus !== 'Alpa' &&
+                                    outStatus &&
+                                    outStatus !== 'Tugas Luar' && (
+                                      <StatusLabel value={outStatus} />
+                                    )}
+                                </div>
+                              </td>
+                              <td className="py-3 px-4">
+                                <div className="space-y-1">
+                                  <StatusLabel value={att.validationStatus} />
+                                  {existingVal ? (
+                                    <span
+                                      className={`block text-[11px] font-semibold ${
+                                        existingVal.teacherVerdict
+                                          ? existingVal.teacherVerdict === 'Valid'
+                                            ? 'text-emerald-700'
+                                            : 'text-amber-700'
+                                          : 'text-blue-700'
+                                      }`}
+                                    >
+                                      {existingVal.teacherVerdict
+                                        ? `Guru: ${existingVal.teacherVerdict}`
+                                        : 'Guru: Siap Divalidasi'}
+                                    </span>
+                                  ) : (
+                                    <span className="block text-[11px] text-slate-500">
+                                      Menunggu Admin:{' '}
+                                      {resolveLocationAdminNames({
+                                        locationId: att.locationId,
+                                        practiceAdmins: db.practiceAdmins,
+                                      })}
+                                    </span>
+                                  )}
+                                  {existingVal?.teacherNotes && (
+                                    <span className="block text-[11px] text-slate-600 max-w-[180px] truncate" title={existingVal.teacherNotes}>
+                                      {existingVal.teacherNotes}
+                                    </span>
+                                  )}
+                                </div>
+                              </td>
+                              <td className="py-3 px-4 text-right whitespace-nowrap">
+                                <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                                  {existingVal ? (
+                                    <button
+                                      type="button"
+                                      disabled={isReadOnlyArchive}
+                                      onClick={() => {
+                                        setTeacherValTarget({ attendance: att, validation: existingVal });
+                                        setTeacherVerdict(existingVal.teacherVerdict ?? 'Valid');
+                                        setTeacherValNotes(existingVal.teacherNotes ?? '');
+                                      }}
+                                      className="px-2 py-1 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-50"
+                                    >
+                                      {existingVal.teacherVerdict ? 'Ubah Validasi Guru' : 'Validasi Guru'}
+                                    </button>
+                                  ) : (
+                                    <span
+                                      title={`Menunggu konfirmasi Admin: ${resolveLocationAdminNames({
+                                        locationId: att.locationId,
+                                        practiceAdmins: db.practiceAdmins,
+                                      })}`}
+                                      className="px-2 py-1 text-[11px] font-medium text-slate-500 bg-slate-100 rounded-lg"
+                                    >
+                                      Tunggu{' '}
+                                      {resolveLocationAdminNames({
+                                        locationId: att.locationId,
+                                        practiceAdmins: db.practiceAdmins,
+                                      })}
+                                    </span>
+                                  )}
+                                  <button
+                                    type="button"
+                                    disabled={isReadOnlyArchive}
+                                    onClick={() => setEditingAtt(att)}
+                                    className="px-2 py-1 text-xs font-semibold text-amber-800 border border-amber-300 bg-amber-50 hover:bg-amber-100 rounded-lg disabled:opacity-50"
+                                  >
+                                    Edit Absen
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isReadOnlyArchive}
+                                    onClick={() =>
+                                      setConfirmDialog({
+                                        title: 'Hapus Data Absensi',
+                                        message: `Hapus catatan absensi tanggal ${att.date} untuk ${stu?.name ?? 'siswa'}?`,
+                                        confirmLabel: 'Ya, Hapus Absensi',
+                                        tone: 'danger',
+                                        withReason: true,
+                                        defaultReason: 'Dihapus oleh Guru Pembimbing',
+                                        onConfirm: async (reason) => {
+                                          const res = await deleteAttendanceRecord(
+                                            att.id,
+                                            reason || 'Dihapus oleh Guru Pembimbing'
+                                          );
+                                          setFeedback({ ok: res.ok, message: res.message });
+                                        },
+                                      })
+                                    }
+                                    className="px-2 py-1 text-xs font-semibold text-red-700 border border-red-200 bg-red-50 hover:bg-red-100 rounded-lg disabled:opacity-50"
+                                  >
+                                    Hapus
+                                  </button>
+                                  {existingVal && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        disabled={isReadOnlyArchive}
+                                        onClick={() => setEditingVal(existingVal)}
+                                        className="px-2 py-1 text-xs font-semibold text-amber-800 border border-amber-300 bg-amber-50 hover:bg-amber-100 rounded-lg disabled:opacity-50"
+                                      >
+                                        Edit Nilai
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={isReadOnlyArchive}
+                                        onClick={() =>
+                                          setConfirmDialog({
+                                            title: 'Hapus Penilaian Kompetensi',
+                                            message: `Hapus nilai kompetensi tanggal ${att.date} untuk ${stu?.name ?? 'siswa'}?`,
+                                            confirmLabel: 'Ya, Hapus Nilai',
+                                            tone: 'danger',
+                                            withReason: true,
+                                            defaultReason: 'Dihapus oleh Guru Pembimbing',
+                                            onConfirm: async (reason) => {
+                                              const res = await deleteValidationScore(
+                                                existingVal.id,
+                                                reason || 'Dihapus oleh Guru Pembimbing'
+                                              );
+                                              setFeedback({ ok: res.ok, message: res.message });
+                                            },
+                                          })
+                                        }
+                                        className="px-2 py-1 text-xs font-semibold text-red-700 border border-red-200 bg-red-50 hover:bg-red-100 rounded-lg disabled:opacity-50"
+                                      >
+                                        Hapus Nilai
+                                      </button>
+                                    </>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Pending Correction & Leave Approvals for Guru */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -2162,7 +2434,7 @@ export const TeacherWorkspace: React.FC = () => {
           students={myStudents}
           today={today}
           heading="Pencarian & Detail Lengkap Siswa Bimbingan"
-          subheading="Cari siswa bimbingan berdasarkan Nama, NIK (16 digit), NIS, Kelas, atau Tempat Praktik."
+          subheading="Cari siswa bimbingan berdasarkan Nama, NIS (kunci unik), Kelas, Jurusan, atau Tempat Praktik."
           canUnlockJournal
           onUnlockJournal={async (studentId) => {
             const res = await unlockStudentJournalLock(studentId);

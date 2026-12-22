@@ -22,6 +22,8 @@ export const users = pgTable(
     status: text('status').notNull(), // pending_approval | active | locked
     identityNumber: text('identity_number').notNull(),
     nik: text('nik'),
+    registeredClass: text('registered_class'),
+    registeredMajor: text('registered_major'),
     otpVerified: boolean('otp_verified').notNull().default(false),
     avatarUrl: text('avatar_url'),
     createdAt: text('created_at').notNull(),
