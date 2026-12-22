@@ -3,6 +3,8 @@ import {
   ArrowLeftRight,
   Building2,
   Calendar,
+  CalendarDays,
+  ClipboardCheck,
   Clock,
   Download,
   Edit3,
@@ -34,14 +36,22 @@ import {
 } from '../../lib/excelAndPdf';
 import type {
   ActivityLog,
+  AttendanceRecord,
+  AttendanceStatus,
+  AttendanceValidation,
+  LeaveOrSickRequest,
   LocationShift,
+  PracticeAdmin,
   PracticeLocation,
   PracticeSchedule,
   Student,
   StudentPlacement,
+  Teacher,
 } from '../../domain/types';
 import { ConfirmDialog } from './ConfirmDialog';
+import { MatrixAttendanceModal, type MatrixCellTarget } from './MatrixAttendanceModal';
 import { Modal } from './Modal';
+import { MonthlyAttendanceCalendarPanel } from './MonthlyAttendanceCalendarPanel';
 import type { FeedbackBanner } from './ToastBanner';
 
 const SHIFT_PRESETS = [
@@ -97,6 +107,73 @@ const SHIFT_CELL_STYLES: Record<
   },
 };
 
+const ATTENDANCE_BADGE_META: Record<
+  AttendanceStatus,
+  { code: string; className: string; label: string }
+> = {
+  Hadir: {
+    code: 'H',
+    className: 'bg-emerald-600 text-white border-emerald-700',
+    label: 'Hadir',
+  },
+  Terlambat: {
+    code: 'T',
+    className: 'bg-orange-500 text-white border-orange-600',
+    label: 'Terlambat',
+  },
+  'Tugas Luar': {
+    code: 'TL',
+    className: 'bg-indigo-600 text-white border-indigo-700',
+    label: 'Tugas Luar',
+  },
+  Izin: {
+    code: 'I',
+    className: 'bg-sky-600 text-white border-sky-700',
+    label: 'Izin',
+  },
+  Sakit: {
+    code: 'S',
+    className: 'bg-pink-600 text-white border-pink-700',
+    label: 'Sakit',
+  },
+  Alpa: {
+    code: 'A',
+    className: 'bg-red-600 text-white border-red-700',
+    label: 'Alpa',
+  },
+  'Belum Absen': {
+    code: 'BA',
+    className: 'bg-slate-400 text-white border-slate-500',
+    label: 'Belum Absen',
+  },
+  'Belum dijadwalkan': {
+    code: '—',
+    className: 'bg-slate-200 text-slate-700 border-slate-300',
+    label: 'Belum dijadwalkan',
+  },
+};
+
+function getValidationIndicator(
+  att: AttendanceRecord | null,
+  val: AttendanceValidation | null
+): { symbol: string; label: string; toneClass: string } | null {
+  if (!att) return null;
+  if (val?.teacherVerdict === 'Ditolak' || att.validationStatus === 'Ditolak') {
+    return { symbol: '×', label: 'Ditolak', toneClass: 'text-red-200' };
+  }
+  if (
+    val?.teacherVerdict === 'Perlu Pembinaan' ||
+    val?.checkInVerdict === 'Perlu Klarifikasi' ||
+    att.validationStatus === 'Menunggu tindak lanjut guru'
+  ) {
+    return { symbol: '!', label: 'Perlu Klarifikasi / Pembinaan', toneClass: 'text-amber-200' };
+  }
+  if (val?.teacherVerdict === 'Valid' || att.validationStatus === 'Valid') {
+    return { symbol: '✓', label: 'Valid', toneClass: 'text-emerald-100' };
+  }
+  return { symbol: '…', label: 'Menunggu validasi', toneClass: 'text-white/90' };
+}
+
 export const ScheduleManagerPanel: React.FC<{
   students: Student[];
   placements: StudentPlacement[];
@@ -104,6 +181,11 @@ export const ScheduleManagerPanel: React.FC<{
   locations?: PracticeLocation[];
   locationShifts?: LocationShift[];
   activityLogs?: ActivityLog[];
+  attendanceRecords?: AttendanceRecord[];
+  attendanceValidations?: AttendanceValidation[];
+  leaveRequests?: LeaveOrSickRequest[];
+  teachers?: Teacher[];
+  practiceAdmins?: PracticeAdmin[];
   allowedStudentIds?: Set<string>;
   lockedLocationId?: string;
   title?: string;
@@ -115,6 +197,11 @@ export const ScheduleManagerPanel: React.FC<{
   locations,
   locationShifts,
   activityLogs,
+  attendanceRecords,
+  attendanceValidations,
+  leaveRequests,
+  teachers,
+  practiceAdmins,
   allowedStudentIds,
   lockedLocationId,
   title = 'Pemetaan Jadwal Bulanan & Shift Harian',
@@ -124,7 +211,6 @@ export const ScheduleManagerPanel: React.FC<{
     db,
     today,
     importMonthlySchedules,
-    updateDailySchedule,
     swapDailyShifts,
     saveLocationShift,
     deleteLocationShift,
@@ -133,11 +219,18 @@ export const ScheduleManagerPanel: React.FC<{
   const resolvedLocations = locations ?? db.practiceLocations;
   const resolvedLocationShifts = locationShifts ?? db.locationShifts;
   const resolvedLogs = activityLogs ?? db.activityLogs;
+  const resolvedAttendance = attendanceRecords ?? db.attendanceRecords;
+  const resolvedValidations = attendanceValidations ?? db.attendanceValidations;
+  const resolvedLeaves = leaveRequests ?? db.leaveRequests;
+  const resolvedTeachers = teachers ?? db.teachers;
+  const resolvedPracticeAdmins = practiceAdmins ?? db.practiceAdmins;
 
   const [monthFilter, setMonthFilter] = useState<string>(today.slice(0, 7));
   const [locationFilter, setLocationFilter] = useState<string>(lockedLocationId ?? 'all');
+  const [teacherFilter, setTeacherFilter] = useState<string>('all');
+  const [adminFilter, setAdminFilter] = useState<string>('all');
   const [studentFilter, setStudentFilter] = useState<string>('all');
-  const [viewMode, setViewMode] = useState<'matrix' | 'table'>('matrix');
+  const [viewMode, setViewMode] = useState<'matrix' | 'calendar' | 'table'>('matrix');
 
   // Location Shift Config State
   const [shiftPanelOpen, setShiftPanelOpen] = useState<boolean>(false);
@@ -167,14 +260,8 @@ export const ScheduleManagerPanel: React.FC<{
   const [parsingUpload, setParsingUpload] = useState<boolean>(false);
   const [applyingUpload, setApplyingUpload] = useState<boolean>(false);
 
-  // Edit Shift Modal State
-  const [editTarget, setEditTarget] = useState<PracticeSchedule | null>(null);
-  const [editShiftName, setEditShiftName] = useState('Shift 1 (Morning)');
-  const [editStart, setEditStart] = useState('07:00');
-  const [editEnd, setEditEnd] = useState('15:00');
-  const [editTaskRole, setEditTaskRole] = useState('Front Office / Receptionist');
-  const [editHoliday, setEditHoliday] = useState(false);
-  const [editReason, setEditReason] = useState('');
+  // Unified Matrix Attendance / Validation / Shift Modal State
+  const [matrixTarget, setMatrixTarget] = useState<MatrixCellTarget | null>(null);
 
   // Swap Shift Modal State
   const [swapModalOpen, setSwapModalOpen] = useState(false);
@@ -200,6 +287,72 @@ export const ScheduleManagerPanel: React.FC<{
     return map;
   }, [placements]);
 
+  const teacherNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const t of resolvedTeachers) map.set(t.id, t.name);
+    return map;
+  }, [resolvedTeachers]);
+
+  const adminNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const a of resolvedPracticeAdmins) map.set(a.id, a.name);
+    return map;
+  }, [resolvedPracticeAdmins]);
+
+  const selectedAdminObj = useMemo(
+    () =>
+      adminFilter === 'all'
+        ? null
+        : resolvedPracticeAdmins.find((a) => a.id === adminFilter) ?? null,
+    [adminFilter, resolvedPracticeAdmins]
+  );
+
+  const matchesRoleFilters = (
+    stu: Student,
+    plc?: StudentPlacement | null
+  ): boolean => {
+    if (teacherFilter !== 'all') {
+      const effectiveTeacherId = plc?.teacherId || stu.teacherId;
+      if (effectiveTeacherId !== teacherFilter) return false;
+    }
+    if (adminFilter !== 'all') {
+      const sameAdmin = plc?.practiceAdminId === adminFilter;
+      const sameLocAsAdmin = Boolean(
+        selectedAdminObj && plc?.locationId === selectedAdminObj.locationId
+      );
+      if (!sameAdmin && !sameLocAsAdmin) return false;
+    }
+    return true;
+  };
+
+  const attendanceByStudentDate = useMemo(() => {
+    const map = new Map<string, AttendanceRecord>();
+    for (const att of resolvedAttendance) {
+      map.set(`${att.studentId}::${att.date}`, att);
+    }
+    return map;
+  }, [resolvedAttendance]);
+
+  const validationByAttendanceId = useMemo(() => {
+    const map = new Map<string, AttendanceValidation>();
+    for (const val of resolvedValidations) {
+      map.set(val.attendanceId, val);
+    }
+    return map;
+  }, [resolvedValidations]);
+
+  const findApprovedLeave = (studentId: string, date: string): LeaveOrSickRequest | null => {
+    for (const lv of resolvedLeaves) {
+      if (lv.studentId !== studentId || lv.status !== 'Approved') continue;
+      if (date < lv.targetDate) continue;
+      const startTs = new Date(`${lv.targetDate}T00:00:00Z`).getTime();
+      const curTs = new Date(`${date}T00:00:00Z`).getTime();
+      const diff = Math.round((curTs - startTs) / (1000 * 60 * 60 * 24));
+      if (diff >= 0 && diff < Math.max(1, lv.durationDays)) return lv;
+    }
+    return null;
+  };
+
   const locationSummaryCards = useMemo(() => {
     const activeLocs = lockedLocationId
       ? resolvedLocations.filter((l) => l.id === lockedLocationId)
@@ -209,6 +362,7 @@ export const ScheduleManagerPanel: React.FC<{
       const assignedStudents = students.filter((stu) => {
         if (allowedStudentIds && !allowedStudentIds.has(stu.id)) return false;
         const plc = activePlacementByStudent.get(stu.id);
+        if (!matchesRoleFilters(stu, plc)) return false;
         return plc?.locationId === loc.id && plc.status === 'Aktif';
       });
       const shifts = resolvedLocationShifts.filter((s) => s.locationId === loc.id);
@@ -225,6 +379,9 @@ export const ScheduleManagerPanel: React.FC<{
     allowedStudentIds,
     activePlacementByStudent,
     resolvedLocationShifts,
+    teacherFilter,
+    adminFilter,
+    selectedAdminObj,
   ]);
 
   const effectiveLocationFilter = lockedLocationId ?? locationFilter;
@@ -232,20 +389,36 @@ export const ScheduleManagerPanel: React.FC<{
   const filteredStudentsForSelect = useMemo(() => {
     return students.filter((s) => {
       if (allowedStudentIds && !allowedStudentIds.has(s.id)) return false;
-      if (effectiveLocationFilter !== 'all') {
-        const plc = activePlacementByStudent.get(s.id);
-        return plc?.locationId === effectiveLocationFilter;
+      const plc = activePlacementByStudent.get(s.id);
+      if (!matchesRoleFilters(s, plc)) return false;
+      if (effectiveLocationFilter !== 'all' && plc?.locationId !== effectiveLocationFilter) {
+        return false;
       }
       return true;
     });
-  }, [students, allowedStudentIds, effectiveLocationFilter, activePlacementByStudent]);
+  }, [
+    students,
+    allowedStudentIds,
+    effectiveLocationFilter,
+    activePlacementByStudent,
+    teacherFilter,
+    adminFilter,
+    selectedAdminObj,
+  ]);
+
+  const filteredStudentIdSet = useMemo(
+    () => new Set(filteredStudentsForSelect.map((s) => s.id)),
+    [filteredStudentsForSelect]
+  );
 
   const scopedSchedules = useMemo(() => {
     return schedules
       .filter((s) => {
         if (allowedStudentIds && !allowedStudentIds.has(s.studentId)) return false;
+        const stu = students.find((st) => st.id === s.studentId);
         const plc =
           placementById.get(s.placementId) ?? activePlacementByStudent.get(s.studentId);
+        if (stu && !matchesRoleFilters(stu, plc)) return false;
         if (effectiveLocationFilter !== 'all' && plc?.locationId !== effectiveLocationFilter) {
           return false;
         }
@@ -257,11 +430,15 @@ export const ScheduleManagerPanel: React.FC<{
   }, [
     schedules,
     allowedStudentIds,
+    students,
     placementById,
     activePlacementByStudent,
     effectiveLocationFilter,
     monthFilter,
     studentFilter,
+    teacherFilter,
+    adminFilter,
+    selectedAdminObj,
   ]);
 
   const swappableList = useMemo(() => {
@@ -288,11 +465,11 @@ export const ScheduleManagerPanel: React.FC<{
     });
   }, [students, allowedStudentIds, activePlacementByStudent, genLocId]);
 
-  const editShiftChoices = useMemo(() => {
-    if (!editTarget) return SHIFT_PRESETS;
+  const matrixShiftChoices = useMemo(() => {
+    if (!matrixTarget) return SHIFT_PRESETS;
     const plc =
-      placementById.get(editTarget.placementId) ??
-      activePlacementByStudent.get(editTarget.studentId);
+      (matrixTarget.schedule ? placementById.get(matrixTarget.schedule.placementId) : null) ??
+      activePlacementByStudent.get(matrixTarget.student.id);
     const locShifts = plc
       ? resolvedLocationShifts.filter((s) => s.locationId === plc.locationId)
       : [];
@@ -304,7 +481,7 @@ export const ScheduleManagerPanel: React.FC<{
       }));
     }
     return SHIFT_PRESETS;
-  }, [editTarget, placementById, activePlacementByStudent, resolvedLocationShifts]);
+  }, [matrixTarget, placementById, activePlacementByStudent, resolvedLocationShifts]);
 
   const flaggedScheduleLogs = useMemo(() => {
     return resolvedLogs
@@ -344,6 +521,7 @@ export const ScheduleManagerPanel: React.FC<{
             if (allowedStudentIds && !allowedStudentIds.has(stu.id)) return false;
             if (studentFilter !== 'all' && stu.id !== studentFilter) return false;
             const plc = activePlacementByStudent.get(stu.id);
+            if (!matchesRoleFilters(stu, plc)) return false;
             const hasActivePlcHere = plc?.locationId === loc.id;
             const hasScheduleHere = schedules.some((s) => {
               if (s.studentId !== stu.id || !s.date.startsWith(effectiveMatrixMonth)) return false;
@@ -362,17 +540,38 @@ export const ScheduleManagerPanel: React.FC<{
           libur: 0,
           lainnya: 0,
         };
+        let hadirCount = 0;
+        let telatCount = 0;
+        let izinSakitCount = 0;
+        let alpaCount = 0;
+        let pendingValCount = 0;
 
         for (const stu of locStudents) {
           for (const col of matrixDateColumns) {
             const sch = scheduleByStudentAndDate.get(`${stu.id}::${col.date}`);
-            if (!sch) continue;
-            const cls = classifyShiftCategory({
-              shiftName: sch.shiftName,
-              startTime: sch.startTime,
-              isHoliday: sch.isHoliday,
-            });
-            counts[cls.category] += 1;
+            if (sch) {
+              const cls = classifyShiftCategory({
+                shiftName: sch.shiftName,
+                startTime: sch.startTime,
+                isHoliday: sch.isHoliday,
+              });
+              counts[cls.category] += 1;
+            }
+            const att = attendanceByStudentDate.get(`${stu.id}::${col.date}`);
+            if (att) {
+              if (att.attendanceStatus === 'Hadir' || att.attendanceStatus === 'Tugas Luar') {
+                hadirCount += 1;
+              } else if (att.attendanceStatus === 'Terlambat') {
+                telatCount += 1;
+              } else if (att.attendanceStatus === 'Izin' || att.attendanceStatus === 'Sakit') {
+                izinSakitCount += 1;
+              } else if (att.attendanceStatus === 'Alpa') {
+                alpaCount += 1;
+              }
+              if (att.validationStatus === 'Menunggu validasi') {
+                pendingValCount += 1;
+              }
+            }
           }
         }
 
@@ -380,6 +579,13 @@ export const ScheduleManagerPanel: React.FC<{
           location: loc,
           students: locStudents,
           counts,
+          attSummary: {
+            hadirCount,
+            telatCount,
+            izinSakitCount,
+            alpaCount,
+            pendingValCount,
+          },
         };
       })
       .filter((g) => g.students.length > 0 || effectiveLocationFilter !== 'all');
@@ -395,6 +601,10 @@ export const ScheduleManagerPanel: React.FC<{
     placementById,
     matrixDateColumns,
     scheduleByStudentAndDate,
+    attendanceByStudentDate,
+    teacherFilter,
+    adminFilter,
+    selectedAdminObj,
   ]);
 
   const handleDownloadTemplate = () => {
@@ -420,7 +630,7 @@ export const ScheduleManagerPanel: React.FC<{
     setParsingUpload(true);
     setUploadFileName(file.name);
     try {
-      const parsedFile = await parseSpreadsheetFile(file);
+      const parsedFile = await parseSpreadsheetFile(file, { preferScheduleSheet: true });
       if (!parsedFile.ok) {
         setParsedRows([]);
         setParseErrors([parsedFile.message]);
@@ -557,14 +767,34 @@ export const ScheduleManagerPanel: React.FC<{
     if (res.ok) setGenOpen(false);
   };
 
-  const openEditModal = (sch: PracticeSchedule) => {
-    setEditTarget(sch);
-    setEditShiftName(sch.shiftName);
-    setEditStart(sch.startTime === '00:00' ? '07:00' : sch.startTime);
-    setEditEnd(sch.endTime === '00:00' ? '15:00' : sch.endTime);
-    setEditTaskRole(sch.taskRole ?? HOSPITALITY_TASK_ROLE_PRESETS[0]);
-    setEditHoliday(Boolean(sch.isHoliday));
-    setEditReason('');
+  const openMatrixCell = (
+    studentId: string,
+    date: string,
+    initialTab: 'attendance' | 'shift' = 'attendance'
+  ) => {
+    const stu = students.find((s) => s.id === studentId);
+    if (!stu) return;
+    const sch = scheduleByStudentAndDate.get(`${studentId}::${date}`) ?? schedules.find((s) => s.studentId === studentId && s.date === date) ?? null;
+    const att = attendanceByStudentDate.get(`${studentId}::${date}`) ?? null;
+    const val = att ? validationByAttendanceId.get(att.id) ?? null : null;
+    const lv = findApprovedLeave(studentId, date);
+    const plc = (sch ? placementById.get(sch.placementId) : null) ?? activePlacementByStudent.get(studentId) ?? null;
+    const loc = plc ? resolvedLocations.find((l) => l.id === plc.locationId) : null;
+    const tName = teacherNameById.get(plc?.teacherId || stu.teacherId);
+    const aName = plc ? adminNameById.get(plc.practiceAdminId) : undefined;
+
+    setMatrixTarget({
+      student: stu,
+      date,
+      schedule: sch,
+      attendance: att,
+      validation: val,
+      leaveRequest: lv,
+      locationName: loc?.name,
+      teacherName: tName,
+      adminName: aName,
+      initialTab,
+    });
   };
 
   const openSwapModal = (preselectId?: string) => {
@@ -575,22 +805,6 @@ export const ScheduleManagerPanel: React.FC<{
     setSwapIdB(second);
     setSwapReason('');
     setSwapModalOpen(true);
-  };
-
-  const handleSaveEdit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!editTarget) return;
-    const res = await updateDailySchedule({
-      scheduleId: editTarget.id,
-      shiftName: editShiftName,
-      startTime: editStart,
-      endTime: editEnd,
-      taskRole: editTaskRole,
-      isHoliday: editHoliday,
-      reason: editReason,
-    });
-    onFeedback({ ok: res.ok, message: res.message });
-    if (res.ok) setEditTarget(null);
   };
 
   const handleConfirmSwap = async (e: React.FormEvent) => {
@@ -922,10 +1136,10 @@ export const ScheduleManagerPanel: React.FC<{
         )}
 
         {/* Filters */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 pt-1">
           <div>
             <label htmlFor="sch-loc" className="block text-xs font-semibold text-slate-700 mb-1">
-              Filter Tempat Praktik Terdaftar
+              Tempat Praktik
             </label>
             <select
               id="sch-loc"
@@ -938,7 +1152,7 @@ export const ScheduleManagerPanel: React.FC<{
               className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white disabled:bg-slate-100"
             >
               {!lockedLocationId && (
-                <option value="all">Semua Tempat Praktik ({resolvedLocations.length})</option>
+                <option value="all">Semua Tempat ({resolvedLocations.length})</option>
               )}
               {resolvedLocations.map((l) => (
                 <option key={l.id} value={l.id}>
@@ -948,20 +1162,50 @@ export const ScheduleManagerPanel: React.FC<{
             </select>
           </div>
           <div>
-            <label htmlFor="sch-month" className="block text-xs font-semibold text-slate-700 mb-1">
-              Filter Bulan Jadwal
+            <label htmlFor="sch-teacher" className="block text-xs font-semibold text-slate-700 mb-1">
+              Guru Pembimbing
             </label>
-            <input
-              id="sch-month"
-              type="month"
-              value={monthFilter}
-              onChange={(e) => setMonthFilter(e.target.value)}
-              className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg bg-white"
-            />
+            <select
+              id="sch-teacher"
+              value={teacherFilter}
+              onChange={(e) => {
+                setTeacherFilter(e.target.value);
+                setStudentFilter('all');
+              }}
+              className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+            >
+              <option value="all">Semua Guru ({resolvedTeachers.length})</option>
+              {resolvedTeachers.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="sch-admin" className="block text-xs font-semibold text-slate-700 mb-1">
+              Admin Praktik
+            </label>
+            <select
+              id="sch-admin"
+              value={adminFilter}
+              onChange={(e) => {
+                setAdminFilter(e.target.value);
+                setStudentFilter('all');
+              }}
+              className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+            >
+              <option value="all">Semua Admin ({resolvedPracticeAdmins.length})</option>
+              {resolvedPracticeAdmins.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                </option>
+              ))}
+            </select>
           </div>
           <div>
             <label htmlFor="sch-student" className="block text-xs font-semibold text-slate-700 mb-1">
-              Filter Siswa HITS
+              Per Orang (Siswa)
             </label>
             <select
               id="sch-student"
@@ -979,6 +1223,18 @@ export const ScheduleManagerPanel: React.FC<{
               ))}
             </select>
           </div>
+          <div>
+            <label htmlFor="sch-month" className="block text-xs font-semibold text-slate-700 mb-1">
+              Bulan
+            </label>
+            <input
+              id="sch-month"
+              type="month"
+              value={monthFilter}
+              onChange={(e) => setMonthFilter(e.target.value)}
+              className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg bg-white"
+            />
+          </div>
         </div>
       </section>
 
@@ -989,15 +1245,17 @@ export const ScheduleManagerPanel: React.FC<{
             <Calendar className="w-4 h-4 text-slate-600" aria-hidden="true" />
             <span>
               {viewMode === 'matrix'
-                ? `Matriks Shift Berwarna per Tempat Praktik (${effectiveMatrixMonth})`
-                : `Daftar Shift Praktik Harian (${scopedSchedules.length} entri)`}
+                ? `Matriks Shift & Kehadiran per Tempat Praktik (${effectiveMatrixMonth})`
+                : viewMode === 'calendar'
+                ? `Histori Absen Bulanan Siswa (${effectiveMatrixMonth})`
+                : `Daftar Shift & Status Absensi (${scopedSchedules.length} entri)`}
             </span>
           </div>
-          <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg self-start sm:self-auto">
+          <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg self-start sm:self-auto">
             <button
               type="button"
               onClick={() => setViewMode('matrix')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors ${
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
                 viewMode === 'matrix'
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
@@ -1008,8 +1266,20 @@ export const ScheduleManagerPanel: React.FC<{
             </button>
             <button
               type="button"
+              onClick={() => setViewMode('calendar')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+                viewMode === 'calendar'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <CalendarDays className="w-3.5 h-3.5" aria-hidden="true" />
+              Kalender Absen Bulanan
+            </button>
+            <button
+              type="button"
               onClick={() => setViewMode('table')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors ${
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
                 viewMode === 'table'
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
@@ -1023,38 +1293,65 @@ export const ScheduleManagerPanel: React.FC<{
 
         {viewMode === 'matrix' ? (
           <div className="p-4 sm:p-5 space-y-5">
-            {/* Color Legend Bar */}
-            <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200">
-              <div className="flex flex-wrap items-center gap-2 text-xs">
-                <span className="font-semibold text-slate-700 mr-1">Warna Shift:</span>
-                {(['pagi', 'middle', 'sore', 'malam', 'libur'] as ShiftVisualCategory[]).map(
-                  (cat) => {
-                    const st = SHIFT_CELL_STYLES[cat];
+            {/* Color Legend Bar: Shift + Attendance Status */}
+            <div className="space-y-2 px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                  <span className="font-semibold text-slate-700 mr-1">Warna Shift:</span>
+                  {(['pagi', 'middle', 'sore', 'malam', 'libur'] as ShiftVisualCategory[]).map(
+                    (cat) => {
+                      const st = SHIFT_CELL_STYLES[cat];
+                      return (
+                        <span
+                          key={cat}
+                          className={`shift-matrix-preserve inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border text-[11px] font-semibold ${st.cell}`}
+                        >
+                          <span className={`shift-matrix-preserve w-2 h-2 rounded-full ${st.dot}`} aria-hidden="true" />
+                          {st.legendLabel}
+                        </span>
+                      );
+                    }
+                  )}
+                </div>
+                <span className="text-[11px] text-slate-600">
+                  Klik sel mana saja untuk edit absen, validasi, keterangan, atau ubah shift.
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-200 text-[10px]">
+                <span className="font-semibold text-slate-700 mr-1">Status Absensi:</span>
+                {(['Hadir', 'Terlambat', 'Tugas Luar', 'Izin', 'Sakit', 'Alpa'] as AttendanceStatus[]).map(
+                  (status) => {
+                    const meta = ATTENDANCE_BADGE_META[status];
                     return (
                       <span
-                        key={cat}
-                        className={`shift-matrix-preserve inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] font-semibold ${st.cell}`}
+                        key={status}
+                        className="inline-flex items-center gap-1 text-slate-700 font-medium mr-1.5"
                       >
-                        <span className={`shift-matrix-preserve w-2 h-2 rounded-full ${st.dot}`} aria-hidden="true" />
-                        {st.legendLabel}
+                        <span
+                          className={`shift-matrix-preserve inline-flex items-center justify-center px-1 py-0.5 rounded text-[9px] font-bold border leading-none ${meta.className}`}
+                        >
+                          {meta.code}
+                        </span>
+                        {meta.label}
                       </span>
                     );
                   }
                 )}
+                <span className="text-slate-300 mx-1">|</span>
+                <span className="text-slate-600 font-medium">
+                  Validasi: <strong>✓</strong> Valid · <strong>!</strong> Klarifikasi/Pembinaan · <strong>×</strong> Ditolak · <strong>…</strong> Menunggu
+                </span>
               </div>
-              <span className="text-[11px] text-slate-500">
-                Klik sel shift untuk mengubah jadwal atau jam praktik siswa.
-              </span>
             </div>
 
             {matrixLocationGroups.length === 0 ? (
               <div className="py-8 px-4 text-center text-xs text-slate-500 border border-dashed border-slate-200 rounded-xl">
                 Belum ada siswa atau jadwal praktik pada lokasi/filter yang dipilih. Gunakan tombol
-                Susun Jadwal 1 Bulan atau Upload CSV untuk mengisi matriks.
+                Susun Jadwal 1 Bulan atau Upload Excel / CSV untuk mengisi matriks.
               </div>
             ) : (
               <div className="space-y-5">
-                {matrixLocationGroups.map(({ location: loc, students: locStudents, counts }) => (
+                {matrixLocationGroups.map(({ location: loc, students: locStudents, counts, attSummary }) => (
                   <section
                     key={loc.id}
                     className="border border-slate-200 rounded-xl overflow-hidden bg-white"
@@ -1069,6 +1366,17 @@ export const ScheduleManagerPanel: React.FC<{
                           </span>
                         </div>
                         <p className="text-[11px] text-slate-600 mt-0.5">{loc.address}</p>
+                        <div className="flex flex-wrap items-center gap-2 mt-1.5 text-[10px] font-semibold">
+                          <span className="text-emerald-700">Hadir/TL: {attSummary.hadirCount}</span>
+                          <span className="text-orange-700">Telat: {attSummary.telatCount}</span>
+                          <span className="text-sky-700">Izin/Sakit: {attSummary.izinSakitCount}</span>
+                          <span className="text-red-700">Alpa: {attSummary.alpaCount}</span>
+                          {attSummary.pendingValCount > 0 && (
+                            <span className="text-amber-700">
+                              Menunggu Validasi: {attSummary.pendingValCount}
+                            </span>
+                          )}
+                        </div>
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono tabular-nums">
                         {(['pagi', 'middle', 'sore', 'malam', 'libur'] as ShiftVisualCategory[]).map(
@@ -1143,7 +1451,47 @@ export const ScheduleManagerPanel: React.FC<{
                                   const sch = scheduleByStudentAndDate.get(
                                     `${stu.id}::${col.date}`
                                   );
+                                  const att = attendanceByStudentDate.get(
+                                    `${stu.id}::${col.date}`
+                                  ) ?? null;
+                                  const val = att ? validationByAttendanceId.get(att.id) ?? null : null;
+                                  const lv = findApprovedLeave(stu.id, col.date);
+                                  const effectiveStatus: AttendanceStatus | null = att
+                                    ? att.attendanceStatus
+                                    : lv
+                                    ? lv.kind === 'sakit'
+                                      ? 'Sakit'
+                                      : 'Izin'
+                                    : null;
+                                  const badgeMeta = effectiveStatus
+                                    ? ATTENDANCE_BADGE_META[effectiveStatus]
+                                    : null;
+                                  const valInd = getValidationIndicator(att, val);
                                   const isToday = col.date === today;
+
+                                  const tooltipParts = [`${stu.name} · ${col.date}`];
+                                  tooltipParts.push(
+                                    sch
+                                      ? sch.isHoliday
+                                        ? 'Shift: Libur / Off Duty'
+                                        : `Shift: ${sch.shiftName} (${sch.startTime}–${sch.endTime}) · ${sch.taskRole ?? '-'}`
+                                      : 'Shift: Belum dijadwalkan'
+                                  );
+                                  if (att) {
+                                    tooltipParts.push(
+                                      `Absen: ${att.attendanceStatus} (${att.checkInTime ?? '--:--'}–${att.checkOutTime ?? '--:--'})`
+                                    );
+                                    tooltipParts.push(`Validasi: ${att.validationStatus}`);
+                                    if (val?.teacherVerdict) {
+                                      tooltipParts.push(`Validasi Guru: ${val.teacherVerdict}`);
+                                    }
+                                  } else if (lv) {
+                                    tooltipParts.push(
+                                      `Surat ${lv.kind === 'sakit' ? 'Sakit' : 'Izin'} disetujui`
+                                    );
+                                  }
+                                  tooltipParts.push('Klik untuk edit absen / validasi / shift');
+
                                   if (!sch) {
                                     return (
                                       <td
@@ -1156,9 +1504,27 @@ export const ScheduleManagerPanel: React.FC<{
                                             : ''
                                         }`}
                                       >
-                                        <span className="text-[10px] text-slate-300 select-none">
-                                          —
-                                        </span>
+                                        <button
+                                          type="button"
+                                          onClick={() => openMatrixCell(stu.id, col.date, 'attendance')}
+                                          title={tooltipParts.join('\n')}
+                                          className="w-full min-h-[34px] rounded-md border border-dashed border-transparent hover:border-blue-300 hover:bg-blue-50/70 flex flex-col items-center justify-center gap-0.5 cursor-pointer"
+                                        >
+                                          {badgeMeta ? (
+                                            <span
+                                              className={`shift-matrix-preserve inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-bold border leading-none ${badgeMeta.className}`}
+                                            >
+                                              {badgeMeta.code}
+                                              {valInd && (
+                                                <span className={valInd.toneClass}>{valInd.symbol}</span>
+                                              )}
+                                            </span>
+                                          ) : (
+                                            <span className="text-[10px] text-slate-300 select-none">
+                                              —
+                                            </span>
+                                          )}
+                                        </button>
                                       </td>
                                     );
                                   }
@@ -1178,20 +1544,24 @@ export const ScheduleManagerPanel: React.FC<{
                                     >
                                       <button
                                         type="button"
-                                        onClick={() => openEditModal(sch)}
-                                        title={`${stu.name} · ${col.date}\n${
-                                          sch.isHoliday
-                                            ? 'Libur / Off Duty'
-                                            : `${sch.shiftName} (${sch.startTime}–${sch.endTime}) · ${
-                                                sch.taskRole ?? '-'
-                                              }`
-                                        }\nKlik untuk ubah shift`}
-                                        className={`shift-matrix-preserve w-full px-1 py-1 rounded-md border text-[10px] leading-tight font-semibold transition-colors cursor-pointer ${st.cell}`}
+                                        onClick={() => openMatrixCell(stu.id, col.date, 'attendance')}
+                                        title={tooltipParts.join('\n')}
+                                        className={`shift-matrix-preserve w-full px-1 py-1 rounded-md border text-[10px] leading-tight font-semibold transition-colors cursor-pointer flex flex-col items-center gap-0.5 ${st.cell}`}
                                       >
-                                        <span className="block truncate">{cls.shortLabel}</span>
+                                        <span className="block truncate max-w-full">{cls.shortLabel}</span>
                                         <span className="block text-[9px] font-mono opacity-80 tabular-nums">
                                           {sch.isHoliday ? 'OFF' : sch.startTime}
                                         </span>
+                                        {badgeMeta && (
+                                          <span
+                                            className={`shift-matrix-preserve inline-flex items-center gap-0.5 px-1 py-[1px] rounded text-[8px] font-bold border leading-none ${badgeMeta.className}`}
+                                          >
+                                            {badgeMeta.code}
+                                            {valInd && (
+                                              <span className={valInd.toneClass}>{valInd.symbol}</span>
+                                            )}
+                                          </span>
+                                        )}
                                       </button>
                                     </td>
                                   );
@@ -1207,6 +1577,30 @@ export const ScheduleManagerPanel: React.FC<{
               </div>
             )}
           </div>
+        ) : viewMode === 'calendar' ? (
+          <div className="p-4 sm:p-5 space-y-3">
+            <MonthlyAttendanceCalendarPanel
+              students={filteredStudentsForSelect}
+              attendanceRecords={resolvedAttendance.filter((a) =>
+                filteredStudentIdSet.has(a.studentId)
+              )}
+              schedules={schedules.filter((s) => filteredStudentIdSet.has(s.studentId))}
+              leaveRequests={resolvedLeaves.filter((l) =>
+                filteredStudentIdSet.has(l.studentId)
+              )}
+              controlledMonth={effectiveMatrixMonth}
+              onMonthChange={(m) => setMonthFilter(m)}
+              controlledStudentId={
+                studentFilter !== 'all' && filteredStudentIdSet.has(studentFilter)
+                  ? studentFilter
+                  : undefined
+              }
+              onStudentChange={(sid) => setStudentFilter(sid)}
+              actionLabel="Edit Absen & Validasi"
+              onActionDay={(studentId, date) => openMatrixCell(studentId, date, 'attendance')}
+              title={`Histori Absen Bulanan Siswa (${effectiveMatrixMonth})`}
+            />
+          </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
@@ -1215,18 +1609,17 @@ export const ScheduleManagerPanel: React.FC<{
                   <th className="py-3 px-4">Tanggal</th>
                   <th className="py-3 px-4">Siswa</th>
                   <th className="py-3 px-4">Tempat Praktik</th>
-                  <th className="py-3 px-4">Shift &amp; Jam (Masuk–Keluar)</th>
-                  <th className="py-3 px-4">Peran Tugas</th>
-                  <th className="py-3 px-4">Status</th>
+                  <th className="py-3 px-4">Shift &amp; Jam</th>
+                  <th className="py-3 px-4">Absensi &amp; Validasi</th>
                   <th className="py-3 px-4 text-right">Aksi</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-sm">
                 {scopedSchedules.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="py-6 px-4 text-center text-xs text-slate-500">
+                    <td colSpan={6} className="py-6 px-4 text-center text-xs text-slate-500">
                       Tidak ada jadwal pada bulan/tempat/filter ini. Gunakan Susun Jadwal 1 Bulan
-                      atau Upload CSV untuk menambahkan jadwal.
+                      atau Upload Excel / CSV untuk menambahkan jadwal.
                     </td>
                   </tr>
                 ) : (
@@ -1236,6 +1629,9 @@ export const ScheduleManagerPanel: React.FC<{
                       placementById.get(sch.placementId) ??
                       activePlacementByStudent.get(sch.studentId);
                     const loc = resolvedLocations.find((l) => l.id === plc?.locationId);
+                    const att = attendanceByStudentDate.get(`${sch.studentId}::${sch.date}`) ?? null;
+                    const val = att ? validationByAttendanceId.get(att.id) ?? null : null;
+                    const badgeMeta = att ? ATTENDANCE_BADGE_META[att.attendanceStatus] : null;
                     return (
                       <tr key={sch.id} className="hover:bg-slate-50">
                         <td className="py-3 px-4 font-mono tabular-nums text-xs text-slate-900 whitespace-nowrap">
@@ -1246,15 +1642,22 @@ export const ScheduleManagerPanel: React.FC<{
                             </span>
                           )}
                         </td>
-                        <td className="py-3 px-4 font-medium text-slate-900 whitespace-nowrap">
-                          {stu?.name ?? sch.studentId}
+                        <td className="py-3 px-4 whitespace-nowrap">
+                          <div className="font-medium text-slate-900 text-xs">
+                            {stu?.name ?? sch.studentId}
+                          </div>
+                          {plc && (
+                            <div className="text-[10px] text-slate-500">
+                              Guru: {teacherNameById.get(plc.teacherId) ?? '—'}
+                            </div>
+                          )}
                         </td>
                         <td className="py-3 px-4 text-xs text-slate-700 whitespace-nowrap">
                           {loc?.name ?? 'Belum ditempatkan'}
                         </td>
                         <td className="py-3 px-4 text-xs text-slate-700 whitespace-nowrap">
                           {sch.isHoliday ? (
-                            'Jadwal Libur / Off Duty'
+                            <span className="text-slate-500">Jadwal Libur / Off</span>
                           ) : (
                             <>
                               <span className="font-medium text-slate-900">{sch.shiftName}</span>{' '}
@@ -1264,27 +1667,51 @@ export const ScheduleManagerPanel: React.FC<{
                             </>
                           )}
                         </td>
-                        <td className="py-3 px-4 text-xs text-slate-700">
-                          {sch.isHoliday ? '—' : sch.taskRole ?? 'Front Office / Receptionist'}
+                        <td className="py-3 px-4 text-xs whitespace-nowrap">
+                          {att && badgeMeta ? (
+                            <div className="space-y-0.5">
+                              <div className="flex items-center gap-1.5">
+                                <span
+                                  className={`shift-matrix-preserve inline-flex px-1.5 py-0.5 rounded text-[10px] font-bold border ${badgeMeta.className}`}
+                                >
+                                  {att.attendanceStatus}
+                                </span>
+                                <span className="font-mono text-[11px] text-slate-600">
+                                  {att.checkInTime ?? '--:--'}–{att.checkOutTime ?? '--:--'}
+                                </span>
+                              </div>
+                              <div className="text-[10px] text-slate-600">
+                                {att.validationStatus}
+                                {val?.teacherVerdict ? ` · Guru: ${val.teacherVerdict}` : ''}
+                              </div>
+                            </div>
+                          ) : (
+                            <span className="text-[11px] text-slate-400">
+                              {sch.isHoliday ? 'Libur' : 'Belum ada data absen'}
+                            </span>
+                          )}
                         </td>
-                        <td className="py-3 px-4 text-xs font-semibold">
-                          <span className={sch.isHoliday ? 'text-slate-500' : 'text-emerald-700'}>
-                            {sch.isHoliday ? 'Libur' : 'Praktik'}
-                          </span>
-                        </td>
-                        <td className="py-3 px-4 text-right whitespace-nowrap space-x-2">
+                        <td className="py-3 px-4 text-right whitespace-nowrap space-x-1.5">
                           <button
                             type="button"
-                            onClick={() => openEditModal(sch)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-amber-800 border border-amber-200 bg-amber-50 hover:bg-amber-100 rounded-lg"
+                            onClick={() => openMatrixCell(sch.studentId, sch.date, 'attendance')}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 rounded-lg cursor-pointer"
+                          >
+                            <ClipboardCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                            Absen / Validasi
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openMatrixCell(sch.studentId, sch.date, 'shift')}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-amber-800 border border-amber-200 bg-amber-50 hover:bg-amber-100 rounded-lg cursor-pointer"
                           >
                             <Edit3 className="w-3.5 h-3.5" aria-hidden="true" />
-                            Edit Shift
+                            Shift
                           </button>
                           <button
                             type="button"
                             onClick={() => openSwapModal(sch.id)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-blue-700 border border-blue-200 hover:bg-blue-50 rounded-lg"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-blue-700 border border-blue-200 hover:bg-blue-50 rounded-lg cursor-pointer"
                           >
                             Tukar
                           </button>
@@ -1502,137 +1929,13 @@ export const ScheduleManagerPanel: React.FC<{
         </form>
       </Modal>
 
-      {/* Modal: Edit Daily Shift */}
-      <Modal
-        open={Boolean(editTarget)}
-        onClose={() => setEditTarget(null)}
-        title="Edit Jadwal Shift Harian"
-        subtitle={
-          editTarget
-            ? `${students.find((s) => s.id === editTarget.studentId)?.name ?? editTarget.studentId} · Tanggal ${editTarget.date}`
-            : undefined
-        }
-      >
-        <form onSubmit={handleSaveEdit} className="space-y-4">
-          <label className="flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={editHoliday}
-              onChange={(e) => setEditHoliday(e.target.checked)}
-              className="w-4 h-4 accent-blue-700"
-            />
-            Tandai sebagai Hari Libur / Off Duty
-          </label>
-
-          {!editHoliday && (
-            <>
-              <div>
-                <label htmlFor="ed-shift" className="block text-xs font-semibold text-slate-700 mb-1">
-                  Nama Shift Lokasi
-                </label>
-                <select
-                  id="ed-shift"
-                  value={editShiftName}
-                  onChange={(e) => {
-                    const name = e.target.value;
-                    setEditShiftName(name);
-                    const preset = editShiftChoices.find((p) => p.name === name);
-                    if (preset) {
-                      setEditStart(preset.start);
-                      setEditEnd(preset.end);
-                    }
-                  }}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
-                >
-                  {editShiftChoices.map((p) => (
-                    <option key={p.name} value={p.name}>
-                      {p.name} ({p.start}–{p.end})
-                    </option>
-                  ))}
-                  {!editShiftChoices.some((p) => p.name === editShiftName) && (
-                    <option value={editShiftName}>{editShiftName}</option>
-                  )}
-                </select>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label htmlFor="ed-start" className="block text-xs font-semibold text-slate-700 mb-1">
-                    Jam Masuk
-                  </label>
-                  <input
-                    id="ed-start"
-                    type="time"
-                    value={editStart}
-                    onChange={(e) => setEditStart(e.target.value)}
-                    className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="ed-end" className="block text-xs font-semibold text-slate-700 mb-1">
-                    Jam Pulang
-                  </label>
-                  <input
-                    id="ed-end"
-                    type="time"
-                    value={editEnd}
-                    onChange={(e) => setEditEnd(e.target.value)}
-                    className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label htmlFor="ed-task" className="block text-xs font-semibold text-slate-700 mb-1">
-                  Peran Tugas Terjadwal
-                </label>
-                <select
-                  id="ed-task"
-                  value={editTaskRole}
-                  onChange={(e) => setEditTaskRole(e.target.value)}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
-                >
-                  {HOSPITALITY_TASK_ROLE_PRESETS.map((role) => (
-                    <option key={role} value={role}>
-                      {role}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </>
-          )}
-
-          <div>
-            <label htmlFor="ed-rsn" className="block text-xs font-semibold text-slate-700 mb-1">
-              Alasan Perubahan Jadwal
-            </label>
-            <input
-              id="ed-rsn"
-              type="text"
-              value={editReason}
-              onChange={(e) => setEditReason(e.target.value)}
-              placeholder="Contoh: Penyesuaian kebutuhan event banquet / rotasi departemen"
-              className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
-            />
-          </div>
-
-          <div className="flex justify-end gap-2 pt-2">
-            <button
-              type="button"
-              onClick={() => setEditTarget(null)}
-              className="px-4 py-2 text-xs font-semibold text-slate-700 border border-slate-300 rounded-lg"
-            >
-              Batal
-            </button>
-            <button
-              type="submit"
-              className="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg"
-            >
-              Simpan Perubahan Shift
-            </button>
-          </div>
-        </form>
-      </Modal>
+      {/* Unified Modal: Edit Absensi, Validasi Admin/Guru & Edit Shift */}
+      <MatrixAttendanceModal
+        target={matrixTarget}
+        shiftChoices={matrixShiftChoices}
+        onClose={() => setMatrixTarget(null)}
+        onFeedback={onFeedback}
+      />
 
       {/* Modal: Swap Two Shifts */}
       <Modal

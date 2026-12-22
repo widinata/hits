@@ -34,13 +34,13 @@ export interface RoleGuideSpec {
 export const ROLE_GUIDES: Record<RoleCode, RoleGuideSpec> = {
   siswa: {
     role: 'siswa',
-    roleTitle: 'Siswa Praktik Program HITS (v1.3)',
+    roleTitle: 'Siswa Praktik Program HITS (v1.4)',
     shortTitle: 'Siswa Praktik',
     tagline:
       'Presensi GPS 06:00–24:00 (radius maks. 250 m), jurnal periode 5 hari tanpa jam mulai, dan kalender kehadiran.',
     primaryGoal:
       'Mencatat kehadiran sah pada jam operasional 06:00–24:00 (wajib check-out agar tidak otomatis Alpa), mengirim jurnal per 5 hari sejak absensi pertama, dan berkoordinasi dengan Admin Tempat Praktik serta Guru Pembimbing.',
-    mindMapCenterTitle: 'Alur Praktik Siswa v1.3',
+    mindMapCenterTitle: 'Alur Praktik Siswa v1.4',
     mindMapCenterSubtitle: 'SMKN 1 Kubutambahan · HITS',
     branches: [
       {
@@ -170,13 +170,13 @@ export const ROLE_GUIDES: Record<RoleCode, RoleGuideSpec> = {
   },
   admin_industri: {
     role: 'admin_industri',
-    roleTitle: 'Admin Tempat Praktik / Mentor Industri (v1.3)',
+    roleTitle: 'Admin Tempat Praktik / Mentor Industri (v1.4)',
     shortTitle: 'Admin Industri',
     tagline:
       'Kelola profil & Google View lokasi, validasi berjenjang absen/jurnal 5 hari, serta buka kunci absen siswa (maks. 3x).',
     primaryGoal:
       'Mengelola identitas tempat praktik & ulasan Google View, mengedit penempatan/shift siswa di lokasinya, memvalidasi absen & jurnal 5 hari terlebih dahulu sebelum Guru, dan membantu buka kunci absen darurat maksimal 3x.',
-    mindMapCenterTitle: 'Kendali Admin Industri v1.3',
+    mindMapCenterTitle: 'Kendali Admin Industri v1.4',
     mindMapCenterSubtitle: 'Validasi & Profil Lokasi',
     branches: [
       {
@@ -302,13 +302,13 @@ export const ROLE_GUIDES: Record<RoleCode, RoleGuideSpec> = {
   },
   guru: {
     role: 'guru',
-    roleTitle: 'Guru Pembimbing Program HITS (v1.3)',
+    roleTitle: 'Guru Pembimbing Program HITS (v1.4)',
     shortTitle: 'Guru Pembimbing',
     tagline:
       'Daftarkan siswa bimbingan & penempatan, validasi berjenjang pasca-industri, jurnal kunjungan + rubrik 1–5, dan buka kunci 3x.',
     primaryGoal:
       'Mengelola daftar siswa bimbingan, menempatkan siswa ke lokasi praktik, melakukan kunjungan lapangan dengan penilaian observasi 1–5, memvalidasi absen & jurnal setelah Admin Industri, serta memantau Warning Center.',
-    mindMapCenterTitle: 'Supervisi Guru Pembimbing v1.3',
+    mindMapCenterTitle: 'Supervisi Guru Pembimbing v1.4',
     mindMapCenterSubtitle: 'Monitoring & Kunjungan Industri',
     branches: [
       {
@@ -433,13 +433,13 @@ export const ROLE_GUIDES: Record<RoleCode, RoleGuideSpec> = {
   },
   super_admin: {
     role: 'super_admin',
-    roleTitle: 'Super Admin Sekolah (v1.3)',
+    roleTitle: 'Super Admin Sekolah (v1.4)',
     shortTitle: 'Super Admin',
     tagline:
       'Tata kelola akun & peran uji coba, master lokasi GPS + Google View, buka kunci darurat, audit penuh, dan backup tahunan.',
     primaryGoal:
       'Mengendalikan keamanan akses pengguna, mengelola lokasi praktik (koordinat, radius maks. 250 m & Google View), mengawasi validasi berjenjang & penguncian jurnal, serta mengelola audit trail dan backup tahun ajaran.',
-    mindMapCenterTitle: 'Control Center Super Admin v1.3',
+    mindMapCenterTitle: 'Control Center Super Admin v1.4',
     mindMapCenterSubtitle: 'Tata Kelola & Keamanan Sistem',
     branches: [
       {

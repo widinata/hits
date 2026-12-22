@@ -21,11 +21,12 @@ import type {
   WarningItem,
 } from '../domain/types.ts';
 
-export function getTodayIsoDate(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
+export function getTodayIsoDate(now = new Date()): string {
+  // WITA (Asia/Makassar, UTC+8) without DST
+  const shifted = new Date(now.getTime() + 8 * 60 * 60 * 1000);
+  const y = shifted.getUTCFullYear();
+  const m = String(shifted.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(shifted.getUTCDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
 }
 

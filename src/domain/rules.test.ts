@@ -50,10 +50,13 @@ import {
   hasAdminValidatedJournal,
   hasTeacherValidatedJournal,
   matchesStudentSearchQuery,
+  isMatrixScheduleRows,
   normalizeBulkDivisionAssignments,
   normalizeEditableTaskRole,
+  normalizeHHmmInput,
   normalizeStudentNik,
   normalizeUniqueIdSelection,
+  parseMatrixMonthlyScheduleRows,
   resolveSuggestedTaskRole,
   validatePracticeRadiusMeters,
   validatePublicAttachmentLink,
@@ -978,7 +981,7 @@ test('classifyShiftCategory and getMonthDateColumns categorize shifts and build 
   const decCols = getMonthDateColumns('2026-12');
   assert.equal(decCols.length, 31);
   assert.equal(decCols[30].date, '2026-12-31');
-  assert.equal(APP_VERSION, '1.3');
+  assert.equal(APP_VERSION, '1.4');
   assert.equal(MAX_ATTENDANCE_RADIUS_METERS, 250);
 });
 
@@ -1844,4 +1847,129 @@ test('matchesStudentSearchQuery searches across name, NIK, NIS, class, location,
   assert.equal(matchesStudentSearchQuery(student, 'padma', extras), false);
   assert.equal(matchesStudentSearchQuery(student, '', extras), true);
 });
+
+test('v1.4 late check-in allows 09:30 and 11:00 for 08:00 shift and normalizes HH:mm inputs', () => {
+  assert.equal(normalizeHHmmInput('8:5'), '08:05');
+  assert.equal(normalizeHHmmInput('09.30'), '09:30');
+  assert.equal(normalizeHHmmInput('11:00:45'), '11:00');
+
+  // Late check-in at 09:30 for 08:00 shift must succeed with status Terlambat
+  const late0930 = evaluateGpsCheckIn({
+    studentLat: -8.69,
+    studentLng: 115.26,
+    locationLat: -8.69,
+    locationLng: 115.26,
+    radiusMeters: 150,
+    gpsAccuracyMeters: 15,
+    maxGpsAccuracyMeters: 80,
+    scheduledStartTime: '8:00',
+    checkInTime: '9:30',
+    lateGraceMinutes: 10,
+    hasActiveSchedule: true,
+    requireDynamicQr: false,
+  });
+  assert.equal(late0930.allowed, true);
+  assert.equal(late0930.attendanceStatus, 'Terlambat');
+
+  // Exact +3h boundary 11:00 must succeed with status Terlambat
+  const late1100 = evaluateGpsCheckIn({
+    studentLat: -8.69,
+    studentLng: 115.26,
+    locationLat: -8.69,
+    locationLng: 115.26,
+    radiusMeters: 150,
+    gpsAccuracyMeters: 15,
+    maxGpsAccuracyMeters: 80,
+    scheduledStartTime: '08:00',
+    checkInTime: '11:00',
+    lateGraceMinutes: 10,
+    hasActiveSchedule: true,
+    requireDynamicQr: false,
+  });
+  assert.equal(late1100.allowed, true);
+  assert.equal(late1100.attendanceStatus, 'Terlambat');
+
+  // Before daily window (01:30 WITA) must fail and include WITA time
+  const early0130 = evaluateGpsCheckIn({
+    studentLat: -8.69,
+    studentLng: 115.26,
+    locationLat: -8.69,
+    locationLng: 115.26,
+    radiusMeters: 150,
+    gpsAccuracyMeters: 15,
+    maxGpsAccuracyMeters: 80,
+    scheduledStartTime: '08:00',
+    checkInTime: '01:30',
+    lateGraceMinutes: 10,
+    hasActiveSchedule: true,
+    requireDynamicQr: false,
+  });
+  assert.equal(early0130.allowed, false);
+  assert.match(early0130.rejectionReason ?? '', /WITA/);
+  assert.match(early0130.rejectionReason ?? '', /01:30/);
+});
+
+test('v1.4 matrix Excel parser handles title rows, Tgl headers, numeric NIS, short codes, and duplicates', () => {
+  const rows = [
+    ['JADWAL SHIFT BULANAN HOTEL MAYA SANUR - DESEMBER 2026'],
+    ['NIS', 'Nama Siswa', 'Tgl 1', '2.0', '03/12/2026', '4', '5', '6', '7'],
+    ['20241001.0', 'Raka Pratama', 'P', 'M', 'S', 'L', '1', '2', '3'],
+    // Duplicate row for same student later in sheet — last value wins cleanly
+    ['20241001', 'Raka Pratama', '1', '', '', '4', '', '', ''],
+    ['Keterangan: 1=Pagi, 2=Middle, 3=Siang, 4=Libur'],
+  ];
+
+  assert.equal(isMatrixScheduleRows(rows), true);
+
+  const parsed = parseMatrixMonthlyScheduleRows({
+    rows,
+    yearMonth: '2026-12',
+    students: [
+      {
+        id: 'stu-1',
+        userId: 'u-1',
+        nis: '20241001',
+        name: 'Raka Pratama',
+        className: 'XII HITS 1',
+        major: 'Perhotelan',
+        teacherId: 'tch-1',
+      },
+    ],
+    placements: [
+      {
+        id: 'plc-1',
+        studentId: 'stu-1',
+        locationId: 'loc-1',
+        practiceAdminId: 'adm-1',
+        teacherId: 'tch-1',
+        startDate: '2026-12-01',
+        endDate: '2026-12-31',
+        practiceDays: [1, 2, 3, 4, 5, 6, 7],
+        shiftName: 'Shift 1 (Pagi)',
+        checkInStart: '07:00',
+        checkOutEnd: '15:00',
+        radiusMeters: 150,
+        status: 'Aktif',
+      },
+    ],
+    locationShifts: [
+      { id: 'sh-1', locationId: 'loc-1', shiftName: 'Shift Pagi', startTime: '07:30', endTime: '15:30' },
+      { id: 'sh-2', locationId: 'loc-1', shiftName: 'Middle Shift', startTime: '10:00', endTime: '18:00' },
+      { id: 'sh-3', locationId: 'loc-1', shiftName: 'Shift Siang', startTime: '14:00', endTime: '22:00' },
+    ],
+  });
+
+  assert.equal(parsed.errors.length, 0);
+  // Deduplicated to 7 days for stu-1 (2026-12-01..07)
+  assert.equal(parsed.validRows.length, 7);
+  const byDate = new Map(parsed.validRows.map((r) => [r.date, r]));
+  assert.equal(byDate.get('2026-12-01')?.startTime, '07:30');
+  assert.equal(byDate.get('2026-12-02')?.startTime, '10:00');
+  assert.equal(byDate.get('2026-12-03')?.startTime, '14:00');
+  assert.equal(byDate.get('2026-12-04')?.isHoliday, true);
+  assert.equal(byDate.get('2026-12-05')?.startTime, '07:30');
+  assert.equal(byDate.get('2026-12-06')?.startTime, '10:00');
+  assert.equal(byDate.get('2026-12-07')?.startTime, '14:00');
+});
+
 

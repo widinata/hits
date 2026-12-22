@@ -2,6 +2,7 @@ import * as XLSX from 'xlsx';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import {
+  isMatrixScheduleRows,
   MATRIX_SHIFT_CODES,
   resolveLocationShiftByCode,
   resolveShiftCodeFromSchedule,
@@ -115,7 +116,7 @@ export function parseSpreadsheetBufferToRows(buffer: ArrayBuffer | Uint8Array): 
 
 export async function parseSpreadsheetFile(
   file: File,
-  options?: { defaultRoleIfStudentSheet?: boolean }
+  options?: { defaultRoleIfStudentSheet?: boolean; preferScheduleSheet?: boolean }
 ): Promise<
   | { ok: true; csvText: string; rows: string[][]; rowCount: number; sheetName: string }
   | { ok: false; message: string }
@@ -135,30 +136,45 @@ export async function parseSpreadsheetFile(
 
   try {
     const ext = file.name.toLowerCase();
-    let rows: string[][] = [];
-    let sheetName = '';
-    if (ext.endsWith('.csv') || ext.endsWith('.txt')) {
-      const text = await file.text();
-      const wb = XLSX.read(text, { type: 'string', raw: false });
-      const firstName = wb.SheetNames[0];
-      sheetName = firstName ?? '';
-      const ws = firstName ? wb.Sheets[firstName] : undefined;
-      rows = ws
-        ? XLSX.utils
-            .sheet_to_json<unknown[]>(ws, { header: 1, defval: '' })
-            .map((r) => (Array.isArray(r) ? r.map((c) => String(c ?? '').trim()) : []))
-        : [];
-    } else {
-      const buffer = await file.arrayBuffer();
-      const wb = XLSX.read(buffer, { type: 'array', raw: false });
-      const firstName = wb.SheetNames[0];
-      sheetName = firstName ?? '';
-      const ws = firstName ? wb.Sheets[firstName] : undefined;
-      rows = ws
-        ? XLSX.utils
-            .sheet_to_json<unknown[]>(ws, { header: 1, defval: '' })
-            .map((r) => (Array.isArray(r) ? r.map((c) => String(c ?? '').trim()) : []))
-        : [];
+    const wb =
+      ext.endsWith('.csv') || ext.endsWith('.txt')
+        ? XLSX.read(await file.text(), { type: 'string', raw: false })
+        : XLSX.read(await file.arrayBuffer(), { type: 'array', raw: false });
+
+    const readSheetRows = (name: string): string[][] => {
+      const ws = wb.Sheets[name];
+      if (!ws) return [];
+      return XLSX.utils
+        .sheet_to_json<unknown[]>(ws, { header: 1, defval: '' })
+        .map((r) => (Array.isArray(r) ? r.map((c) => String(c ?? '').trim()) : []));
+    };
+
+    let sheetName = wb.SheetNames[0] ?? '';
+    let rows = sheetName ? readSheetRows(sheetName) : [];
+
+    if (options?.preferScheduleSheet && wb.SheetNames.length > 1) {
+      let chosenName = sheetName;
+      let chosenRows = rows;
+      for (const candidateName of wb.SheetNames) {
+        const lowerName = candidateName.toLowerCase();
+        if (lowerName.includes('kode shift') || lowerName.includes('panduan') || lowerName.includes('legend')) {
+          continue;
+        }
+        const candRows = readSheetRows(candidateName).filter((r) =>
+          r.some((cell) => cell.trim() !== '')
+        );
+        if (isMatrixScheduleRows(candRows)) {
+          chosenName = candidateName;
+          chosenRows = candRows;
+          break;
+        }
+        if (lowerName.includes('jadwal') && candRows.length > 1) {
+          chosenName = candidateName;
+          chosenRows = candRows;
+        }
+      }
+      sheetName = chosenName;
+      rows = chosenRows;
     }
 
     const nonEmpty = rows.filter((r) => r.some((cell) => cell.trim() !== ''));

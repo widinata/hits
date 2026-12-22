@@ -27,6 +27,7 @@ test('mutations barrel exposes all modular domain mutation functions cleanly', (
     'submitAttendanceCorrectionDb',
     'validateAttendanceAndEvaluateDb',
     'validateAttendanceByTeacherDb',
+    'manageAttendanceAndValidationDb',
     'reviewCorrectionRequestDb',
     'updateWarningStatusDb',
     'respondToWarningDb',
@@ -94,6 +95,11 @@ test('mutations barrel exposes all modular domain mutation functions cleanly', (
 test('shared mutation helpers generate formatted timestamps and consistent audit entries', () => {
   const hhmm = nowHHmm();
   assert.match(hhmm, /^\d{2}:\d{2}$/);
+
+  // 2026-12-21T01:30:00Z == 2026-12-21 09:30 WITA (UTC+8)
+  assert.equal(nowHHmm(new Date('2026-12-21T01:30:00Z')), '09:30');
+  // 2026-12-21T17:15:00Z == 2026-12-22 01:15 WITA (next day)
+  assert.equal(nowHHmm(new Date('2026-12-21T17:15:00Z')), '01:15');
 
   const iso = nowIso();
   assert.match(iso, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/);
@@ -383,5 +389,14 @@ test('runtimeSchemaSync defines idempotent migrations for all v1.3 tables and co
     googleViewUrl: 'javascript:alert(1)',
   });
   assert.equal(badGoogleViewUrl.ok, false);
+
+  const manageForbidden = await mutations.manageAttendanceAndValidationDb(siswa, {
+    studentId: 'stu-1',
+    date: '2026-12-21',
+    attendanceStatus: 'Hadir',
+  });
+  assert.equal(manageForbidden.ok, false);
+  assert.match(manageForbidden.message, /Admin Tempat Praktik|Guru Pembimbing|Super Admin/);
 });
+
 

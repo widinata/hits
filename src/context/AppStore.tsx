@@ -419,6 +419,26 @@ interface AppContextValue {
     reason?: string;
   }) => Promise<ActionResult>;
   deleteAttendanceRecord: (attendanceId: string, reason?: string) => Promise<ActionResult>;
+  manageAttendanceAndValidation: (input: {
+    attendanceId?: string | null;
+    studentId: string;
+    date: string;
+    shiftName?: string;
+    taskRole?: string;
+    checkInTime?: string | null;
+    checkOutTime?: string | null;
+    attendanceStatus: AttendanceStatus;
+    validationStatus?: AttendanceRecord['validationStatus'];
+    notes?: string;
+    adminVerdict?: 'Valid' | 'Perlu Klarifikasi' | 'Tidak Valid';
+    adminCheckOutVerdict?: 'Valid' | 'Tidak Valid' | 'Belum';
+    adminNotes?: string;
+    teacherVerdict?: 'Valid' | 'Perlu Pembinaan' | 'Ditolak';
+    teacherNotes?: string;
+    scores?: AttendanceValidation['scores'];
+    applyAdminValidation?: boolean;
+    applyTeacherValidation?: boolean;
+  }) => Promise<ActionResult>;
   updateDailyJournalRecord: (input: {
     journalId: string;
     date: string;
@@ -1418,6 +1438,10 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
     reason
   ) => apiAction(`/api/actions/attendance/${attendanceId}`, 'DELETE', { reason });
 
+  const manageAttendanceAndValidation: AppContextValue['manageAttendanceAndValidation'] = (
+    input
+  ) => apiAction('/api/actions/attendance/manage', 'POST', input);
+
   const updateDailyJournalRecord: AppContextValue['updateDailyJournalRecord'] = (input) =>
     apiAction(`/api/actions/journals/${input.journalId}`, 'PATCH', input);
 
@@ -1595,6 +1619,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
         validatePlacementByAdmin,
         updateAttendanceRecord,
         deleteAttendanceRecord,
+        manageAttendanceAndValidation,
         updateDailyJournalRecord,
         deleteDailyJournalRecord,
         updateValidationScore,

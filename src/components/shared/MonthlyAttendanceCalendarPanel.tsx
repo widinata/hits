@@ -21,6 +21,12 @@ export interface MonthlyAttendanceCalendarPanelProps {
   defaultMonth?: string;
   lockStudentId?: string;
   title?: string;
+  controlledMonth?: string;
+  onMonthChange?: (month: string) => void;
+  controlledStudentId?: string;
+  onStudentChange?: (studentId: string) => void;
+  actionLabel?: string;
+  onActionDay?: (studentId: string, date: string) => void;
 }
 
 const CATEGORY_STYLE: Record<
@@ -110,13 +116,19 @@ export const MonthlyAttendanceCalendarPanel: React.FC<
   defaultMonth,
   lockStudentId,
   title = 'Tampilan Absen Bulanan',
+  controlledMonth,
+  onMonthChange,
+  controlledStudentId,
+  onStudentChange,
+  actionLabel,
+  onActionDay,
 }) => {
   const initialMonth =
     defaultMonth ??
     attendanceRecords[0]?.date.slice(0, 7) ??
     new Date().toISOString().slice(0, 7);
 
-  const [month, setMonth] = useState(initialMonth);
+  const [internalMonth, setInternalMonth] = useState(initialMonth);
   const [selectedStudentId, setSelectedStudentId] = useState<string>(
     lockStudentId ?? students[0]?.id ?? ''
   );
@@ -124,7 +136,18 @@ export const MonthlyAttendanceCalendarPanel: React.FC<
     null
   );
 
-  const activeStudentId = lockStudentId || selectedStudentId || students[0]?.id || '';
+  const month = controlledMonth ?? internalMonth;
+  const setMonth = (next: string) => {
+    setInternalMonth(next);
+    onMonthChange?.(next);
+  };
+
+  const rawSelectedStudent = controlledStudentId ?? selectedStudentId;
+  const activeStudentId =
+    lockStudentId ||
+    (students.some((s) => s.id === rawSelectedStudent) ? rawSelectedStudent : '') ||
+    students[0]?.id ||
+    '';
   const activeStudent = students.find((s) => s.id === activeStudentId) ?? null;
 
   const days = useMemo(() => getMonthDateColumns(month), [month]);
@@ -209,6 +232,7 @@ export const MonthlyAttendanceCalendarPanel: React.FC<
               value={activeStudentId}
               onChange={(e) => {
                 setSelectedStudentId(e.target.value);
+                onStudentChange?.(e.target.value);
                 setSelectedDay(null);
               }}
               className="px-3 py-2 text-xs font-medium border border-slate-300 rounded-lg bg-white"
@@ -344,12 +368,23 @@ export const MonthlyAttendanceCalendarPanel: React.FC<
               <p className="text-slate-600">Keterangan: {selectedDay.note}</p>
             )}
           </div>
-          {(selectedDay.checkInTime || selectedDay.checkOutTime) && (
-            <div className="font-mono tabular-nums text-slate-800 whitespace-nowrap">
-              Datang: <strong>{selectedDay.checkInTime ?? '—'}</strong> · Pulang:{' '}
-              <strong>{selectedDay.checkOutTime ?? '—'}</strong>
-            </div>
-          )}
+          <div className="flex flex-wrap items-center gap-2.5">
+            {(selectedDay.checkInTime || selectedDay.checkOutTime) && (
+              <div className="font-mono tabular-nums text-slate-800 whitespace-nowrap">
+                Datang: <strong>{selectedDay.checkInTime ?? '—'}</strong> · Pulang:{' '}
+                <strong>{selectedDay.checkOutTime ?? '—'}</strong>
+              </div>
+            )}
+            {onActionDay && activeStudentId && (
+              <button
+                type="button"
+                onClick={() => onActionDay(activeStudentId, selectedDay.date)}
+                className="px-3 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg cursor-pointer whitespace-nowrap"
+              >
+                {actionLabel || 'Edit / Validasi Absen'}
+              </button>
+            )}
+          </div>
         </div>
       )}
     </section>

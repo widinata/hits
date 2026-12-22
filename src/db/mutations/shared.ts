@@ -1,6 +1,7 @@
 import { eq } from 'drizzle-orm';
 import type { NamedSupervisorReminder } from '../../domain/rules.ts';
 import type { ActivityLog, User } from '../../domain/types.ts';
+import { getWitaDateAndTime } from '../../lib/cronScheduler.ts';
 import { db } from '../index.ts';
 import { placements, practiceAdmins, students, teachers } from '../schema.ts';
 
@@ -13,12 +14,8 @@ export interface MutationResult {
   contactReminder?: NamedSupervisorReminder;
 }
 
-export function nowHHmm(): string {
-  const now = new Date();
-  return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(
-    2,
-    '0'
-  )}`;
+export function nowHHmm(now = new Date()): string {
+  return getWitaDateAndTime(now).witaTime;
 }
 
 export function nowIso(): string {

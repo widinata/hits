@@ -891,20 +891,53 @@ export async function importMonthlySchedulesDb(
       return { ok: false, message: 'Tidak ada baris jadwal valid yang dapat diimpor.' };
     }
 
-    const allPlacements = await db.select().from(placements);
-    const activePlacementByStudent = new Map(
-      allPlacements
-        .filter((p) => p.status === 'Aktif' || p.status === 'Menunggu Validasi Admin')
-        .map((p) => [p.studentId, p])
-    );
-
+    // Deduplicate incoming rows by (studentId, date) — last occurrence wins
+    const dedupMap = new Map<string, ParsedMonthlyScheduleRow>();
     for (const row of rows) {
+      if (!row?.studentId || !row?.date || !/^\d{4}-\d{2}-\d{2}$/.test(row.date)) continue;
+      dedupMap.set(`${row.studentId}::${row.date}`, {
+        ...row,
+        shiftName: String(row.shiftName ?? '').trim() || (row.isHoliday ? 'Libur' : 'Shift Praktik'),
+        startTime: row.isHoliday ? '00:00' : String(row.startTime ?? '07:00').trim(),
+        endTime: row.isHoliday ? '00:00' : String(row.endTime ?? '15:00').trim(),
+        taskRole: row.isHoliday ? 'Off Duty' : String(row.taskRole ?? '').trim() || 'Operasional Hospitality',
+        isHoliday: Boolean(row.isHoliday),
+      });
+    }
+    const cleanRows = Array.from(dedupMap.values());
+    if (cleanRows.length === 0) {
+      return { ok: false, message: 'Tidak ada baris jadwal dengan tanggal valid yang dapat diimpor.' };
+    }
+
+    const allPlacements = await db.select().from(placements);
+    // Prioritize 'Aktif' placements over 'Menunggu Validasi Admin' deterministically
+    const activePlacementByStudent = new Map<string, typeof allPlacements[number]>();
+    for (const p of allPlacements) {
+      if (p.status === 'Aktif') {
+        activePlacementByStudent.set(p.studentId, p);
+      } else if (
+        p.status === 'Menunggu Validasi Admin' &&
+        !activePlacementByStudent.has(p.studentId)
+      ) {
+        activePlacementByStudent.set(p.studentId, p);
+      }
+    }
+
+    const normalizedRows: ParsedMonthlyScheduleRow[] = [];
+    for (const row of cleanRows) {
       const activePlc = activePlacementByStudent.get(row.studentId);
       if (activePlc && activePlc.id !== row.placementId) {
-        return {
-          ok: false,
-          message: `Pencegahan double shift: ${row.studentName} saat ini aktif pada penempatan lain. Periksa kembali tempat aktif siswa sebelum memetakan jadwal.`,
-        };
+        // Check if incoming placementId is a stale/closed placement while student has a valid active one
+        const incomingPlc = allPlacements.find((p) => p.id === row.placementId);
+        if (incomingPlc && incomingPlc.locationId !== activePlc.locationId) {
+          return {
+            ok: false,
+            message: `Pencegahan double shift: ${row.studentName} saat ini aktif pada penempatan lain. Periksa kembali tempat aktif siswa sebelum memetakan jadwal.`,
+          };
+        }
+        normalizedRows.push({ ...row, placementId: activePlc.id });
+      } else {
+        normalizedRows.push(row);
       }
     }
 
@@ -919,7 +952,7 @@ export async function importMonthlySchedulesDb(
           (p) => p.locationId === padm.locationId
         );
         const allowedStu = new Set(ownPlacements.map((p) => p.studentId));
-        const invalidRow = rows.find((r) => !allowedStu.has(r.studentId));
+        const invalidRow = normalizedRows.find((r) => !allowedStu.has(r.studentId));
         if (invalidRow) {
           return {
             ok: false,
@@ -930,29 +963,38 @@ export async function importMonthlySchedulesDb(
     }
 
     const existingAll = await db.select().from(schedules);
+    const existingByKey = new Map<string, Array<typeof existingAll[number]>>();
+    for (const s of existingAll) {
+      const key = `${s.studentId}::${s.date}`;
+      const list = existingByKey.get(key) ?? [];
+      list.push(s);
+      existingByKey.set(key, list);
+    }
+
     let updatedCount = 0;
     let createdCount = 0;
+    let dedupedDbCount = 0;
 
-    for (const row of rows) {
-      const existing = existingAll.find(
-        (s) => s.studentId === row.studentId && s.date === row.date
-      );
-      if (existing) {
-        await db
-          .update(schedules)
-          .set({
-            placementId: row.placementId,
-            shiftName: row.shiftName,
-            startTime: row.startTime,
-            endTime: row.endTime,
-            taskRole: row.taskRole,
-            isHoliday: row.isHoliday,
-          })
-          .where(eq(schedules.id, existing.id));
+    const toUpdate: Array<{ id: string; row: ParsedMonthlyScheduleRow }> = [];
+    const toDeleteIds: string[] = [];
+    const toInsert: Array<typeof schedules.$inferInsert> = [];
+
+    for (const row of normalizedRows) {
+      const key = `${row.studentId}::${row.date}`;
+      const matches = existingByKey.get(key);
+      if (matches && matches.length > 0) {
+        const primary = matches[0];
+        toUpdate.push({ id: primary.id, row });
         updatedCount++;
+        // Clean up any pre-existing duplicate rows for the same (studentId, date)
+        for (let i = 1; i < matches.length; i++) {
+          toDeleteIds.push(matches[i].id);
+          dedupedDbCount++;
+        }
       } else {
-        await db.insert(schedules).values({
-          id: `sch-${row.studentId}-${row.date}-${Math.floor(Math.random() * 1000)}`,
+        const deterministicId = `sch-${row.studentId}-${row.date}`;
+        toInsert.push({
+          id: deterministicId,
           placementId: row.placementId,
           studentId: row.studentId,
           date: row.date,
@@ -966,14 +1008,54 @@ export async function importMonthlySchedulesDb(
       }
     }
 
-    const studentNames = Array.from(new Set(rows.map((r) => r.studentName))).slice(0, 3).join(', ');
+    await db.transaction(async (tx) => {
+      if (toDeleteIds.length > 0) {
+        for (let i = 0; i < toDeleteIds.length; i += 100) {
+          const chunk = toDeleteIds.slice(i, i + 100);
+          await tx.delete(schedules).where(inArray(schedules.id, chunk));
+        }
+      }
+
+      if (toInsert.length > 0) {
+        for (let i = 0; i < toInsert.length; i += 100) {
+          const chunk = toInsert.slice(i, i + 100);
+          await tx.insert(schedules).values(chunk).onConflictDoNothing();
+        }
+      }
+
+      // Parallelize updates in safe chunks inside the transaction to prevent timeouts
+      for (let i = 0; i < toUpdate.length; i += 25) {
+        const chunk = toUpdate.slice(i, i + 25);
+        await Promise.all(
+          chunk.map(({ id, row }) =>
+            tx
+              .update(schedules)
+              .set({
+                placementId: row.placementId,
+                shiftName: row.shiftName,
+                startTime: row.startTime,
+                endTime: row.endTime,
+                taskRole: row.taskRole,
+                isHoliday: row.isHoliday,
+              })
+              .where(eq(schedules.id, id))
+          )
+        );
+      }
+    });
+
+    const studentNames = Array.from(new Set(normalizedRows.map((r) => r.studentName)))
+      .slice(0, 3)
+      .join(', ');
     await insertActivityLog(
       buildAuditEntry(actor, {
         action: 'Pemetaan Jadwal Bulanan Siswa',
         module: 'Jadwal',
         recordId: sourceFileName || 'pemetaan_jadwal',
         beforeData: `${existingAll.length} total entri jadwal`,
-        afterData: `${rows.length} hari dipetakan (${createdCount} baru, ${updatedCount} diperbarui) · Siswa: ${studentNames}`,
+        afterData: `${normalizedRows.length} hari dipetakan (${createdCount} baru, ${updatedCount} diperbarui${
+          dedupedDbCount > 0 ? `, ${dedupedDbCount} duplikat dirapikan` : ''
+        }) · Siswa: ${studentNames}`,
         reason: `Pemetaan jadwal 1 bulan (${sourceFileName}) sebagai pedoman absen masuk & keluar`,
         result: 'Berhasil',
         isFlagged: true,
@@ -983,7 +1065,10 @@ export async function importMonthlySchedulesDb(
 
     return {
       ok: true,
-      message: `Berhasil memetakan ${rows.length} jadwal harian (${createdCount} baru, ${updatedCount} diperbarui).`,
+      count: normalizedRows.length,
+      message: `Berhasil memetakan ${normalizedRows.length} jadwal harian (${createdCount} baru, ${updatedCount} diperbarui${
+        dedupedDbCount > 0 ? `, ${dedupedDbCount} duplikat dirapikan` : ''
+      }).`,
     };
   } catch (error) {
     console.error('importMonthlySchedulesDb failed:', error);

@@ -652,11 +652,11 @@ var init_db = __esm({
 });
 
 // src/data/seedData.ts
-function getTodayIsoDate() {
-  const now = /* @__PURE__ */ new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, "0");
-  const d = String(now.getDate()).padStart(2, "0");
+function getTodayIsoDate(now = /* @__PURE__ */ new Date()) {
+  const shifted = new Date(now.getTime() + 8 * 60 * 60 * 1e3);
+  const y = shifted.getUTCFullYear();
+  const m = String(shifted.getUTCMonth() + 1).padStart(2, "0");
+  const d = String(shifted.getUTCDate()).padStart(2, "0");
   return `${y}-${m}-${d}`;
 }
 function addDaysIso(baseIso, offsetDays) {
@@ -1970,8 +1970,18 @@ function formatMinutesToHHmm(totalMinutes) {
   const m = String(norm % 60).padStart(2, "0");
   return `${h}:${m}`;
 }
+function normalizeHHmmInput(raw) {
+  const cleaned = String(raw ?? "").trim().replace(/\./g, ":");
+  const match = /^(\d{1,2}):(\d{1,2})(?::\d{1,2})?$/.exec(cleaned);
+  if (!match) return cleaned;
+  const h = Number(match[1]);
+  const m = Number(match[2]);
+  if (h > 24 || m > 59 || h === 24 && m > 0) return cleaned;
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+}
 function evaluateDailyAttendanceTimeWindow(hhmm) {
-  const match = /^(\d{2}):(\d{2})$/.exec((hhmm ?? "").trim());
+  const normalized = normalizeHHmmInput(hhmm);
+  const match = /^(\d{2}):(\d{2})$/.exec(normalized);
   if (!match) {
     return {
       valid: false,
@@ -1993,7 +2003,7 @@ function evaluateDailyAttendanceTimeWindow(hhmm) {
     return {
       valid: false,
       minutes: total,
-      error: "Absen harian hanya dibuka pukul 06:00\u201324:00."
+      error: "Absen harian hanya dibuka pukul 06:00\u201324:00 WITA."
     };
   }
   return { valid: true, minutes: total, error: null };
@@ -2070,15 +2080,17 @@ function evaluateGpsCheckIn(input) {
       rejectionReason: "Tidak ada jadwal praktik aktif pada tanggal ini."
     };
   }
-  const startMins = timeToMinutes(input.scheduledStartTime);
-  let actualMins = timeToMinutes(input.checkInTime);
+  const normalizedStart = normalizeHHmmInput(input.scheduledStartTime);
+  const normalizedCheckIn = normalizeHHmmInput(input.checkInTime);
+  const startMins = timeToMinutes(normalizedStart);
+  let actualMins = timeToMinutes(normalizedCheckIn);
   if (startMins < 180 && actualMins > 1200) {
     actualMins -= 1440;
   }
   const earliestAllowedMins = startMins - 60;
   const latestAllowedMins = startMins + 180;
   if (!dailyWindow.valid) {
-    const windowReason = actualMins < earliestAllowedMins ? `Absen harian dibuka pukul 06:00\u201324:00 dan maksimal 1 jam sebelum jadwal masuk (${formatMinutesToHHmm(earliestAllowedMins)}).` : dailyWindow.error;
+    const windowReason = actualMins < earliestAllowedMins && actualMins >= 0 && actualMins < DAILY_ATTENDANCE_MIN_MINUTES ? `Absen harian dibuka pukul 06:00\u201324:00 WITA dan mulai 1 jam sebelum jadwal masuk (${formatMinutesToHHmm(earliestAllowedMins)}). (Waktu tercatat sistem: ${normalizedCheckIn} WITA)` : dailyWindow.error;
     return {
       allowed: false,
       distanceMeters,
@@ -3252,7 +3264,7 @@ var init_rules = __esm({
       Resolved: ["Closed", "In Progress"],
       Closed: ["In Progress"]
     };
-    APP_VERSION = "1.3";
+    APP_VERSION = "1.4";
     DEFAULT_TEMP_PASSWORD = "hits2026";
     INDONESIAN_MONTHS = [
       "Januari",
@@ -5086,14 +5098,56 @@ var init_repository = __esm({
   }
 });
 
+// src/lib/cronScheduler.ts
+import crypto2 from "node:crypto";
+function getWitaDateAndTime(now = /* @__PURE__ */ new Date()) {
+  const witaMs = now.getTime() + 8 * 60 * 60 * 1e3;
+  const shifted = new Date(witaMs);
+  const witaDate = shifted.toISOString().slice(0, 10);
+  const hours = shifted.getUTCHours();
+  const minutes = shifted.getUTCMinutes();
+  const witaTime = `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
+  return {
+    witaDate,
+    witaTime,
+    witaMinutes: hours * 60 + minutes
+  };
+}
+function verifyCronRequestAuthorization(params) {
+  if (params.isAuthenticatedSuperAdmin) {
+    return { authorized: true };
+  }
+  const secret = (params.cronSecret ?? "").trim();
+  const rawAuth = Array.isArray(params.authorizationHeader) ? params.authorizationHeader[0] : params.authorizationHeader;
+  const bearerToken = typeof rawAuth === "string" && rawAuth.startsWith("Bearer ") ? rawAuth.slice("Bearer ".length).trim() : "";
+  if (secret) {
+    if (!bearerToken) {
+      return { authorized: false, reason: "Token CRON_SECRET diperlukan." };
+    }
+    const expectedBuf = Buffer.from(secret, "utf8");
+    const actualBuf = Buffer.from(bearerToken, "utf8");
+    if (expectedBuf.length !== actualBuf.length || !crypto2.timingSafeEqual(expectedBuf, actualBuf)) {
+      return { authorized: false, reason: "Token CRON_SECRET tidak cocok." };
+    }
+    return { authorized: true };
+  }
+  if (params.isDevMode) {
+    return { authorized: true };
+  }
+  return {
+    authorized: false,
+    reason: "CRON_SECRET belum dikonfigurasi dan pemanggil bukan Super Admin terautentikasi."
+  };
+}
+var init_cronScheduler = __esm({
+  "src/lib/cronScheduler.ts"() {
+  }
+});
+
 // src/db/mutations/shared.ts
 import { eq as eq2 } from "drizzle-orm";
-function nowHHmm() {
-  const now = /* @__PURE__ */ new Date();
-  return `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(
-    2,
-    "0"
-  )}`;
+function nowHHmm(now = /* @__PURE__ */ new Date()) {
+  return getWitaDateAndTime(now).witaTime;
 }
 function nowIso() {
   return (/* @__PURE__ */ new Date()).toISOString().slice(0, 19);
@@ -5181,6 +5235,7 @@ async function resolveStudentSupervisorsForReminder(studentId, placementHint) {
 }
 var init_shared = __esm({
   "src/db/mutations/shared.ts"() {
+    init_cronScheduler();
     init_db();
     init_schema();
   }
@@ -6076,6 +6131,179 @@ async function deleteValidationScoreDb(actor, validationId, reason) {
   } catch (error) {
     console.error("deleteValidationScoreDb failed:", error);
     throw new Error("Gagal menghapus data penilaian.", { cause: error });
+  }
+}
+async function manageAttendanceAndValidationDb(actor, input) {
+  try {
+    if (!["admin_industri", "guru", "super_admin"].includes(actor.role)) {
+      return {
+        ok: false,
+        message: "Hanya Admin Tempat Praktik, Guru Pembimbing, atau Super Admin yang dapat mengelola absensi."
+      };
+    }
+    const cleanDate = String(input.date ?? "").trim();
+    if (!input.studentId || !/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) {
+      return { ok: false, message: "Siswa dan tanggal absensi (YYYY-MM-DD) wajib valid." };
+    }
+    const [stu] = await db.select().from(students).where(eq3(students.id, input.studentId)).limit(1);
+    if (!stu) return { ok: false, message: "Data siswa tidak ditemukan." };
+    const stuPlacements = await db.select().from(placements).where(eq3(placements.studentId, input.studentId));
+    const activePlacement = stuPlacements.find((p) => p.status === "Aktif") ?? stuPlacements.find((p) => p.status === "Menunggu Validasi Admin") ?? stuPlacements[0];
+    let existingAtt;
+    if (input.attendanceId) {
+      const rows = await db.select().from(attendanceRecords).where(eq3(attendanceRecords.id, input.attendanceId)).limit(1);
+      existingAtt = rows[0];
+    }
+    if (!existingAtt) {
+      const rows = await db.select().from(attendanceRecords).where(
+        and2(
+          eq3(attendanceRecords.studentId, input.studentId),
+          eq3(attendanceRecords.date, cleanDate)
+        )
+      ).limit(1);
+      existingAtt = rows[0];
+    }
+    const targetLocationId = existingAtt?.locationId ?? activePlacement?.locationId;
+    const authCheck = await assertCanManageStudentRecord(actor, input.studentId, targetLocationId);
+    if (!authCheck.ok) return authCheck;
+    if (!existingAtt && !activePlacement) {
+      return {
+        ok: false,
+        message: "Siswa belum memiliki penempatan praktik untuk membuat catatan absensi baru."
+      };
+    }
+    const [schedule] = await db.select().from(schedules).where(and2(eq3(schedules.studentId, input.studentId), eq3(schedules.date, cleanDate))).limit(1);
+    const normTime = (raw) => {
+      if (raw === null || raw === void 0) return null;
+      const trimmed = String(raw).trim();
+      if (!trimmed) return null;
+      const normalized = normalizeHHmmInput(trimmed);
+      return /^\d{2}:\d{2}$/.test(normalized) ? normalized : null;
+    };
+    const nextCheckIn = input.checkInTime !== void 0 ? normTime(input.checkInTime) : existingAtt?.checkInTime ?? null;
+    const nextCheckOut = input.checkOutTime !== void 0 ? normTime(input.checkOutTime) : existingAtt?.checkOutTime ?? null;
+    if (input.checkInTime && String(input.checkInTime).trim() !== "" && nextCheckIn === null) {
+      return { ok: false, message: "Format jam masuk tidak valid (gunakan HH:mm)." };
+    }
+    if (input.checkOutTime && String(input.checkOutTime).trim() !== "" && nextCheckOut === null) {
+      return { ok: false, message: "Format jam pulang tidak valid (gunakan HH:mm)." };
+    }
+    const nextShiftName = String(input.shiftName ?? "").trim() || existingAtt?.shiftName || schedule?.shiftName || activePlacement?.shiftName || "Shift Praktik";
+    const nextTaskRole = String(input.taskRole ?? "").trim() || existingAtt?.taskRole || schedule?.taskRole || activePlacement?.assignedDivision || "Operasional Hospitality";
+    const nextNotes = String(input.notes ?? "").trim();
+    const nextAttendanceStatus = input.attendanceStatus;
+    let nextValidationStatus = input.validationStatus ?? existingAtt?.validationStatus ?? "Menunggu validasi";
+    const canAdminValidate = Boolean(input.applyAdminValidation) && (actor.role === "admin_industri" || actor.role === "super_admin");
+    const canTeacherValidate = Boolean(input.applyTeacherValidation) && (actor.role === "guru" || actor.role === "super_admin");
+    if (canAdminValidate && input.adminVerdict) {
+      nextValidationStatus = input.adminVerdict === "Tidak Valid" ? "Ditolak" : input.adminVerdict === "Perlu Klarifikasi" ? "Menunggu tindak lanjut guru" : "Valid";
+    }
+    if (canTeacherValidate && input.teacherVerdict) {
+      if (input.teacherVerdict === "Ditolak") {
+        nextValidationStatus = "Ditolak";
+      } else if (input.teacherVerdict === "Perlu Pembinaan") {
+        nextValidationStatus = "Menunggu tindak lanjut guru";
+      } else if (nextValidationStatus === "Menunggu validasi" || nextValidationStatus === "Menunggu tindak lanjut guru") {
+        nextValidationStatus = "Valid";
+      }
+    }
+    const attId = existingAtt?.id ?? `att-${input.studentId}-${cleanDate}-${Math.floor(Math.random() * 1e3)}`;
+    const isExternalTask = nextAttendanceStatus === "Tugas Luar";
+    if (existingAtt) {
+      await db.update(attendanceRecords).set({
+        shiftName: nextShiftName,
+        taskRole: nextTaskRole,
+        checkInTime: nextCheckIn,
+        checkOutTime: nextCheckOut,
+        attendanceStatus: nextAttendanceStatus,
+        validationStatus: nextValidationStatus,
+        overtimeNote: nextNotes || existingAtt.overtimeNote
+      }).where(eq3(attendanceRecords.id, existingAtt.id));
+    } else {
+      await db.insert(attendanceRecords).values({
+        id: attId,
+        studentId: input.studentId,
+        placementId: activePlacement.id,
+        locationId: activePlacement.locationId,
+        date: cleanDate,
+        shiftName: nextShiftName,
+        taskRole: nextTaskRole,
+        attendanceType: isExternalTask ? "tugas_luar" : "praktek_ditempat",
+        externalTaskDetail: isExternalTask && nextNotes ? nextNotes : null,
+        checkInTime: nextCheckIn,
+        checkOutTime: nextCheckOut,
+        checkOutStatus: nextCheckOut ? isExternalTask ? "Tugas Luar" : "Tepat Waktu" : null,
+        overtimeConfirmed: false,
+        overtimeMinutes: null,
+        overtimeNote: nextNotes || null,
+        checkInLat: null,
+        checkInLng: null,
+        checkInAccuracyMeters: null,
+        distanceMeters: null,
+        deviceInfo: `Input Manual (${actor.role})`,
+        qrVerified: false,
+        photoProofName: null,
+        attendanceStatus: nextAttendanceStatus,
+        validationStatus: nextValidationStatus,
+        incompleteWarning: false
+      });
+    }
+    if (canAdminValidate || canTeacherValidate) {
+      const [existingVal] = await db.select().from(attendanceValidations).where(eq3(attendanceValidations.attendanceId, attId)).limit(1);
+      const [padm] = actor.role === "admin_industri" ? await db.select().from(practiceAdmins).where(eq3(practiceAdmins.userId, actor.id)).limit(1) : [];
+      const [tch] = actor.role === "guru" ? await db.select().from(teachers).where(eq3(teachers.userId, actor.id)).limit(1) : [];
+      const safeScores = input.scores ?? existingVal?.scores ?? {
+        sikap: 4,
+        disiplin: 4,
+        keterampilan: 4,
+        inisiatif: 4
+      };
+      const cleanAdminNotes = (input.adminNotes ?? nextNotes ?? existingVal?.notes ?? "").trim();
+      const cleanTeacherNotes = (input.teacherNotes ?? nextNotes ?? existingVal?.teacherNotes ?? "").trim();
+      const nextValPayload = {
+        id: existingVal?.id ?? `val-${Date.now()}-${Math.floor(Math.random() * 1e3)}`,
+        attendanceId: attId,
+        validatorId: canAdminValidate ? padm?.id ?? actor.id : existingVal?.validatorId ?? "pending-admin",
+        checkInVerdict: canAdminValidate ? input.adminVerdict ?? existingVal?.checkInVerdict ?? "Valid" : existingVal?.checkInVerdict ?? "Valid",
+        checkOutVerdict: canAdminValidate ? input.adminCheckOutVerdict ?? (nextCheckOut ? "Valid" : "Belum") : existingVal?.checkOutVerdict ?? (nextCheckOut ? "Valid" : "Belum"),
+        finalAttendanceStatus: nextAttendanceStatus,
+        activityAlignment: existingVal?.activityAlignment ?? "Sesuai",
+        scores: safeScores,
+        notes: canAdminValidate ? cleanAdminNotes : existingVal?.notes ?? cleanAdminNotes,
+        followUpFlag: input.adminVerdict === "Tidak Valid" || input.teacherVerdict === "Ditolak" ? "Perlu perhatian" : input.adminVerdict === "Perlu Klarifikasi" || input.teacherVerdict === "Perlu Pembinaan" ? "Perlu bimbingan" : "Aman",
+        validatedAt: canAdminValidate ? nowIso() : existingVal?.validatedAt ?? nowIso(),
+        teacherValidatorId: canTeacherValidate ? tch?.id ?? actor.id : existingVal?.teacherValidatorId ?? null,
+        teacherValidatorName: canTeacherValidate ? tch?.name ?? actor.name : existingVal?.teacherValidatorName ?? null,
+        teacherVerdict: canTeacherValidate ? input.teacherVerdict ?? existingVal?.teacherVerdict ?? "Valid" : existingVal?.teacherVerdict ?? null,
+        teacherNotes: canTeacherValidate ? cleanTeacherNotes || null : existingVal?.teacherNotes ?? null,
+        teacherValidatedAt: canTeacherValidate ? nowIso() : existingVal?.teacherValidatedAt ?? null
+      };
+      if (existingVal) {
+        await db.update(attendanceValidations).set(nextValPayload).where(eq3(attendanceValidations.id, existingVal.id));
+      } else {
+        await db.insert(attendanceValidations).values(nextValPayload);
+      }
+    }
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: existingAtt ? `Edit & Validasi Absensi (${stu.name})` : `Input & Validasi Absensi (${stu.name})`,
+        module: "Absensi",
+        recordId: attId,
+        beforeData: existingAtt ? `${existingAtt.date} \xB7 ${existingAtt.checkInTime ?? "-"}\u2013${existingAtt.checkOutTime ?? "-"} \xB7 ${existingAtt.attendanceStatus} (${existingAtt.validationStatus})` : `Belum ada catatan absen pada ${cleanDate}`,
+        afterData: `${cleanDate} \xB7 ${nextCheckIn ?? "-"}\u2013${nextCheckOut ?? "-"} \xB7 ${nextAttendanceStatus} (${nextValidationStatus})${canAdminValidate ? ` \xB7 Admin:${input.adminVerdict ?? "Valid"}` : ""}${canTeacherValidate ? ` \xB7 Guru:${input.teacherVerdict ?? "Valid"}` : ""}`,
+        reason: nextNotes || input.adminNotes || input.teacherNotes || "Pengelolaan absensi dari Matriks Shift & Kehadiran",
+        result: "Berhasil",
+        isFlagged: true,
+        flagLabel: "Edit & Validasi Matriks"
+      })
+    );
+    return {
+      ok: true,
+      message: `Data absensi ${stu.name} tanggal ${cleanDate} (${nextAttendanceStatus} \xB7 ${nextValidationStatus}) berhasil disimpan.`
+    };
+  } catch (error) {
+    console.error("manageAttendanceAndValidationDb failed:", error);
+    throw new Error("Gagal menyimpan data absensi & validasi.", { cause: error });
   }
 }
 var init_attendance = __esm({
@@ -7266,17 +7494,45 @@ async function importMonthlySchedulesDb(actor, rows, sourceFileName) {
     if (rows.length === 0) {
       return { ok: false, message: "Tidak ada baris jadwal valid yang dapat diimpor." };
     }
-    const allPlacements = await db.select().from(placements);
-    const activePlacementByStudent = new Map(
-      allPlacements.filter((p) => p.status === "Aktif" || p.status === "Menunggu Validasi Admin").map((p) => [p.studentId, p])
-    );
+    const dedupMap = /* @__PURE__ */ new Map();
     for (const row of rows) {
+      if (!row?.studentId || !row?.date || !/^\d{4}-\d{2}-\d{2}$/.test(row.date)) continue;
+      dedupMap.set(`${row.studentId}::${row.date}`, {
+        ...row,
+        shiftName: String(row.shiftName ?? "").trim() || (row.isHoliday ? "Libur" : "Shift Praktik"),
+        startTime: row.isHoliday ? "00:00" : String(row.startTime ?? "07:00").trim(),
+        endTime: row.isHoliday ? "00:00" : String(row.endTime ?? "15:00").trim(),
+        taskRole: row.isHoliday ? "Off Duty" : String(row.taskRole ?? "").trim() || "Operasional Hospitality",
+        isHoliday: Boolean(row.isHoliday)
+      });
+    }
+    const cleanRows = Array.from(dedupMap.values());
+    if (cleanRows.length === 0) {
+      return { ok: false, message: "Tidak ada baris jadwal dengan tanggal valid yang dapat diimpor." };
+    }
+    const allPlacements = await db.select().from(placements);
+    const activePlacementByStudent = /* @__PURE__ */ new Map();
+    for (const p of allPlacements) {
+      if (p.status === "Aktif") {
+        activePlacementByStudent.set(p.studentId, p);
+      } else if (p.status === "Menunggu Validasi Admin" && !activePlacementByStudent.has(p.studentId)) {
+        activePlacementByStudent.set(p.studentId, p);
+      }
+    }
+    const normalizedRows = [];
+    for (const row of cleanRows) {
       const activePlc = activePlacementByStudent.get(row.studentId);
       if (activePlc && activePlc.id !== row.placementId) {
-        return {
-          ok: false,
-          message: `Pencegahan double shift: ${row.studentName} saat ini aktif pada penempatan lain. Periksa kembali tempat aktif siswa sebelum memetakan jadwal.`
-        };
+        const incomingPlc = allPlacements.find((p) => p.id === row.placementId);
+        if (incomingPlc && incomingPlc.locationId !== activePlc.locationId) {
+          return {
+            ok: false,
+            message: `Pencegahan double shift: ${row.studentName} saat ini aktif pada penempatan lain. Periksa kembali tempat aktif siswa sebelum memetakan jadwal.`
+          };
+        }
+        normalizedRows.push({ ...row, placementId: activePlc.id });
+      } else {
+        normalizedRows.push(row);
       }
     }
     if (actor.role === "admin_industri") {
@@ -7286,7 +7542,7 @@ async function importMonthlySchedulesDb(actor, rows, sourceFileName) {
           (p) => p.locationId === padm.locationId
         );
         const allowedStu = new Set(ownPlacements.map((p) => p.studentId));
-        const invalidRow = rows.find((r) => !allowedStu.has(r.studentId));
+        const invalidRow = normalizedRows.find((r) => !allowedStu.has(r.studentId));
         if (invalidRow) {
           return {
             ok: false,
@@ -7296,25 +7552,34 @@ async function importMonthlySchedulesDb(actor, rows, sourceFileName) {
       }
     }
     const existingAll = await db.select().from(schedules);
+    const existingByKey = /* @__PURE__ */ new Map();
+    for (const s of existingAll) {
+      const key = `${s.studentId}::${s.date}`;
+      const list = existingByKey.get(key) ?? [];
+      list.push(s);
+      existingByKey.set(key, list);
+    }
     let updatedCount = 0;
     let createdCount = 0;
-    for (const row of rows) {
-      const existing = existingAll.find(
-        (s) => s.studentId === row.studentId && s.date === row.date
-      );
-      if (existing) {
-        await db.update(schedules).set({
-          placementId: row.placementId,
-          shiftName: row.shiftName,
-          startTime: row.startTime,
-          endTime: row.endTime,
-          taskRole: row.taskRole,
-          isHoliday: row.isHoliday
-        }).where(eq5(schedules.id, existing.id));
+    let dedupedDbCount = 0;
+    const toUpdate = [];
+    const toDeleteIds = [];
+    const toInsert = [];
+    for (const row of normalizedRows) {
+      const key = `${row.studentId}::${row.date}`;
+      const matches = existingByKey.get(key);
+      if (matches && matches.length > 0) {
+        const primary = matches[0];
+        toUpdate.push({ id: primary.id, row });
         updatedCount++;
+        for (let i = 1; i < matches.length; i++) {
+          toDeleteIds.push(matches[i].id);
+          dedupedDbCount++;
+        }
       } else {
-        await db.insert(schedules).values({
-          id: `sch-${row.studentId}-${row.date}-${Math.floor(Math.random() * 1e3)}`,
+        const deterministicId = `sch-${row.studentId}-${row.date}`;
+        toInsert.push({
+          id: deterministicId,
           placementId: row.placementId,
           studentId: row.studentId,
           date: row.date,
@@ -7327,14 +7592,43 @@ async function importMonthlySchedulesDb(actor, rows, sourceFileName) {
         createdCount++;
       }
     }
-    const studentNames = Array.from(new Set(rows.map((r) => r.studentName))).slice(0, 3).join(", ");
+    await db.transaction(async (tx) => {
+      if (toDeleteIds.length > 0) {
+        for (let i = 0; i < toDeleteIds.length; i += 100) {
+          const chunk = toDeleteIds.slice(i, i + 100);
+          await tx.delete(schedules).where(inArray4(schedules.id, chunk));
+        }
+      }
+      if (toInsert.length > 0) {
+        for (let i = 0; i < toInsert.length; i += 100) {
+          const chunk = toInsert.slice(i, i + 100);
+          await tx.insert(schedules).values(chunk).onConflictDoNothing();
+        }
+      }
+      for (let i = 0; i < toUpdate.length; i += 25) {
+        const chunk = toUpdate.slice(i, i + 25);
+        await Promise.all(
+          chunk.map(
+            ({ id, row }) => tx.update(schedules).set({
+              placementId: row.placementId,
+              shiftName: row.shiftName,
+              startTime: row.startTime,
+              endTime: row.endTime,
+              taskRole: row.taskRole,
+              isHoliday: row.isHoliday
+            }).where(eq5(schedules.id, id))
+          )
+        );
+      }
+    });
+    const studentNames = Array.from(new Set(normalizedRows.map((r) => r.studentName))).slice(0, 3).join(", ");
     await insertActivityLog(
       buildAuditEntry(actor, {
         action: "Pemetaan Jadwal Bulanan Siswa",
         module: "Jadwal",
         recordId: sourceFileName || "pemetaan_jadwal",
         beforeData: `${existingAll.length} total entri jadwal`,
-        afterData: `${rows.length} hari dipetakan (${createdCount} baru, ${updatedCount} diperbarui) \xB7 Siswa: ${studentNames}`,
+        afterData: `${normalizedRows.length} hari dipetakan (${createdCount} baru, ${updatedCount} diperbarui${dedupedDbCount > 0 ? `, ${dedupedDbCount} duplikat dirapikan` : ""}) \xB7 Siswa: ${studentNames}`,
         reason: `Pemetaan jadwal 1 bulan (${sourceFileName}) sebagai pedoman absen masuk & keluar`,
         result: "Berhasil",
         isFlagged: true,
@@ -7343,7 +7637,8 @@ async function importMonthlySchedulesDb(actor, rows, sourceFileName) {
     );
     return {
       ok: true,
-      message: `Berhasil memetakan ${rows.length} jadwal harian (${createdCount} baru, ${updatedCount} diperbarui).`
+      count: normalizedRows.length,
+      message: `Berhasil memetakan ${normalizedRows.length} jadwal harian (${createdCount} baru, ${updatedCount} diperbarui${dedupedDbCount > 0 ? `, ${dedupedDbCount} duplikat dirapikan` : ""}).`
     };
   } catch (error) {
     console.error("importMonthlySchedulesDb failed:", error);
@@ -9326,39 +9621,6 @@ var init_mutations = __esm({
   }
 });
 
-// src/lib/cronScheduler.ts
-import crypto2 from "node:crypto";
-function verifyCronRequestAuthorization(params) {
-  if (params.isAuthenticatedSuperAdmin) {
-    return { authorized: true };
-  }
-  const secret = (params.cronSecret ?? "").trim();
-  const rawAuth = Array.isArray(params.authorizationHeader) ? params.authorizationHeader[0] : params.authorizationHeader;
-  const bearerToken = typeof rawAuth === "string" && rawAuth.startsWith("Bearer ") ? rawAuth.slice("Bearer ".length).trim() : "";
-  if (secret) {
-    if (!bearerToken) {
-      return { authorized: false, reason: "Token CRON_SECRET diperlukan." };
-    }
-    const expectedBuf = Buffer.from(secret, "utf8");
-    const actualBuf = Buffer.from(bearerToken, "utf8");
-    if (expectedBuf.length !== actualBuf.length || !crypto2.timingSafeEqual(expectedBuf, actualBuf)) {
-      return { authorized: false, reason: "Token CRON_SECRET tidak cocok." };
-    }
-    return { authorized: true };
-  }
-  if (params.isDevMode) {
-    return { authorized: true };
-  }
-  return {
-    authorized: false,
-    reason: "CRON_SECRET belum dikonfigurasi dan pemanggil bukan Super Admin terautentikasi."
-  };
-}
-var init_cronScheduler = __esm({
-  "src/lib/cronScheduler.ts"() {
-  }
-});
-
 // src/lib/rateLimit.ts
 function extractClientIp(req) {
   const fwdHeader = req.headers?.["x-forwarded-for"];
@@ -10663,7 +10925,7 @@ function createApiApp() {
             redirect: "manual",
             signal: controller.signal,
             headers: {
-              "User-Agent": "SimaPraktik-HITS/1.3 (LocationResolver)",
+              "User-Agent": "SimaPraktik-HITS/1.4 (LocationResolver)",
               Accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1"
             }
           });
@@ -11070,6 +11332,16 @@ function createApiApp() {
       }
     }
   );
+  app.post("/api/actions/attendance/manage", requireAuth, async (req, res) => {
+    const actor = requireRole(req, res, ["guru", "admin_industri", "super_admin"]);
+    if (!actor) return;
+    try {
+      const result = await manageAttendanceAndValidationDb(actor, req.body);
+      return await sendMutationWithState(actor, res, result);
+    } catch (error) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
   app.patch("/api/actions/attendance/:id", requireAuth, async (req, res) => {
     const actor = requireRole(req, res, ["guru", "admin_industri", "super_admin"]);
     if (!actor) return;

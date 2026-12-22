@@ -10,6 +10,7 @@ import {
   MAX_ATTENDANCE_RADIUS_METERS,
   MAX_JOURNAL_UNLOCK_COUNT,
   normalizeEditableTaskRole,
+  normalizeHHmmInput,
 } from '../../domain/rules.ts';
 import type {
   AttendanceCorrection,
@@ -1466,4 +1467,346 @@ export async function deleteValidationScoreDb(
     throw new Error('Gagal menghapus data penilaian.', { cause: error });
   }
 }
+
+export async function manageAttendanceAndValidationDb(
+  actor: User,
+  input: {
+    attendanceId?: string | null;
+    studentId: string;
+    date: string;
+    shiftName?: string;
+    taskRole?: string;
+    checkInTime?: string | null;
+    checkOutTime?: string | null;
+    attendanceStatus: AttendanceStatus;
+    validationStatus?: AttendanceRecord['validationStatus'];
+    notes?: string;
+    adminVerdict?: 'Valid' | 'Perlu Klarifikasi' | 'Tidak Valid';
+    adminCheckOutVerdict?: 'Valid' | 'Tidak Valid' | 'Belum';
+    adminNotes?: string;
+    teacherVerdict?: 'Valid' | 'Perlu Pembinaan' | 'Ditolak';
+    teacherNotes?: string;
+    scores?: AttendanceValidation['scores'];
+    applyAdminValidation?: boolean;
+    applyTeacherValidation?: boolean;
+  }
+): Promise<MutationResult> {
+  try {
+    if (!['admin_industri', 'guru', 'super_admin'].includes(actor.role)) {
+      return {
+        ok: false,
+        message: 'Hanya Admin Tempat Praktik, Guru Pembimbing, atau Super Admin yang dapat mengelola absensi.',
+      };
+    }
+
+    const cleanDate = String(input.date ?? '').trim();
+    if (!input.studentId || !/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) {
+      return { ok: false, message: 'Siswa dan tanggal absensi (YYYY-MM-DD) wajib valid.' };
+    }
+
+    const [stu] = await db
+      .select()
+      .from(students)
+      .where(eq(students.id, input.studentId))
+      .limit(1);
+    if (!stu) return { ok: false, message: 'Data siswa tidak ditemukan.' };
+
+    const stuPlacements = await db
+      .select()
+      .from(placements)
+      .where(eq(placements.studentId, input.studentId));
+    const activePlacement =
+      stuPlacements.find((p) => p.status === 'Aktif') ??
+      stuPlacements.find((p) => p.status === 'Menunggu Validasi Admin') ??
+      stuPlacements[0];
+
+    let existingAtt: typeof attendanceRecords.$inferSelect | undefined;
+    if (input.attendanceId) {
+      const rows = await db
+        .select()
+        .from(attendanceRecords)
+        .where(eq(attendanceRecords.id, input.attendanceId))
+        .limit(1);
+      existingAtt = rows[0];
+    }
+    if (!existingAtt) {
+      const rows = await db
+        .select()
+        .from(attendanceRecords)
+        .where(
+          and(
+            eq(attendanceRecords.studentId, input.studentId),
+            eq(attendanceRecords.date, cleanDate)
+          )
+        )
+        .limit(1);
+      existingAtt = rows[0];
+    }
+
+    const targetLocationId = existingAtt?.locationId ?? activePlacement?.locationId;
+    const authCheck = await assertCanManageStudentRecord(actor, input.studentId, targetLocationId);
+    if (!authCheck.ok) return authCheck;
+
+    if (!existingAtt && !activePlacement) {
+      return {
+        ok: false,
+        message: 'Siswa belum memiliki penempatan praktik untuk membuat catatan absensi baru.',
+      };
+    }
+
+    const [schedule] = await db
+      .select()
+      .from(schedules)
+      .where(and(eq(schedules.studentId, input.studentId), eq(schedules.date, cleanDate)))
+      .limit(1);
+
+    const normTime = (raw: string | null | undefined): string | null => {
+      if (raw === null || raw === undefined) return null;
+      const trimmed = String(raw).trim();
+      if (!trimmed) return null;
+      const normalized = normalizeHHmmInput(trimmed);
+      return /^\d{2}:\d{2}$/.test(normalized) ? normalized : null;
+    };
+
+    const nextCheckIn =
+      input.checkInTime !== undefined
+        ? normTime(input.checkInTime)
+        : existingAtt?.checkInTime ?? null;
+    const nextCheckOut =
+      input.checkOutTime !== undefined
+        ? normTime(input.checkOutTime)
+        : existingAtt?.checkOutTime ?? null;
+
+    if (
+      input.checkInTime &&
+      String(input.checkInTime).trim() !== '' &&
+      nextCheckIn === null
+    ) {
+      return { ok: false, message: 'Format jam masuk tidak valid (gunakan HH:mm).' };
+    }
+    if (
+      input.checkOutTime &&
+      String(input.checkOutTime).trim() !== '' &&
+      nextCheckOut === null
+    ) {
+      return { ok: false, message: 'Format jam pulang tidak valid (gunakan HH:mm).' };
+    }
+
+    const nextShiftName =
+      String(input.shiftName ?? '').trim() ||
+      existingAtt?.shiftName ||
+      schedule?.shiftName ||
+      activePlacement?.shiftName ||
+      'Shift Praktik';
+    const nextTaskRole =
+      String(input.taskRole ?? '').trim() ||
+      existingAtt?.taskRole ||
+      schedule?.taskRole ||
+      activePlacement?.assignedDivision ||
+      'Operasional Hospitality';
+    const nextNotes = String(input.notes ?? '').trim();
+    const nextAttendanceStatus = input.attendanceStatus;
+
+    let nextValidationStatus: AttendanceRecord['validationStatus'] =
+      input.validationStatus ??
+      (existingAtt?.validationStatus as AttendanceRecord['validationStatus'] | undefined) ??
+      'Menunggu validasi';
+
+    const canAdminValidate =
+      Boolean(input.applyAdminValidation) &&
+      (actor.role === 'admin_industri' || actor.role === 'super_admin');
+    const canTeacherValidate =
+      Boolean(input.applyTeacherValidation) &&
+      (actor.role === 'guru' || actor.role === 'super_admin');
+
+    if (canAdminValidate && input.adminVerdict) {
+      nextValidationStatus =
+        input.adminVerdict === 'Tidak Valid'
+          ? 'Ditolak'
+          : input.adminVerdict === 'Perlu Klarifikasi'
+          ? 'Menunggu tindak lanjut guru'
+          : 'Valid';
+    }
+    if (canTeacherValidate && input.teacherVerdict) {
+      if (input.teacherVerdict === 'Ditolak') {
+        nextValidationStatus = 'Ditolak';
+      } else if (input.teacherVerdict === 'Perlu Pembinaan') {
+        nextValidationStatus = 'Menunggu tindak lanjut guru';
+      } else if (
+        nextValidationStatus === 'Menunggu validasi' ||
+        nextValidationStatus === 'Menunggu tindak lanjut guru'
+      ) {
+        nextValidationStatus = 'Valid';
+      }
+    }
+
+    const attId = existingAtt?.id ?? `att-${input.studentId}-${cleanDate}-${Math.floor(Math.random() * 1000)}`;
+    const isExternalTask = nextAttendanceStatus === 'Tugas Luar';
+
+    if (existingAtt) {
+      await db
+        .update(attendanceRecords)
+        .set({
+          shiftName: nextShiftName,
+          taskRole: nextTaskRole,
+          checkInTime: nextCheckIn,
+          checkOutTime: nextCheckOut,
+          attendanceStatus: nextAttendanceStatus,
+          validationStatus: nextValidationStatus,
+          overtimeNote: nextNotes || existingAtt.overtimeNote,
+        })
+        .where(eq(attendanceRecords.id, existingAtt.id));
+    } else {
+      await db.insert(attendanceRecords).values({
+        id: attId,
+        studentId: input.studentId,
+        placementId: activePlacement!.id,
+        locationId: activePlacement!.locationId,
+        date: cleanDate,
+        shiftName: nextShiftName,
+        taskRole: nextTaskRole,
+        attendanceType: isExternalTask ? 'tugas_luar' : 'praktek_ditempat',
+        externalTaskDetail: isExternalTask && nextNotes ? nextNotes : null,
+        checkInTime: nextCheckIn,
+        checkOutTime: nextCheckOut,
+        checkOutStatus: nextCheckOut
+          ? isExternalTask
+            ? 'Tugas Luar'
+            : 'Tepat Waktu'
+          : null,
+        overtimeConfirmed: false,
+        overtimeMinutes: null,
+        overtimeNote: nextNotes || null,
+        checkInLat: null,
+        checkInLng: null,
+        checkInAccuracyMeters: null,
+        distanceMeters: null,
+        deviceInfo: `Input Manual (${actor.role})`,
+        qrVerified: false,
+        photoProofName: null,
+        attendanceStatus: nextAttendanceStatus,
+        validationStatus: nextValidationStatus,
+        incompleteWarning: false,
+      });
+    }
+
+    if (canAdminValidate || canTeacherValidate) {
+      const [existingVal] = await db
+        .select()
+        .from(attendanceValidations)
+        .where(eq(attendanceValidations.attendanceId, attId))
+        .limit(1);
+
+      const [padm] =
+        actor.role === 'admin_industri'
+          ? await db
+              .select()
+              .from(practiceAdmins)
+              .where(eq(practiceAdmins.userId, actor.id))
+              .limit(1)
+          : [];
+      const [tch] =
+        actor.role === 'guru'
+          ? await db
+              .select()
+              .from(teachers)
+              .where(eq(teachers.userId, actor.id))
+              .limit(1)
+          : [];
+
+      const safeScores = input.scores ?? existingVal?.scores ?? {
+        sikap: 4,
+        disiplin: 4,
+        keterampilan: 4,
+        inisiatif: 4,
+      };
+      const cleanAdminNotes = (input.adminNotes ?? nextNotes ?? existingVal?.notes ?? '').trim();
+      const cleanTeacherNotes = (
+        input.teacherNotes ??
+        nextNotes ??
+        existingVal?.teacherNotes ??
+        ''
+      ).trim();
+
+      const nextValPayload: typeof attendanceValidations.$inferInsert = {
+        id: existingVal?.id ?? `val-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        attendanceId: attId,
+        validatorId: canAdminValidate
+          ? padm?.id ?? actor.id
+          : existingVal?.validatorId ?? 'pending-admin',
+        checkInVerdict: canAdminValidate
+          ? input.adminVerdict ?? (existingVal?.checkInVerdict as 'Valid') ?? 'Valid'
+          : (existingVal?.checkInVerdict as 'Valid') ?? 'Valid',
+        checkOutVerdict: canAdminValidate
+          ? input.adminCheckOutVerdict ?? (nextCheckOut ? 'Valid' : 'Belum')
+          : existingVal?.checkOutVerdict ?? (nextCheckOut ? 'Valid' : 'Belum'),
+        finalAttendanceStatus: nextAttendanceStatus,
+        activityAlignment: existingVal?.activityAlignment ?? 'Sesuai',
+        scores: safeScores,
+        notes: canAdminValidate ? cleanAdminNotes : existingVal?.notes ?? cleanAdminNotes,
+        followUpFlag:
+          input.adminVerdict === 'Tidak Valid' || input.teacherVerdict === 'Ditolak'
+            ? 'Perlu perhatian'
+            : input.adminVerdict === 'Perlu Klarifikasi' ||
+              input.teacherVerdict === 'Perlu Pembinaan'
+            ? 'Perlu bimbingan'
+            : 'Aman',
+        validatedAt: canAdminValidate ? nowIso() : existingVal?.validatedAt ?? nowIso(),
+        teacherValidatorId: canTeacherValidate
+          ? tch?.id ?? actor.id
+          : existingVal?.teacherValidatorId ?? null,
+        teacherValidatorName: canTeacherValidate
+          ? tch?.name ?? actor.name
+          : existingVal?.teacherValidatorName ?? null,
+        teacherVerdict: canTeacherValidate
+          ? input.teacherVerdict ?? (existingVal?.teacherVerdict as 'Valid') ?? 'Valid'
+          : existingVal?.teacherVerdict ?? null,
+        teacherNotes: canTeacherValidate
+          ? cleanTeacherNotes || null
+          : existingVal?.teacherNotes ?? null,
+        teacherValidatedAt: canTeacherValidate
+          ? nowIso()
+          : existingVal?.teacherValidatedAt ?? null,
+      };
+
+      if (existingVal) {
+        await db
+          .update(attendanceValidations)
+          .set(nextValPayload)
+          .where(eq(attendanceValidations.id, existingVal.id));
+      } else {
+        await db.insert(attendanceValidations).values(nextValPayload);
+      }
+    }
+
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: existingAtt
+          ? `Edit & Validasi Absensi (${stu.name})`
+          : `Input & Validasi Absensi (${stu.name})`,
+        module: 'Absensi',
+        recordId: attId,
+        beforeData: existingAtt
+          ? `${existingAtt.date} · ${existingAtt.checkInTime ?? '-'}–${existingAtt.checkOutTime ?? '-'} · ${existingAtt.attendanceStatus} (${existingAtt.validationStatus})`
+          : `Belum ada catatan absen pada ${cleanDate}`,
+        afterData: `${cleanDate} · ${nextCheckIn ?? '-'}–${nextCheckOut ?? '-'} · ${nextAttendanceStatus} (${nextValidationStatus})${
+          canAdminValidate ? ` · Admin:${input.adminVerdict ?? 'Valid'}` : ''
+        }${canTeacherValidate ? ` · Guru:${input.teacherVerdict ?? 'Valid'}` : ''}`,
+        reason: nextNotes || input.adminNotes || input.teacherNotes || 'Pengelolaan absensi dari Matriks Shift & Kehadiran',
+        result: 'Berhasil',
+        isFlagged: true,
+        flagLabel: 'Edit & Validasi Matriks',
+      })
+    );
+
+    return {
+      ok: true,
+      message: `Data absensi ${stu.name} tanggal ${cleanDate} (${nextAttendanceStatus} · ${nextValidationStatus}) berhasil disimpan.`,
+    };
+  } catch (error) {
+    console.error('manageAttendanceAndValidationDb failed:', error);
+    throw new Error('Gagal menyimpan data absensi & validasi.', { cause: error });
+  }
+}
+
 

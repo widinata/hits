@@ -22,6 +22,7 @@ import {
   deleteValidationScoreDb,
   executeDailyCronSweepDb,
   importMonthlySchedulesDb,
+  manageAttendanceAndValidationDb,
   performCheckOutDb,
   performGpsCheckInDb,
   recordAcademicYearBackupDb,
@@ -1341,7 +1342,7 @@ export function createApiApp(): express.Express {
             redirect: 'manual',
             signal: controller.signal,
             headers: {
-              'User-Agent': 'SimaPraktik-HITS/1.3 (LocationResolver)',
+              'User-Agent': 'SimaPraktik-HITS/1.4 (LocationResolver)',
               Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.1',
             },
           });
@@ -1873,6 +1874,17 @@ export function createApiApp(): express.Express {
       }
     }
   );
+
+  app.post('/api/actions/attendance/manage', requireAuth, async (req: AuthRequest, res) => {
+    const actor = requireRole(req, res, ['guru', 'admin_industri', 'super_admin']);
+    if (!actor) return;
+    try {
+      const result = await manageAttendanceAndValidationDb(actor, req.body);
+      return await sendMutationWithState(actor, res, result);
+    } catch (error: any) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
 
   app.patch('/api/actions/attendance/:id', requireAuth, async (req: AuthRequest, res) => {
     const actor = requireRole(req, res, ['guru', 'admin_industri', 'super_admin']);

@@ -387,7 +387,7 @@ export const RoleTutorialAndMindMapPage: React.FC<{
       {/* SECTION 3: TRIANGLE INTEGRATION OVERVIEW */}
       <section className="bg-[#112238] text-slate-100 rounded-2xl p-5 sm:p-6 border border-[#1E3554]">
         <h2 className="text-sm font-bold text-[#F2D58B]">
-          Siklus Integrasi Program HITS v1.3 (Triangle System)
+          Siklus Integrasi Program HITS v1.4 (Triangle System)
         </h2>
         <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
           <div className="rounded-xl bg-[#182E4B] border border-[#274368] p-3.5">

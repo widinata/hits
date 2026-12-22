@@ -133,12 +133,23 @@ export const DAILY_ATTENDANCE_MIN_MINUTES = 6 * 60; // 06:00
 export const DAILY_ATTENDANCE_MAX_MINUTES = 24 * 60; // 24:00
 export const MAX_JOURNAL_UNLOCK_COUNT = 3;
 
+export function normalizeHHmmInput(raw: string): string {
+  const cleaned = String(raw ?? '').trim().replace(/\./g, ':');
+  const match = /^(\d{1,2}):(\d{1,2})(?::\d{1,2})?$/.exec(cleaned);
+  if (!match) return cleaned;
+  const h = Number(match[1]);
+  const m = Number(match[2]);
+  if (h > 24 || m > 59 || (h === 24 && m > 0)) return cleaned;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
 export function evaluateDailyAttendanceTimeWindow(hhmm: string): {
   valid: boolean;
   minutes: number;
   error: string | null;
 } {
-  const match = /^(\d{2}):(\d{2})$/.exec((hhmm ?? '').trim());
+  const normalized = normalizeHHmmInput(hhmm);
+  const match = /^(\d{2}):(\d{2})$/.exec(normalized);
   if (!match) {
     return {
       valid: false,
@@ -160,7 +171,7 @@ export function evaluateDailyAttendanceTimeWindow(hhmm: string): {
     return {
       valid: false,
       minutes: total,
-      error: 'Absen harian hanya dibuka pukul 06:00–24:00.',
+      error: 'Absen harian hanya dibuka pukul 06:00–24:00 WITA.',
     };
   }
   return { valid: true, minutes: total, error: null };
@@ -259,8 +270,10 @@ export function evaluateGpsCheckIn(input: GpsCheckInInput): GpsCheckInEvaluation
     };
   }
 
-  const startMins = timeToMinutes(input.scheduledStartTime);
-  let actualMins = timeToMinutes(input.checkInTime);
+  const normalizedStart = normalizeHHmmInput(input.scheduledStartTime);
+  const normalizedCheckIn = normalizeHHmmInput(input.checkInTime);
+  const startMins = timeToMinutes(normalizedStart);
+  let actualMins = timeToMinutes(normalizedCheckIn);
   // Handle early morning check-in before a 00:xx shift or late night check-in before early morning shift
   if (startMins < 180 && actualMins > 1200) {
     actualMins -= 1440;
@@ -269,8 +282,8 @@ export function evaluateGpsCheckIn(input: GpsCheckInInput): GpsCheckInEvaluation
   const latestAllowedMins = startMins + 180;
   if (!dailyWindow.valid) {
     const windowReason =
-      actualMins < earliestAllowedMins
-        ? `Absen harian dibuka pukul 06:00–24:00 dan maksimal 1 jam sebelum jadwal masuk (${formatMinutesToHHmm(earliestAllowedMins)}).`
+      actualMins < earliestAllowedMins && actualMins >= 0 && actualMins < DAILY_ATTENDANCE_MIN_MINUTES
+        ? `Absen harian dibuka pukul 06:00–24:00 WITA dan mulai 1 jam sebelum jadwal masuk (${formatMinutesToHHmm(earliestAllowedMins)}). (Waktu tercatat sistem: ${normalizedCheckIn} WITA)`
         : dailyWindow.error;
     return {
       allowed: false,
@@ -976,7 +989,7 @@ export function detectAutomaticWarnings(params: {
   return newWarnings;
 }
 
-export const APP_VERSION = '1.3';
+export const APP_VERSION = '1.4';
 export const DEFAULT_TEMP_PASSWORD = 'hits2026';
 
 export interface PasswordStrengthReport {
@@ -3429,14 +3442,14 @@ export const MATRIX_SHIFT_CODES: readonly MatrixShiftCodeSpec[] = [
 
 export function normalizeMatrixShiftCode(raw: string | number | null | undefined): MatrixShiftCode | null {
   if (raw === null || raw === undefined) return null;
-  const cleaned = String(raw).trim().toLowerCase();
+  const cleaned = String(raw).trim().toLowerCase().replace(/^'+/, '');
   if (!cleaned) return null;
   const numericMatch = cleaned.match(/^([1-4])(?:\.0+)?$/);
   if (numericMatch) return numericMatch[1] as MatrixShiftCode;
-  if (/^(pagi|morning|shift\s*1)$/.test(cleaned)) return '1';
-  if (/^(middle|mid|middle\s*shift)$/.test(cleaned)) return '2';
-  if (/^(siang|sore|afternoon|shift\s*2)$/.test(cleaned)) return '3';
-  if (/^(libur|off|off\s*duty|l)$/.test(cleaned)) return '4';
+  if (/^(p|pagi|morning|shift\s*1|sh\s*1)$/.test(cleaned)) return '1';
+  if (/^(m|mid|middle|middle\s*shift)$/.test(cleaned)) return '2';
+  if (/^(s|siang|sore|afternoon|shift\s*2|sh\s*2)$/.test(cleaned)) return '3';
+  if (/^(l|libur|off|off\s*duty|cuti)$/.test(cleaned)) return '4';
   return null;
 }
 
@@ -3503,13 +3516,55 @@ export function resolveLocationShiftByCode(
   };
 }
 
+function extractDayNumberFromHeaderCell(raw: string): number | null {
+  const cleaned = String(raw ?? '').trim().replace(/^'+/, '');
+  if (!cleaned) return null;
+  const direct = cleaned.match(/^(?:tgl\.?\s*|tanggal\s*)?(0?[1-9]|[12]\d|3[01])(?:\.0+)?$/i);
+  if (direct) return Number(direct[1]);
+  // Date-formatted header like "01/12/2026", "2026-12-01", "1-Dec"
+  const isoMatch = cleaned.match(/^\d{4}[-/]\d{1,2}[-/](0?[1-9]|[12]\d|3[01])$/);
+  if (isoMatch) return Number(isoMatch[1]);
+  const dmyMatch = cleaned.match(/^(0?[1-9]|[12]\d|3[01])[-/](?:[a-z]{3,}|\d{1,2})(?:[-/]\d{2,4})?$/i);
+  if (dmyMatch) return Number(dmyMatch[1]);
+  return null;
+}
+
+export function findMatrixHeaderRowIndex(rows: string[][]): number {
+  if (!rows || rows.length === 0) return -1;
+  const limit = Math.min(rows.length, 6);
+  for (let i = 0; i < limit; i++) {
+    const header = (rows[i] ?? []).map((h) => String(h ?? '').trim());
+    const lower = header.map((h) => h.toLowerCase());
+    const hasStudentCol = lower.some(
+      (h) => h.includes('nama') || h === 'nis' || h.startsWith('nis ') || h.includes('no induk')
+    );
+    const dayCount = header.reduce(
+      (acc, cell) => (extractDayNumberFromHeaderCell(cell) !== null ? acc + 1 : acc),
+      0
+    );
+    if (hasStudentCol && dayCount >= 7) return i;
+  }
+  return -1;
+}
+
 export function isMatrixScheduleRows(rows: string[][]): boolean {
-  if (!rows || rows.length === 0) return false;
-  const header = rows[0].map((h) => String(h ?? '').trim());
-  const lower = header.map((h) => h.toLowerCase());
-  const hasStudentCol = lower.some((h) => h.includes('nama') || h === 'nis' || h.includes('nis '));
-  const dayCols = header.filter((h) => /^(0?[1-9]|[12]\d|3[01])$/.test(h));
-  return hasStudentCol && dayCols.length >= 7;
+  return findMatrixHeaderRowIndex(rows) >= 0;
+}
+
+function normalizeIdentifier(raw: string): string {
+  return String(raw ?? '')
+    .trim()
+    .replace(/^'+/, '')
+    .replace(/\.0+$/, '')
+    .toLowerCase();
+}
+
+function normalizePersonName(raw: string): string {
+  return String(raw ?? '')
+    .trim()
+    .replace(/^'+/, '')
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
 }
 
 export function parseMatrixMonthlyScheduleRows(params: {
@@ -3528,19 +3583,28 @@ export function parseMatrixMonthlyScheduleRows(params: {
     return { validRows: [], errors: [`Format bulan "${yearMonth}" tidak valid (gunakan YYYY-MM).`] };
   }
 
+  const headerRowIdx = findMatrixHeaderRowIndex(rows);
+  if (headerRowIdx < 0) {
+    return {
+      validRows: [],
+      errors: [
+        'Header matriks tidak ditemukan. Pastikan terdapat kolom "NIS" / "Nama Siswa" dan kolom tanggal 1 sampai akhir bulan.',
+      ],
+    };
+  }
+
   const [yearNum, monthNum] = yearMonth.split('-').map(Number);
   const daysInMonth = new Date(yearNum, monthNum, 0).getDate();
 
-  const header = rows[0].map((h) => String(h ?? '').trim());
+  const header = rows[headerRowIdx].map((h) => String(h ?? '').trim());
   const headerLower = header.map((h) => h.toLowerCase());
-  const idxNis = headerLower.findIndex((h) => h === 'nis' || h.includes('nis'));
+  const idxNis = headerLower.findIndex((h) => h === 'nis' || h.includes('nis') || h.includes('no induk'));
   const idxName = headerLower.findIndex((h) => h.includes('nama'));
 
   const dayColumnIndices: Array<{ colIdx: number; day: number }> = [];
   for (let c = 0; c < header.length; c++) {
-    const match = header[c].match(/^(0?[1-9]|[12]\d|3[01])$/);
-    if (!match) continue;
-    const day = Number(match[1]);
+    const day = extractDayNumberFromHeaderCell(header[c]);
+    if (day === null) continue;
     if (day >= 1 && day <= daysInMonth) {
       dayColumnIndices.push({ colIdx: c, day });
     }
@@ -3559,24 +3623,34 @@ export function parseMatrixMonthlyScheduleRows(params: {
     };
   }
 
-  const validRows: ParsedMonthlyScheduleRow[] = [];
+  const dedupedRows = new Map<string, ParsedMonthlyScheduleRow>();
   const errors: string[] = [];
 
-  for (let r = 1; r < rows.length; r++) {
+  for (let r = headerRowIdx + 1; r < rows.length; r++) {
     const row = rows[r];
     if (!row || !row.some((c) => String(c ?? '').trim() !== '')) continue;
 
-    const nisVal = idxNis >= 0 ? String(row[idxNis] ?? '').trim() : '';
-    const nameVal = idxName >= 0 ? String(row[idxName] ?? '').trim() : '';
+    const nisVal = idxNis >= 0 ? normalizeIdentifier(row[idxNis] ?? '') : '';
+    const nameVal = idxName >= 0 ? normalizePersonName(row[idxName] ?? '') : '';
     if (!nisVal && !nameVal) continue;
+    // Skip accidental legend/footer lines
+    if (
+      nameVal === '---' ||
+      nisVal === '---' ||
+      /^kode\s+[1-4]$/i.test(nisVal) ||
+      /^(keterangan|catatan|note|panduan|petunjuk)\b/i.test(nisVal) ||
+      /^(keterangan|catatan|note|panduan|petunjuk)\b/i.test(nameVal)
+    ) {
+      continue;
+    }
 
     const student = students.find(
       (s) =>
-        (nisVal && s.nis.toLowerCase() === nisVal.toLowerCase()) ||
-        (nameVal && s.name.toLowerCase() === nameVal.toLowerCase())
+        (nisVal && normalizeIdentifier(s.nis) === nisVal) ||
+        (nameVal && normalizePersonName(s.name) === nameVal)
     );
     if (!student) {
-      errors.push(`Baris ${r + 1}: siswa "${nameVal || nisVal}" tidak ditemukan.`);
+      errors.push(`Baris ${r + 1}: siswa "${row[idxName] || row[idxNis]}" tidak ditemukan.`);
       continue;
     }
 
@@ -3608,7 +3682,7 @@ export function parseMatrixMonthlyScheduleRows(params: {
       }
       const resolved = resolveLocationShiftByCode(code, locShifts);
       const dateStr = `${yearMonth}-${String(day).padStart(2, '0')}`;
-      validRows.push({
+      dedupedRows.set(`${student.id}::${dateStr}`, {
         studentId: student.id,
         placementId: placement.id,
         studentName: student.name,
@@ -3622,7 +3696,7 @@ export function parseMatrixMonthlyScheduleRows(params: {
     }
   }
 
-  return { validRows, errors };
+  return { validRows: Array.from(dedupedRows.values()), errors };
 }
 
 export function resolveLocationAdminNames(params: {
