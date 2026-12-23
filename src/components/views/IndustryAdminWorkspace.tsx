@@ -57,6 +57,7 @@ import { LayoutShell, type NavDestination } from '../LayoutShell';
 import { AttendanceJournalChartsPanel } from '../shared/AttendanceJournalChartsPanel';
 import { ConfirmDialog, type ConfirmTone } from '../shared/ConfirmDialog';
 import { EmptyState } from '../shared/EmptyState';
+import { AttendanceRecapPanel } from '../shared/AttendanceRecapPanel';
 import { JournalRecapPanel } from '../shared/JournalRecapPanel';
 import {
   buildShowcaseLocations,
@@ -510,7 +511,7 @@ export const IndustryAdminWorkspace: React.FC = () => {
   };
 
   // Filter for attendance table & calendar view
-  const [attFilter, setAttFilter] = useState<'all' | 'pending' | 'kalender'>('all');
+  const [attFilter, setAttFilter] = useState<'all' | 'pending' | 'recap' | 'kalender'>('all');
 
   const handleExportCsv = () => {
     const headers = ['Siswa', 'NIS', 'Hadir', 'Terlambat', 'Izin', 'Sakit', 'Alpa', '% Kehadiran', 'Rata-rata Skor'];
@@ -975,8 +976,18 @@ export const IndustryAdminWorkspace: React.FC = () => {
               </button>
               <button
                 type="button"
+                onClick={() => setAttFilter('recap')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md cursor-pointer ${
+                  attFilter === 'recap' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+                }`}
+              >
+                <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+                Rekap &amp; Cetak Absen
+              </button>
+              <button
+                type="button"
                 onClick={() => setAttFilter('kalender')}
-                className={`inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-md ${
+                className={`inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-md cursor-pointer ${
                   attFilter === 'kalender' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
                 }`}
               >
@@ -986,7 +997,21 @@ export const IndustryAdminWorkspace: React.FC = () => {
             </div>
           </div>
 
-          {attFilter === 'kalender' ? (
+          {attFilter === 'recap' ? (
+            <AttendanceRecapPanel
+              attendanceRecords={localAttendance}
+              students={localStudents}
+              teachers={db.teachers}
+              practiceAdmins={db.practiceAdmins}
+              locations={db.practiceLocations}
+              placements={db.placements.filter(
+                (p) => p.locationId === location?.id && localStudentIds.has(p.studentId)
+              )}
+              today={today}
+              title={`Rekap Absensi Praktik — ${location?.name ?? 'Lokasi Industri'}`}
+              onFeedback={setFeedback}
+            />
+          ) : attFilter === 'kalender' ? (
             <MonthlyAttendanceCalendarPanel
               students={localStudents}
               attendanceRecords={localAttendance}
@@ -1563,7 +1588,12 @@ export const IndustryAdminWorkspace: React.FC = () => {
               journals={localJournals}
               reviews={db.journalReviews}
               students={localStudents}
+              teachers={db.teachers}
+              practiceAdmins={db.practiceAdmins}
               locations={db.practiceLocations}
+              placements={db.placements.filter(
+                (p) => p.locationId === location?.id && localStudentIds.has(p.studentId)
+              )}
               today={today}
               title={`Rekap Jurnal Praktik — ${location?.name ?? 'Lokasi Industri'}`}
               onFeedback={setFeedback}

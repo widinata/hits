@@ -70,6 +70,7 @@ import { AcademicYearBackupPanel } from '../shared/AcademicYearBackupPanel';
 import { AttendanceJournalChartsPanel } from '../shared/AttendanceJournalChartsPanel';
 import { BulkPlacementModal } from '../shared/BulkPlacementModal';
 import { ConfirmDialog, type ConfirmTone } from '../shared/ConfirmDialog';
+import { AttendanceRecapPanel } from '../shared/AttendanceRecapPanel';
 import { JournalRecapPanel } from '../shared/JournalRecapPanel';
 import { Modal } from '../shared/Modal';
 import { MonthlyAttendanceCalendarPanel } from '../shared/MonthlyAttendanceCalendarPanel';
@@ -242,7 +243,7 @@ export const SuperAdminWorkspace: React.FC = () => {
   const [deletingUser, setDeletingUser] = useState<User | null>(null);
 
   // Operational records sub-tab & edit modals (Attendance, Journals, Scores, Star Reviews)
-  const [recordSubTab, setRecordSubTab] = useState<'recap' | 'portfolio' | 'journals' | 'attendance' | 'kalender'>('recap');
+  const [recordSubTab, setRecordSubTab] = useState<'recap' | 'attendance_recap' | 'portfolio' | 'journals' | 'attendance' | 'kalender'>('recap');
   const [editingAtt, setEditingAtt] = useState<AttendanceRecord | null>(null);
   const [editingJournal, setEditingJournal] = useState<DailyJournal | null>(null);
   const [editingVal, setEditingVal] = useState<AttendanceValidation | null>(null);
@@ -1901,11 +1902,20 @@ export const SuperAdminWorkspace: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setRecordSubTab('recap')}
-                className={`px-3 py-1.5 text-xs font-semibold rounded-md ${
+                className={`px-3 py-1.5 text-xs font-semibold rounded-md cursor-pointer ${
                   recordSubTab === 'recap' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
                 }`}
               >
                 Rekap &amp; Cetak Jurnal
+              </button>
+              <button
+                type="button"
+                onClick={() => setRecordSubTab('attendance_recap')}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-md cursor-pointer ${
+                  recordSubTab === 'attendance_recap' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+                }`}
+              >
+                Rekap &amp; Cetak Absen
               </button>
               <button
                 type="button"
@@ -1963,9 +1973,26 @@ export const SuperAdminWorkspace: React.FC = () => {
               journals={db.dailyJournals}
               reviews={db.journalReviews}
               students={db.students}
+              teachers={db.teachers}
+              practiceAdmins={db.practiceAdmins}
               locations={db.practiceLocations}
+              placements={db.placements}
               today={today}
               title="Rekapitulasi Jurnal Harian Seluruh Siswa HITS"
+              onFeedback={setFeedback}
+            />
+          )}
+
+          {recordSubTab === 'attendance_recap' && (
+            <AttendanceRecapPanel
+              attendanceRecords={db.attendanceRecords}
+              students={db.students}
+              teachers={db.teachers}
+              practiceAdmins={db.practiceAdmins}
+              locations={db.practiceLocations}
+              placements={db.placements}
+              today={today}
+              title="Rekapitulasi Absensi Seluruh Siswa HITS"
               onFeedback={setFeedback}
             />
           )}

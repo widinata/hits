@@ -1567,29 +1567,33 @@ export function swapScheduleShifts(
   });
 }
 
-export function filterJournalsByPeriod(
-  journals: DailyJournal[],
-  options: {
-    mode: 'weekly' | 'monthly' | 'custom';
-    referenceDate: string; // YYYY-MM-DD
-    yearMonth: string; // YYYY-MM
-    startDate?: string;
-    endDate?: string;
-  }
-): { rangeStart: string; rangeEnd: string; items: DailyJournal[] } {
+export interface DatePeriodFilterOptions {
+  mode: 'weekly' | 'monthly' | 'custom';
+  referenceDate: string; // YYYY-MM-DD
+  yearMonth: string; // YYYY-MM
+  startDate?: string;
+  endDate?: string;
+}
+
+export function resolveDatePeriodRange(options: DatePeriodFilterOptions): {
+  rangeStart: string;
+  rangeEnd: string;
+} {
   let rangeStart = '';
   let rangeEnd = '';
 
   if (options.mode === 'weekly') {
     const ref = new Date(`${options.referenceDate}T12:00:00Z`);
-    const jsDay = ref.getUTCDay(); // 0=Sun..6=Sat
-    const diffToMon = jsDay === 0 ? -6 : 1 - jsDay;
-    const mon = new Date(ref);
-    mon.setUTCDate(ref.getUTCDate() + diffToMon);
-    const sun = new Date(mon);
-    sun.setUTCDate(mon.getUTCDate() + 6);
-    rangeStart = mon.toISOString().slice(0, 10);
-    rangeEnd = sun.toISOString().slice(0, 10);
+    if (!Number.isNaN(ref.getTime())) {
+      const jsDay = ref.getUTCDay(); // 0=Sun..6=Sat
+      const diffToMon = jsDay === 0 ? -6 : 1 - jsDay;
+      const mon = new Date(ref);
+      mon.setUTCDate(ref.getUTCDate() + diffToMon);
+      const sun = new Date(mon);
+      sun.setUTCDate(mon.getUTCDate() + 6);
+      rangeStart = mon.toISOString().slice(0, 10);
+      rangeEnd = sun.toISOString().slice(0, 10);
+    }
   } else if (options.mode === 'monthly') {
     const [yStr, mStr] = options.yearMonth.split('-');
     const y = Number(yStr);
@@ -1602,18 +1606,297 @@ export function filterJournalsByPeriod(
   } else {
     rangeStart = options.startDate || options.referenceDate;
     rangeEnd = options.endDate || options.referenceDate;
+    if (rangeStart && rangeEnd && rangeStart > rangeEnd) {
+      const tmp = rangeStart;
+      rangeStart = rangeEnd;
+      rangeEnd = tmp;
+    }
   }
 
-  const items = journals
-    .filter((j) => {
-      if (rangeStart && j.date < rangeStart) return false;
-      if (rangeEnd && j.date > rangeEnd) return false;
+  return { rangeStart, rangeEnd };
+}
+
+export function filterRecordsByPeriod<T extends { date: string }>(
+  records: T[],
+  options: DatePeriodFilterOptions
+): { rangeStart: string; rangeEnd: string; items: T[] } {
+  const { rangeStart, rangeEnd } = resolveDatePeriodRange(options);
+  const items = records
+    .filter((rec) => {
+      if (rangeStart && rec.date < rangeStart) return false;
+      if (rangeEnd && rec.date > rangeEnd) return false;
       return true;
     })
     .sort((a, b) => a.date.localeCompare(b.date));
-
   return { rangeStart, rangeEnd, items };
 }
+
+export function filterJournalsByPeriod(
+  journals: DailyJournal[],
+  options: DatePeriodFilterOptions
+): { rangeStart: string; rangeEnd: string; items: DailyJournal[] } {
+  return filterRecordsByPeriod(journals, options);
+}
+
+export function matchesRecapStakeholderFilters(params: {
+  studentId: string;
+  locationId: string;
+  placementId?: string | null;
+  studentFilter: string;
+  teacherFilter: string;
+  adminFilter: string;
+  locationFilter: string;
+  students: Student[];
+  placements: StudentPlacement[];
+  practiceAdmins: PracticeAdmin[];
+}): boolean {
+  if (params.studentFilter !== 'all' && params.studentId !== params.studentFilter) return false;
+  if (params.locationFilter !== 'all' && params.locationId !== params.locationFilter) return false;
+
+  const matchedPlacement =
+    (params.placementId ? params.placements.find((p) => p.id === params.placementId) : undefined) ??
+    params.placements.find(
+      (p) => p.studentId === params.studentId && p.locationId === params.locationId
+    ) ??
+    params.placements.find((p) => p.studentId === params.studentId && p.status === 'Aktif');
+
+  if (params.teacherFilter !== 'all') {
+    const stu = params.students.find((s) => s.id === params.studentId);
+    const resolvedTeacherId = matchedPlacement?.teacherId || stu?.teacherId || '';
+    if (resolvedTeacherId !== params.teacherFilter) return false;
+  }
+
+  if (params.adminFilter !== 'all') {
+    const selectedAdmin = params.practiceAdmins.find((a) => a.id === params.adminFilter);
+    const matchesPlacementAdmin = matchedPlacement?.practiceAdminId === params.adminFilter;
+    const matchesLocationAdmin = Boolean(
+      selectedAdmin && selectedAdmin.locationId && selectedAdmin.locationId === params.locationId
+    );
+    if (!matchesPlacementAdmin && !matchesLocationAdmin) return false;
+  }
+
+  return true;
+}
+
+export function filterAttendanceByRecapCriteria(params: {
+  records: AttendanceRecord[];
+  students: Student[];
+  placements: StudentPlacement[];
+  practiceAdmins: PracticeAdmin[];
+  studentFilter: string;
+  teacherFilter: string;
+  adminFilter: string;
+  locationFilter: string;
+  statusFilter: string;
+  validationFilter: string;
+  period: DatePeriodFilterOptions;
+  today: string;
+}): { rangeStart: string; rangeEnd: string; items: AttendanceRecord[] } {
+  const preFiltered = params.records.filter((rec) => {
+    const okStakeholder = matchesRecapStakeholderFilters({
+      studentId: rec.studentId,
+      locationId: rec.locationId,
+      placementId: rec.placementId,
+      studentFilter: params.studentFilter,
+      teacherFilter: params.teacherFilter,
+      adminFilter: params.adminFilter,
+      locationFilter: params.locationFilter,
+      students: params.students,
+      placements: params.placements,
+      practiceAdmins: params.practiceAdmins,
+    });
+    if (!okStakeholder) return false;
+    if (params.statusFilter !== 'all') {
+      const eff = getEffectiveAttendanceStatus(rec, params.today);
+      if (eff !== params.statusFilter) return false;
+    }
+    if (params.validationFilter !== 'all' && rec.validationStatus !== params.validationFilter) {
+      return false;
+    }
+    return true;
+  });
+
+  return filterRecordsByPeriod(preFiltered, params.period);
+}
+
+export interface AttendanceRecapSummary {
+  total: number;
+  hadir: number;
+  terlambat: number;
+  tugasLuar: number;
+  izin: number;
+  sakit: number;
+  alpa: number;
+  belumAbsen: number;
+  belumDijadwalkan: number;
+  valid: number;
+  menungguValidasi: number;
+  ditolak: number;
+  overtimeMinutes: number;
+}
+
+export function summarizeAttendanceRecap(
+  records: AttendanceRecord[],
+  today: string
+): AttendanceRecapSummary {
+  const summary: AttendanceRecapSummary = {
+    total: records.length,
+    hadir: 0,
+    terlambat: 0,
+    tugasLuar: 0,
+    izin: 0,
+    sakit: 0,
+    alpa: 0,
+    belumAbsen: 0,
+    belumDijadwalkan: 0,
+    valid: 0,
+    menungguValidasi: 0,
+    ditolak: 0,
+    overtimeMinutes: 0,
+  };
+
+  for (const rec of records) {
+    const eff = getEffectiveAttendanceStatus(rec, today);
+    switch (eff) {
+      case 'Hadir':
+        summary.hadir += 1;
+        break;
+      case 'Terlambat':
+        summary.terlambat += 1;
+        break;
+      case 'Tugas Luar':
+        summary.tugasLuar += 1;
+        break;
+      case 'Izin':
+        summary.izin += 1;
+        break;
+      case 'Sakit':
+        summary.sakit += 1;
+        break;
+      case 'Alpa':
+        summary.alpa += 1;
+        break;
+      case 'Belum Absen':
+        summary.belumAbsen += 1;
+        break;
+      case 'Belum dijadwalkan':
+        summary.belumDijadwalkan += 1;
+        break;
+    }
+
+    if (rec.validationStatus === 'Valid') summary.valid += 1;
+    else if (rec.validationStatus === 'Ditolak') summary.ditolak += 1;
+    else summary.menungguValidasi += 1;
+
+    if (typeof rec.overtimeMinutes === 'number' && rec.overtimeMinutes > 0) {
+      summary.overtimeMinutes += rec.overtimeMinutes;
+    }
+  }
+
+  return summary;
+}
+
+export interface RecapSignatoryInfo {
+  adminName: string;
+  adminSubtitle: string;
+  teacherName: string;
+  teacherSubtitle: string;
+}
+
+export function resolveAttendanceSignatories(params: {
+  records: AttendanceRecord[];
+  students: Student[];
+  placements: StudentPlacement[];
+  teachers: Teacher[];
+  practiceAdmins: PracticeAdmin[];
+  locations: PracticeLocation[];
+  teacherFilter: string;
+  adminFilter: string;
+  locationFilter: string;
+}): RecapSignatoryInfo {
+  // Resolve Admin Praktik signatory
+  let matchedAdmins: PracticeAdmin[] = [];
+  if (params.adminFilter !== 'all') {
+    const found = params.practiceAdmins.find((a) => a.id === params.adminFilter);
+    if (found) matchedAdmins = [found];
+  } else {
+    const adminIds = new Set<string>();
+    const locIds = new Set<string>();
+    if (params.locationFilter !== 'all') locIds.add(params.locationFilter);
+    for (const rec of params.records) {
+      locIds.add(rec.locationId);
+      const plc =
+        params.placements.find((p) => p.id === rec.placementId) ??
+        params.placements.find((p) => p.studentId === rec.studentId && p.locationId === rec.locationId);
+      if (plc?.practiceAdminId) adminIds.add(plc.practiceAdminId);
+    }
+    matchedAdmins = params.practiceAdmins.filter(
+      (a) => adminIds.has(a.id) || (adminIds.size === 0 && locIds.has(a.locationId))
+    );
+    if (matchedAdmins.length === 0 && locIds.size > 0) {
+      matchedAdmins = params.practiceAdmins.filter((a) => locIds.has(a.locationId));
+    }
+  }
+
+  const singleLoc =
+    params.locationFilter !== 'all'
+      ? params.locations.find((l) => l.id === params.locationFilter)
+      : (() => {
+          const uniqueLocs = Array.from(new Set(params.records.map((r) => r.locationId)));
+          return uniqueLocs.length === 1
+            ? params.locations.find((l) => l.id === uniqueLocs[0])
+            : undefined;
+        })();
+
+  let adminName = '....................................';
+  let adminSubtitle = singleLoc?.name ?? 'Admin Tempat Praktik / Mitra Industri';
+  if (matchedAdmins.length === 1) {
+    const adm = matchedAdmins[0];
+    const admLoc = params.locations.find((l) => l.id === adm.locationId);
+    adminName = adm.name;
+    adminSubtitle = [adm.position, admLoc?.name].filter(Boolean).join(' · ') || 'Admin Tempat Praktik';
+  } else if (matchedAdmins.length > 1) {
+    const names = Array.from(new Set(matchedAdmins.map((a) => a.name)));
+    adminName = names.length <= 2 ? names.join(' / ') : `${names[0]} dkk.`;
+    adminSubtitle = singleLoc?.name ?? 'Admin Tempat Praktik / Mitra Industri';
+  }
+
+  // Resolve Guru Pembimbing signatory
+  let matchedTeachers: Teacher[] = [];
+  if (params.teacherFilter !== 'all') {
+    const found = params.teachers.find((t) => t.id === params.teacherFilter);
+    if (found) matchedTeachers = [found];
+  } else {
+    const teacherIds = new Set<string>();
+    for (const rec of params.records) {
+      const plc = params.placements.find((p) => p.id === rec.placementId);
+      const stu = params.students.find((s) => s.id === rec.studentId);
+      const tid = plc?.teacherId || stu?.teacherId;
+      if (tid) teacherIds.add(tid);
+    }
+    matchedTeachers = params.teachers.filter((t) => teacherIds.has(t.id));
+  }
+
+  let teacherName = '....................................';
+  let teacherSubtitle = 'SMK Negeri 1 Kubutambahan';
+  if (matchedTeachers.length === 1) {
+    const tch = matchedTeachers[0];
+    teacherName = tch.name;
+    teacherSubtitle = tch.nip ? `NIP. ${tch.nip}` : tch.department || 'SMK Negeri 1 Kubutambahan';
+  } else if (matchedTeachers.length > 1) {
+    const names = Array.from(new Set(matchedTeachers.map((t) => t.name)));
+    teacherName = names.length <= 2 ? names.join(' / ') : `${names[0]} dkk.`;
+    teacherSubtitle = 'Guru Pembimbing · SMKN 1 Kubutambahan';
+  }
+
+  return {
+    adminName,
+    adminSubtitle,
+    teacherName,
+    teacherSubtitle,
+  };
+}
+
 
 export function computeJournalStarSummary(reviews: JournalReview[]): {
   adminStar: number | null;

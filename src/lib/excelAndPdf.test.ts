@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as XLSX from 'xlsx';
 import {
+  buildAttendanceRecapExcelSheets,
   buildMonthlyScheduleTemplateSheets,
   buildWorkbookFromSheets,
   parseSpreadsheetBufferToRows,
@@ -10,18 +11,23 @@ import {
   sanitizeSheetName,
 } from './excelAndPdf';
 import {
+  filterAttendanceByRecapCriteria,
   formatPendingAdminConfirmationText,
   isMatrixScheduleRows,
   parseMatrixMonthlyScheduleRows,
+  resolveAttendanceSignatories,
   resolveLocationAdminNames,
+  summarizeAttendanceRecap,
 } from '../domain/rules';
 import type {
+  AttendanceRecord,
   LocationShift,
   PracticeAdmin,
   PracticeLocation,
   PracticeSchedule,
   Student,
   StudentPlacement,
+  Teacher,
 } from '../domain/types';
 
 test('sanitizeExcelCellValue neutralizes formula injection while preserving numbers', () => {
@@ -259,3 +265,242 @@ test('resolveLocationAdminNames and formatPendingAdminConfirmationText return sp
     'Menunggu konfirmasi Admin Tempat Praktik'
   );
 });
+
+test('attendance recap filters by student, teacher, admin, location, period and builds Excel with Admin & Teacher signatures', () => {
+  const teachers: Teacher[] = [
+    { id: 't-1', userId: 'ut-1', nip: '19800101', name: 'Drs. Made Wijaya', department: 'Perhotelan' },
+    { id: 't-2', userId: 'ut-2', nip: '19850202', name: 'Komang Dewi, S.Pd', department: 'Perhotelan' },
+  ];
+  const admins: PracticeAdmin[] = [
+    { id: 'adm-1', userId: 'ua-1', locationId: 'loc-1', name: 'Budi Santoso', position: 'FO Manager' },
+    { id: 'adm-2', userId: 'ua-2', locationId: 'loc-2', name: 'Ni Luh Putu Sari', position: 'HRD' },
+  ];
+  const locations: PracticeLocation[] = [
+    {
+      id: 'loc-1',
+      name: 'Hotel Maya Sanur',
+      industrySector: 'Perhotelan',
+      address: 'Sanur',
+      latitude: -8.69,
+      longitude: 115.26,
+      radiusMeters: 150,
+      dynamicQrCode: 'QR1',
+      qrUpdatedAt: '2026-12-01T00:00:00Z',
+    },
+    {
+      id: 'loc-2',
+      name: 'The Mulia Nusa Dua',
+      industrySector: 'Resort',
+      address: 'Nusa Dua',
+      latitude: -8.81,
+      longitude: 115.22,
+      radiusMeters: 200,
+      dynamicQrCode: 'QR2',
+      qrUpdatedAt: '2026-12-01T00:00:00Z',
+    },
+  ];
+  const students: Student[] = [
+    { id: 'stu-1', userId: 'us-1', nis: '26001', name: 'Raka Pratama', className: 'XII P1', major: 'Perhotelan', teacherId: 't-1' },
+    { id: 'stu-2', userId: 'us-2', nis: '26002', name: 'Alya Putri', className: 'XII P2', major: 'Perhotelan', teacherId: 't-2' },
+  ];
+  const placements: StudentPlacement[] = [
+    {
+      id: 'plc-1',
+      studentId: 'stu-1',
+      locationId: 'loc-1',
+      practiceAdminId: 'adm-1',
+      teacherId: 't-1',
+      startDate: '2026-11-01',
+      endDate: '2027-02-28',
+      practiceDays: [1, 2, 3, 4, 5, 6],
+      shiftName: 'Pagi',
+      checkInStart: '08:00',
+      checkOutEnd: '16:00',
+      radiusMeters: 150,
+      status: 'Aktif',
+    },
+    {
+      id: 'plc-2',
+      studentId: 'stu-2',
+      locationId: 'loc-2',
+      practiceAdminId: 'adm-2',
+      teacherId: 't-2',
+      startDate: '2026-11-01',
+      endDate: '2027-02-28',
+      practiceDays: [1, 2, 3, 4, 5, 6],
+      shiftName: 'Middle',
+      checkInStart: '10:00',
+      checkOutEnd: '18:00',
+      radiusMeters: 200,
+      status: 'Aktif',
+    },
+  ];
+  const records: AttendanceRecord[] = [
+    {
+      id: 'att-1',
+      studentId: 'stu-1',
+      placementId: 'plc-1',
+      locationId: 'loc-1',
+      date: '2026-12-08',
+      shiftName: 'Pagi',
+      taskRole: 'Receptionist',
+      checkInTime: '07:55',
+      checkOutTime: '16:10',
+      checkOutStatus: 'Tepat Waktu',
+      overtimeMinutes: 0,
+      checkInLat: -8.69,
+      checkInLng: 115.26,
+      checkInAccuracyMeters: 12,
+      distanceMeters: 20,
+      deviceInfo: 'Mobile',
+      qrVerified: true,
+      photoProofName: 'foto1.jpg',
+      attendanceStatus: 'Hadir',
+      validationStatus: 'Valid',
+      incompleteWarning: false,
+    },
+    {
+      id: 'att-2',
+      studentId: 'stu-1',
+      placementId: 'plc-1',
+      locationId: 'loc-1',
+      date: '2026-11-28',
+      shiftName: 'Pagi',
+      taskRole: 'Bellboy',
+      checkInTime: '08:40',
+      checkOutTime: '18:30',
+      checkOutStatus: 'Lembur',
+      overtimeMinutes: 90,
+      checkInLat: -8.69,
+      checkInLng: 115.26,
+      checkInAccuracyMeters: 15,
+      distanceMeters: 35,
+      deviceInfo: 'Mobile',
+      qrVerified: true,
+      photoProofName: 'foto2.jpg',
+      attendanceStatus: 'Terlambat',
+      validationStatus: 'Menunggu validasi',
+      incompleteWarning: false,
+    },
+    {
+      id: 'att-3',
+      studentId: 'stu-2',
+      placementId: 'plc-2',
+      locationId: 'loc-2',
+      date: '2026-12-09',
+      shiftName: 'Middle',
+      taskRole: 'Housekeeping',
+      checkInTime: '09:50',
+      checkOutTime: '18:00',
+      checkOutStatus: 'Tepat Waktu',
+      overtimeMinutes: 0,
+      checkInLat: -8.81,
+      checkInLng: 115.22,
+      checkInAccuracyMeters: 10,
+      distanceMeters: 18,
+      deviceInfo: 'Mobile',
+      qrVerified: true,
+      photoProofName: 'foto3.jpg',
+      attendanceStatus: 'Hadir',
+      validationStatus: 'Valid',
+      incompleteWarning: false,
+    },
+  ];
+
+  // Monthly filter scoped by guru t-1 & admin adm-1 & lokasi loc-1 & siswa stu-1
+  const filtered = filterAttendanceByRecapCriteria({
+    records,
+    students,
+    placements,
+    practiceAdmins: admins,
+    studentFilter: 'stu-1',
+    teacherFilter: 't-1',
+    adminFilter: 'adm-1',
+    locationFilter: 'loc-1',
+    statusFilter: 'all',
+    validationFilter: 'all',
+    period: { mode: 'monthly', referenceDate: '2026-12-10', yearMonth: '2026-12' },
+    today: '2026-12-22',
+  });
+  assert.equal(filtered.rangeStart, '2026-12-01');
+  assert.equal(filtered.rangeEnd, '2026-12-31');
+  assert.equal(filtered.items.length, 1);
+  assert.equal(filtered.items[0].id, 'att-1');
+
+  // Custom date range swaps reversed dates safely
+  const customFiltered = filterAttendanceByRecapCriteria({
+    records,
+    students,
+    placements,
+    practiceAdmins: admins,
+    studentFilter: 'all',
+    teacherFilter: 'all',
+    adminFilter: 'all',
+    locationFilter: 'all',
+    statusFilter: 'all',
+    validationFilter: 'all',
+    period: { mode: 'custom', referenceDate: '2026-12-10', yearMonth: '2026-12', startDate: '2026-12-15', endDate: '2026-11-25' },
+    today: '2026-12-22',
+  });
+  assert.equal(customFiltered.items.length, 3);
+
+  const summary = summarizeAttendanceRecap(records, '2026-12-22');
+  assert.equal(summary.total, 3);
+  assert.equal(summary.hadir, 2);
+  assert.equal(summary.terlambat, 1);
+  assert.equal(summary.valid, 2);
+  assert.equal(summary.menungguValidasi, 1);
+  assert.equal(summary.overtimeMinutes, 90);
+
+  const signatories = resolveAttendanceSignatories({
+    records: filtered.items,
+    students,
+    placements,
+    teachers,
+    practiceAdmins: admins,
+    locations,
+    teacherFilter: 't-1',
+    adminFilter: 'adm-1',
+    locationFilter: 'loc-1',
+  });
+  assert.equal(signatories.adminName, 'Budi Santoso');
+  assert.match(signatories.adminSubtitle, /FO Manager.*Hotel Maya Sanur/);
+  assert.equal(signatories.teacherName, 'Drs. Made Wijaya');
+  assert.equal(signatories.teacherSubtitle, 'NIP. 19800101');
+
+  const sheets = buildAttendanceRecapExcelSheets({
+    title: 'Rekap Absen Uji',
+    periodLabel: 'Bulanan (2026-12)',
+    filterSummary: 'Siswa: Raka Pratama',
+    printedDate: '22 Desember 2026',
+    signPlaceDate: 'Kubutambahan, 22 Desember 2026',
+    today: '2026-12-22',
+    summary: summarizeAttendanceRecap(filtered.items, '2026-12-22'),
+    signatories,
+    records: filtered.items,
+    students,
+    teachers,
+    practiceAdmins: admins,
+    locations,
+    placements,
+  });
+
+  assert.equal(sheets.length, 2);
+  assert.equal(sheets[0].name, 'Rekap Absen');
+  assert.equal(sheets[0].rows.length, 1);
+  const flatFooter = (sheets[0].footerRows ?? []).flat().map(String).join(' | ');
+  assert.match(flatFooter, /Admin Tempat Praktik/);
+  assert.match(flatFooter, /Guru Pembimbing/);
+  assert.match(flatFooter, /Budi Santoso/);
+  assert.match(flatFooter, /Drs\. Made Wijaya/);
+
+  // Ensure workbook round-trips cleanly through XLSX writer/parser
+  const wb = buildWorkbookFromSheets(sheets);
+  const buf = XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;
+  const parsed = parseSpreadsheetBufferToRows(buf);
+  const parsedFlat = parsed.flat().join(' ');
+  assert.match(parsedFlat, /Budi Santoso/);
+  assert.match(parsedFlat, /Drs\. Made Wijaya/);
+  assert.match(parsedFlat, /Raka Pratama/);
+});
+

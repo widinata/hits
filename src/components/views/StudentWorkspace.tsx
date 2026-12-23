@@ -49,6 +49,7 @@ import type {
 import { LayoutShell, type NavDestination } from '../LayoutShell';
 import { AttendanceRadiusMap } from '../shared/AttendanceRadiusMap';
 import { EmptyState } from '../shared/EmptyState';
+import { AttendanceRecapPanel } from '../shared/AttendanceRecapPanel';
 import { JournalRecapPanel } from '../shared/JournalRecapPanel';
 import {
   buildShowcaseLocations,
@@ -597,6 +598,7 @@ export const StudentWorkspace: React.FC = () => {
   };
 
   // Journal form state (5-day period, no startTime/endTime inputs)
+  const [absensiSubView, setAbsensiSubView] = useState<'list' | 'recap'>('list');
   const [journalSubView, setJournalSubView] = useState<'form' | 'recap' | 'portfolio'>('form');
   const [editingJournal, setEditingJournal] = useState<DailyJournal | null>(null);
   const [jDate, setJDate] = useState(today);
@@ -1462,14 +1464,64 @@ export const StudentWorkspace: React.FC = () => {
       {/* 2. ABSENSI & KOREKSI */}
       {activeTab === 'absensi' && (
         <div className="space-y-6">
-          <div>
-            <h1 className="text-xl font-bold text-slate-900">Riwayat Absensi &amp; Koreksi</h1>
-            <p className="text-sm text-slate-600 mt-1">
-              Data asli tetap tersimpan dalam jejak audit. Gunakan tombol Ajukan Koreksi jika
-              terjadi lupa check-out atau kendala GPS.
-            </p>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 print:hidden">
+            <div>
+              <h1 className="text-xl font-bold text-slate-900">Riwayat Absensi &amp; Koreksi</h1>
+              <p className="text-sm text-slate-600 mt-1">
+                Data asli tetap tersimpan dalam jejak audit. Gunakan tombol Ajukan Koreksi jika
+                terjadi lupa check-out atau kendala GPS, atau buka Rekap &amp; Cetak Absen.
+              </p>
+            </div>
+            <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg self-start">
+              <button
+                type="button"
+                onClick={() => setAbsensiSubView('list')}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-md cursor-pointer ${
+                  absensiSubView === 'list' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+                }`}
+              >
+                Riwayat &amp; Koreksi
+              </button>
+              <button
+                type="button"
+                onClick={() => setAbsensiSubView('recap')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md cursor-pointer ${
+                  absensiSubView === 'recap' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+                }`}
+              >
+                <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+                Rekap &amp; Cetak Absen
+              </button>
+            </div>
           </div>
 
+          {absensiSubView === 'recap' ? (
+            <AttendanceRecapPanel
+              attendanceRecords={studentAttendance}
+              students={[student]}
+              teachers={db.teachers.filter(
+                (t) =>
+                  t.id === student.teacherId ||
+                  db.placements.some((p) => p.studentId === student.id && p.teacherId === t.id)
+              )}
+              practiceAdmins={db.practiceAdmins.filter((a) =>
+                db.placements.some(
+                  (p) =>
+                    p.studentId === student.id &&
+                    (p.practiceAdminId === a.id || p.locationId === a.locationId)
+                )
+              )}
+              locations={db.practiceLocations.filter((l) =>
+                db.placements.some((p) => p.studentId === student.id && p.locationId === l.id) ||
+                studentAttendance.some((r) => r.locationId === l.id)
+              )}
+              placements={db.placements.filter((p) => p.studentId === student.id)}
+              today={today}
+              title={`Rekapitulasi Absensi — ${student.name}`}
+              onFeedback={setFeedback}
+            />
+          ) : (
+          <>
           {(() => {
             const q = attTableQuery.trim().toLowerCase();
             const toggleAttSort = (key: string) =>
@@ -1757,6 +1809,8 @@ export const StudentWorkspace: React.FC = () => {
               </div>
             )}
           </div>
+          </>
+          )}
         </div>
       )}
 
@@ -1808,10 +1862,26 @@ export const StudentWorkspace: React.FC = () => {
               journals={studentJournals}
               reviews={db.journalReviews}
               students={[student]}
-              locations={db.practiceLocations}
+              teachers={db.teachers.filter(
+                (t) =>
+                  t.id === student.teacherId ||
+                  db.placements.some((p) => p.studentId === student.id && p.teacherId === t.id)
+              )}
+              practiceAdmins={db.practiceAdmins.filter((a) =>
+                db.placements.some(
+                  (p) =>
+                    p.studentId === student.id &&
+                    (p.practiceAdminId === a.id || p.locationId === a.locationId)
+                )
+              )}
+              locations={db.practiceLocations.filter(
+                (l) =>
+                  db.placements.some((p) => p.studentId === student.id && p.locationId === l.id) ||
+                  studentJournals.some((j) => j.locationId === l.id)
+              )}
+              placements={db.placements.filter((p) => p.studentId === student.id)}
               today={today}
               title={`Rekapitulasi Jurnal — ${student.name}`}
-              hideStudentFilter
               defaultStudentId={student.id}
               onFeedback={setFeedback}
             />

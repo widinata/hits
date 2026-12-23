@@ -5,14 +5,18 @@ import {
   computeJournalStarSummary,
   filterJournalsByPeriod,
   formatCsvExport,
+  matchesRecapStakeholderFilters,
   sanitizeExternalHttpUrl,
 } from '../../domain/rules';
 import { downloadExcelWorkbook } from '../../lib/excelAndPdf';
 import type {
   DailyJournal,
   JournalReview,
+  PracticeAdmin,
   PracticeLocation,
   Student,
+  StudentPlacement,
+  Teacher,
 } from '../../domain/types';
 import { BalineseBrandLockup } from './BalineseBrandLockup';
 import { StarRatingDisplay } from './StarRatingControl';
@@ -29,6 +33,9 @@ export const JournalRecapPanel: React.FC<{
   reviews: JournalReview[];
   students: Student[];
   locations: PracticeLocation[];
+  teachers?: Teacher[];
+  practiceAdmins?: PracticeAdmin[];
+  placements?: StudentPlacement[];
   today: string;
   title?: string;
   defaultStudentId?: string;
@@ -39,6 +46,9 @@ export const JournalRecapPanel: React.FC<{
   reviews,
   students,
   locations,
+  teachers = [],
+  practiceAdmins = [],
+  placements = [],
   today,
   title = 'Rekapitulasi & Cetak Jurnal Praktik',
   defaultStudentId = 'all',
@@ -51,6 +61,8 @@ export const JournalRecapPanel: React.FC<{
   const [customStart, setCustomStart] = useState<string>(`${today.slice(0, 7)}-01`);
   const [customEnd, setCustomEnd] = useState<string>(today);
   const [studentFilter, setStudentFilter] = useState<string>(defaultStudentId);
+  const [teacherFilter, setTeacherFilter] = useState<string>('all');
+  const [adminFilter, setAdminFilter] = useState<string>('all');
   const [locationFilter, setLocationFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [tableSearch, setTableSearch] = useState('');
@@ -59,12 +71,32 @@ export const JournalRecapPanel: React.FC<{
 
   const preFiltered = useMemo(() => {
     return journals.filter((j) => {
-      if (studentFilter !== 'all' && j.studentId !== studentFilter) return false;
-      if (locationFilter !== 'all' && j.locationId !== locationFilter) return false;
+      const okStakeholder = matchesRecapStakeholderFilters({
+        studentId: j.studentId,
+        locationId: j.locationId,
+        studentFilter,
+        teacherFilter,
+        adminFilter,
+        locationFilter,
+        students,
+        placements,
+        practiceAdmins,
+      });
+      if (!okStakeholder) return false;
       if (statusFilter !== 'all' && j.status !== statusFilter) return false;
       return true;
     });
-  }, [journals, studentFilter, locationFilter, statusFilter]);
+  }, [
+    journals,
+    studentFilter,
+    teacherFilter,
+    adminFilter,
+    locationFilter,
+    statusFilter,
+    students,
+    placements,
+    practiceAdmins,
+  ]);
 
   const { rangeStart, rangeEnd, items } = useMemo(
     () =>
@@ -331,6 +363,48 @@ export const JournalRecapPanel: React.FC<{
                 {students.map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.name} ({s.nis})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {teachers.length > 0 && (
+            <div>
+              <label htmlFor="recap-teacher" className="block text-xs font-semibold text-slate-700 mb-1">
+                Filter Guru Pembimbing
+              </label>
+              <select
+                id="recap-teacher"
+                value={teacherFilter}
+                onChange={(e) => setTeacherFilter(e.target.value)}
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+              >
+                <option value="all">Semua Guru ({teachers.length})</option>
+                {teachers.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {practiceAdmins.length > 0 && (
+            <div>
+              <label htmlFor="recap-admin" className="block text-xs font-semibold text-slate-700 mb-1">
+                Filter Admin Praktik
+              </label>
+              <select
+                id="recap-admin"
+                value={adminFilter}
+                onChange={(e) => setAdminFilter(e.target.value)}
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+              >
+                <option value="all">Semua Admin ({practiceAdmins.length})</option>
+                {practiceAdmins.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
                   </option>
                 ))}
               </select>
