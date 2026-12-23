@@ -206,7 +206,10 @@ export const TableToolbar: React.FC<TableToolbarProps> = ({
         <span className="text-[11px] font-mono text-slate-500 tabular-nums whitespace-nowrap">
           {filteredCount}/{totalCount}
         </span>
-        {hasFilter && onReset && (
+        <span className="md:hidden text-[10px] font-medium text-slate-500 bg-white border border-[#E7E0D3] rounded px-1.5 py-0.5 whitespace-nowrap">
+          Geser tabel ↔
+        </span>
+        {hasFilter && (onReset ? (
           <button
             type="button"
             onClick={onReset}
@@ -214,7 +217,15 @@ export const TableToolbar: React.FC<TableToolbarProps> = ({
           >
             Reset
           </button>
-        )}
+        ) : (
+          <button
+            type="button"
+            onClick={() => onSearchChange('')}
+            className="text-[11px] font-semibold text-rose-700 hover:underline cursor-pointer"
+          >
+            Reset
+          </button>
+        ))}
       </div>
     </div>
   );

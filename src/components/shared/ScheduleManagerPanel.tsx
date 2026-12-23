@@ -22,11 +22,13 @@ import { HOSPITALITY_TASK_ROLE_PRESETS } from '../../data/seedData';
 import {
   classifyShiftCategory,
   generateMonthlyLocationScheduleRows,
+  getEffectiveAttendanceStatus,
   getMonthDateColumns,
   isMatrixScheduleRows,
   MATRIX_SHIFT_CODES,
   parseMatrixMonthlyScheduleRows,
   parseMonthlyScheduleCsv,
+  timeToMinutes,
   type ParsedMonthlyScheduleRow,
   type ShiftVisualCategory,
 } from '../../domain/rules';
@@ -1470,6 +1472,18 @@ export const ScheduleManagerPanel: React.FC<{
                     );
                   }
                 )}
+                <span className="inline-flex items-center gap-1 text-red-800 font-bold mr-1.5">
+                  <span className="shift-matrix-preserve inline-flex items-center justify-center px-1.5 py-0.5 rounded text-[9px] font-bold border leading-none bg-red-600 text-white border-red-800">
+                    ⚠ A!
+                  </span>
+                  Alpa / Blm Check-out (Warning)
+                </span>
+                <span className="inline-flex items-center gap-1 text-orange-800 font-bold mr-1.5">
+                  <span className="shift-matrix-preserve inline-flex items-center justify-center px-1.5 py-0.5 rounded text-[9px] font-bold border leading-none bg-orange-500 text-white border-orange-700">
+                    ⚠ BA
+                  </span>
+                  Belum Absen Sesuai Jadwal (Warning)
+                </span>
                 <span className="text-slate-300 mx-1">|</span>
                 <span className="text-slate-600 font-medium">
                   Validasi: <strong>✓</strong> Valid · <strong>!</strong> Klarifikasi/Pembinaan · <strong>×</strong> Ditolak · <strong>…</strong> Menunggu
@@ -1669,7 +1683,7 @@ export const ScheduleManagerPanel: React.FC<{
                                         const val = att ? validationByAttendanceId.get(att.id) ?? null : null;
                                         const lv = findApprovedLeave(stu.id, col.date);
                                         const effectiveStatus: AttendanceStatus | null = att
-                                          ? att.attendanceStatus
+                                          ? getEffectiveAttendanceStatus(att, today)
                                           : lv
                                           ? lv.kind === 'sakit'
                                             ? 'Sakit'
@@ -1680,6 +1694,26 @@ export const ScheduleManagerPanel: React.FC<{
                                           : null;
                                         const valInd = getValidationIndicator(att, val);
                                         const isToday = col.date === today;
+                                        const isAlpaWarning = effectiveStatus === 'Alpa';
+                                        const nowWitaStr = new Date().toLocaleTimeString('en-GB', {
+                                          hour: '2-digit',
+                                          minute: '2-digit',
+                                          hour12: false,
+                                          timeZone: 'Asia/Makassar',
+                                        });
+                                        const nowWitaMins = timeToMinutes(nowWitaStr);
+                                        const schStartMins =
+                                          sch && !sch.isHoliday ? timeToMinutes(sch.startTime) : null;
+                                        const isUncheckedScheduledWarning =
+                                          Boolean(sch) &&
+                                          !sch?.isHoliday &&
+                                          !att &&
+                                          !lv &&
+                                          (col.date < today ||
+                                            (isToday &&
+                                              schStartMins !== null &&
+                                              nowWitaMins !== null &&
+                                              nowWitaMins >= schStartMins));
 
                                         const tooltipParts = [`${stu.name} · ${col.date}`];
                                         tooltipParts.push(
@@ -1747,6 +1781,13 @@ export const ScheduleManagerPanel: React.FC<{
                                           isHoliday: sch.isHoliday,
                                         });
                                         const st = SHIFT_CELL_STYLES[cls.category];
+                                        const warningCellClass = isAlpaWarning
+                                          ? 'bg-red-600 text-white border-red-800 ring-1 ring-red-300'
+                                          : isUncheckedScheduledWarning
+                                          ? col.date < today
+                                            ? 'bg-orange-500 text-white border-orange-700 ring-1 ring-orange-300'
+                                            : 'bg-amber-500 text-white border-amber-700'
+                                          : st.cell;
                                         return (
                                           <td
                                             key={col.date}
@@ -1757,14 +1798,37 @@ export const ScheduleManagerPanel: React.FC<{
                                             <button
                                               type="button"
                                               onClick={() => openMatrixCell(stu.id, col.date, 'attendance')}
-                                              title={tooltipParts.join('\n')}
-                                              className={`shift-matrix-preserve w-full px-1 py-1 rounded-md border text-[10px] leading-tight font-semibold transition-colors cursor-pointer flex flex-col items-center gap-0.5 ${st.cell}`}
+                                              title={
+                                                isUncheckedScheduledWarning
+                                                  ? `${tooltipParts.join('\n')}\nPERINGATAN: Belum mulai absen sesuai jadwal!`
+                                                  : isAlpaWarning
+                                                  ? `${tooltipParts.join('\n')}\nPERINGATAN: Status Alpa (${att?.validationStatus ?? 'Belum divalidasi'})`
+                                                  : tooltipParts.join('\n')
+                                              }
+                                              className={`shift-matrix-preserve w-full px-1 py-1 rounded-md border text-[10px] leading-tight font-semibold transition-colors cursor-pointer flex flex-col items-center gap-0.5 ${warningCellClass}`}
                                             >
-                                              <span className="block truncate max-w-full">{cls.shortLabel}</span>
-                                              <span className="block text-[9px] font-mono opacity-80 tabular-nums">
+                                              <span className="block truncate max-w-full">
+                                                {isAlpaWarning
+                                                  ? '⚠ Alpa'
+                                                  : isUncheckedScheduledWarning
+                                                  ? '⚠ Belum'
+                                                  : cls.shortLabel}
+                                              </span>
+                                              <span className="block text-[9px] font-mono opacity-90 tabular-nums">
                                                 {sch.isHoliday ? 'OFF' : sch.startTime}
                                               </span>
-                                              {badgeMeta && (
+                                              {isAlpaWarning ? (
+                                                <span className="shift-matrix-preserve inline-flex items-center gap-0.5 px-1 py-[1px] rounded text-[8px] font-bold border leading-none bg-red-900/80 text-white border-red-200/70">
+                                                  A!
+                                                  {valInd && (
+                                                    <span className={valInd.toneClass}>{valInd.symbol}</span>
+                                                  )}
+                                                </span>
+                                              ) : isUncheckedScheduledWarning ? (
+                                                <span className="shift-matrix-preserve inline-flex items-center gap-0.5 px-1 py-[1px] rounded text-[8px] font-bold border leading-none bg-black/20 text-white border-white/50">
+                                                  BA
+                                                </span>
+                                              ) : badgeMeta ? (
                                                 <span
                                                   className={`shift-matrix-preserve inline-flex items-center gap-0.5 px-1 py-[1px] rounded text-[8px] font-bold border leading-none ${badgeMeta.className}`}
                                                 >
@@ -1773,7 +1837,7 @@ export const ScheduleManagerPanel: React.FC<{
                                                     <span className={valInd.toneClass}>{valInd.symbol}</span>
                                                   )}
                                                 </span>
-                                              )}
+                                              ) : null}
                                             </button>
                                           </td>
                                         );

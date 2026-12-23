@@ -3133,9 +3133,27 @@ function evaluateStudentJournalAndLockoutState(params) {
     dailyJournals: dailyJournals2,
     journalReviews: journalReviews2,
     leaveRequests: leaveRequests2 = [],
-    student
+    student,
+    currentLocationId = null,
+    practiceLocations: practiceLocations2 = []
   } = params;
-  const qualifyingDates = /* @__PURE__ */ new Set();
+  const locNameMap = /* @__PURE__ */ new Map();
+  for (const loc of practiceLocations2) {
+    locNameMap.set(loc.id, loc.name);
+  }
+  const qualifyingByLoc = /* @__PURE__ */ new Map();
+  const allQualifyingDates = /* @__PURE__ */ new Set();
+  const addQualifyingDate = (locId, date) => {
+    if (!date) return;
+    allQualifyingDates.add(date);
+    const key = locId || currentLocationId || "__unknown__";
+    let set = qualifyingByLoc.get(key);
+    if (!set) {
+      set = /* @__PURE__ */ new Set();
+      qualifyingByLoc.set(key, set);
+    }
+    set.add(date);
+  };
   for (const a of attendanceRecords2) {
     if (a.studentId !== studentId) continue;
     const effective = getEffectiveAttendanceStatus(a, today);
@@ -3143,31 +3161,58 @@ function evaluateStudentJournalAndLockoutState(params) {
     const isTugasLuar = effective === "Tugas Luar";
     const isExcused = effective === "Izin" || effective === "Sakit";
     if (hasCompletedCheckOut || isTugasLuar || isExcused) {
-      qualifyingDates.add(a.date);
+      addQualifyingDate(a.locationId, a.date);
     }
   }
   for (const req of leaveRequests2) {
     if (req.studentId !== studentId) continue;
     if (req.status !== "Rejected" && req.status !== "Draft" && req.targetDate) {
-      qualifyingDates.add(req.targetDate);
+      if (!allQualifyingDates.has(req.targetDate)) {
+        addQualifyingDate(currentLocationId, req.targetDate);
+      }
     }
   }
-  const practiceDates = Array.from(qualifyingDates).sort((a, b) => a.localeCompare(b));
-  const practiceDaysCount = practiceDates.length;
-  const unlockedCycles = practiceDaysCount === 0 ? 0 : 1 + Math.floor((practiceDaysCount - 1) / 5);
   const studentJournals = dailyJournals2.filter((j) => j.studentId === studentId).sort((a, b) => a.date.localeCompare(b.date));
   const nonDraftJournals = studentJournals.filter((j) => j.status !== "Draft");
-  const submittedJournalCount = nonDraftJournals.length;
-  const canCreateNewJournal = unlockedCycles > submittedJournalCount;
-  const nextCycleTargetDays = submittedJournalCount === 0 ? 1 : submittedJournalCount * 5 + 1;
-  const daysUntilNextCycle = Math.max(0, nextCycleTargetDays - practiceDaysCount);
+  let previousLocationJournalPending = false;
+  let previousLocationId = null;
+  let previousLocationName = null;
+  let previousLocationUnloggedDays = 0;
+  if (currentLocationId) {
+    const prevEntries = Array.from(qualifyingByLoc.entries()).filter(([locId, dates]) => locId !== currentLocationId && locId !== "__unknown__" && dates.size > 0).sort((a, b) => {
+      const aMax = Array.from(a[1]).sort().pop() ?? "";
+      const bMax = Array.from(b[1]).sort().pop() ?? "";
+      return bMax.localeCompare(aMax);
+    });
+    for (const [prevLocId, dateSet] of prevEntries) {
+      const prevJournalCount = nonDraftJournals.filter((j) => j.locationId === prevLocId).length;
+      const unloggedDays = dateSet.size - prevJournalCount * 5;
+      if (unloggedDays > 0) {
+        previousLocationJournalPending = true;
+        previousLocationId = prevLocId;
+        previousLocationName = locNameMap.get(prevLocId) ?? prevLocId;
+        previousLocationUnloggedDays = unloggedDays;
+        break;
+      }
+    }
+  }
+  const activePracticeDates = currentLocationId ? Array.from(qualifyingByLoc.get(currentLocationId) ?? []).sort((a, b) => a.localeCompare(b)) : Array.from(allQualifyingDates).sort((a, b) => a.localeCompare(b));
+  const activeNonDraftJournals = currentLocationId ? nonDraftJournals.filter((j) => j.locationId === currentLocationId) : nonDraftJournals;
+  const practiceDaysCount = activePracticeDates.length;
+  const submittedJournalCount = activeNonDraftJournals.length;
+  const unlockedCycles = Math.floor(practiceDaysCount / 5);
+  const canCreateNewJournal = previousLocationJournalPending || unlockedCycles > submittedJournalCount;
+  const nextCycleTargetDays = (submittedJournalCount + 1) * 5;
+  const daysUntilNextCycle = previousLocationJournalPending ? 0 : Math.max(0, nextCycleTargetDays - practiceDaysCount);
+  const requiredJournalLocationId = previousLocationJournalPending ? previousLocationId : currentLocationId;
+  const requiredJournalLocationName = requiredJournalLocationId ? locNameMap.get(requiredJournalLocationId) ?? requiredJournalLocationId : null;
   let overdueMissingJournal = false;
   let overdueMissingJournalDueDate = null;
   let overdueMissingJournalDays = 0;
   for (let cycle = 1; cycle <= unlockedCycles; cycle += 1) {
-    if (!nonDraftJournals[cycle - 1]) {
-      const milestoneIdx = cycle === 1 ? 0 : (cycle - 1) * 5;
-      const milestoneDate = practiceDates[milestoneIdx];
+    if (!activeNonDraftJournals[cycle - 1]) {
+      const milestoneIdx = cycle * 5 - 1;
+      const milestoneDate = activePracticeDates[milestoneIdx];
       if (!milestoneDate) continue;
       const elapsed = daysBetweenIsoDates(milestoneDate, today);
       if (elapsed > 3) {
@@ -3197,22 +3242,28 @@ function evaluateStudentJournalAndLockoutState(params) {
   ).length;
   const exceededTeacherValidationDelay = pendingTeacherJournalCount > 3;
   const lockReasons = [];
+  const supervisorDelayWarnings = [];
+  if (previousLocationJournalPending && previousLocationName) {
+    lockReasons.push(
+      `Anda telah pindah tempat praktik dari ${previousLocationName}, namun masih terdapat ${previousLocationUnloggedDays} hari praktik yang belum dilaporkan dalam jurnal. Wajib mengisi jurnal di ${previousLocationName} terlebih dahulu sebelum bisa absen di tempat praktik baru.`
+    );
+  }
   if (overdueMissingJournal && overdueMissingJournalDueDate) {
     lockReasons.push(
       `Jurnal periode 5 hari praktik (jatuh tempo ${overdueMissingJournalDueDate}) belum dibuat dan telah melewati batas 3 hari (${overdueMissingJournalDays} hari).`
     );
   }
   if (overdueUnvalidatedByAdmin && overdueUnvalidatedJournalDate) {
-    lockReasons.push(
+    supervisorDelayWarnings.push(
       `Jurnal periode ${overdueUnvalidatedJournalDate} belum divalidasi Admin Tempat Praktik lebih dari 3 hari (${overdueUnvalidatedJournalDays} hari).`
     );
   }
   if (exceededTeacherValidationDelay) {
-    lockReasons.push(
+    supervisorDelayWarnings.push(
       `Validasi Guru Pembimbing tertunda pada ${pendingTeacherJournalCount} jurnal (melebihi batas maksimal 3 kali jurnal).`
     );
   }
-  const rawAttendanceLocked = overdueMissingJournal || overdueUnvalidatedByAdmin || exceededTeacherValidationDelay;
+  const rawAttendanceLocked = previousLocationJournalPending || overdueMissingJournal;
   const journalUnlockCount = Math.max(
     0,
     Math.round(Number(student?.journalUnlockCount ?? 0))
@@ -3229,6 +3280,12 @@ function evaluateStudentJournalAndLockoutState(params) {
     nextCycleTargetDays,
     daysUntilNextCycle,
     canCreateNewJournal,
+    previousLocationJournalPending,
+    previousLocationId,
+    previousLocationName,
+    previousLocationUnloggedDays,
+    requiredJournalLocationId,
+    requiredJournalLocationName,
     overdueMissingJournal,
     overdueMissingJournalDueDate,
     overdueMissingJournalDays,
@@ -3243,7 +3300,8 @@ function evaluateStudentJournalAndLockoutState(params) {
     remainingUnlockChances,
     lastJournalUnlockBy: student?.lastJournalUnlockBy ?? null,
     attendanceLocked,
-    lockReasons
+    lockReasons,
+    supervisorDelayWarnings
   };
 }
 function buildNamedSupervisorReminder(params) {
@@ -5420,10 +5478,11 @@ async function performGpsCheckInDb(actor, input) {
     if (existingToday && existingToday.checkInTime) {
       return { ok: false, message: "Check-in hari ini sudah tercatat." };
     }
-    const [stuAttRows, stuJournalRows, stuLeaveRows] = await Promise.all([
+    const [stuAttRows, stuJournalRows, stuLeaveRows, allLocRows] = await Promise.all([
       db.select().from(attendanceRecords).where(eq3(attendanceRecords.studentId, input.studentId)),
       db.select().from(dailyJournals).where(eq3(dailyJournals.studentId, input.studentId)),
-      db.select().from(leaveRequests).where(eq3(leaveRequests.studentId, input.studentId))
+      db.select().from(leaveRequests).where(eq3(leaveRequests.studentId, input.studentId)),
+      db.select({ id: practiceLocations.id, name: practiceLocations.name }).from(practiceLocations)
     ]);
     const stuJournalIds = stuJournalRows.map((j) => j.id);
     const stuReviewRows = stuJournalIds.length > 0 ? await db.select().from(journalReviews).where(inArray2(journalReviews.journalId, stuJournalIds)) : [];
@@ -5461,7 +5520,9 @@ async function performGpsCheckInDb(actor, input) {
         journalUnlockCount: stuCheck.journalUnlockCount ?? 0,
         journalLockBypassDate: stuCheck.journalLockBypassDate ?? null,
         lastJournalUnlockBy: stuCheck.lastJournalUnlockBy ?? null
-      }
+      },
+      currentLocationId: placement.locationId,
+      practiceLocations: allLocRows
     });
     if (lockoutState.attendanceLocked) {
       return {
@@ -6500,11 +6561,17 @@ async function saveDailyJournalDb(actor, input) {
           message: "Jurnal sudah divalidasi atau diberi penilaian oleh pembimbing sehingga tidak dapat diubah lagi oleh siswa."
         };
       }
-    } else if (actor.role === "siswa") {
-      const [stuAttRows, stuJournalRows, stuLeaveRows] = await Promise.all([
+    }
+    let targetPlacementId = existing?.placementId ?? placement.id;
+    let targetLocationId = existing?.locationId ?? placement.locationId;
+    let targetShiftName = existing?.shiftName ?? placement.shiftName;
+    if (!existing && actor.role === "siswa") {
+      const [stuAttRows, stuJournalRows, stuLeaveRows, allLocRows, stuPlacements] = await Promise.all([
         db.select().from(attendanceRecords).where(eq4(attendanceRecords.studentId, input.studentId)),
         db.select().from(dailyJournals).where(eq4(dailyJournals.studentId, input.studentId)),
-        db.select().from(leaveRequests).where(eq4(leaveRequests.studentId, input.studentId))
+        db.select().from(leaveRequests).where(eq4(leaveRequests.studentId, input.studentId)),
+        db.select({ id: practiceLocations.id, name: practiceLocations.name }).from(practiceLocations),
+        db.select().from(placements).where(eq4(placements.studentId, input.studentId))
       ]);
       const stuJournalIds = stuJournalRows.map((j) => j.id);
       const stuReviewRows = stuJournalIds.length > 0 ? await db.select().from(journalReviews).where(inArray3(journalReviews.journalId, stuJournalIds)) : [];
@@ -6542,25 +6609,35 @@ async function saveDailyJournalDb(actor, input) {
           journalUnlockCount: stuCheck.journalUnlockCount ?? 0,
           journalLockBypassDate: stuCheck.journalLockBypassDate ?? null,
           lastJournalUnlockBy: stuCheck.lastJournalUnlockBy ?? null
-        }
+        },
+        currentLocationId: placement.locationId,
+        practiceLocations: allLocRows
       });
       if (!cycleState.canCreateNewJournal) {
         return {
           ok: false,
-          message: cycleState.practiceDaysCount === 0 ? "Jurnal wajib diisi mulai setelah absensi pertama (absen pulang, tugas luar, atau izin/sakit) tercatat di tempat praktik." : `Jurnal berikutnya hanya dapat diisi per setiap 5 hari praktik. Saat ini tercatat ${cycleState.practiceDaysCount} hari kegiatan \u2014 dibutuhkan ${cycleState.daysUntilNextCycle} hari lagi untuk siklus jurnal berikutnya.`
+          message: cycleState.practiceDaysCount === 0 ? "Jurnal dapat diisi setelah melakukan 5x praktik atau pada hari ke-5 praktik di tempat praktik aktif." : `Jurnal dapat diisi setelah melakukan 5x praktik / pada hari ke-5 praktik. Saat ini tercatat ${cycleState.practiceDaysCount} hari kegiatan \u2014 dibutuhkan ${cycleState.daysUntilNextCycle} hari praktik lagi untuk membuka siklus jurnal berikutnya.`
         };
+      }
+      if (cycleState.previousLocationJournalPending && cycleState.previousLocationId) {
+        targetLocationId = cycleState.previousLocationId;
+        const prevPlc = stuPlacements.find((p) => p.locationId === cycleState.previousLocationId);
+        if (prevPlc) {
+          targetPlacementId = prevPlc.id;
+          targetShiftName = prevPlc.shiftName;
+        }
       }
     }
     const nextStatus = input.submit ? "Submitted" : "Draft";
     const payload = {
       id: journalId,
       studentId: input.studentId,
-      placementId: placement.id,
-      locationId: placement.locationId,
+      placementId: targetPlacementId,
+      locationId: targetLocationId,
       date: periodStartDate,
       periodStartDate,
       periodEndDate,
-      shiftName: placement.shiftName,
+      shiftName: targetShiftName,
       startTime: "-",
       endTime: "5 Hari",
       competency: input.competency.trim(),
@@ -6583,13 +6660,15 @@ async function saveDailyJournalDb(actor, input) {
     }
     await insertActivityLog(
       buildAuditEntry(actor, {
-        action: input.submit ? "Kirim Jurnal Periode 5 Hari" : "Simpan Draft Jurnal 5 Hari",
+        action: existing ? input.submit ? "Revisi & Kirim Jurnal 5 Hari" : "Perbarui Draft Jurnal 5 Hari" : input.submit ? "Kirim Jurnal Periode 5 Hari" : "Simpan Draft Jurnal 5 Hari",
         module: "Jurnal",
         recordId: journalId,
-        beforeData: existing ? `Status: ${existing.status}` : null,
-        afterData: `Periode: ${periodStartDate} s.d. ${periodEndDate} \xB7 Status: ${nextStatus}${urlCheck.normalized ? " \xB7 Link Bukti Terlampir" : ""}`,
+        beforeData: existing ? `${existing.date} \xB7 ${existing.competency} (${existing.status})` : null,
+        afterData: `${periodStartDate} s.d. ${periodEndDate} \xB7 ${input.competency.trim()} (${nextStatus})${urlCheck.normalized ? " \xB7 Link Bukti" : ""}`,
         reason: input.revisionNote || "Dokumentasi kegiatan praktik periode 5 hari",
-        result: "Berhasil"
+        result: "Berhasil",
+        isFlagged: Boolean(existing),
+        flagLabel: existing ? "Revisi Jurnal" : void 0
       })
     );
     if (input.submit) {

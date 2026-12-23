@@ -1,15 +1,22 @@
 import React, { useMemo, useState } from 'react';
-import { Download, ExternalLink, FileSpreadsheet, Printer, Star } from 'lucide-react';
+import { Download, ExternalLink, FileSpreadsheet, FileText, Printer, Star } from 'lucide-react';
 import {
   addDaysIso,
+  buildRecordEditHistoryMap,
   computeJournalStarSummary,
   filterJournalsByPeriod,
   formatCsvExport,
+  formatRecordEditHistoryText,
   matchesRecapStakeholderFilters,
+  resolveJournalSignatories,
   sanitizeExternalHttpUrl,
 } from '../../domain/rules';
-import { downloadExcelWorkbook } from '../../lib/excelAndPdf';
+import {
+  downloadJournalRecapExcel,
+  downloadJournalRecapPdf,
+} from '../../lib/excelAndPdf';
 import type {
+  ActivityLog,
   DailyJournal,
   JournalReview,
   PracticeAdmin,
@@ -20,13 +27,24 @@ import type {
 } from '../../domain/types';
 import { BalineseBrandLockup } from './BalineseBrandLockup';
 import { StarRatingDisplay } from './StarRatingControl';
-import { StatusLabel } from './StatusLabel';
+import { formatStatusLabelId, StatusLabel } from './StatusLabel';
 import {
   compareTableValues,
   SortableTh,
   TableToolbar,
   type SortDirection,
 } from './TableControls';
+
+const formatIndonesianDate = (isoDate: string): string => {
+  const dt = new Date(`${isoDate}T12:00:00Z`);
+  if (Number.isNaN(dt.getTime())) return isoDate;
+  return dt.toLocaleDateString('id-ID', {
+    day: '2-digit',
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'Asia/Makassar',
+  });
+};
 
 export const JournalRecapPanel: React.FC<{
   journals: DailyJournal[];
@@ -36,6 +54,7 @@ export const JournalRecapPanel: React.FC<{
   teachers?: Teacher[];
   practiceAdmins?: PracticeAdmin[];
   placements?: StudentPlacement[];
+  activityLogs?: ActivityLog[];
   today: string;
   title?: string;
   defaultStudentId?: string;
@@ -49,6 +68,7 @@ export const JournalRecapPanel: React.FC<{
   teachers = [],
   practiceAdmins = [],
   placements = [],
+  activityLogs = [],
   today,
   title = 'Rekapitulasi & Cetak Jurnal Praktik',
   defaultStudentId = 'all',
@@ -74,6 +94,7 @@ export const JournalRecapPanel: React.FC<{
       const okStakeholder = matchesRecapStakeholderFilters({
         studentId: j.studentId,
         locationId: j.locationId,
+        placementId: j.placementId,
         studentFilter,
         teacherFilter,
         adminFilter,
@@ -110,6 +131,54 @@ export const JournalRecapPanel: React.FC<{
     [preFiltered, periodMode, referenceDate, yearMonth, customStart, customEnd]
   );
 
+  const displayedItems = useMemo(() => {
+    const q = tableSearch.trim().toLowerCase();
+    return items
+      .filter((j) => {
+        if (!q) return true;
+        const stu = students.find((s) => s.id === j.studentId);
+        const loc = locations.find((l) => l.id === j.locationId);
+        return [
+          j.date,
+          j.shiftName,
+          stu?.name ?? '',
+          loc?.name ?? '',
+          j.competency,
+          j.activities,
+          j.status,
+          formatStatusLabelId(j.status),
+        ]
+          .join(' ')
+          .toLowerCase()
+          .includes(q);
+      })
+      .sort((a, b) => {
+        const getVal = (j: DailyJournal) => {
+          if (sortKey === 'student') return students.find((s) => s.id === j.studentId)?.name ?? '';
+          if (sortKey === 'competency') return j.competency;
+          if (sortKey === 'status') return formatStatusLabelId(j.status);
+          return j.date;
+        };
+        return compareTableValues(getVal(a), getVal(b), sortDir);
+      });
+  }, [items, tableSearch, sortKey, sortDir, students, locations]);
+
+  const signatories = useMemo(
+    () =>
+      resolveJournalSignatories({
+        journals: displayedItems,
+        students,
+        placements,
+        teachers,
+        practiceAdmins,
+        locations,
+        teacherFilter,
+        adminFilter,
+        locationFilter,
+      }),
+    [displayedItems, students, placements, teachers, practiceAdmins, locations, teacherFilter, adminFilter, locationFilter]
+  );
+
   const periodLabel =
     periodMode === 'weekly'
       ? `Mingguan (${rangeStart} s.d. ${rangeEnd})`
@@ -117,8 +186,70 @@ export const JournalRecapPanel: React.FC<{
       ? `Bulanan (${yearMonth})`
       : `Berkala (${rangeStart} s.d. ${rangeEnd})`;
 
-  const handlePrint = () => {
-    window.print();
+  const filterSummary = useMemo(() => {
+    const stuName =
+      studentFilter === 'all'
+        ? 'Semua Siswa'
+        : students.find((s) => s.id === studentFilter)?.name ?? studentFilter;
+    const tchName =
+      teacherFilter === 'all'
+        ? 'Semua Guru'
+        : teachers.find((t) => t.id === teacherFilter)?.name ?? teacherFilter;
+    const admName =
+      adminFilter === 'all'
+        ? 'Semua Admin'
+        : practiceAdmins.find((a) => a.id === adminFilter)?.name ?? adminFilter;
+    const locName =
+      locationFilter === 'all'
+        ? 'Semua Tempat'
+        : locations.find((l) => l.id === locationFilter)?.name ?? locationFilter;
+    const stName = statusFilter === 'all' ? 'Semua Status' : formatStatusLabelId(statusFilter);
+    return `Siswa: ${stuName} · Guru: ${tchName} · Admin: ${admName} · Tempat: ${locName} · Status: ${stName}`;
+  }, [studentFilter, teacherFilter, adminFilter, locationFilter, statusFilter, students, teachers, practiceAdmins, locations]);
+
+  const signPlaceDate = `Kubutambahan, ${formatIndonesianDate(today)}`;
+
+  const editHistoryMap = useMemo(
+    () => buildRecordEditHistoryMap(activityLogs, ['Jurnal']),
+    [activityLogs]
+  );
+
+  const displayedEditLogs = useMemo(() => {
+    const out: Array<{ journal: DailyJournal; stuName: string; logs: ActivityLog[] }> = [];
+    for (const j of displayedItems) {
+      const logs = editHistoryMap.get(j.id);
+      if (logs && logs.length > 0) {
+        const stuName = students.find((s) => s.id === j.studentId)?.name ?? j.studentId;
+        out.push({ journal: j, stuName, logs });
+      }
+    }
+    return out;
+  }, [displayedItems, editHistoryMap, students]);
+
+  const buildExportParams = () => ({
+    title,
+    periodLabel,
+    filterSummary,
+    printedDate: formatIndonesianDate(today),
+    signPlaceDate,
+    signatories,
+    journals: displayedItems,
+    reviews,
+    students,
+    teachers,
+    practiceAdmins,
+    locations,
+    placements,
+    activityLogs,
+    filenameSlug: `rekap-jurnal-hits-${periodMode}-${rangeStart || today}`,
+  });
+
+  const handleSort = (key: string) => {
+    if (sortKey === key) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+    else {
+      setSortKey(key);
+      setSortDir('asc');
+    }
   };
 
   const handleExportCsv = () => {
@@ -136,14 +267,16 @@ export const JournalRecapPanel: React.FC<{
       'Bintang Guru',
       'Keterangan Bintang Guru',
       'Status',
+      'Riwayat Perubahan (Asli → Baru)',
     ];
-    const rows = items.map((j) => {
+    const rows = displayedItems.map((j) => {
       const stu = students.find((s) => s.id === j.studentId);
       const loc = locations.find((l) => l.id === j.locationId);
       const jRevs = reviews.filter((r) => r.journalId === j.id);
       const stars = computeJournalStarSummary(jRevs);
       const pStart = j.periodStartDate || j.date;
       const pEnd = j.periodEndDate || addDaysIso(pStart, 4);
+      const editLogs = editHistoryMap.get(j.id) ?? [];
       return [
         j.date,
         stu?.name ?? j.studentId,
@@ -157,7 +290,8 @@ export const JournalRecapPanel: React.FC<{
         stars.adminNote ?? '-',
         stars.teacherStar !== null ? `${stars.teacherStar}/5` : '-',
         stars.teacherNote ?? '-',
-        j.status,
+        formatStatusLabelId(j.status),
+        formatRecordEditHistoryText(editLogs),
       ];
     });
     const csv = formatCsvExport(headers, rows);
@@ -170,55 +304,23 @@ export const JournalRecapPanel: React.FC<{
     URL.revokeObjectURL(url);
     onFeedback?.({
       ok: true,
-      message: `Rekap ${items.length} jurnal (${periodLabel}) berhasil diunduh ke CSV.`,
+      message: `Rekap ${displayedItems.length} jurnal (${periodLabel}) berhasil diunduh ke CSV.`,
     });
   };
 
   const handleExportExcel = () => {
-    const headers = [
-      'Tanggal',
-      'Siswa',
-      'Tempat Praktik',
-      'Shift',
-      'Periode (5 Hari)',
-      'Kompetensi',
-      'Kegiatan',
-      'Link Bukti Foto',
-      'Bintang Admin',
-      'Bintang Guru',
-      'Status',
-    ];
-    const rows = items.map((j) => {
-      const stu = students.find((s) => s.id === j.studentId);
-      const loc = locations.find((l) => l.id === j.locationId);
-      const jRevs = reviews.filter((r) => r.journalId === j.id);
-      const stars = computeJournalStarSummary(jRevs);
-      const pStart = j.periodStartDate || j.date;
-      const pEnd = j.periodEndDate || addDaysIso(pStart, 4);
-      return [
-        j.date,
-        stu?.name ?? j.studentId,
-        loc?.name ?? j.locationId,
-        j.shiftName,
-        `${pStart} s.d. ${pEnd}`,
-        j.competency,
-        j.activities,
-        j.evidenceUrl ?? '-',
-        stars.adminStar !== null ? `${stars.adminStar}/5` : '-',
-        stars.teacherStar !== null ? `${stars.teacherStar}/5` : '-',
-        j.status,
-      ];
-    });
-    downloadExcelWorkbook(`rekap-jurnal-hits-${periodMode}-${rangeStart}.xlsx`, [
-      {
-        name: 'Rekap Jurnal',
-        headers,
-        rows,
-      },
-    ]);
+    const filename = downloadJournalRecapExcel(buildExportParams());
     onFeedback?.({
       ok: true,
-      message: `Rekap Excel (.xlsx) (${items.length} jurnal · ${periodLabel}) berhasil diunduh.`,
+      message: `Rekap Excel (${filename}) lengkap dengan TTD Admin & Guru berhasil diunduh.`,
+    });
+  };
+
+  const handleExportPdf = () => {
+    const filename = downloadJournalRecapPdf(buildExportParams());
+    onFeedback?.({
+      ok: true,
+      message: `Rekap PDF (${filename}) lengkap dengan TTD Admin & Guru berhasil diunduh.`,
     });
   };
 
@@ -230,14 +332,14 @@ export const JournalRecapPanel: React.FC<{
           <div>
             <h2 className="text-base font-bold text-[#112238]">{title}</h2>
             <p className="text-xs text-slate-600 mt-0.5">
-              Pilih periode rekap mingguan, bulanan, atau rentang tanggal berkala untuk dicetak (PDF/Printer) atau diekspor ke CSV / Excel.
+              Pilih periode rekap mingguan, bulanan, atau berkala. Ekspor PDF &amp; Excel sudah dilengkapi kolom TTD Admin &amp; Guru.
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
               onClick={handleExportCsv}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-blue-800 border border-blue-200 bg-blue-50 hover:bg-blue-100 rounded-lg min-h-[40px]"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-blue-800 border border-blue-200 bg-blue-50 hover:bg-blue-100 rounded-lg min-h-[40px] cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" aria-hidden="true" />
               Unduh CSV
@@ -252,11 +354,19 @@ export const JournalRecapPanel: React.FC<{
             </button>
             <button
               type="button"
-              onClick={handlePrint}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#112238] hover:bg-[#1B3352] rounded-lg min-h-[40px]"
+              onClick={handleExportPdf}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#112238] hover:bg-[#1B3352] rounded-lg min-h-[40px] cursor-pointer"
             >
-              <Printer className="w-3.5 h-3.5 text-[#E6C77A]" aria-hidden="true" />
-              Cetak Rekap / PDF
+              <FileText className="w-3.5 h-3.5 text-[#E6C77A]" aria-hidden="true" />
+              Unduh PDF (TTD)
+            </button>
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 border border-slate-300 bg-white hover:bg-slate-50 rounded-lg min-h-[40px] cursor-pointer"
+            >
+              <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+              Cetak
             </button>
           </div>
         </div>
@@ -273,7 +383,7 @@ export const JournalRecapPanel: React.FC<{
                 key={m.id}
                 type="button"
                 onClick={() => setPeriodMode(m.id as 'weekly' | 'monthly' | 'custom')}
-                className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors ${
+                className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
                   periodMode === m.id
                     ? 'bg-white text-slate-900 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
@@ -441,12 +551,12 @@ export const JournalRecapPanel: React.FC<{
               className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
             >
               <option value="all">Semua Status</option>
-              <option value="Submitted">Submitted</option>
-              <option value="Reviewed by Admin">Reviewed by Admin</option>
-              <option value="Reviewed by Teacher">Reviewed by Teacher</option>
-              <option value="Completed">Completed</option>
-              <option value="Revision Required">Revision Required</option>
-              <option value="Draft">Draft</option>
+              <option value="Submitted">{formatStatusLabelId('Submitted')}</option>
+              <option value="Reviewed by Admin">{formatStatusLabelId('Reviewed by Admin')}</option>
+              <option value="Reviewed by Teacher">{formatStatusLabelId('Reviewed by Teacher')}</option>
+              <option value="Completed">{formatStatusLabelId('Completed')}</option>
+              <option value="Revision Required">{formatStatusLabelId('Revision Required')}</option>
+              <option value="Draft">{formatStatusLabelId('Draft')}</option>
             </select>
           </div>
         </div>
@@ -461,97 +571,69 @@ export const JournalRecapPanel: React.FC<{
               <h3 className="text-base font-bold text-[#112238]">
                 Rekapitulasi Jurnal Harian Praktik — {periodLabel}
               </h3>
+              <p className="text-xs text-slate-600 mt-0.5">{filterSummary}</p>
             </div>
-            <div className="text-xs text-slate-600 font-mono tabular-nums">
+            <div className="text-xs text-slate-600 font-mono tabular-nums shrink-0">
               Total Entri: <span className="font-bold text-[#112238]">{items.length}</span> · Dicetak: {today}
             </div>
           </div>
         </div>
 
-        {(() => {
-          const q = tableSearch.trim().toLowerCase();
-          const displayedItems = items
-            .filter((j) => {
-              if (!q) return true;
-              const stu = students.find((s) => s.id === j.studentId);
-              const loc = locations.find((l) => l.id === j.locationId);
-              return [j.date, j.shiftName, stu?.name ?? '', loc?.name ?? '', j.competency, j.activities, j.status]
-                .join(' ')
-                .toLowerCase()
-                .includes(q);
-            })
-            .sort((a, b) => {
-              const getVal = (j: DailyJournal) => {
-                if (sortKey === 'student') return students.find((s) => s.id === j.studentId)?.name ?? '';
-                if (sortKey === 'competency') return j.competency;
-                if (sortKey === 'status') return j.status;
-                return j.date;
-              };
-              return compareTableValues(getVal(a), getVal(b), sortDir);
-            });
-          const handleSort = (key: string) => {
-            if (sortKey === key) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
-            else {
-              setSortKey(key);
-              setSortDir('asc');
-            }
-          };
-          return (
-            <>
-              <div className="print:hidden">
-                <TableToolbar
-                  searchQuery={tableSearch}
-                  onSearchChange={setTableSearch}
-                  sortKey={sortKey}
-                  sortDir={sortDir}
-                  onSortKeyChange={setSortKey}
-                  onToggleSortDir={() => setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))}
-                  sortOptions={[
-                    { key: 'date', label: 'Tanggal' },
-                    { key: 'student', label: 'Siswa' },
-                    { key: 'competency', label: 'Kompetensi' },
-                    { key: 'status', label: 'Status' },
-                  ]}
-                  filteredCount={displayedItems.length}
-                  totalCount={items.length}
-                  placeholder="Cari siswa, lokasi, kompetensi, tanggal..."
-                  onReset={() => setTableSearch('')}
-                />
-              </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-700">
-                      <th className="py-3 px-3 w-10 text-center">No</th>
-                      <SortableTh label="Tanggal & Shift" sortKey="date" activeSortKey={sortKey} sortDir={sortDir} onSort={handleSort} className="py-3 px-4" />
-                      <SortableTh label="Siswa & Tempat Praktik" sortKey="student" activeSortKey={sortKey} sortDir={sortDir} onSort={handleSort} className="py-3 px-4" />
-                      <SortableTh label="Kompetensi & Kegiatan" sortKey="competency" activeSortKey={sortKey} sortDir={sortDir} onSort={handleSort} className="py-3 px-4" />
-                      <th className="py-3 px-4">Bukti Foto (Link)</th>
-                      <th className="py-3 px-4">Monitoring Bintang</th>
-                      <SortableTh label="Status" sortKey="status" activeSortKey={sortKey} sortDir={sortDir} onSort={handleSort} className="py-3 px-4" />
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 text-xs">
-                    {displayedItems.length === 0 ? (
-                      <tr>
-                        <td colSpan={7} className="py-8 px-4 text-center text-slate-500">
-                          Tidak ada jurnal pada periode dan filter yang dipilih.
-                        </td>
-                      </tr>
-                    ) : (
-                      displayedItems.map((j, idx) => {
-                        const stu = students.find((s) => s.id === j.studentId);
-                        const loc = locations.find((l) => l.id === j.locationId);
-                        const jRevs = reviews.filter((r) => r.journalId === j.id);
-                        const stars = computeJournalStarSummary(jRevs);
-                        const urlCheck = sanitizeExternalHttpUrl(j.evidenceUrl);
-                        return (
-                          <tr key={j.id} className="align-top hover:bg-slate-50">
-                            <td className="py-3 px-3 text-center font-mono text-slate-500">{idx + 1}</td>
-                            <td className="py-3 px-4 whitespace-nowrap">
-                              <div className="font-mono font-semibold text-slate-900 tabular-nums">
-                                {j.date}
-                              </div>
+        <div className="print:hidden">
+          <TableToolbar
+            searchQuery={tableSearch}
+            onSearchChange={setTableSearch}
+            sortKey={sortKey}
+            sortDir={sortDir}
+            onSortKeyChange={setSortKey}
+            onToggleSortDir={() => setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))}
+            sortOptions={[
+              { key: 'date', label: 'Tanggal' },
+              { key: 'student', label: 'Siswa' },
+              { key: 'competency', label: 'Kompetensi' },
+              { key: 'status', label: 'Status' },
+            ]}
+            filteredCount={displayedItems.length}
+            totalCount={items.length}
+            placeholder="Cari siswa, lokasi, kompetensi, tanggal..."
+            onReset={() => setTableSearch('')}
+          />
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-700">
+                <th className="py-3 px-3 w-10 text-center">No</th>
+                <SortableTh label="Tanggal & Shift" sortKey="date" activeSortKey={sortKey} sortDir={sortDir} onSort={handleSort} className="py-3 px-4" />
+                <SortableTh label="Siswa & Tempat Praktik" sortKey="student" activeSortKey={sortKey} sortDir={sortDir} onSort={handleSort} className="py-3 px-4" />
+                <SortableTh label="Kompetensi & Kegiatan" sortKey="competency" activeSortKey={sortKey} sortDir={sortDir} onSort={handleSort} className="py-3 px-4" />
+                <th className="py-3 px-4">Bukti Foto (Link)</th>
+                <th className="py-3 px-4">Monitoring Bintang</th>
+                <SortableTh label="Status" sortKey="status" activeSortKey={sortKey} sortDir={sortDir} onSort={handleSort} className="py-3 px-4" />
+                <th className="py-3 px-4 min-w-[190px]">Riwayat Perubahan</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 text-xs">
+              {displayedItems.length === 0 ? (
+                <tr>
+                  <td colSpan={8} className="py-8 px-4 text-center text-slate-500">
+                    Tidak ada jurnal pada periode dan filter yang dipilih.
+                  </td>
+                </tr>
+              ) : (
+                displayedItems.map((j, idx) => {
+                  const stu = students.find((s) => s.id === j.studentId);
+                  const loc = locations.find((l) => l.id === j.locationId);
+                  const jRevs = reviews.filter((r) => r.journalId === j.id);
+                  const stars = computeJournalStarSummary(jRevs);
+                  const urlCheck = sanitizeExternalHttpUrl(j.evidenceUrl);
+                  return (
+                    <tr key={j.id} className="align-top hover:bg-slate-50">
+                      <td className="py-3 px-3 text-center font-mono text-slate-500">{idx + 1}</td>
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        <div className="font-mono font-semibold text-slate-900 tabular-nums">
+                          {j.date}
+                        </div>
                         <div className="text-slate-600 mt-0.5">{j.shiftName}</div>
                         <div className="font-mono text-slate-500 tabular-nums">
                           Periode 5 Hari: {j.periodStartDate || j.date} s.d.{' '}
@@ -623,16 +705,91 @@ export const JournalRecapPanel: React.FC<{
                       <td className="py-3 px-4 whitespace-nowrap">
                         <StatusLabel value={j.status} />
                       </td>
+                      <td className="py-3 px-4 min-w-[190px] max-w-[260px]">
+                        {(() => {
+                          const editLogs = editHistoryMap.get(j.id) ?? [];
+                          if (editLogs.length === 0) {
+                            return <span className="text-slate-400">Asli</span>;
+                          }
+                          const latest = editLogs[0];
+                          return (
+                            <div className="space-y-1">
+                              <span className="inline-block px-1.5 py-0.5 text-[10px] font-bold rounded bg-amber-100 text-amber-900 border border-amber-300">
+                                Diubah {editLogs.length}×
+                              </span>
+                              <div className="text-[11px] text-slate-700 leading-snug">
+                                <span className="font-medium">{latest.userName}</span> ({latest.userRole})
+                              </div>
+                              <div className="text-[11px] text-slate-600 leading-snug break-words">
+                                {latest.beforeData ? `Asli: ${latest.beforeData}` : 'Asli: -'} → Baru: {latest.afterData || '-'}
+                              </div>
+                              {latest.reason && (
+                                <div className="text-[10px] text-slate-500 italic">
+                                  Alasan: {latest.reason}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })()}
+                      </td>
                     </tr>
                   );
                 })
               )}
-                </tbody>
-              </table>
+            </tbody>
+          </table>
+        </div>
+
+        {/* Audit Trail Summary for Edited Original Journals */}
+        {displayedEditLogs.length > 0 && (
+          <div className="px-5 py-4 border-t border-amber-200 bg-amber-50/70 space-y-2 break-inside-avoid">
+            <h4 className="text-xs font-bold text-amber-950">
+              Catatan Perubahan / Koreksi Data Asli ({displayedEditLogs.length} jurnal)
+            </h4>
+            <div className="space-y-1.5 text-[11px] text-amber-950">
+              {displayedEditLogs.map(({ journal, stuName, logs }) => (
+                <div key={`audit-j-${journal.id}`} className="bg-white/90 border border-amber-200 rounded-lg px-3 py-2 space-y-1">
+                  <div className="font-semibold">
+                    {journal.date} · {stuName} ({journal.competency})
+                  </div>
+                  {logs.map((log) => (
+                    <div key={log.id} className="text-slate-700 leading-snug">
+                      <span className="font-mono text-[10px] text-slate-500">
+                        [{log.timestamp.slice(0, 16).replace('T', ' ')}]
+                      </span>{' '}
+                      <span className="font-medium">{log.action}</span> oleh{' '}
+                      <span className="font-medium">{log.userName}</span> ({log.userRole}): Asli [
+                      {log.beforeData || '-'}] → Baru [{log.afterData || '-'}]
+                      {log.reason ? ` · Alasan: ${log.reason}` : ''}
+                    </div>
+                  ))}
+                </div>
+              ))}
             </div>
-            </>
-          );
-        })()}
+          </div>
+        )}
+
+        {/* Signature Block (TTD Admin Tempat Praktik & Guru Pembimbing) */}
+        <div className="px-6 py-8 border-t border-[#E7E0D3] bg-[#FAF8F4]/50 print:bg-white break-inside-avoid">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-8 text-center text-xs text-slate-800">
+            <div className="flex flex-col items-center">
+              <p className="text-slate-600">Mengetahui,</p>
+              <p className="font-bold text-slate-900 mt-0.5">Admin Tempat Praktik</p>
+              <div className="h-16" aria-hidden="true" />
+              <div className="w-56 border-b border-slate-500" />
+              <p className="font-bold text-slate-900 mt-1.5">{signatories.adminName}</p>
+              <p className="text-slate-600 mt-0.5">{signatories.adminSubtitle}</p>
+            </div>
+            <div className="flex flex-col items-center">
+              <p className="text-slate-600">{signPlaceDate}</p>
+              <p className="font-bold text-slate-900 mt-0.5">Guru Pembimbing</p>
+              <div className="h-16" aria-hidden="true" />
+              <div className="w-56 border-b border-slate-500" />
+              <p className="font-bold text-slate-900 mt-1.5">{signatories.teacherName}</p>
+              <p className="text-slate-600 mt-0.5">{signatories.teacherSubtitle}</p>
+            </div>
+          </div>
+        </div>
       </section>
     </div>
   );

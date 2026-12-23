@@ -1897,6 +1897,36 @@ export function resolveAttendanceSignatories(params: {
   };
 }
 
+export function resolveJournalSignatories(params: {
+  journals: DailyJournal[];
+  students: Student[];
+  placements: StudentPlacement[];
+  teachers: Teacher[];
+  practiceAdmins: PracticeAdmin[];
+  locations: PracticeLocation[];
+  teacherFilter: string;
+  adminFilter: string;
+  locationFilter: string;
+}): RecapSignatoryInfo {
+  const pseudoRecords = params.journals.map((j) => ({
+    id: j.id,
+    studentId: j.studentId,
+    placementId: j.placementId,
+    locationId: j.locationId,
+  })) as unknown as AttendanceRecord[];
+  return resolveAttendanceSignatories({
+    records: pseudoRecords,
+    students: params.students,
+    placements: params.placements,
+    teachers: params.teachers,
+    practiceAdmins: params.practiceAdmins,
+    locations: params.locations,
+    teacherFilter: params.teacherFilter,
+    adminFilter: params.adminFilter,
+    locationFilter: params.locationFilter,
+  });
+}
+
 
 export function computeJournalStarSummary(reviews: JournalReview[]): {
   adminStar: number | null;
@@ -2232,6 +2262,8 @@ export function buildRoleNotificationItems(params: {
       journalReviews: data.journalReviews,
       leaveRequests: data.leaveRequests,
       student: stu,
+      currentLocationId: activePlacement?.locationId ?? null,
+      practiceLocations: data.practiceLocations,
     });
 
     if (lockState.attendanceLocked) {
@@ -2273,26 +2305,30 @@ export function buildRoleNotificationItems(params: {
         dueBadge: 'Tenggat 24:00',
       });
     }
-    if (lockState.canCreateNewJournal) {
-      const isFirstCycle = lockState.submittedJournalCount === 0;
+    if (lockState.previousLocationJournalPending) {
+      items.push({
+        id: 'notif-stu-journal-transfer',
+        severity: 'high',
+        title: `Wajib Isi Jurnal Tempat Praktik Sebelumnya (${lockState.previousLocationName ?? 'Lokasi Lama'})`,
+        detail: `Terdapat ${lockState.previousLocationUnloggedDays} hari praktik di ${lockState.previousLocationName ?? 'tempat praktik sebelumnya'} yang belum dijurnalkan. Selesaikan terlebih dahulu agar bisa absen di tempat praktik baru.`,
+        targetTab: 'jurnal',
+        dueBadge: 'Syarat Pindah',
+      });
+    } else if (lockState.canCreateNewJournal) {
       items.push({
         id: 'notif-stu-journal-cycle',
         severity: lockState.overdueMissingJournal ? 'high' : 'medium',
-        title: isFirstCycle
-          ? 'Jurnal Siklus ke-1 Wajib Diisi Setelah Absensi Pertama'
-          : `Jurnal Siklus ke-${lockState.submittedJournalCount + 1} (Per 5 Hari Praktik) Siap Diisi`,
-        detail: isFirstCycle
-          ? 'Anda telah melakukan absensi/kegiatan praktik pertama. Segera isi jurnal periode 5 hari tanpa jam mulai dalam batas 3 hari agar absensi tidak terkunci.'
-          : `Anda telah mencapai ${lockState.practiceDaysCount} hari kegiatan (pulang/tugas luar/izin). Segera isi dan ajukan jurnal periode 5 hari sebelum lewat 3 hari.`,
+        title: `Jurnal Siklus ke-${lockState.submittedJournalCount + 1} (5 Hari Praktik) Siap Diisi`,
+        detail: `Anda telah mencapai ${lockState.practiceDaysCount} hari kegiatan praktik. Segera isi dan ajukan jurnal periode 5 hari dalam batas 3 hari agar absensi tidak terkunci.`,
         targetTab: 'jurnal',
-        dueBadge: isFirstCycle ? 'Wajib Pertama' : 'Periode 5 Hari',
+        dueBadge: 'Periode 5 Hari',
       });
     } else if (lockState.daysUntilNextCycle > 0) {
       items.push({
         id: 'notif-stu-journal-next',
         severity: 'info',
         title: `Siklus Jurnal Berikutnya dalam ${lockState.daysUntilNextCycle} Hari Praktik`,
-        detail: `Jurnal berikutnya terbuka pada hari ke-${lockState.nextCycleTargetDays} (${lockState.practiceDaysCount}/${lockState.nextCycleTargetDays} hari terpenuhi).`,
+        detail: `Jurnal dapat diisi setelah melakukan 5x praktik / pada hari ke-${lockState.nextCycleTargetDays} (${lockState.practiceDaysCount}/${lockState.nextCycleTargetDays} hari terpenuhi).`,
         targetTab: 'jurnal',
         dueBadge: `${lockState.practiceDaysCount}/${lockState.nextCycleTargetDays} Hari`,
       });
@@ -3589,6 +3625,12 @@ export interface StudentJournalCycleAndLockoutState {
   nextCycleTargetDays: number;
   daysUntilNextCycle: number;
   canCreateNewJournal: boolean;
+  previousLocationJournalPending: boolean;
+  previousLocationId: string | null;
+  previousLocationName: string | null;
+  previousLocationUnloggedDays: number;
+  requiredJournalLocationId: string | null;
+  requiredJournalLocationName: string | null;
   overdueMissingJournal: boolean;
   overdueMissingJournalDueDate: string | null;
   overdueMissingJournalDays: number;
@@ -3604,6 +3646,7 @@ export interface StudentJournalCycleAndLockoutState {
   lastJournalUnlockBy: string | null;
   attendanceLocked: boolean;
   lockReasons: string[];
+  supervisorDelayWarnings: string[];
 }
 
 export function evaluateStudentJournalAndLockoutState(params: {
@@ -3617,6 +3660,8 @@ export function evaluateStudentJournalAndLockoutState(params: {
     Student,
     'journalUnlockCount' | 'journalLockBypassDate' | 'lastJournalUnlockBy'
   > | null;
+  currentLocationId?: string | null;
+  practiceLocations?: Array<Pick<PracticeLocation, 'id' | 'name'>>;
 }): StudentJournalCycleAndLockoutState {
   const {
     studentId,
@@ -3626,9 +3671,30 @@ export function evaluateStudentJournalAndLockoutState(params: {
     journalReviews,
     leaveRequests = [],
     student,
+    currentLocationId = null,
+    practiceLocations = [],
   } = params;
 
-  const qualifyingDates = new Set<string>();
+  const locNameMap = new Map<string, string>();
+  for (const loc of practiceLocations) {
+    locNameMap.set(loc.id, loc.name);
+  }
+
+  // Track qualifying practice dates per location so transfers require closing journal at previous location
+  const qualifyingByLoc = new Map<string, Set<string>>();
+  const allQualifyingDates = new Set<string>();
+  const addQualifyingDate = (locId: string | null | undefined, date: string) => {
+    if (!date) return;
+    allQualifyingDates.add(date);
+    const key = locId || currentLocationId || '__unknown__';
+    let set = qualifyingByLoc.get(key);
+    if (!set) {
+      set = new Set<string>();
+      qualifyingByLoc.set(key, set);
+    }
+    set.add(date);
+  };
+
   for (const a of attendanceRecords) {
     if (a.studentId !== studentId) continue;
     const effective = getEffectiveAttendanceStatus(a, today);
@@ -3637,43 +3703,86 @@ export function evaluateStudentJournalAndLockoutState(params: {
     const isTugasLuar = effective === 'Tugas Luar';
     const isExcused = effective === 'Izin' || effective === 'Sakit';
     if (hasCompletedCheckOut || isTugasLuar || isExcused) {
-      qualifyingDates.add(a.date);
+      addQualifyingDate(a.locationId, a.date);
     }
   }
   for (const req of leaveRequests) {
     if (req.studentId !== studentId) continue;
     if (req.status !== 'Rejected' && req.status !== 'Draft' && req.targetDate) {
-      qualifyingDates.add(req.targetDate);
+      if (!allQualifyingDates.has(req.targetDate)) {
+        addQualifyingDate(currentLocationId, req.targetDate);
+      }
     }
   }
-
-  const practiceDates = Array.from(qualifyingDates).sort((a, b) => a.localeCompare(b));
-
-  const practiceDaysCount = practiceDates.length;
-  // Siklus ke-1 terbuka langsung setelah absensi/kegiatan praktik pertama kali,
-  // lalu siklus berikutnya setiap kelipatan 5 hari (hari ke-6, ke-11, dst).
-  const unlockedCycles =
-    practiceDaysCount === 0 ? 0 : 1 + Math.floor((practiceDaysCount - 1) / 5);
 
   const studentJournals = dailyJournals
     .filter((j) => j.studentId === studentId)
     .sort((a, b) => a.date.localeCompare(b.date));
   const nonDraftJournals = studentJournals.filter((j) => j.status !== 'Draft');
-  const submittedJournalCount = nonDraftJournals.length;
 
-  const canCreateNewJournal = unlockedCycles > submittedJournalCount;
-  const nextCycleTargetDays =
-    submittedJournalCount === 0 ? 1 : submittedJournalCount * 5 + 1;
-  const daysUntilNextCycle = Math.max(0, nextCycleTargetDays - practiceDaysCount);
+  // Check whether any previous location still has practice days without a closing journal
+  let previousLocationJournalPending = false;
+  let previousLocationId: string | null = null;
+  let previousLocationName: string | null = null;
+  let previousLocationUnloggedDays = 0;
+
+  if (currentLocationId) {
+    const prevEntries = Array.from(qualifyingByLoc.entries())
+      .filter(([locId, dates]) => locId !== currentLocationId && locId !== '__unknown__' && dates.size > 0)
+      .sort((a, b) => {
+        const aMax = Array.from(a[1]).sort().pop() ?? '';
+        const bMax = Array.from(b[1]).sort().pop() ?? '';
+        return bMax.localeCompare(aMax);
+      });
+
+    for (const [prevLocId, dateSet] of prevEntries) {
+      const prevJournalCount = nonDraftJournals.filter((j) => j.locationId === prevLocId).length;
+      const unloggedDays = dateSet.size - prevJournalCount * 5;
+      if (unloggedDays > 0) {
+        previousLocationJournalPending = true;
+        previousLocationId = prevLocId;
+        previousLocationName = locNameMap.get(prevLocId) ?? prevLocId;
+        previousLocationUnloggedDays = unloggedDays;
+        break;
+      }
+    }
+  }
+
+  const activePracticeDates = currentLocationId
+    ? Array.from(qualifyingByLoc.get(currentLocationId) ?? []).sort((a, b) => a.localeCompare(b))
+    : Array.from(allQualifyingDates).sort((a, b) => a.localeCompare(b));
+  const activeNonDraftJournals = currentLocationId
+    ? nonDraftJournals.filter((j) => j.locationId === currentLocationId)
+    : nonDraftJournals;
+
+  const practiceDaysCount = activePracticeDates.length;
+  const submittedJournalCount = activeNonDraftJournals.length;
+
+  // Aturan baru: jurnal dapat diisi setelah 5x praktik / pada hari ke-5 praktik,
+  // dan otomatis berlanjut ke siklus 5 hari berikutnya setelah dikirim.
+  const unlockedCycles = Math.floor(practiceDaysCount / 5);
+  const canCreateNewJournal =
+    previousLocationJournalPending || unlockedCycles > submittedJournalCount;
+  const nextCycleTargetDays = (submittedJournalCount + 1) * 5;
+  const daysUntilNextCycle = previousLocationJournalPending
+    ? 0
+    : Math.max(0, nextCycleTargetDays - practiceDaysCount);
+
+  const requiredJournalLocationId = previousLocationJournalPending
+    ? previousLocationId
+    : currentLocationId;
+  const requiredJournalLocationName = requiredJournalLocationId
+    ? locNameMap.get(requiredJournalLocationId) ?? requiredJournalLocationId
+    : null;
 
   let overdueMissingJournal = false;
   let overdueMissingJournalDueDate: string | null = null;
   let overdueMissingJournalDays = 0;
 
   for (let cycle = 1; cycle <= unlockedCycles; cycle += 1) {
-    if (!nonDraftJournals[cycle - 1]) {
-      const milestoneIdx = cycle === 1 ? 0 : (cycle - 1) * 5;
-      const milestoneDate = practiceDates[milestoneIdx];
+    if (!activeNonDraftJournals[cycle - 1]) {
+      const milestoneIdx = cycle * 5 - 1;
+      const milestoneDate = activePracticeDates[milestoneIdx];
       if (!milestoneDate) continue;
       const elapsed = daysBetweenIsoDates(milestoneDate, today);
       if (elapsed > 3) {
@@ -3711,24 +3820,30 @@ export function evaluateStudentJournalAndLockoutState(params: {
   const exceededTeacherValidationDelay = pendingTeacherJournalCount > 3;
 
   const lockReasons: string[] = [];
+  const supervisorDelayWarnings: string[] = [];
+  if (previousLocationJournalPending && previousLocationName) {
+    lockReasons.push(
+      `Anda telah pindah tempat praktik dari ${previousLocationName}, namun masih terdapat ${previousLocationUnloggedDays} hari praktik yang belum dilaporkan dalam jurnal. Wajib mengisi jurnal di ${previousLocationName} terlebih dahulu sebelum bisa absen di tempat praktik baru.`
+    );
+  }
   if (overdueMissingJournal && overdueMissingJournalDueDate) {
     lockReasons.push(
       `Jurnal periode 5 hari praktik (jatuh tempo ${overdueMissingJournalDueDate}) belum dibuat dan telah melewati batas 3 hari (${overdueMissingJournalDays} hari).`
     );
   }
+  // Keterlambatan validasi pembimbing menjadi peringatan (tidak mengunci absen siswa yang sudah mengirim jurnal).
   if (overdueUnvalidatedByAdmin && overdueUnvalidatedJournalDate) {
-    lockReasons.push(
+    supervisorDelayWarnings.push(
       `Jurnal periode ${overdueUnvalidatedJournalDate} belum divalidasi Admin Tempat Praktik lebih dari 3 hari (${overdueUnvalidatedJournalDays} hari).`
     );
   }
   if (exceededTeacherValidationDelay) {
-    lockReasons.push(
+    supervisorDelayWarnings.push(
       `Validasi Guru Pembimbing tertunda pada ${pendingTeacherJournalCount} jurnal (melebihi batas maksimal 3 kali jurnal).`
     );
   }
 
-  const rawAttendanceLocked =
-    overdueMissingJournal || overdueUnvalidatedByAdmin || exceededTeacherValidationDelay;
+  const rawAttendanceLocked = previousLocationJournalPending || overdueMissingJournal;
   const journalUnlockCount = Math.max(
     0,
     Math.round(Number(student?.journalUnlockCount ?? 0))
@@ -3748,6 +3863,12 @@ export function evaluateStudentJournalAndLockoutState(params: {
     nextCycleTargetDays,
     daysUntilNextCycle,
     canCreateNewJournal,
+    previousLocationJournalPending,
+    previousLocationId,
+    previousLocationName,
+    previousLocationUnloggedDays,
+    requiredJournalLocationId,
+    requiredJournalLocationName,
     overdueMissingJournal,
     overdueMissingJournalDueDate,
     overdueMissingJournalDays,
@@ -3763,6 +3884,7 @@ export function evaluateStudentJournalAndLockoutState(params: {
     lastJournalUnlockBy: student?.lastJournalUnlockBy ?? null,
     attendanceLocked,
     lockReasons,
+    supervisorDelayWarnings,
   };
 }
 
@@ -4214,4 +4336,55 @@ export function addDaysIso(baseIso: string, offsetDays: number): string {
   date.setUTCDate(date.getUTCDate() + offsetDays);
   return date.toISOString().slice(0, 10);
 }
+
+/**
+ * Indexes edit/change audit entries (beforeData -> afterData or flagged edits) by target recordId
+ * so Attendance & Journal recaps can display the complete revision trail of original data.
+ */
+export function buildRecordEditHistoryMap(
+  activityLogs: ActivityLog[] | undefined | null,
+  modules?: Array<ActivityLog['module']>
+): Map<string, ActivityLog[]> {
+  const map = new Map<string, ActivityLog[]>();
+  if (!activityLogs || activityLogs.length === 0) return map;
+  const allowedModules = modules ? new Set(modules) : null;
+
+  for (const log of activityLogs) {
+    if (!log.recordId) continue;
+    if (allowedModules && !allowedModules.has(log.module)) continue;
+    const isEditEntry =
+      Boolean(log.isFlagged) ||
+      Boolean(log.beforeData && log.beforeData.trim().length > 0);
+    if (!isEditEntry) continue;
+
+    let list = map.get(log.recordId);
+    if (!list) {
+      list = [];
+      map.set(log.recordId, list);
+    }
+    list.push(log);
+  }
+
+  for (const [key, list] of map.entries()) {
+    list.sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+    map.set(key, list);
+  }
+  return map;
+}
+
+export function formatRecordEditHistoryText(
+  logs: ActivityLog[] | undefined | null
+): string {
+  if (!logs || logs.length === 0) return 'Data asli (belum pernah diubah)';
+  return logs
+    .map((log) => {
+      const ts = log.timestamp ? log.timestamp.slice(0, 16).replace('T', ' ') : '-';
+      const before = log.beforeData?.trim() || '-';
+      const after = log.afterData?.trim() || '-';
+      const reason = log.reason?.trim() ? ` | Alasan: ${log.reason.trim()}` : '';
+      return `[${ts}] ${log.action} oleh ${log.userName} (${log.userRole}): Asli [${before}] → Baru [${after}]${reason}`;
+    })
+    .join('\n');
+}
+
 

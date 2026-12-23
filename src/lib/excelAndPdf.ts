@@ -2,6 +2,10 @@ import * as XLSX from 'xlsx';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import {
+  addDaysIso,
+  buildRecordEditHistoryMap,
+  computeJournalStarSummary,
+  formatRecordEditHistoryText,
   getEffectiveAttendanceStatus,
   isMatrixScheduleRows,
   MATRIX_SHIFT_CODES,
@@ -11,6 +15,7 @@ import {
   type RecapSignatoryInfo,
 } from '../domain/rules';
 import type {
+  ActivityLog,
   AttendanceRecord,
   AttendanceValidation,
   DailyJournal,
@@ -739,6 +744,7 @@ export interface AttendanceRecapExportRow {
   distanceMeters: number | string;
   overtimeMinutes: number;
   note: string;
+  editHistory: string;
 }
 
 export interface AttendanceRecapExportParams {
@@ -756,15 +762,17 @@ export interface AttendanceRecapExportParams {
   practiceAdmins: PracticeAdmin[];
   locations: PracticeLocation[];
   placements: StudentPlacement[];
+  activityLogs?: ActivityLog[];
   filenameSlug?: string;
 }
 
 export function buildAttendanceRecapExportRows(
   params: Pick<
     AttendanceRecapExportParams,
-    'records' | 'students' | 'teachers' | 'practiceAdmins' | 'locations' | 'placements' | 'today'
+    'records' | 'students' | 'teachers' | 'practiceAdmins' | 'locations' | 'placements' | 'today' | 'activityLogs'
   >
 ): AttendanceRecapExportRow[] {
+  const editHistoryMap = buildRecordEditHistoryMap(params.activityLogs, ['Absensi', 'Validasi']);
   return params.records.map((rec, idx) => {
     const stu = params.students.find((s) => s.id === rec.studentId);
     const loc = params.locations.find((l) => l.id === rec.locationId);
@@ -782,6 +790,7 @@ export function buildAttendanceRecapExportRows(
       rec.overtimeNote ? `Lembur: ${rec.overtimeNote}` : '',
       rec.incompleteWarning ? 'Belum check-out' : '',
     ].filter(Boolean);
+    const editLogs = editHistoryMap.get(rec.id) ?? [];
 
     return {
       no: idx + 1,
@@ -802,6 +811,7 @@ export function buildAttendanceRecapExportRows(
       distanceMeters: rec.distanceMeters ?? '-',
       overtimeMinutes: typeof rec.overtimeMinutes === 'number' ? rec.overtimeMinutes : 0,
       note: noteParts.join(' | ') || '-',
+      editHistory: formatRecordEditHistoryText(editLogs),
     };
   });
 }
@@ -831,6 +841,7 @@ export function buildAttendanceRecapExcelSheets(
     'Jarak GPS (m)',
     'Lembur (mnt)',
     'Keterangan',
+    'Riwayat Perubahan (Asli → Baru)',
   ];
 
   const dataRows: ExcelCellValue[][] = exportRows.map((r) => [
@@ -852,6 +863,7 @@ export function buildAttendanceRecapExcelSheets(
     r.distanceMeters,
     r.overtimeMinutes,
     r.note,
+    r.editHistory,
   ]);
 
   const adminCol = 1; // Column B
@@ -891,7 +903,7 @@ export function buildAttendanceRecapExcelSheets(
       rows:
         dataRows.length > 0
           ? dataRows
-          : [[1, '-', '-', 'Tidak ada data absensi pada periode dan filter yang dipilih.', '', '', '', '', '', '', '', '', '', '', '', '', '', '']],
+          : [[1, '-', '-', 'Tidak ada data absensi pada periode dan filter yang dipilih.', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '']],
       footerRows: [
         [],
         makeSigRow('Mengetahui,', params.signPlaceDate),
@@ -1028,21 +1040,22 @@ export function downloadAttendanceRecapPdf(params: AttendanceRecapExportParams):
     startY: y,
     margin: { left: margin, right: margin, bottom: 16 },
     theme: 'striped',
-    styles: { fontSize: 7, cellPadding: 1.8, overflow: 'linebreak', textColor: [30, 41, 59] },
-    headStyles: { fillColor: [17, 34, 56], textColor: 255, fontSize: 7 },
+    styles: { fontSize: 6.4, cellPadding: 1.6, overflow: 'linebreak', textColor: [30, 41, 59] },
+    headStyles: { fillColor: [17, 34, 56], textColor: 255, fontSize: 6.4 },
     columnStyles: {
-      0: { cellWidth: 8, halign: 'center' },
-      1: { cellWidth: 20 },
-      2: { cellWidth: 22 },
-      3: { cellWidth: 34 },
-      4: { cellWidth: 34 },
-      5: { cellWidth: 28 },
-      6: { cellWidth: 28 },
-      7: { cellWidth: 14, halign: 'center' },
-      8: { cellWidth: 14, halign: 'center' },
-      9: { cellWidth: 20 },
-      10: { cellWidth: 22 },
-      11: { cellWidth: 'auto' },
+      0: { cellWidth: 7, halign: 'center' },
+      1: { cellWidth: 17 },
+      2: { cellWidth: 17 },
+      3: { cellWidth: 28 },
+      4: { cellWidth: 26 },
+      5: { cellWidth: 21 },
+      6: { cellWidth: 21 },
+      7: { cellWidth: 12, halign: 'center' },
+      8: { cellWidth: 12, halign: 'center' },
+      9: { cellWidth: 16 },
+      10: { cellWidth: 18 },
+      11: { cellWidth: 26 },
+      12: { cellWidth: 'auto' },
     },
     head: [
       [
@@ -1051,13 +1064,14 @@ export function downloadAttendanceRecapPdf(params: AttendanceRecapExportParams):
         'Shift',
         'Siswa / NIS',
         'Tempat Praktik',
-        'Guru Pembimbing',
-        'Admin Praktik',
+        'Guru',
+        'Admin',
         'Masuk',
         'Pulang',
         'Status',
         'Validasi',
         'Keterangan',
+        'Riwayat Perubahan (Asli → Baru)',
       ],
     ],
     body:
@@ -1075,8 +1089,9 @@ export function downloadAttendanceRecapPdf(params: AttendanceRecapExportParams):
             r.attendanceStatus,
             r.validationStatus,
             r.note,
+            r.editHistory,
           ])
-        : [['-', '-', '-', 'Tidak ada data absensi pada periode dan filter yang dipilih.', '-', '-', '-', '-', '-', '-', '-', '-']],
+        : [['-', '-', '-', 'Tidak ada data absensi pada periode dan filter yang dipilih.', '-', '-', '-', '-', '-', '-', '-', '-', '-']],
   });
 
   // Signature Block (TTD Admin Tempat Praktik & TTD Guru Pembimbing)
@@ -1141,4 +1156,330 @@ export function downloadAttendanceRecapPdf(params: AttendanceRecapExportParams):
   doc.save(filename);
   return filename;
 }
+
+const JOURNAL_STATUS_ID: Record<string, string> = {
+  Draft: 'Draf',
+  Submitted: 'Terkirim (Menunggu Admin)',
+  'Reviewed by Admin': 'Disetujui Admin (Menunggu Guru)',
+  'Reviewed by Teacher': 'Dinilai Guru',
+  'Revision Required': 'Perlu Revisi',
+  'Late Submission': 'Terlambat Kirim',
+  Completed: 'Selesai',
+};
+
+export interface JournalRecapExportParams {
+  title: string;
+  periodLabel: string;
+  filterSummary: string;
+  printedDate: string;
+  signPlaceDate: string;
+  signatories: RecapSignatoryInfo;
+  journals: DailyJournal[];
+  reviews: JournalReview[];
+  students: Student[];
+  teachers: Teacher[];
+  practiceAdmins: PracticeAdmin[];
+  locations: PracticeLocation[];
+  placements: StudentPlacement[];
+  activityLogs?: ActivityLog[];
+  filenameSlug?: string;
+}
+
+export function buildJournalRecapExportRows(
+  params: Pick<
+    JournalRecapExportParams,
+    'journals' | 'reviews' | 'students' | 'teachers' | 'practiceAdmins' | 'locations' | 'placements' | 'activityLogs'
+  >
+) {
+  const editHistoryMap = buildRecordEditHistoryMap(params.activityLogs, ['Jurnal']);
+  return params.journals.map((j, idx) => {
+    const stu = params.students.find((s) => s.id === j.studentId);
+    const loc = params.locations.find((l) => l.id === j.locationId);
+    const plc =
+      params.placements.find((p) => p.id === j.placementId) ??
+      params.placements.find((p) => p.studentId === j.studentId && p.locationId === j.locationId) ??
+      params.placements.find((p) => p.studentId === j.studentId && p.status === 'Aktif');
+    const tch = params.teachers.find((t) => t.id === (plc?.teacherId || stu?.teacherId));
+    const adm =
+      params.practiceAdmins.find((a) => a.id === plc?.practiceAdminId) ??
+      params.practiceAdmins.find((a) => a.locationId === j.locationId);
+    const jRevs = params.reviews.filter((r) => r.journalId === j.id);
+    const stars = computeJournalStarSummary(jRevs);
+    const pStart = j.periodStartDate || j.date;
+    const pEnd = j.periodEndDate || addDaysIso(pStart, 4);
+    const editLogs = editHistoryMap.get(j.id) ?? [];
+
+    return {
+      no: idx + 1,
+      date: j.date,
+      period: `${pStart} s.d. ${pEnd}`,
+      shiftName: j.shiftName || '-',
+      studentName: stu?.name ?? j.studentId,
+      studentNis: stu?.nis ?? '-',
+      locationName: loc?.name ?? j.locationId,
+      teacherName: tch?.name ?? '-',
+      adminName: adm?.name ?? '-',
+      competency: j.competency || '-',
+      activities: j.activities || '-',
+      evidenceUrl: j.evidenceUrl || j.documentationName || '-',
+      adminStar: stars.adminStar !== null ? `${stars.adminStar}/5` : '-',
+      teacherStar: stars.teacherStar !== null ? `${stars.teacherStar}/5` : '-',
+      avgStar: stars.avgStar !== null ? `${stars.avgStar}/5` : '-',
+      statusId: JOURNAL_STATUS_ID[j.status] ?? j.status,
+      editHistory: formatRecordEditHistoryText(editLogs),
+    };
+  });
+}
+
+export function buildJournalRecapExcelSheets(
+  params: JournalRecapExportParams
+): ExcelSheetData[] {
+  const rowsData = buildJournalRecapExportRows(params);
+  const { signatories } = params;
+
+  const headers = [
+    'No',
+    'Tanggal',
+    'Periode (5 Hari)',
+    'Shift',
+    'Nama Siswa',
+    'NIS',
+    'Tempat Praktik',
+    'Guru Pembimbing',
+    'Admin Praktik',
+    'Kompetensi',
+    'Kegiatan',
+    'Link Bukti Foto',
+    'Bintang Admin',
+    'Bintang Guru',
+    'Rata-rata',
+    'Status',
+    'Riwayat Perubahan (Asli → Baru)',
+  ];
+
+  const dataRows: ExcelCellValue[][] = rowsData.map((r) => [
+    r.no,
+    r.date,
+    r.period,
+    r.shiftName,
+    r.studentName,
+    r.studentNis,
+    r.locationName,
+    r.teacherName,
+    r.adminName,
+    r.competency,
+    r.activities,
+    r.evidenceUrl,
+    r.adminStar,
+    r.teacherStar,
+    r.avgStar,
+    r.statusId,
+    r.editHistory,
+  ]);
+
+  const adminCol = 1;
+  const teacherCol = 8;
+  const makeSigRow = (leftText: string, rightText: string): ExcelCellValue[] => {
+    const row: ExcelCellValue[] = Array(headers.length).fill('');
+    row[adminCol] = leftText;
+    row[teacherCol] = rightText;
+    return row;
+  };
+
+  return [
+    {
+      name: 'Rekap Jurnal',
+      titleRows: [
+        ['SMK NEGERI 1 KUBUTAMBAHAN · PROGRAM HITS PERHOTELAN'],
+        [params.title],
+        ['Periode', params.periodLabel, '', 'Dicetak', params.printedDate],
+        ['Filter Aktif', params.filterSummary],
+        ['Total Jurnal', params.journals.length],
+        [],
+      ],
+      headers,
+      rows:
+        dataRows.length > 0
+          ? dataRows
+          : [[1, '-', '-', '-', 'Tidak ada jurnal pada periode dan filter yang dipilih.', '', '', '', '', '', '', '', '', '', '', '', '']],
+      footerRows: [
+        [],
+        makeSigRow('Mengetahui,', params.signPlaceDate),
+        makeSigRow('Admin Tempat Praktik', 'Guru Pembimbing'),
+        [],
+        [],
+        [],
+        makeSigRow(`( ${signatories.adminName} )`, `( ${signatories.teacherName} )`),
+        makeSigRow(signatories.adminSubtitle, signatories.teacherSubtitle),
+      ],
+    },
+  ];
+}
+
+export function downloadJournalRecapExcel(params: JournalRecapExportParams): string {
+  const sheets = buildJournalRecapExcelSheets(params);
+  const slug = (params.filenameSlug || 'rekap-jurnal-hits')
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 60);
+  const filename = `${slug || 'rekap-jurnal-hits'}.xlsx`;
+  downloadExcelWorkbook(filename, sheets);
+  return filename;
+}
+
+export function downloadJournalRecapPdf(params: JournalRecapExportParams): string {
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const margin = 12;
+
+  doc.setFillColor(17, 34, 56);
+  doc.rect(0, 0, pageWidth, 26, 'F');
+  doc.setFillColor(201, 154, 59);
+  doc.rect(0, 26, pageWidth, 1.6, 'F');
+
+  doc.setTextColor(230, 199, 122);
+  doc.setFontSize(7.5);
+  doc.setFont('helvetica', 'bold');
+  doc.text('PEMERINTAH PROVINSI BALI · DINAS PENDIDIKAN', margin, 8.5);
+
+  doc.setTextColor(255, 255, 255);
+  doc.setFontSize(13.5);
+  doc.text('LAPORAN REKAPITULASI JURNAL PRAKTIK KERJA LAPANGAN (PKL)', margin, 15.5);
+
+  doc.setTextColor(226, 232, 240);
+  doc.setFontSize(8.5);
+  doc.setFont('helvetica', 'normal');
+  doc.text(
+    `SMK Negeri 1 Kubutambahan · Program HITS Perhotelan · ${params.periodLabel}`,
+    margin,
+    21.5
+  );
+
+  let y = 33;
+  doc.setFontSize(8);
+  doc.setTextColor(51, 65, 85);
+  doc.setFont('helvetica', 'bold');
+  doc.text('Filter Aktif:', margin, y);
+  doc.setFont('helvetica', 'normal');
+  const wrappedFilter = doc.splitTextToSize(params.filterSummary, pageWidth - margin * 2 - 20);
+  doc.text(wrappedFilter, margin + 18, y);
+  y += Math.max(5, wrappedFilter.length * 4) + 1.5;
+
+  const rowsData = buildJournalRecapExportRows(params);
+  autoTable(doc, {
+    startY: y,
+    margin: { left: margin, right: margin, bottom: 16 },
+    theme: 'striped',
+    styles: { fontSize: 6.3, cellPadding: 1.6, overflow: 'linebreak', textColor: [30, 41, 59] },
+    headStyles: { fillColor: [17, 34, 56], textColor: 255, fontSize: 6.3 },
+    columnStyles: {
+      0: { cellWidth: 7, halign: 'center' },
+      1: { cellWidth: 22 },
+      2: { cellWidth: 25 },
+      3: { cellWidth: 24 },
+      4: { cellWidth: 19 },
+      5: { cellWidth: 19 },
+      6: { cellWidth: 26 },
+      7: { cellWidth: 38 },
+      8: { cellWidth: 16, halign: 'center' },
+      9: { cellWidth: 20 },
+      10: { cellWidth: 'auto' },
+    },
+    head: [
+      [
+        'No',
+        'Periode / Shift',
+        'Siswa / NIS',
+        'Tempat Praktik',
+        'Guru',
+        'Admin',
+        'Kompetensi',
+        'Ringkasan Kegiatan',
+        'Bintang (A/G)',
+        'Status',
+        'Riwayat Perubahan (Asli → Baru)',
+      ],
+    ],
+    body:
+      rowsData.length > 0
+        ? rowsData.map((r) => [
+            r.no,
+            `${r.period}\n${r.shiftName}`,
+            `${r.studentName}\nNIS: ${r.studentNis}`,
+            r.locationName,
+            r.teacherName,
+            r.adminName,
+            r.competency,
+            r.activities.slice(0, 140),
+            `A: ${r.adminStar}\nG: ${r.teacherStar}`,
+            r.statusId,
+            r.editHistory,
+          ])
+        : [['-', '-', '-', 'Tidak ada jurnal pada periode dan filter yang dipilih.', '-', '-', '-', '-', '-', '-', '-']],
+  });
+
+  // Signature Block (TTD Admin & Guru)
+  const { signatories } = params;
+  let sigY = (doc as any).lastAutoTable.finalY + 10;
+  if (sigY + 42 > pageHeight - 14) {
+    doc.addPage();
+    sigY = 22;
+  }
+
+  const leftCenterX = margin + 58;
+  const rightCenterX = pageWidth - margin - 58;
+
+  doc.setTextColor(30, 41, 59);
+  doc.setFontSize(8.5);
+  doc.setFont('helvetica', 'normal');
+  doc.text('Mengetahui,', leftCenterX, sigY, { align: 'center' });
+  doc.text(params.signPlaceDate, rightCenterX, sigY, { align: 'center' });
+
+  doc.setFont('helvetica', 'bold');
+  doc.text('Admin Tempat Praktik', leftCenterX, sigY + 5, { align: 'center' });
+  doc.text('Guru Pembimbing', rightCenterX, sigY + 5, { align: 'center' });
+
+  doc.setDrawColor(148, 163, 184);
+  doc.setLineWidth(0.3);
+  doc.line(leftCenterX - 32, sigY + 26, leftCenterX + 32, sigY + 26);
+  doc.line(rightCenterX - 32, sigY + 26, rightCenterX + 32, sigY + 26);
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.5);
+  doc.text(signatories.adminName, leftCenterX, sigY + 31, { align: 'center' });
+  doc.text(signatories.teacherName, rightCenterX, sigY + 31, { align: 'center' });
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.5);
+  doc.setTextColor(100, 116, 139);
+  doc.text(signatories.adminSubtitle, leftCenterX, sigY + 35.5, { align: 'center', maxWidth: 90 });
+  doc.text(signatories.teacherSubtitle, rightCenterX, sigY + 35.5, { align: 'center', maxWidth: 90 });
+
+  const totalPages = doc.getNumberOfPages();
+  for (let p = 1; p <= totalPages; p++) {
+    doc.setPage(p);
+    doc.setFontSize(7.2);
+    doc.setTextColor(100, 116, 139);
+    doc.text(
+      `Dicetak dari SimaPraktik HITS · SMKN 1 Kubutambahan · ${params.printedDate}`,
+      margin,
+      pageHeight - 7
+    );
+    doc.text(`Halaman ${p} / ${totalPages}`, pageWidth - margin, pageHeight - 7, {
+      align: 'right',
+    });
+  }
+
+  const slug = (params.filenameSlug || 'rekap-jurnal-hits')
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 60);
+  const filename = `${slug || 'rekap-jurnal-hits'}.pdf`;
+  doc.save(filename);
+  return filename;
+}
+
 

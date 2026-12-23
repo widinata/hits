@@ -244,6 +244,9 @@ export const SuperAdminWorkspace: React.FC = () => {
 
   // Operational records sub-tab & edit modals (Attendance, Journals, Scores, Star Reviews)
   const [recordSubTab, setRecordSubTab] = useState<'recap' | 'attendance_recap' | 'portfolio' | 'journals' | 'attendance' | 'kalender'>('recap');
+  const [saJournalFilter, setSaJournalFilter] = useState<'all' | 'pending' | 'revision' | 'done'>('all');
+  const [saJournalSearch, setSaJournalSearch] = useState('');
+  const [saAttValFilter, setSaAttValFilter] = useState<'all' | 'pending' | 'valid' | 'rejected'>('all');
   const [editingAtt, setEditingAtt] = useState<AttendanceRecord | null>(null);
   const [editingJournal, setEditingJournal] = useState<DailyJournal | null>(null);
   const [editingVal, setEditingVal] = useState<AttendanceValidation | null>(null);
@@ -1761,6 +1764,8 @@ export const SuperAdminWorkspace: React.FC = () => {
                                 journalReviews: db.journalReviews,
                                 leaveRequests: db.leaveRequests,
                                 student: stu,
+                                currentLocationId: plc.locationId,
+                                practiceLocations: db.practiceLocations,
                                 today,
                               })
                             : null;
@@ -1929,20 +1934,30 @@ export const SuperAdminWorkspace: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setRecordSubTab('journals')}
-                className={`px-3 py-1.5 text-xs font-semibold rounded-md ${
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md cursor-pointer ${
                   recordSubTab === 'journals' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
                 }`}
               >
-                Edit/Hapus Jurnal &amp; ★ ({db.dailyJournals.length})
+                <span>Edit/Hapus Jurnal &amp; ★ ({db.dailyJournals.length})</span>
+                {db.dailyJournals.filter((j) => j.status === 'Submitted' || j.status === 'Reviewed by Admin').length > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 font-mono text-[10px] font-bold">
+                    {db.dailyJournals.filter((j) => j.status === 'Submitted' || j.status === 'Reviewed by Admin').length}
+                  </span>
+                )}
               </button>
               <button
                 type="button"
                 onClick={() => setRecordSubTab('attendance')}
-                className={`px-3 py-1.5 text-xs font-semibold rounded-md ${
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md cursor-pointer ${
                   recordSubTab === 'attendance' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
                 }`}
               >
-                Edit/Hapus Absensi &amp; Nilai ({db.attendanceRecords.length})
+                <span>Edit/Hapus Absensi &amp; Nilai ({db.attendanceRecords.length})</span>
+                {db.attendanceRecords.filter((a) => a.validationStatus === 'Menunggu validasi').length > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 font-mono text-[10px] font-bold">
+                    {db.attendanceRecords.filter((a) => a.validationStatus === 'Menunggu validasi').length}
+                  </span>
+                )}
               </button>
               <button
                 type="button"
@@ -1977,6 +1992,7 @@ export const SuperAdminWorkspace: React.FC = () => {
               practiceAdmins={db.practiceAdmins}
               locations={db.practiceLocations}
               placements={db.placements}
+              activityLogs={db.activityLogs}
               today={today}
               title="Rekapitulasi Jurnal Harian Seluruh Siswa HITS"
               onFeedback={setFeedback}
@@ -1991,6 +2007,7 @@ export const SuperAdminWorkspace: React.FC = () => {
               practiceAdmins={db.practiceAdmins}
               locations={db.practiceLocations}
               placements={db.placements}
+              activityLogs={db.activityLogs}
               today={today}
               title="Rekapitulasi Absensi Seluruh Siswa HITS"
               onFeedback={setFeedback}
@@ -2015,14 +2032,81 @@ export const SuperAdminWorkspace: React.FC = () => {
             />
           )}
 
-          {recordSubTab === 'journals' && (
+          {recordSubTab === 'journals' && (() => {
+            const pendingCount = db.dailyJournals.filter(
+              (j) => j.status === 'Submitted' || j.status === 'Reviewed by Admin'
+            ).length;
+            const revisionCount = db.dailyJournals.filter((j) => j.status === 'Revision Required').length;
+            const doneCount = db.dailyJournals.filter((j) => j.status === 'Completed').length;
+            const jq = saJournalSearch.trim().toLowerCase();
+            const filteredJournals = db.dailyJournals.filter((j) => {
+              if (saJournalFilter === 'pending' && j.status !== 'Submitted' && j.status !== 'Reviewed by Admin') return false;
+              if (saJournalFilter === 'revision' && j.status !== 'Revision Required') return false;
+              if (saJournalFilter === 'done' && j.status !== 'Completed') return false;
+              if (!jq) return true;
+              const stu = db.students.find((s) => s.id === j.studentId)?.name ?? '';
+              const loc = db.practiceLocations.find((l) => l.id === j.locationId)?.name ?? '';
+              return `${stu} ${loc} ${j.competency} ${j.activities} ${j.date}`
+                .toLowerCase()
+                .includes(jq);
+            });
+            return (
             <div className="space-y-3">
+              {db.dailyJournals.length > 0 && (
+                <div className="bg-white border border-slate-200 rounded-xl p-3 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(
+                      [
+                        { id: 'all', label: `Semua (${db.dailyJournals.length})` },
+                        { id: 'pending', label: `Menunggu Validasi (${pendingCount})` },
+                        { id: 'revision', label: `Perlu Revisi (${revisionCount})` },
+                        { id: 'done', label: `Selesai (${doneCount})` },
+                      ] as const
+                    ).map((chip) => (
+                      <button
+                        key={chip.id}
+                        type="button"
+                        onClick={() => setSaJournalFilter(chip.id)}
+                        className={`px-2.5 py-1.5 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
+                          saJournalFilter === chip.id
+                            ? 'bg-slate-900 text-white border-slate-900'
+                            : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                        }`}
+                      >
+                        {chip.label}
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    type="search"
+                    value={saJournalSearch}
+                    onChange={(e) => setSaJournalSearch(e.target.value)}
+                    placeholder="Cari siswa, tempat, kompetensi..."
+                    aria-label="Cari jurnal di Super Admin"
+                    className="w-full lg:w-64 px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
+                  />
+                </div>
+              )}
               {db.dailyJournals.length === 0 ? (
                 <div className="bg-white border border-slate-200 rounded-xl p-6 text-sm text-slate-600">
                   Belum ada data jurnal harian pada sesi ini.
                 </div>
+              ) : filteredJournals.length === 0 ? (
+                <div className="bg-white border border-dashed border-slate-300 rounded-xl p-6 text-center space-y-2">
+                  <p className="text-sm font-semibold text-slate-800">Tidak ada jurnal yang cocok dengan filter.</p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSaJournalFilter('all');
+                      setSaJournalSearch('');
+                    }}
+                    className="px-3 py-1.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg cursor-pointer"
+                  >
+                    Reset Filter
+                  </button>
+                </div>
               ) : (
-                db.dailyJournals.map((j) => {
+                filteredJournals.map((j) => {
                   const stu = db.students.find((s) => s.id === j.studentId);
                   const loc = db.practiceLocations.find((l) => l.id === j.locationId);
                   const reviews = db.journalReviews.filter((r) => r.journalId === j.id);
@@ -2140,7 +2224,8 @@ export const SuperAdminWorkspace: React.FC = () => {
                 })
               )}
             </div>
-          )}
+            );
+          })()}
 
           {recordSubTab === 'attendance' && (() => {
             const q = attTableQuery.trim().toLowerCase();
@@ -2152,6 +2237,9 @@ export const SuperAdminWorkspace: React.FC = () => {
               );
             const rows = db.attendanceRecords
               .filter((att) => {
+                if (saAttValFilter === 'pending' && att.validationStatus !== 'Menunggu validasi' && att.validationStatus !== 'Menunggu tindak lanjut guru') return false;
+                if (saAttValFilter === 'valid' && att.validationStatus !== 'Valid') return false;
+                if (saAttValFilter === 'rejected' && att.validationStatus !== 'Ditolak') return false;
                 if (!q) return true;
                 const stu = db.students.find((s) => s.id === att.studentId);
                 const loc = db.practiceLocations.find((l) => l.id === att.locationId);
@@ -2194,6 +2282,48 @@ export const SuperAdminWorkspace: React.FC = () => {
               });
             return (
               <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+                <div className="px-4 py-2.5 border-b border-slate-100 bg-slate-50/70 flex flex-wrap items-center gap-1.5">
+                  {(
+                    [
+                      { id: 'all', label: `Semua (${db.attendanceRecords.length})` },
+                      {
+                        id: 'pending',
+                        label: `Menunggu Validasi (${
+                          db.attendanceRecords.filter(
+                            (a) =>
+                              a.validationStatus === 'Menunggu validasi' ||
+                              a.validationStatus === 'Menunggu tindak lanjut guru'
+                          ).length
+                        })`,
+                      },
+                      {
+                        id: 'valid',
+                        label: `Valid (${
+                          db.attendanceRecords.filter((a) => a.validationStatus === 'Valid').length
+                        })`,
+                      },
+                      {
+                        id: 'rejected',
+                        label: `Ditolak (${
+                          db.attendanceRecords.filter((a) => a.validationStatus === 'Ditolak').length
+                        })`,
+                      },
+                    ] as const
+                  ).map((chip) => (
+                    <button
+                      key={chip.id}
+                      type="button"
+                      onClick={() => setSaAttValFilter(chip.id)}
+                      className={`px-2.5 py-1 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
+                        saAttValFilter === chip.id
+                          ? 'bg-slate-900 text-white border-slate-900'
+                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      {chip.label}
+                    </button>
+                  ))}
+                </div>
                 <TableToolbar
                   searchQuery={attTableQuery}
                   onSearchChange={setAttTableQuery}

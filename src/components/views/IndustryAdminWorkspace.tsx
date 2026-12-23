@@ -32,6 +32,7 @@ import {
   evaluateStudentJournalAndLockoutState,
   formatCsvExport,
   getEffectiveAttendanceStatus,
+  hasAdminValidatedJournal,
   normalizeEditableTaskRole,
   sanitizeExternalHttpUrl,
 } from '../../domain/rules';
@@ -75,6 +76,11 @@ import {
 } from '../shared/OperationalRecordModals';
 import { PlacementEditModal } from '../shared/PlacementEditModal';
 import { QrBarcodeExportActions, QrCodeGraphic } from '../shared/QrBarcodeToolkit';
+import {
+  ADMIN_JOURNAL_QUICK_NOTES,
+  ATTENDANCE_QUICK_NOTES,
+  QuickNoteChips,
+} from '../shared/QuickNoteChips';
 import { RoleTutorialAndMindMapPage } from '../shared/RoleTutorialAndMindMapPage';
 import { ScheduleManagerPanel } from '../shared/ScheduleManagerPanel';
 import { JournalStarSummaryStrip, StarRatingPicker } from '../shared/StarRatingControl';
@@ -333,6 +339,8 @@ export const IndustryAdminWorkspace: React.FC = () => {
 
   // Journal review state
   const [journalSubView, setJournalSubView] = useState<'review' | 'recap' | 'portfolio'>('review');
+  const [journalQueueFilter, setJournalQueueFilter] = useState<'all' | 'pending' | 'revision' | 'done'>('all');
+  const [journalSearch, setJournalSearch] = useState('');
   const [journalCommentMap, setJournalCommentMap] = useState<Record<string, string>>({});
   const [starMap, setStarMap] = useState<Record<string, number>>({});
   const [starNoteMap, setStarNoteMap] = useState<Record<string, string>>({});
@@ -341,6 +349,7 @@ export const IndustryAdminWorkspace: React.FC = () => {
   const [corrNoteMap, setCorrNoteMap] = useState<Record<string, string>>({});
 
   // Leave review notes
+  const [leaveFilter, setLeaveFilter] = useState<'all' | 'pending' | 'approved' | 'rejected'>('all');
   const [leaveNoteMap, setLeaveNoteMap] = useState<Record<string, string>>({});
 
   // Edit & Delete modals for attendance, journal, score, star review
@@ -790,6 +799,8 @@ export const IndustryAdminWorkspace: React.FC = () => {
                     journalReviews: db.journalReviews,
                     leaveRequests: db.leaveRequests,
                     student: stu,
+                    currentLocationId: plc?.locationId ?? location?.id ?? null,
+                    practiceLocations: db.practiceLocations,
                   });
                   return (
                     <div
@@ -1007,6 +1018,7 @@ export const IndustryAdminWorkspace: React.FC = () => {
               placements={db.placements.filter(
                 (p) => p.locationId === location?.id && localStudentIds.has(p.studentId)
               )}
+              activityLogs={db.activityLogs}
               today={today}
               title={`Rekap Absensi Praktik — ${location?.name ?? 'Lokasi Industri'}`}
               onFeedback={setFeedback}
@@ -1554,11 +1566,26 @@ export const IndustryAdminWorkspace: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setJournalSubView('review')}
-                className={`px-3 py-1.5 text-xs font-semibold rounded-md ${
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md cursor-pointer ${
                   journalSubView === 'review' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
                 }`}
               >
-                Pemeriksaan &amp; Bintang
+                <span>Pemeriksaan &amp; Bintang</span>
+                {localJournals.filter(
+                  (j) =>
+                    j.status !== 'Draft' &&
+                    !hasAdminValidatedJournal(j, db.journalReviews)
+                ).length > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 font-mono text-[10px] font-bold">
+                    {
+                      localJournals.filter(
+                        (j) =>
+                          j.status !== 'Draft' &&
+                          !hasAdminValidatedJournal(j, db.journalReviews)
+                      ).length
+                    }
+                  </span>
+                )}
               </button>
               <button
                 type="button"
@@ -1594,6 +1621,7 @@ export const IndustryAdminWorkspace: React.FC = () => {
               placements={db.placements.filter(
                 (p) => p.locationId === location?.id && localStudentIds.has(p.studentId)
               )}
+              activityLogs={db.activityLogs}
               today={today}
               title={`Rekap Jurnal Praktik — ${location?.name ?? 'Lokasi Industri'}`}
               onFeedback={setFeedback}
@@ -1621,8 +1649,79 @@ export const IndustryAdminWorkspace: React.FC = () => {
               title="Belum Ada Jurnal Terkirim"
               description="Jurnal kegiatan harian siswa yang ditempatkan di lokasi ini akan muncul di sini."
             />
-          ) : (
-            localJournals.map((j) => {
+          ) : (() => {
+            const pendingCount = localJournals.filter(
+              (j) => j.status !== 'Draft' && !hasAdminValidatedJournal(j, db.journalReviews)
+            ).length;
+            const revisionCount = localJournals.filter((j) => j.status === 'Revision Required').length;
+            const doneCount = localJournals.filter((j) =>
+              hasAdminValidatedJournal(j, db.journalReviews)
+            ).length;
+            const q = journalSearch.trim().toLowerCase();
+            const filteredJournals = localJournals.filter((j) => {
+              const adminDone = hasAdminValidatedJournal(j, db.journalReviews);
+              if (journalQueueFilter === 'pending' && !(j.status !== 'Draft' && !adminDone)) return false;
+              if (journalQueueFilter === 'revision' && j.status !== 'Revision Required') return false;
+              if (journalQueueFilter === 'done' && !adminDone) return false;
+              if (!q) return true;
+              const stuName = localStudents.find((s) => s.id === j.studentId)?.name ?? '';
+              return `${stuName} ${j.competency} ${j.activities} ${j.date} ${j.shiftName}`
+                .toLowerCase()
+                .includes(q);
+            });
+            return (
+              <div className="space-y-4">
+                <div className="bg-white border border-slate-200 rounded-xl p-3 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(
+                      [
+                        { id: 'all', label: `Semua (${localJournals.length})` },
+                        { id: 'pending', label: `Perlu Validasi Saya (${pendingCount})` },
+                        { id: 'revision', label: `Perlu Revisi (${revisionCount})` },
+                        { id: 'done', label: `Sudah Divalidasi (${doneCount})` },
+                      ] as const
+                    ).map((chip) => (
+                      <button
+                        key={chip.id}
+                        type="button"
+                        onClick={() => setJournalQueueFilter(chip.id)}
+                        className={`px-2.5 py-1.5 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
+                          journalQueueFilter === chip.id
+                            ? 'bg-slate-900 text-white border-slate-900'
+                            : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                        }`}
+                      >
+                        {chip.label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="relative w-full lg:w-64">
+                    <Search
+                      className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                      aria-hidden="true"
+                    />
+                    <input
+                      type="search"
+                      value={journalSearch}
+                      onChange={(e) => setJournalSearch(e.target.value)}
+                      placeholder="Cari siswa, kompetensi, tanggal..."
+                      aria-label="Cari jurnal siswa"
+                      className="w-full pl-8 pr-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
+                    />
+                  </div>
+                </div>
+                {filteredJournals.length === 0 ? (
+                  <EmptyState
+                    title="Tidak Ada Jurnal yang Cocok"
+                    description="Ubah filter status atau kata kunci pencarian untuk melihat jurnal lainnya."
+                    actionLabel="Reset Filter"
+                    onAction={() => {
+                      setJournalQueueFilter('all');
+                      setJournalSearch('');
+                    }}
+                  />
+                ) : (
+                  filteredJournals.map((j) => {
               const stu = localStudents.find((s) => s.id === j.studentId);
               const reviews = db.journalReviews.filter((r) => r.journalId === j.id);
               const urlCheck = sanitizeExternalHttpUrl(j.evidenceUrl);
@@ -1839,28 +1938,88 @@ export const IndustryAdminWorkspace: React.FC = () => {
                         Minta Revisi
                       </button>
                     </div>
+                    <QuickNoteChips
+                      presets={ADMIN_JOURNAL_QUICK_NOTES}
+                      onPick={(note) =>
+                        setJournalCommentMap((prev) => ({
+                          ...prev,
+                          [j.id]: prev[j.id]?.trim() ? `${prev[j.id].trim()} ${note}` : note,
+                        }))
+                      }
+                    />
                   </div>
                 </article>
               );
             })
-          )}
+                )}
+              </div>
+            );
+          })()}
         </div>
       )}
 
       {/* 4. IZIN & SAKIT */}
-      {activeTab === 'izin' && (
+      {activeTab === 'izin' && (() => {
+        const pendingLeaves = localLeaveRequests.filter(
+          (r) => r.status === 'Waiting Verification' || r.status === 'Late Submission'
+        ).length;
+        const approvedLeaves = localLeaveRequests.filter((r) => r.status === 'Approved').length;
+        const rejectedLeaves = localLeaveRequests.filter((r) => r.status === 'Rejected').length;
+        const filteredLeaves = localLeaveRequests.filter((r) => {
+          if (leaveFilter === 'pending') {
+            return r.status === 'Waiting Verification' || r.status === 'Late Submission';
+          }
+          if (leaveFilter === 'approved') return r.status === 'Approved';
+          if (leaveFilter === 'rejected') return r.status === 'Rejected';
+          return true;
+        });
+        return (
         <div className="space-y-4">
-          <h1 className="text-xl font-bold text-slate-900">
-            Pengajuan Izin &amp; Sakit Siswa
-          </h1>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <h1 className="text-xl font-bold text-slate-900">
+              Pengajuan Izin &amp; Sakit Siswa
+            </h1>
+            {localLeaveRequests.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    { id: 'all', label: `Semua (${localLeaveRequests.length})` },
+                    { id: 'pending', label: `Menunggu (${pendingLeaves})` },
+                    { id: 'approved', label: `Disetujui (${approvedLeaves})` },
+                    { id: 'rejected', label: `Ditolak (${rejectedLeaves})` },
+                  ] as const
+                ).map((chip) => (
+                  <button
+                    key={chip.id}
+                    type="button"
+                    onClick={() => setLeaveFilter(chip.id)}
+                    className={`px-2.5 py-1.5 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
+                      leaveFilter === chip.id
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    {chip.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
           {localLeaveRequests.length === 0 ? (
             <EmptyState
               title="Tidak Ada Pengajuan"
               description="Pengajuan izin dan sakit siswa di tempat praktik ini akan tampil di sini."
             />
+          ) : filteredLeaves.length === 0 ? (
+            <EmptyState
+              title="Tidak Ada Pengajuan pada Filter Ini"
+              description="Pilih status lain untuk melihat seluruh pengajuan izin dan sakit siswa."
+              actionLabel="Tampilkan Semua"
+              onAction={() => setLeaveFilter('all')}
+            />
           ) : (
             <div className="bg-white border border-slate-200 rounded-xl divide-y divide-slate-100">
-              {localLeaveRequests.map((req) => {
+              {filteredLeaves.map((req) => {
                 const stu = localStudents.find((s) => s.id === req.studentId);
                 return (
                   <div key={req.id} className="p-5 space-y-2.5">
@@ -1892,58 +2051,73 @@ export const IndustryAdminWorkspace: React.FC = () => {
                     <p className="text-xs text-slate-700">{req.reason}</p>
                     {(req.status === 'Waiting Verification' ||
                       req.status === 'Late Submission') && (
-                      <div className="flex flex-wrap gap-2 pt-1">
-                        <input
-                          type="text"
-                          aria-label={`Catatan izin ${stu?.name}`}
-                          value={leaveNoteMap[req.id] ?? ''}
-                          onChange={(e) =>
+                      <div className="space-y-2 pt-1">
+                        <div className="flex flex-wrap gap-2">
+                          <input
+                            type="text"
+                            aria-label={`Catatan izin ${stu?.name}`}
+                            value={leaveNoteMap[req.id] ?? ''}
+                            onChange={(e) =>
+                              setLeaveNoteMap((prev) => ({
+                                ...prev,
+                                [req.id]: e.target.value,
+                              }))
+                            }
+                            placeholder="Catatan verifikasi mentor..."
+                            className="flex-1 min-w-[200px] px-3 py-1.5 text-xs border border-slate-300 rounded-lg"
+                          />
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const res = await reviewLeaveOrSickRequest(
+                                req.id,
+                                'Approved',
+                                leaveNoteMap[req.id] ?? ''
+                              );
+                              setFeedback({ ok: res.ok, message: res.message });
+                            }}
+                            className="px-3 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg cursor-pointer"
+                          >
+                            Setujui
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setConfirmDialog({
+                                title: 'Tolak Pengajuan Izin / Sakit',
+                                message: `Tolak pengajuan ${req.kind === 'izin' ? 'Izin' : 'Sakit'} (${req.targetDate}) dari ${stu?.name ?? 'siswa'}?`,
+                                confirmLabel: 'Ya, Tolak Pengajuan',
+                                tone: 'danger',
+                                withReason: true,
+                                defaultReason: leaveNoteMap[req.id] || 'Ditolak oleh Admin Tempat Praktik',
+                                onConfirm: async (reason) => {
+                                  const res = await reviewLeaveOrSickRequest(
+                                    req.id,
+                                    'Rejected',
+                                    reason || leaveNoteMap[req.id] || ''
+                                  );
+                                  setFeedback({ ok: res.ok, message: res.message });
+                                },
+                              })
+                            }
+                            className="px-3 py-1.5 text-xs font-semibold text-red-700 border border-red-200 bg-red-50 hover:bg-red-100 rounded-lg cursor-pointer"
+                          >
+                            Tolak
+                          </button>
+                        </div>
+                        <QuickNoteChips
+                          presets={[
+                            'Surat keterangan telah diterima.',
+                            'Mohon kirim ulang tautan bukti yang dapat dibuka.',
+                            'Disetujui & dikoordinasikan ke guru pembimbing.',
+                          ]}
+                          onPick={(note) =>
                             setLeaveNoteMap((prev) => ({
                               ...prev,
-                              [req.id]: e.target.value,
+                              [req.id]: prev[req.id]?.trim() ? `${prev[req.id].trim()} ${note}` : note,
                             }))
                           }
-                          placeholder="Catatan verifikasi mentor..."
-                          className="flex-1 min-w-[200px] px-3 py-1.5 text-xs border border-slate-300 rounded-lg"
                         />
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            const res = await reviewLeaveOrSickRequest(
-                              req.id,
-                              'Approved',
-                              leaveNoteMap[req.id] ?? ''
-                            );
-                            setFeedback({ ok: res.ok, message: res.message });
-                          }}
-                          className="px-3 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg"
-                        >
-                          Setujui
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setConfirmDialog({
-                              title: 'Tolak Pengajuan Izin / Sakit',
-                              message: `Tolak pengajuan ${req.kind === 'izin' ? 'Izin' : 'Sakit'} (${req.targetDate}) dari ${stu?.name ?? 'siswa'}?`,
-                              confirmLabel: 'Ya, Tolak Pengajuan',
-                              tone: 'danger',
-                              withReason: true,
-                              defaultReason: leaveNoteMap[req.id] || 'Ditolak oleh Admin Tempat Praktik',
-                              onConfirm: async (reason) => {
-                                const res = await reviewLeaveOrSickRequest(
-                                  req.id,
-                                  'Rejected',
-                                  reason || leaveNoteMap[req.id] || ''
-                                );
-                                setFeedback({ ok: res.ok, message: res.message });
-                              },
-                            })
-                          }
-                          className="px-3 py-1.5 text-xs font-semibold text-red-700 border border-red-200 bg-red-50 hover:bg-red-100 rounded-lg"
-                        >
-                          Tolak
-                        </button>
                       </div>
                     )}
                   </div>
@@ -1952,7 +2126,8 @@ export const IndustryAdminWorkspace: React.FC = () => {
             </div>
           )}
         </div>
-      )}
+        );
+      })()}
 
       {/* 5. PROFIL & REKAP LOKASI */}
       {activeTab === 'lokasi' && (
@@ -2797,6 +2972,14 @@ export const IndustryAdminWorkspace: React.FC = () => {
               placeholder="Berikan catatan perkembangan kompetensi atau masukan untuk guru pembimbing..."
               className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
             />
+            <div className="mt-1.5">
+              <QuickNoteChips
+                presets={ATTENDANCE_QUICK_NOTES}
+                onPick={(note) =>
+                  setValNotes((prev) => (prev.trim() ? `${prev.trim()} ${note}` : note))
+                }
+              />
+            </div>
           </div>
 
           <div className="flex justify-end gap-2 pt-2">

@@ -143,8 +143,8 @@ export async function performGpsCheckInDb(
       return { ok: false, message: 'Check-in hari ini sudah tercatat.' };
     }
 
-    // Requirement 3 & 5: Check 5-day journal completion (Cycle 1 after 1st attendance) + 3-day validation grace + max 3x unlock bypass
-    const [stuAttRows, stuJournalRows, stuLeaveRows] = await Promise.all([
+    // Check 5-day journal completion + mandatory closing journal on location transfer + max 3x unlock bypass
+    const [stuAttRows, stuJournalRows, stuLeaveRows, allLocRows] = await Promise.all([
       db
         .select()
         .from(attendanceRecords)
@@ -157,6 +157,9 @@ export async function performGpsCheckInDb(
         .select()
         .from(leaveRequests)
         .where(eq(leaveRequests.studentId, input.studentId)),
+      db
+        .select({ id: practiceLocations.id, name: practiceLocations.name })
+        .from(practiceLocations),
     ]);
     const stuJournalIds = stuJournalRows.map((j) => j.id);
     const stuReviewRows =
@@ -201,6 +204,8 @@ export async function performGpsCheckInDb(
         journalLockBypassDate: stuCheck.journalLockBypassDate ?? null,
         lastJournalUnlockBy: stuCheck.lastJournalUnlockBy ?? null,
       },
+      currentLocationId: placement.locationId,
+      practiceLocations: allLocRows,
     });
     if (lockoutState.attendanceLocked) {
       return {

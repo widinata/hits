@@ -22,6 +22,7 @@ import {
   journalReviews,
   leaveRequests,
   placements,
+  practiceLocations,
 } from '../schema.ts';
 import {
   assertCanManageStudentRecord,
@@ -123,9 +124,14 @@ export async function saveDailyJournalDb(
             'Jurnal sudah divalidasi atau diberi penilaian oleh pembimbing sehingga tidak dapat diubah lagi oleh siswa.',
         };
       }
-    } else if (actor.role === 'siswa') {
-      // Siklus ke-1 terbuka langsung setelah absensi pertama (absen pulang / tugas luar / izin / sakit), lalu tiap 5 hari.
-      const [stuAttRows, stuJournalRows, stuLeaveRows] = await Promise.all([
+    }
+    let targetPlacementId = existing?.placementId ?? placement.id;
+    let targetLocationId = existing?.locationId ?? placement.locationId;
+    let targetShiftName = existing?.shiftName ?? placement.shiftName;
+
+    if (!existing && actor.role === 'siswa') {
+      // Jurnal dapat diisi setelah 5x praktik / hari ke-5 praktik; jika pindah lokasi, wajib isi jurnal lokasi lama dulu.
+      const [stuAttRows, stuJournalRows, stuLeaveRows, allLocRows, stuPlacements] = await Promise.all([
         db
           .select()
           .from(attendanceRecords)
@@ -138,6 +144,8 @@ export async function saveDailyJournalDb(
           .select()
           .from(leaveRequests)
           .where(eq(leaveRequests.studentId, input.studentId)),
+        db.select({ id: practiceLocations.id, name: practiceLocations.name }).from(practiceLocations),
+        db.select().from(placements).where(eq(placements.studentId, input.studentId)),
       ]);
       const stuJournalIds = stuJournalRows.map((j) => j.id);
       const stuReviewRows =
@@ -183,15 +191,25 @@ export async function saveDailyJournalDb(
           journalLockBypassDate: stuCheck.journalLockBypassDate ?? null,
           lastJournalUnlockBy: stuCheck.lastJournalUnlockBy ?? null,
         },
+        currentLocationId: placement.locationId,
+        practiceLocations: allLocRows,
       });
       if (!cycleState.canCreateNewJournal) {
         return {
           ok: false,
           message:
             cycleState.practiceDaysCount === 0
-              ? 'Jurnal wajib diisi mulai setelah absensi pertama (absen pulang, tugas luar, atau izin/sakit) tercatat di tempat praktik.'
-              : `Jurnal berikutnya hanya dapat diisi per setiap 5 hari praktik. Saat ini tercatat ${cycleState.practiceDaysCount} hari kegiatan — dibutuhkan ${cycleState.daysUntilNextCycle} hari lagi untuk siklus jurnal berikutnya.`,
+              ? 'Jurnal dapat diisi setelah melakukan 5x praktik atau pada hari ke-5 praktik di tempat praktik aktif.'
+              : `Jurnal dapat diisi setelah melakukan 5x praktik / pada hari ke-5 praktik. Saat ini tercatat ${cycleState.practiceDaysCount} hari kegiatan — dibutuhkan ${cycleState.daysUntilNextCycle} hari praktik lagi untuk membuka siklus jurnal berikutnya.`,
         };
+      }
+      if (cycleState.previousLocationJournalPending && cycleState.previousLocationId) {
+        targetLocationId = cycleState.previousLocationId;
+        const prevPlc = stuPlacements.find((p) => p.locationId === cycleState.previousLocationId);
+        if (prevPlc) {
+          targetPlacementId = prevPlc.id;
+          targetShiftName = prevPlc.shiftName;
+        }
       }
     }
     const nextStatus = input.submit ? 'Submitted' : 'Draft';
@@ -199,12 +217,12 @@ export async function saveDailyJournalDb(
     const payload = {
       id: journalId,
       studentId: input.studentId,
-      placementId: placement.id,
-      locationId: placement.locationId,
+      placementId: targetPlacementId,
+      locationId: targetLocationId,
       date: periodStartDate,
       periodStartDate,
       periodEndDate,
-      shiftName: placement.shiftName,
+      shiftName: targetShiftName,
       startTime: '-',
       endTime: '5 Hari',
       competency: input.competency.trim(),
@@ -232,13 +250,23 @@ export async function saveDailyJournalDb(
 
     await insertActivityLog(
       buildAuditEntry(actor, {
-        action: input.submit ? 'Kirim Jurnal Periode 5 Hari' : 'Simpan Draft Jurnal 5 Hari',
+        action: existing
+          ? input.submit
+            ? 'Revisi & Kirim Jurnal 5 Hari'
+            : 'Perbarui Draft Jurnal 5 Hari'
+          : input.submit
+          ? 'Kirim Jurnal Periode 5 Hari'
+          : 'Simpan Draft Jurnal 5 Hari',
         module: 'Jurnal',
         recordId: journalId,
-        beforeData: existing ? `Status: ${existing.status}` : null,
-        afterData: `Periode: ${periodStartDate} s.d. ${periodEndDate} · Status: ${nextStatus}${urlCheck.normalized ? ' · Link Bukti Terlampir' : ''}`,
+        beforeData: existing
+          ? `${existing.date} · ${existing.competency} (${existing.status})`
+          : null,
+        afterData: `${periodStartDate} s.d. ${periodEndDate} · ${input.competency.trim()} (${nextStatus})${urlCheck.normalized ? ' · Link Bukti' : ''}`,
         reason: input.revisionNote || 'Dokumentasi kegiatan praktik periode 5 hari',
         result: 'Berhasil',
+        isFlagged: Boolean(existing),
+        flagLabel: existing ? 'Revisi Jurnal' : undefined,
       })
     );
 

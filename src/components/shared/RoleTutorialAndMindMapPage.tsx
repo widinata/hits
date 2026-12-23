@@ -7,6 +7,8 @@ import {
   Lightbulb,
   Network,
   Printer,
+  RotateCcw,
+  Search,
   Shield,
   UserCheck,
   Users,
@@ -32,20 +34,71 @@ export const RoleTutorialAndMindMapPage: React.FC<{
   const [selectedBranchId, setSelectedBranchId] = useState<string>(
     ROLE_GUIDES[defaultRole].branches[0]?.id ?? ''
   );
+  const [tutorialQuery, setTutorialQuery] = useState('');
+  const [checkedSteps, setCheckedSteps] = useState<Record<string, boolean>>({});
+
+  const checklistStorageKey = (role: RoleCode) => `simapraktik:onboarding-checklist:v1:${role}`;
 
   useEffect(() => {
     setSelectedRole(defaultRole);
     setSelectedBranchId(ROLE_GUIDES[defaultRole].branches[0]?.id ?? '');
+    setTutorialQuery('');
   }, [defaultRole]);
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(checklistStorageKey(selectedRole));
+      if (raw) {
+        const parsed = JSON.parse(raw) as Record<string, boolean>;
+        setCheckedSteps(parsed && typeof parsed === 'object' ? parsed : {});
+      } else {
+        setCheckedSteps({});
+      }
+    } catch {
+      setCheckedSteps({});
+    }
+  }, [selectedRole]);
+
+  const toggleStepDone = (stepNumber: number) => {
+    setCheckedSteps((prev) => {
+      const key = String(stepNumber);
+      const next = { ...prev, [key]: !prev[key] };
+      try {
+        window.localStorage.setItem(checklistStorageKey(selectedRole), JSON.stringify(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  };
+
+  const resetRoleChecklist = () => {
+    setCheckedSteps({});
+    try {
+      window.localStorage.removeItem(checklistStorageKey(selectedRole));
+    } catch {
+      // Ignore storage errors
+    }
+  };
 
   const guide = ROLE_GUIDES[selectedRole];
   const canNavigateInRole = Boolean(onNavigateTab && activeUserRole === selectedRole);
   const activeBranch =
     guide.branches.find((b) => b.id === selectedBranchId) ?? guide.branches[0];
+  const completedCount = guide.tutorials.filter((t) => checkedSteps[String(t.stepNumber)]).length;
+  const tq = tutorialQuery.trim().toLowerCase();
+  const filteredTutorials = tq
+    ? guide.tutorials.filter((step) =>
+        `${step.title} ${step.summary} ${step.tip} ${step.details.join(' ')}`
+          .toLowerCase()
+          .includes(tq)
+      )
+    : guide.tutorials;
 
   const handleSelectRole = (role: RoleCode) => {
     setSelectedRole(role);
     setSelectedBranchId(ROLE_GUIDES[role].branches[0]?.id ?? '');
+    setTutorialQuery('');
   };
 
   return (
@@ -130,16 +183,45 @@ export const RoleTutorialAndMindMapPage: React.FC<{
         </div>
 
         {/* Active Role Summary Banner */}
-        <div className="rounded-xl bg-[#FAF8F4] border border-[#E7E0D3] p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
-          <div>
-            <h2 className="text-base font-bold text-[#112238]">{guide.roleTitle}</h2>
-            <p className="text-xs text-slate-700 mt-0.5">{guide.primaryGoal}</p>
+        <div className="rounded-xl bg-[#FAF8F4] border border-[#E7E0D3] p-4 space-y-3">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-bold text-[#112238]">{guide.roleTitle}</h2>
+              <p className="text-xs text-slate-700 mt-0.5">{guide.primaryGoal}</p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <span className="text-[11px] font-mono font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-md tabular-nums">
+                Progres belajar: {completedCount}/{guide.tutorials.length} langkah
+              </span>
+              {completedCount > 0 && (
+                <button
+                  type="button"
+                  onClick={resetRoleChecklist}
+                  className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-slate-600 border border-[#D8CEBC] bg-white hover:bg-slate-50 rounded-md cursor-pointer print:hidden"
+                >
+                  <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                  Ulangi
+                </button>
+              )}
+              {!canNavigateInRole && activeUserRole && (
+                <span className="text-[11px] font-medium text-[#8A5D12] shrink-0">
+                  Meninjau peran lain ({guide.shortTitle})
+                </span>
+              )}
+            </div>
           </div>
-          {!canNavigateInRole && activeUserRole && (
-            <span className="text-[11px] font-medium text-[#8A5D12] shrink-0">
-              Sedang meninjau panduan peran lain ({guide.shortTitle})
-            </span>
-          )}
+          <div className="h-1.5 bg-[#E7E0D3] rounded-full overflow-hidden">
+            <div
+              className="h-full bg-emerald-600 rounded-full transition-all"
+              style={{
+                width: `${
+                  guide.tutorials.length > 0
+                    ? Math.round((completedCount / guide.tutorials.length) * 100)
+                    : 0
+                }%`,
+              }}
+            />
+          </div>
         </div>
       </section>
 
@@ -318,24 +400,68 @@ export const RoleTutorialAndMindMapPage: React.FC<{
 
       {/* SECTION 2: STEP-BY-STEP ROLE TUTORIAL */}
       <section className="bg-white border border-[#E7E0D3] rounded-2xl p-5 sm:p-6 space-y-5">
-        <div className="flex items-center gap-2">
-          <BookOpenCheck className="w-4 h-4 text-[#B6862C]" aria-hidden="true" />
-          <h2 className="text-base font-bold text-[#112238]">
-            Tutorial Langkah demi Langkah — {guide.shortTitle}
-          </h2>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <BookOpenCheck className="w-4 h-4 text-[#B6862C]" aria-hidden="true" />
+            <h2 className="text-base font-bold text-[#112238]">
+              Tutorial Langkah demi Langkah — {guide.shortTitle}
+            </h2>
+          </div>
+          <div className="relative w-full sm:w-64 print:hidden">
+            <Search
+              className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              value={tutorialQuery}
+              onChange={(e) => setTutorialQuery(e.target.value)}
+              placeholder="Cari topik panduan..."
+              aria-label="Cari topik panduan"
+              className="w-full pl-8 pr-3 py-1.5 text-xs bg-[#FAF8F4] border border-[#D8CEBC] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#C99A3B]"
+            />
+          </div>
         </div>
 
         <div className="space-y-4">
-          {guide.tutorials.map((step) => (
+          {filteredTutorials.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-[#D8CEBC] p-6 text-center space-y-2">
+              <p className="text-sm font-semibold text-[#112238]">Topik panduan tidak ditemukan.</p>
+              <button
+                type="button"
+                onClick={() => setTutorialQuery('')}
+                className="px-3 py-1.5 text-xs font-semibold text-white bg-[#112238] rounded-lg cursor-pointer"
+              >
+                Tampilkan Semua Langkah
+              </button>
+            </div>
+          ) : (
+            filteredTutorials.map((step) => {
+              const isDone = Boolean(checkedSteps[String(step.stepNumber)]);
+              return (
             <article
               key={step.stepNumber}
-              className="rounded-xl border border-[#E7E0D3] bg-[#FAF8F4]/70 p-4 sm:p-5 space-y-3"
+              className={`rounded-xl border p-4 sm:p-5 space-y-3 transition-colors ${
+                isDone
+                  ? 'border-emerald-300 bg-emerald-50/40'
+                  : 'border-[#E7E0D3] bg-[#FAF8F4]/70'
+              }`}
             >
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <div className="flex items-center gap-3">
-                  <span className="w-8 h-8 rounded-lg bg-[#112238] text-[#F2D58B] font-mono text-xs font-bold flex items-center justify-center shrink-0 tabular-nums">
-                    {String(step.stepNumber).padStart(2, '0')}
-                  </span>
+                  <button
+                    type="button"
+                    onClick={() => toggleStepDone(step.stepNumber)}
+                    aria-pressed={isDone}
+                    title={isDone ? 'Tandai belum dipelajari' : 'Tandai sudah dipahami'}
+                    className={`w-8 h-8 rounded-lg font-mono text-xs font-bold flex items-center justify-center shrink-0 tabular-nums cursor-pointer transition-colors ${
+                      isDone
+                        ? 'bg-emerald-700 text-white'
+                        : 'bg-[#112238] text-[#F2D58B] hover:bg-[#1B3352]'
+                    }`}
+                  >
+                    {isDone ? '✓' : String(step.stepNumber).padStart(2, '0')}
+                  </button>
                   <div>
                     <h3 className="text-sm sm:text-base font-bold text-[#112238]">
                       {step.title}
@@ -343,6 +469,18 @@ export const RoleTutorialAndMindMapPage: React.FC<{
                     <p className="text-xs text-slate-600">{step.summary}</p>
                   </div>
                 </div>
+                <div className="flex flex-wrap items-center gap-2 self-start sm:self-center shrink-0 print:hidden">
+                  <button
+                    type="button"
+                    onClick={() => toggleStepDone(step.stepNumber)}
+                    className={`px-2.5 py-1.5 text-[11px] font-semibold rounded-lg border cursor-pointer ${
+                      isDone
+                        ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
+                        : 'bg-white text-slate-600 border-[#D8CEBC] hover:bg-slate-50'
+                    }`}
+                  >
+                    {isDone ? 'Sudah Dipahami' : 'Tandai Selesai'}
+                  </button>
                 {canNavigateInRole && (
                   <button
                     type="button"
@@ -353,6 +491,7 @@ export const RoleTutorialAndMindMapPage: React.FC<{
                     <ArrowRight className="w-3.5 h-3.5 text-[#9A6B16]" aria-hidden="true" />
                   </button>
                 )}
+                </div>
               </div>
 
               <ul className="space-y-1.5 pl-1">
@@ -380,7 +519,9 @@ export const RoleTutorialAndMindMapPage: React.FC<{
                 </span>
               </div>
             </article>
-          ))}
+              );
+            })
+          )}
         </div>
       </section>
 

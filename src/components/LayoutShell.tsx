@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   Archive,
+  ArrowUp,
   Camera,
   ChevronLeft,
   ChevronRight,
@@ -75,11 +76,21 @@ export const LayoutShell: React.FC<{
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(readInitialSidebarCollapsed);
+  const [showBackToTop, setShowBackToTop] = useState(false);
   const [railTooltip, setRailTooltip] = useState<{
     label: string;
     badgeCount?: number;
     top: number;
   } | null>(null);
+
+  useEffect(() => {
+    const onScroll = () => {
+      setShowBackToTop(window.scrollY > 420);
+    };
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
 
   const toggleSidebarCollapsed = () => {
     setSidebarCollapsed((prev) => {
@@ -581,7 +592,6 @@ export const LayoutShell: React.FC<{
               )}
 
               <PWAInstallButton variant="dark" />
-              <ThemeSwitcher variant="dark" />
 
               <button
                 type="button"
@@ -788,7 +798,6 @@ export const LayoutShell: React.FC<{
         <main className="flex-1 p-4 sm:p-6 lg:p-8 pb-24 lg:pb-10 max-w-7xl w-full mx-auto print:p-0 print:max-w-none">
           <div className="lg:hidden mb-3 flex flex-wrap items-center justify-end gap-2 print:hidden">
             <PWAInstallButton variant="compact" />
-            <ThemeSwitcher variant="compact" />
           </div>
           <div className="print:hidden">
             <OfflineConnectivityBanner />
@@ -874,6 +883,18 @@ export const LayoutShell: React.FC<{
           })}
         </nav>
       </div>
+
+      {showBackToTop && (
+        <button
+          type="button"
+          onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+          aria-label="Kembali ke bagian atas halaman"
+          className="fixed left-4 bottom-20 lg:bottom-5 z-40 print:hidden inline-flex items-center gap-1.5 px-3 py-2 rounded-full bg-[#112238]/95 hover:bg-[#1B3352] text-white border border-[#C99A3B]/60 shadow-lg text-xs font-semibold cursor-pointer transition-opacity"
+        >
+          <ArrowUp className="w-3.5 h-3.5 text-[#F2D58B]" aria-hidden="true" />
+          <span className="hidden sm:inline">Ke Atas</span>
+        </button>
+      )}
 
       <ProfilePhotoModal
         open={profileModalOpen}

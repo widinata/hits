@@ -68,13 +68,22 @@ const RoleRouter: React.FC = () => {
   }
 };
 
+const AppShellContent: React.FC = () => {
+  const { currentUser } = useAppStore();
+  return (
+    <>
+      <GoogleMapsQuotaBanner />
+      <RoleRouter />
+      <FloatingThemePanel hasBottomNav={Boolean(currentUser)} />
+    </>
+  );
+};
+
 export default function App() {
   return (
     <ThemeProvider>
       <AppStoreProvider>
-        <GoogleMapsQuotaBanner />
-        <RoleRouter />
-        <FloatingThemePanel />
+        <AppShellContent />
       </AppStoreProvider>
     </ThemeProvider>
   );

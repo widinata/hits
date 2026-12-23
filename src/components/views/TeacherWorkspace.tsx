@@ -62,6 +62,7 @@ import {
   ValidationScoreEditModal,
 } from '../shared/OperationalRecordModals';
 import { PlacementEditModal } from '../shared/PlacementEditModal';
+import { QuickNoteChips, TEACHER_JOURNAL_QUICK_NOTES } from '../shared/QuickNoteChips';
 import { RoleTutorialAndMindMapPage } from '../shared/RoleTutorialAndMindMapPage';
 import { ScheduleManagerPanel } from '../shared/ScheduleManagerPanel';
 import { JournalStarSummaryStrip, StarRatingPicker } from '../shared/StarRatingControl';
@@ -242,6 +243,9 @@ export const TeacherWorkspace: React.FC = () => {
             journalReviews: db.journalReviews,
             leaveRequests: db.leaveRequests,
             student: stu,
+            currentLocationId:
+              db.placements.find((p) => p.studentId === stu.id && p.status === 'Aktif')?.locationId ?? null,
+            practiceLocations: db.practiceLocations,
             today,
           }),
         }))
@@ -250,7 +254,7 @@ export const TeacherWorkspace: React.FC = () => {
             item.state.pendingTeacherJournalCount >= 3 ||
             item.state.exceededTeacherValidationDelay
         ),
-    [myStudents, db.attendanceRecords, db.dailyJournals, db.journalReviews, db.leaveRequests, today]
+    [myStudents, db.attendanceRecords, db.dailyJournals, db.journalReviews, db.leaveRequests, db.placements, db.practiceLocations, today]
   );
 
   // Drill-down selected student (sync automatically when switching between the 3 teachers)
@@ -292,6 +296,10 @@ export const TeacherWorkspace: React.FC = () => {
 
   // Teacher Journal Comment & Star inputs
   const [journalSubView, setJournalSubView] = useState<'review' | 'recap' | 'portfolio'>('review');
+  const [journalQueueFilter, setJournalQueueFilter] = useState<
+    'all' | 'ready' | 'waiting_admin' | 'done'
+  >('all');
+  const [journalSearch, setJournalSearch] = useState('');
   const [commentMap, setCommentMap] = useState<Record<string, string>>({});
   const [instructionMap, setInstructionMap] = useState<Record<string, string>>({});
   const [starMap, setStarMap] = useState<Record<string, number>>({});
@@ -573,6 +581,8 @@ export const TeacherWorkspace: React.FC = () => {
                     journalReviews: db.journalReviews,
                     leaveRequests: db.leaveRequests,
                     student: stu,
+                    currentLocationId: plc?.locationId ?? null,
+                    practiceLocations: db.practiceLocations,
                     today,
                   });
                   return (
@@ -804,6 +814,8 @@ export const TeacherWorkspace: React.FC = () => {
               journalReviews: db.journalReviews,
               leaveRequests: db.leaveRequests,
               student: stu,
+              currentLocationId: plc?.locationId ?? null,
+              practiceLocations: db.practiceLocations,
               today,
             });
 
@@ -1316,18 +1328,33 @@ export const TeacherWorkspace: React.FC = () => {
                 Monitoring Jurnal, Tanda Bintang &amp; Rekap Guru
               </h1>
               <p className="text-sm text-slate-600 mt-0.5">
-                Validasi jurnal oleh Guru dilakukan setelah Admin Tempat Praktik memvalidasi terlebih dahulu. Tertunda &gt;3 jurnal mengunci absen siswa.
+                Validasi jurnal oleh Guru dilakukan setelah Admin Tempat Praktik memvalidasi terlebih dahulu.
               </p>
             </div>
             <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg self-start">
               <button
                 type="button"
                 onClick={() => setJournalSubView('review')}
-                className={`px-3 py-1.5 text-xs font-semibold rounded-md ${
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md cursor-pointer ${
                   journalSubView === 'review' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
                 }`}
               >
-                Monitoring &amp; Bintang
+                <span>Monitoring &amp; Bintang</span>
+                {myJournals.filter(
+                  (j) =>
+                    hasAdminValidatedJournal(j, db.journalReviews) &&
+                    !hasTeacherValidatedJournal(j, db.journalReviews)
+                ).length > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 font-mono text-[10px] font-bold">
+                    {
+                      myJournals.filter(
+                        (j) =>
+                          hasAdminValidatedJournal(j, db.journalReviews) &&
+                          !hasTeacherValidatedJournal(j, db.journalReviews)
+                      ).length
+                    }
+                  </span>
+                )}
               </button>
               <button
                 type="button"
@@ -1353,12 +1380,12 @@ export const TeacherWorkspace: React.FC = () => {
           </div>
 
           {delayedTeacherJournalStudents.length > 0 && journalSubView === 'review' && (
-            <div className="bg-red-50 border border-red-200 rounded-xl p-4 text-xs text-red-900 space-y-1">
+            <div className="bg-amber-50 border border-amber-300 rounded-xl p-4 text-xs text-amber-950 space-y-1">
               <p className="font-bold">
-                Peringatan Batas Tunda Validasi Guru (Maksimal 3 Jurnal):
+                Peringatan Antrean Validasi Guru (&ge;3 Jurnal Menunggu):
               </p>
               <p>
-                Siswa berikut memiliki 3 atau lebih jurnal yang sudah divalidasi industri namun menunggu validasi Guru (absensi siswa terkunci jika melebihi 3):{' '}
+                Siswa berikut memiliki 3 atau lebih jurnal yang sudah divalidasi industri namun menunggu validasi Guru (absensi siswa tetap terbuka):{' '}
                 {delayedTeacherJournalStudents
                   .map((d) => `${d.student.name} (${d.state.pendingTeacherJournalCount} jurnal)`)
                   .join(', ')}
@@ -1376,6 +1403,7 @@ export const TeacherWorkspace: React.FC = () => {
               practiceAdmins={db.practiceAdmins}
               locations={db.practiceLocations}
               placements={db.placements.filter((p) => myStudentIds.has(p.studentId))}
+              activityLogs={db.activityLogs}
               today={today}
               title={`Rekap Jurnal Siswa Bimbingan — ${teacher?.name ?? 'Guru Pembimbing'}`}
               onFeedback={setFeedback}
@@ -1396,8 +1424,85 @@ export const TeacherWorkspace: React.FC = () => {
               today={today}
               onFeedback={setFeedback}
             />
-          ) : (
-            myJournals.map((j) => {
+          ) : (() => {
+            const readyCount = myJournals.filter(
+              (j) =>
+                hasAdminValidatedJournal(j, db.journalReviews) &&
+                !hasTeacherValidatedJournal(j, db.journalReviews)
+            ).length;
+            const waitingAdminCount = myJournals.filter(
+              (j) => !hasAdminValidatedJournal(j, db.journalReviews)
+            ).length;
+            const doneCount = myJournals.filter((j) =>
+              hasTeacherValidatedJournal(j, db.journalReviews)
+            ).length;
+            const q = journalSearch.trim().toLowerCase();
+            const filteredJournals = myJournals.filter((j) => {
+              const adminDone = hasAdminValidatedJournal(j, db.journalReviews);
+              const teacherDone = hasTeacherValidatedJournal(j, db.journalReviews);
+              if (journalQueueFilter === 'ready' && !(adminDone && !teacherDone)) return false;
+              if (journalQueueFilter === 'waiting_admin' && adminDone) return false;
+              if (journalQueueFilter === 'done' && !teacherDone) return false;
+              if (!q) return true;
+              const stuName = myStudents.find((s) => s.id === j.studentId)?.name ?? '';
+              const locName = db.practiceLocations.find((l) => l.id === j.locationId)?.name ?? '';
+              return `${stuName} ${locName} ${j.competency} ${j.activities} ${j.date}`
+                .toLowerCase()
+                .includes(q);
+            });
+            return (
+              <div className="space-y-4">
+                <div className="bg-white border border-slate-200 rounded-xl p-3 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(
+                      [
+                        { id: 'all', label: `Semua (${myJournals.length})` },
+                        { id: 'ready', label: `Siap Divalidasi (${readyCount})` },
+                        { id: 'waiting_admin', label: `Menunggu Admin (${waitingAdminCount})` },
+                        { id: 'done', label: `Selesai (${doneCount})` },
+                      ] as const
+                    ).map((chip) => (
+                      <button
+                        key={chip.id}
+                        type="button"
+                        onClick={() => setJournalQueueFilter(chip.id)}
+                        className={`px-2.5 py-1.5 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
+                          journalQueueFilter === chip.id
+                            ? 'bg-slate-900 text-white border-slate-900'
+                            : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                        }`}
+                      >
+                        {chip.label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="relative w-full lg:w-64">
+                    <Search
+                      className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                      aria-hidden="true"
+                    />
+                    <input
+                      type="search"
+                      value={journalSearch}
+                      onChange={(e) => setJournalSearch(e.target.value)}
+                      placeholder="Cari siswa, tempat, kompetensi..."
+                      aria-label="Cari jurnal bimbingan"
+                      className="w-full pl-8 pr-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
+                    />
+                  </div>
+                </div>
+                {filteredJournals.length === 0 ? (
+                  <EmptyState
+                    title="Tidak Ada Jurnal yang Cocok"
+                    description="Ubah filter antrean atau kata kunci pencarian untuk melihat jurnal lainnya."
+                    actionLabel="Reset Filter"
+                    onAction={() => {
+                      setJournalQueueFilter('all');
+                      setJournalSearch('');
+                    }}
+                  />
+                ) : (
+                  filteredJournals.map((j) => {
               const stu = myStudents.find((s) => s.id === j.studentId);
               const loc = db.practiceLocations.find((l) => l.id === j.locationId);
               const reviews = db.journalReviews.filter((r) => r.journalId === j.id);
@@ -1638,11 +1743,23 @@ export const TeacherWorkspace: React.FC = () => {
                         </button>
                       </div>
                     </div>
+                    <QuickNoteChips
+                      presets={TEACHER_JOURNAL_QUICK_NOTES}
+                      onPick={(note) =>
+                        setCommentMap((prev) => ({
+                          ...prev,
+                          [j.id]: prev[j.id]?.trim() ? `${prev[j.id].trim()} ${note}` : note,
+                        }))
+                      }
+                    />
                   </div>
                 </article>
               );
             })
-          )}
+                )}
+              </div>
+            );
+          })()}
         </div>
       )}
 
@@ -1867,6 +1984,7 @@ export const TeacherWorkspace: React.FC = () => {
               practiceAdmins={db.practiceAdmins}
               locations={db.practiceLocations}
               placements={db.placements.filter((p) => myStudentIds.has(p.studentId))}
+              activityLogs={db.activityLogs}
               today={today}
               title={`Rekap Absensi Siswa Bimbingan — ${teacher?.name ?? 'Guru Pembimbing'}`}
               onFeedback={setFeedback}

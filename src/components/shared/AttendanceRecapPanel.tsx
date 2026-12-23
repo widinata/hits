@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Download, FileSpreadsheet, FileText, Printer } from 'lucide-react';
 import {
+  buildRecordEditHistoryMap,
   filterAttendanceByRecapCriteria,
   formatCsvExport,
   getEffectiveAttendanceStatus,
@@ -13,6 +14,7 @@ import {
   downloadAttendanceRecapPdf,
 } from '../../lib/excelAndPdf';
 import type {
+  ActivityLog,
   AttendanceRecord,
   PracticeAdmin,
   PracticeLocation,
@@ -47,6 +49,7 @@ export const AttendanceRecapPanel: React.FC<{
   practiceAdmins: PracticeAdmin[];
   locations: PracticeLocation[];
   placements: StudentPlacement[];
+  activityLogs?: ActivityLog[];
   today: string;
   title?: string;
   defaultStudentId?: string;
@@ -61,6 +64,7 @@ export const AttendanceRecapPanel: React.FC<{
   practiceAdmins,
   locations,
   placements,
+  activityLogs = [],
   today,
   title = 'Rekapitulasi & Cetak Absensi Praktik',
   defaultStudentId = 'all',
@@ -127,6 +131,11 @@ export const AttendanceRecapPanel: React.FC<{
   );
 
   const summary = useMemo(() => summarizeAttendanceRecap(items, today), [items, today]);
+
+  const editHistoryMap = useMemo(
+    () => buildRecordEditHistoryMap(activityLogs, ['Absensi', 'Validasi']),
+    [activityLogs]
+  );
 
   const signatories = useMemo(
     () =>
@@ -260,6 +269,18 @@ export const AttendanceRecapPanel: React.FC<{
       });
   }, [items, tableSearch, sortKey, sortDir, students, locations, placements, teachers, practiceAdmins, today]);
 
+  const displayedEditLogs = useMemo(() => {
+    const out: Array<{ rec: AttendanceRecord; stuName: string; logs: ActivityLog[] }> = [];
+    for (const rec of displayedItems) {
+      const logs = editHistoryMap.get(rec.id);
+      if (logs && logs.length > 0) {
+        const stuName = students.find((s) => s.id === rec.studentId)?.name ?? rec.studentId;
+        out.push({ rec, stuName, logs });
+      }
+    }
+    return out;
+  }, [displayedItems, editHistoryMap, students]);
+
   const buildExportParams = () => ({
     title,
     periodLabel,
@@ -275,6 +296,7 @@ export const AttendanceRecapPanel: React.FC<{
     practiceAdmins,
     locations,
     placements,
+    activityLogs,
     filenameSlug: `rekap-absen-hits-${periodMode}-${rangeStart || today}`,
   });
 
@@ -309,6 +331,7 @@ export const AttendanceRecapPanel: React.FC<{
       practiceAdmins,
       locations,
       placements,
+      activityLogs,
       today,
     });
     const headers = [
@@ -330,6 +353,7 @@ export const AttendanceRecapPanel: React.FC<{
       'Jarak GPS (m)',
       'Lembur (mnt)',
       'Keterangan',
+      'Riwayat Perubahan (Asli → Baru)',
     ];
     const rows = exportRows.map((r) => [
       r.no,
@@ -350,6 +374,7 @@ export const AttendanceRecapPanel: React.FC<{
       r.distanceMeters,
       r.overtimeMinutes,
       r.note,
+      r.editHistory,
     ]);
     const csv = formatCsvExport(headers, rows);
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -722,12 +747,13 @@ export const AttendanceRecapPanel: React.FC<{
                 <SortableTh label="Pulang" sortKey="checkOut" activeSortKey={sortKey} sortDir={sortDir} onSort={handleSort} className="py-3 px-3" />
                 <SortableTh label="Status" sortKey="status" activeSortKey={sortKey} sortDir={sortDir} onSort={handleSort} className="py-3 px-4" />
                 <SortableTh label="Validasi" sortKey="validation" activeSortKey={sortKey} sortDir={sortDir} onSort={handleSort} className="py-3 px-4" />
+                <th className="py-3 px-4 min-w-[190px]">Riwayat Perubahan</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-xs">
               {displayedItems.length === 0 ? (
                 <tr>
-                  <td colSpan={10} className="py-8 px-4 text-center text-slate-500">
+                  <td colSpan={11} className="py-8 px-4 text-center text-slate-500">
                     Tidak ada data absensi pada periode dan filter yang dipilih.
                   </td>
                 </tr>
@@ -790,6 +816,33 @@ export const AttendanceRecapPanel: React.FC<{
                       <td className="py-3 px-4 whitespace-nowrap">
                         <StatusLabel value={rec.validationStatus} />
                       </td>
+                      <td className="py-3 px-4 min-w-[190px] max-w-[260px]">
+                        {(() => {
+                          const editLogs = editHistoryMap.get(rec.id) ?? [];
+                          if (editLogs.length === 0) {
+                            return <span className="text-slate-400">Asli</span>;
+                          }
+                          const latest = editLogs[0];
+                          return (
+                            <div className="space-y-1">
+                              <span className="inline-block px-1.5 py-0.5 text-[10px] font-bold rounded bg-amber-100 text-amber-900 border border-amber-300">
+                                Diubah {editLogs.length}×
+                              </span>
+                              <div className="text-[11px] text-slate-700 leading-snug">
+                                <span className="font-medium">{latest.userName}</span> ({latest.userRole})
+                              </div>
+                              <div className="text-[11px] text-slate-600 leading-snug break-words">
+                                {latest.beforeData ? `Asli: ${latest.beforeData}` : 'Asli: -'} → Baru: {latest.afterData || '-'}
+                              </div>
+                              {latest.reason && (
+                                <div className="text-[10px] text-slate-500 italic">
+                                  Alasan: {latest.reason}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })()}
+                      </td>
                     </tr>
                   );
                 })
@@ -797,6 +850,35 @@ export const AttendanceRecapPanel: React.FC<{
             </tbody>
           </table>
         </div>
+
+        {/* Audit Trail Summary for Edited Original Records */}
+        {displayedEditLogs.length > 0 && (
+          <div className="px-5 py-4 border-t border-amber-200 bg-amber-50/70 space-y-2 break-inside-avoid">
+            <h4 className="text-xs font-bold text-amber-950">
+              Catatan Perubahan / Koreksi Data Asli ({displayedEditLogs.length} catatan absensi)
+            </h4>
+            <div className="space-y-1.5 text-[11px] text-amber-950">
+              {displayedEditLogs.map(({ rec, stuName, logs }) => (
+                <div key={`audit-${rec.id}`} className="bg-white/90 border border-amber-200 rounded-lg px-3 py-2 space-y-1">
+                  <div className="font-semibold">
+                    {rec.date} · {stuName} ({rec.shiftName})
+                  </div>
+                  {logs.map((log) => (
+                    <div key={log.id} className="text-slate-700 leading-snug">
+                      <span className="font-mono text-[10px] text-slate-500">
+                        [{log.timestamp.slice(0, 16).replace('T', ' ')}]
+                      </span>{' '}
+                      <span className="font-medium">{log.action}</span> oleh{' '}
+                      <span className="font-medium">{log.userName}</span> ({log.userRole}): Asli [
+                      {log.beforeData || '-'}] → Baru [{log.afterData || '-'}]
+                      {log.reason ? ` · Alasan: ${log.reason}` : ''}
+                    </div>
+                  ))}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Signature Block (TTD Admin Tempat Praktik & Guru Pembimbing) */}
         <div className="px-6 py-8 border-t border-[#E7E0D3] bg-[#FAF8F4]/50 print:bg-white break-inside-avoid">

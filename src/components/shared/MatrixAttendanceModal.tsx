@@ -18,6 +18,7 @@ import type {
   Student,
 } from '../../domain/types';
 import { Modal } from './Modal';
+import { ATTENDANCE_QUICK_NOTES, QuickNoteChips } from './QuickNoteChips';
 import type { FeedbackBanner } from './ToastBanner';
 
 export interface MatrixCellTarget {
@@ -376,6 +377,14 @@ export const MatrixAttendanceModal: React.FC<MatrixAttendanceModalProps> = ({
                 placeholder="Tambahkan keterangan (alasan koreksi, lembur, izin/sakit, atau tindak lanjut)..."
                 className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
               />
+              <div className="mt-1.5">
+                <QuickNoteChips
+                  presets={ATTENDANCE_QUICK_NOTES}
+                  onPick={(note) =>
+                    setAttNotes((prev) => (prev.trim() ? `${prev.trim()} ${note}` : note))
+                  }
+                />
+              </div>
             </div>
 
             {/* Admin Industri Validation Block */}

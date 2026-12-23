@@ -31,7 +31,6 @@ import {
   OfflineConnectivityBanner,
   PWAInstallButton,
 } from './shared/PwaConnectivityControls';
-import { ThemeSwitcher } from './shared/ThemeSwitcher';
 import { ToastBanner, type FeedbackBanner } from './shared/ToastBanner';
 
 export const AuthGate: React.FC = () => {
@@ -134,7 +133,7 @@ export const AuthGate: React.FC = () => {
     showcaseLocations.find((loc) => loc.id === detailLocationId) ?? null;
 
   return (
-    <div className="min-h-screen bg-[#FAF8F4] flex flex-col justify-center py-8 px-4 sm:px-6 lg:px-8">
+    <div className="min-h-screen bg-[#FAF8F4] flex flex-col justify-center py-8 pb-24 lg:pb-8 px-4 sm:px-6 lg:px-8">
       <div className="max-w-5xl w-full mx-auto space-y-6">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-stretch">
         {/* Left: Balinese Navy Institutional Showcase & Live Monthly Summary Dashboard */}
@@ -290,9 +289,8 @@ export const AuthGate: React.FC = () => {
 
         {/* Right: Login / Registration Form */}
         <section className="lg:col-span-6 bg-white border border-[#E7E0D3] rounded-2xl p-6 sm:p-8 shadow-sm flex flex-col justify-center">
-          <div className="mb-3 flex flex-wrap items-center justify-end gap-2">
+          <div className="mb-3 flex flex-wrap items-center justify-end gap-2 empty:hidden">
             <PWAInstallButton variant="compact" />
-            <ThemeSwitcher variant="compact" />
           </div>
           <OfflineConnectivityBanner />
           <div className="mb-5">

@@ -39,7 +39,7 @@ export const ROLE_GUIDES: Record<RoleCode, RoleGuideSpec> = {
     tagline:
       'Presensi GPS 06:00–24:00 (radius maks. 250 m), jurnal periode 5 hari tanpa jam mulai, dan kalender kehadiran.',
     primaryGoal:
-      'Mencatat kehadiran sah pada jam operasional 06:00–24:00 (wajib check-out agar tidak otomatis Alpa), mengirim jurnal per 5 hari sejak absensi pertama, dan berkoordinasi dengan Admin Tempat Praktik serta Guru Pembimbing.',
+      'Mencatat kehadiran sah pada jam operasional 06:00–24:00 (wajib check-out agar tidak otomatis Alpa), mengirim jurnal setelah melakukan 5x praktik / pada hari ke-5 praktik (serta menyelesaikan jurnal lokasi lama bila pindah), dan berkoordinasi dengan Admin Tempat Praktik serta Guru Pembimbing.',
     mindMapCenterTitle: 'Alur Praktik Siswa v1.4',
     mindMapCenterSubtitle: 'SMKN 1 Kubutambahan · HITS',
     branches: [
@@ -60,14 +60,14 @@ export const ROLE_GUIDES: Record<RoleCode, RoleGuideSpec> = {
       {
         id: 'sis-b2',
         title: '2. Jurnal 5 Hari & Kunci Absen',
-        subtitle: 'Wajib sejak absen pertama, periode 5 hari',
+        subtitle: 'Wajib setelah 5x praktik / di hari ke-5',
         accentHex: '#B6862C',
         targetTab: 'jurnal',
         nodes: [
-          'Terbuka stl absen pulang, tugas luar, atau pengajuan izin/sakit',
-          'Siklus 1 wajib diisi langsung setelah absen pertama kali di tempat praktik',
-          'Mencatat periode 5 hari praktik (tanpa input jam mulai/selesai) + link bukti',
-          'Batas tunda isi / validasi maks. 3 hari agar absensi tidak terkunci',
+          'Terbuka setelah 5x praktik / pada hari ke-5 praktik di lokasi aktif',
+          'Setelah jurnal dikirim, siklus otomatis berlanjut ke 5 hari praktik berikutnya',
+          'Jika pindah tempat praktik sebelum selesai siklus, wajib isi jurnal di lokasi lama dulu',
+          'Batas tunda isi jurnal maks. 3 hari agar absensi tidak terkunci',
           'Jika terkunci, Admin/Guru dapat membuka sementara (maks. 3x)',
         ],
       },
@@ -128,11 +128,12 @@ export const ROLE_GUIDES: Record<RoleCode, RoleGuideSpec> = {
       },
       {
         stepNumber: 3,
-        title: 'Isi Jurnal Periode 5 Hari (Mulai Setelah Absensi Pertama)',
+        title: 'Isi Jurnal Periode 5 Hari (Setelah 5x Praktik / Hari ke-5)',
         summary:
-          'Jurnal diisi langsung setelah absen pulang, tugas luar, atau pengajuan izin/sakit untuk periode 5 hari praktik tanpa input jam mulai.',
+          'Jurnal diisi setelah menyelesaikan 5x praktik atau pada hari ke-5 praktik tanpa input jam mulai, lalu otomatis lanjut ke siklus berikutnya.',
         details: [
-          'Siklus Jurnal ke-1 wajib diisi segera setelah Anda melakukan absensi pertama di tempat praktik, lalu berulang setiap 5 hari praktik berikutnya.',
+          'Setiap siklus jurnal terbuka setelah 5 hari praktik (hari ke-5, ke-10, ke-15, dst.) di tempat praktik aktif.',
+          'Jika siswa pindah tempat praktik sebelum menyelesaikan siklus, wajib mengisi jurnal penutup di tempat praktik sebelumnya terlebih dahulu sebelum bisa absen di tempat baru.',
           'Buka tab Jurnal Harian, pilih tanggal mulai periode 5 hari (otomatis tercatat s.d. +4 hari), isi kompetensi, kegiatan, hasil, refleksi, dan tautan https:// bukti foto.',
           'Setelah mengirim jurnal, sistem menampilkan pengingat untuk menghubungi Admin Tempat Praktik dan Guru Pembimbing Anda lengkap dengan namanya.',
         ],

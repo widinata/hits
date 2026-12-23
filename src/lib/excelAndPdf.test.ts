@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as XLSX from 'xlsx';
 import {
   buildAttendanceRecapExcelSheets,
+  buildJournalRecapExcelSheets,
   buildMonthlyScheduleTemplateSheets,
   buildWorkbookFromSheets,
   parseSpreadsheetBufferToRows,
@@ -16,11 +17,14 @@ import {
   isMatrixScheduleRows,
   parseMatrixMonthlyScheduleRows,
   resolveAttendanceSignatories,
+  resolveJournalSignatories,
   resolveLocationAdminNames,
   summarizeAttendanceRecap,
 } from '../domain/rules';
 import type {
   AttendanceRecord,
+  DailyJournal,
+  JournalReview,
   LocationShift,
   PracticeAdmin,
   PracticeLocation,
@@ -503,4 +507,132 @@ test('attendance recap filters by student, teacher, admin, location, period and 
   assert.match(parsedFlat, /Drs\. Made Wijaya/);
   assert.match(parsedFlat, /Raka Pratama/);
 });
+
+test('journal recap Excel export uses Indonesian status labels and includes Admin & Teacher signature blocks', () => {
+  const teachers: Teacher[] = [
+    { id: 't-1', userId: 'ut-1', nip: '19800101', name: 'Drs. Made Wijaya', department: 'Perhotelan' },
+  ];
+  const admins: PracticeAdmin[] = [
+    { id: 'adm-1', userId: 'ua-1', locationId: 'loc-1', name: 'Budi Santoso', position: 'FO Manager' },
+  ];
+  const locations: PracticeLocation[] = [
+    {
+      id: 'loc-1',
+      name: 'Hotel Maya Sanur',
+      industrySector: 'Perhotelan',
+      address: 'Sanur',
+      latitude: -8.69,
+      longitude: 115.26,
+      radiusMeters: 150,
+      dynamicQrCode: 'QR1',
+      qrUpdatedAt: '2026-12-01T00:00:00Z',
+    },
+  ];
+  const students: Student[] = [
+    { id: 'stu-1', userId: 'us-1', nis: '26001', name: 'Raka Pratama', className: 'XII P1', major: 'Perhotelan', teacherId: 't-1' },
+  ];
+  const placements: StudentPlacement[] = [
+    {
+      id: 'plc-1',
+      studentId: 'stu-1',
+      locationId: 'loc-1',
+      practiceAdminId: 'adm-1',
+      teacherId: 't-1',
+      startDate: '2026-12-01',
+      endDate: '2027-02-28',
+      practiceDays: [1, 2, 3, 4, 5, 6],
+      shiftName: 'Pagi',
+      checkInStart: '08:00',
+      checkOutEnd: '16:00',
+      radiusMeters: 150,
+      status: 'Aktif',
+    },
+  ];
+  const journals: DailyJournal[] = [
+    {
+      id: 'j-1',
+      studentId: 'stu-1',
+      placementId: 'plc-1',
+      locationId: 'loc-1',
+      date: '2026-12-05',
+      periodStartDate: '2026-12-01',
+      periodEndDate: '2026-12-05',
+      shiftName: 'Pagi',
+      competency: 'Check-in Tamu VIP',
+      activities: 'Melayani tamu check-in dan verifikasi reservasi.',
+      outcomes: 'Proses lancar tanpa komplain.',
+      status: 'Reviewed by Admin',
+    } as DailyJournal,
+  ];
+  const reviews: JournalReview[] = [
+    {
+      id: 'r-1',
+      journalId: 'j-1',
+      reviewerUserId: 'ua-1',
+      reviewerName: 'Budi Santoso',
+      reviewerRole: 'admin_industri',
+      comment: 'Bagus',
+      starRating: 5,
+      verdict: 'Reviewed',
+      createdAt: '2026-12-06T09:00:00Z',
+    },
+  ];
+
+  const signatories = resolveJournalSignatories({
+    journals,
+    students,
+    placements,
+    teachers,
+    practiceAdmins: admins,
+    locations,
+    teacherFilter: 'all',
+    adminFilter: 'all',
+    locationFilter: 'all',
+  });
+  const sheets = buildJournalRecapExcelSheets({
+    title: 'Rekap Jurnal Uji',
+    periodLabel: 'Bulanan (2026-12)',
+    filterSummary: 'Semua',
+    printedDate: '23 Desember 2026',
+    signPlaceDate: 'Kubutambahan, 23 Desember 2026',
+    signatories,
+    journals,
+    reviews,
+    students,
+    teachers,
+    practiceAdmins: admins,
+    locations,
+    placements,
+    activityLogs: [
+      {
+        id: 'log-j1',
+        timestamp: '2026-12-06T11:00:00Z',
+        userId: 'us-1',
+        userName: 'Raka Pratama',
+        userRole: 'siswa',
+        module: 'Jurnal',
+        action: 'Revisi Jurnal',
+        recordId: 'j-1',
+        beforeData: '2026-12-05 · Check-in Tamu (Submitted)',
+        afterData: '2026-12-05 · Check-in Tamu VIP (Submitted)',
+        reason: 'Melengkapi detail VIP',
+        ipAddress: '127.0.0.1',
+        device: 'Browser',
+        result: 'Berhasil',
+        isFlagged: true,
+      },
+    ],
+  });
+
+  assert.equal(sheets[0].name, 'Rekap Jurnal');
+  assert.equal(sheets[0].headers[16], 'Riwayat Perubahan (Asli → Baru)');
+  assert.equal(sheets[0].rows[0][15], 'Disetujui Admin (Menunggu Guru)');
+  assert.match(String(sheets[0].rows[0][16]), /Asli \[.*Check-in Tamu.*\] → Baru \[.*Check-in Tamu VIP.*\]/);
+  const flatFooter = (sheets[0].footerRows ?? []).flat().map(String).join(' | ');
+  assert.match(flatFooter, /Admin Tempat Praktik/);
+  assert.match(flatFooter, /Guru Pembimbing/);
+  assert.match(flatFooter, /Budi Santoso/);
+  assert.match(flatFooter, /Drs\. Made Wijaya/);
+});
+
 

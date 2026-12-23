@@ -10,6 +10,65 @@ import {
 
 type Tone = 'success' | 'warning' | 'danger' | 'neutral' | 'info';
 
+const DISPLAY_LABEL_MAP: Record<string, string> = {
+  // Journal statuses
+  Draft: 'Draf',
+  Submitted: 'Terkirim (Menunggu Admin)',
+  'Reviewed by Admin': 'Disetujui Admin (Menunggu Guru)',
+  'Reviewed by Teacher': 'Dinilai Guru',
+  'Revision Required': 'Perlu Revisi',
+  'Late Submission': 'Terlambat Kirim',
+  Completed: 'Selesai',
+
+  // Request / Correction / Warning statuses
+  'Waiting Verification': 'Menunggu Verifikasi',
+  'Waiting Response': 'Menunggu Tanggapan',
+  'In Progress': 'Sedang Diproses',
+  Assigned: 'Ditugaskan',
+  Approved: 'Disetujui',
+  Rejected: 'Ditolak',
+  Resolved: 'Selesai Ditangani',
+  Closed: 'Ditutup',
+
+  // Account & Log statuses
+  active: 'Aktif',
+  pending_approval: 'Menunggu Persetujuan',
+  locked: 'Terkunci',
+  Success: 'Berhasil',
+  Failed: 'Gagal',
+
+  // Priority labels
+  Critical: 'Kritis',
+  High: 'Tinggi',
+  Medium: 'Sedang',
+};
+
+const NEXT_ACTION_HINT_MAP: Record<string, string> = {
+  Draft: 'Masih draf — silakan lengkapi dan kirim jurnal.',
+  Submitted: 'Tindak lanjut: Admin Tempat Praktik memeriksa jurnal & memberi bintang.',
+  'Reviewed by Admin': 'Tindak lanjut: Guru Pembimbing memvalidasi jurnal & memberi bintang.',
+  'Reviewed by Teacher': 'Jurnal sudah dinilai Admin & Guru.',
+  'Revision Required': 'Tindak lanjut: Siswa memperbaiki jurnal dan mengirim ulang.',
+  Completed: 'Seluruh proses jurnal selesai.',
+  'Menunggu validasi': 'Tindak lanjut: Admin Tempat Praktik / Guru memvalidasi kehadiran.',
+  'Menunggu Validasi Admin': 'Tindak lanjut: Admin Tempat Praktik mengonfirmasi penempatan siswa.',
+  'Menunggu tindak lanjut guru': 'Tindak lanjut: Guru Pembimbing meninjau & menindaklanjuti.',
+  'Perlu Klarifikasi': 'Tindak lanjut: Siswa/Admin memberikan klarifikasi.',
+  'Waiting Verification': 'Tindak lanjut: Admin / Guru memverifikasi pengajuan.',
+  'Waiting Response': 'Tindak lanjut: Siswa / pembimbing memberikan tanggapan.',
+  pending_approval: 'Tindak lanjut: Super Admin menyetujui & memetakan akun.',
+  locked: 'Akun dikunci — hubungi Super Admin sekolah.',
+  Alpa: 'Jika terdapat kendala absensi/lupa pulang, ajukan koreksi ke pembimbing.',
+};
+
+export function formatStatusLabelId(value: string): string {
+  return DISPLAY_LABEL_MAP[value] ?? value;
+}
+
+export function getStatusNextActionHint(value: string): string | undefined {
+  return NEXT_ACTION_HINT_MAP[value];
+}
+
 const TONE_MAP: Record<string, Tone> = {
   Hadir: 'success',
   'Tepat Waktu': 'success',
@@ -77,6 +136,8 @@ export const StatusLabel: React.FC<{ value: string; className?: string }> = ({
   className = '',
 }) => {
   const tone: Tone = TONE_MAP[value] ?? 'neutral';
+  const displayLabel = formatStatusLabelId(value);
+  const hint = getStatusNextActionHint(value);
   const Icon =
     tone === 'success'
       ? CheckCircle2
@@ -90,10 +151,11 @@ export const StatusLabel: React.FC<{ value: string; className?: string }> = ({
 
   return (
     <span
+      title={hint}
       className={`inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap ${STYLE_MAP[tone]} ${className}`}
     >
       <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-      <span>{value}</span>
+      <span>{displayLabel}</span>
     </span>
   );
 };
@@ -112,7 +174,7 @@ export const PriorityLabel: React.FC<{ priority: 'Critical' | 'High' | 'Medium' 
   return (
     <span className={`inline-flex items-center gap-1.5 text-xs whitespace-nowrap ${color}`}>
       <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-      <span>{priority}</span>
+      <span>{formatStatusLabelId(priority)}</span>
     </span>
   );
 };

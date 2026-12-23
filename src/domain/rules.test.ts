@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildAcademicYearBackupPackage,
+  buildRecordEditHistoryMap,
   buildRoleNotificationItems,
   calculateAttendanceSummary,
   calculateHaversineDistanceMeters,
@@ -23,6 +24,7 @@ import {
   filterJournalsByPeriod,
   formatCsvExport,
   formatExcelHtmlExport,
+  formatRecordEditHistoryText,
   generateMonthlyLocationScheduleRows,
   generateMonthlyScheduleTemplateCsv,
   getAcademicYearBounds,
@@ -1400,13 +1402,17 @@ test('v1.3 validatePracticeRadiusMeters and evaluateGpsCheckIn enforce max 250 m
   assert.ok(rejectedBeyond250.distanceMeters > 250);
 });
 
-test('v1.3 evaluateStudentJournalAndLockoutState unlocks Cycle 1 after 1st practice day, cycles every 5 days, and supports 3x bypass unlock', () => {
-  const mkAtt = (date: string, status: AttendanceRecord['attendanceStatus'] = 'Hadir'): AttendanceRecord =>
+test('evaluateStudentJournalAndLockoutState unlocks after 5 practice days, locks on transfer until previous journal submitted, and supports 3x bypass unlock', () => {
+  const mkAtt = (
+    date: string,
+    status: AttendanceRecord['attendanceStatus'] = 'Hadir',
+    locationId = 'loc-1'
+  ): AttendanceRecord =>
     ({
-      id: `att-${date}`,
+      id: `att-${locationId}-${date}`,
       studentId: 'stu-1',
-      placementId: 'plc-1',
-      locationId: 'loc-1',
+      placementId: locationId === 'loc-1' ? 'plc-1' : 'plc-2',
+      locationId,
       date,
       shiftName: 'Morning',
       taskRole: 'Front Office',
@@ -1423,34 +1429,29 @@ test('v1.3 evaluateStudentJournalAndLockoutState unlocks Cycle 1 after 1st pract
       incompleteWarning: false,
     } as AttendanceRecord);
 
-  // 0 practice days -> Cycle 1 not unlocked yet
+  const locs = [
+    { id: 'loc-1', name: 'Hotel Lama' },
+    { id: 'loc-2', name: 'Hotel Baru' },
+  ];
+
+  // 0 practice days -> Cycle 1 not unlocked yet, target = 5
   const zeroDays = evaluateStudentJournalAndLockoutState({
     studentId: 'stu-1',
     today: '2026-12-01',
     attendanceRecords: [],
     dailyJournals: [],
     journalReviews: [],
+    currentLocationId: 'loc-1',
+    practiceLocations: locs,
   });
   assert.equal(zeroDays.practiceDaysCount, 0);
   assert.equal(zeroDays.unlockedCycles, 0);
   assert.equal(zeroDays.canCreateNewJournal, false);
-  assert.equal(zeroDays.nextCycleTargetDays, 1);
+  assert.equal(zeroDays.nextCycleTargetDays, 5);
+  assert.equal(zeroDays.daysUntilNextCycle, 5);
 
-  // 1st qualifying attendance -> Cycle 1 unlocks immediately!
-  const firstDay = evaluateStudentJournalAndLockoutState({
-    studentId: 'stu-1',
-    today: '2026-12-01',
-    attendanceRecords: [mkAtt('2026-12-01')],
-    dailyJournals: [],
-    journalReviews: [],
-  });
-  assert.equal(firstDay.practiceDaysCount, 1);
-  assert.equal(firstDay.unlockedCycles, 1);
-  assert.equal(firstDay.canCreateNewJournal, true);
-  assert.equal(firstDay.attendanceLocked, false);
-
-  // Submitted Cycle 1 + 4 practice days -> waiting until day 6 for Cycle 2
-  const fourDaysWithOneJournal = evaluateStudentJournalAndLockoutState({
+  // 4 practice days -> Cycle 1 NOT unlocked yet (needs 5th practice day)
+  const fourDays = evaluateStudentJournalAndLockoutState({
     studentId: 'stu-1',
     today: '2026-12-04',
     attendanceRecords: [
@@ -1459,13 +1460,48 @@ test('v1.3 evaluateStudentJournalAndLockoutState unlocks Cycle 1 after 1st pract
       mkAtt('2026-12-03', 'Terlambat'),
       mkAtt('2026-12-04', 'Tugas Luar'),
     ],
+    dailyJournals: [],
+    journalReviews: [],
+    currentLocationId: 'loc-1',
+    practiceLocations: locs,
+  });
+  assert.equal(fourDays.practiceDaysCount, 4);
+  assert.equal(fourDays.unlockedCycles, 0);
+  assert.equal(fourDays.canCreateNewJournal, false);
+  assert.equal(fourDays.nextCycleTargetDays, 5);
+  assert.equal(fourDays.daysUntilNextCycle, 1);
+
+  // 5th qualifying attendance -> Cycle 1 unlocks!
+  const fiveDays = [1, 2, 3, 4, 5].map((d) => mkAtt(`2026-12-0${d}`));
+  const fifthDay = evaluateStudentJournalAndLockoutState({
+    studentId: 'stu-1',
+    today: '2026-12-05',
+    attendanceRecords: fiveDays,
+    dailyJournals: [],
+    journalReviews: [],
+    currentLocationId: 'loc-1',
+    practiceLocations: locs,
+  });
+  assert.equal(fifthDay.practiceDaysCount, 5);
+  assert.equal(fifthDay.unlockedCycles, 1);
+  assert.equal(fifthDay.canCreateNewJournal, true);
+  assert.equal(fifthDay.attendanceLocked, false);
+
+  // Submitted Cycle 1 + 9 practice days -> waiting until day 10 for Cycle 2
+  const nineDays = Array.from({ length: 9 }, (_, i) =>
+    mkAtt(`2026-12-${String(i + 1).padStart(2, '0')}`)
+  );
+  const nineDaysWithOneJournal = evaluateStudentJournalAndLockoutState({
+    studentId: 'stu-1',
+    today: '2026-12-09',
+    attendanceRecords: nineDays,
     dailyJournals: [
       {
         id: 'jrn-c1',
         studentId: 'stu-1',
         placementId: 'plc-1',
         locationId: 'loc-1',
-        date: '2026-12-01',
+        date: '2026-12-05',
         periodStartDate: '2026-12-01',
         periodEndDate: '2026-12-05',
         status: 'Reviewed by Admin',
@@ -1481,36 +1517,118 @@ test('v1.3 evaluateStudentJournalAndLockoutState unlocks Cycle 1 after 1st pract
         comment: 'Ok',
         starRating: 5,
         verdict: 'Reviewed',
-        createdAt: '2026-12-02T10:00:00',
+        createdAt: '2026-12-06T10:00:00',
       },
     ],
+    currentLocationId: 'loc-1',
+    practiceLocations: locs,
   });
-  assert.equal(fourDaysWithOneJournal.unlockedCycles, 1);
-  assert.equal(fourDaysWithOneJournal.canCreateNewJournal, false);
-  assert.equal(fourDaysWithOneJournal.daysUntilNextCycle, 2);
+  assert.equal(nineDaysWithOneJournal.unlockedCycles, 1);
+  assert.equal(nineDaysWithOneJournal.canCreateNewJournal, false);
+  assert.equal(nineDaysWithOneJournal.nextCycleTargetDays, 10);
+  assert.equal(nineDaysWithOneJournal.daysUntilNextCycle, 1);
 
-  // > 3 days missing Cycle 1 journal -> attendance locked, unless unlocked by Admin/Guru (max 3x)
-  const firstOverdue = evaluateStudentJournalAndLockoutState({
+  // 10th practice day with Cycle 1 submitted -> Cycle 2 unlocks automatically!
+  const tenDays = Array.from({ length: 10 }, (_, i) =>
+    mkAtt(`2026-12-${String(i + 1).padStart(2, '0')}`)
+  );
+  const tenthDay = evaluateStudentJournalAndLockoutState({
     studentId: 'stu-1',
-    today: '2026-12-05', // 4 days after 2026-12-01
-    attendanceRecords: [mkAtt('2026-12-01')],
+    today: '2026-12-10',
+    attendanceRecords: tenDays,
+    dailyJournals: [
+      {
+        id: 'jrn-c1',
+        studentId: 'stu-1',
+        placementId: 'plc-1',
+        locationId: 'loc-1',
+        date: '2026-12-05',
+        status: 'Reviewed by Admin',
+      } as DailyJournal,
+    ],
+    journalReviews: [],
+    currentLocationId: 'loc-1',
+    practiceLocations: locs,
+  });
+  assert.equal(tenthDay.unlockedCycles, 2);
+  assert.equal(tenthDay.canCreateNewJournal, true);
+
+  // Transfer before finishing 5-day cycle: 3 days at loc-1, moved to loc-2, 0 journals at loc-1 -> locked & routed to loc-1!
+  const transferLocked = evaluateStudentJournalAndLockoutState({
+    studentId: 'stu-1',
+    today: '2026-12-04',
+    attendanceRecords: [
+      mkAtt('2026-12-01', 'Hadir', 'loc-1'),
+      mkAtt('2026-12-02', 'Hadir', 'loc-1'),
+      mkAtt('2026-12-03', 'Hadir', 'loc-1'),
+    ],
     dailyJournals: [],
     journalReviews: [],
+    currentLocationId: 'loc-2',
+    practiceLocations: locs,
+  });
+  assert.equal(transferLocked.previousLocationJournalPending, true);
+  assert.equal(transferLocked.previousLocationId, 'loc-1');
+  assert.equal(transferLocked.previousLocationName, 'Hotel Lama');
+  assert.equal(transferLocked.previousLocationUnloggedDays, 3);
+  assert.equal(transferLocked.requiredJournalLocationId, 'loc-1');
+  assert.equal(transferLocked.canCreateNewJournal, true);
+  assert.equal(transferLocked.attendanceLocked, true);
+
+  // Once closing journal for loc-1 is submitted -> unlocked at loc-2!
+  const transferUnlocked = evaluateStudentJournalAndLockoutState({
+    studentId: 'stu-1',
+    today: '2026-12-04',
+    attendanceRecords: [
+      mkAtt('2026-12-01', 'Hadir', 'loc-1'),
+      mkAtt('2026-12-02', 'Hadir', 'loc-1'),
+      mkAtt('2026-12-03', 'Hadir', 'loc-1'),
+    ],
+    dailyJournals: [
+      {
+        id: 'jrn-closing',
+        studentId: 'stu-1',
+        placementId: 'plc-1',
+        locationId: 'loc-1',
+        date: '2026-12-03',
+        status: 'Submitted',
+      } as DailyJournal,
+    ],
+    journalReviews: [],
+    currentLocationId: 'loc-2',
+    practiceLocations: locs,
+  });
+  assert.equal(transferUnlocked.previousLocationJournalPending, false);
+  assert.equal(transferUnlocked.attendanceLocked, false);
+  assert.equal(transferUnlocked.requiredJournalLocationId, 'loc-2');
+
+  // > 3 days missing Cycle 1 journal (5th day was 2026-12-05, today 2026-12-09 = 4 days overdue) -> locked, unless unlocked by Admin/Guru (max 3x)
+  const firstOverdue = evaluateStudentJournalAndLockoutState({
+    studentId: 'stu-1',
+    today: '2026-12-09',
+    attendanceRecords: fiveDays,
+    dailyJournals: [],
+    journalReviews: [],
+    currentLocationId: 'loc-1',
+    practiceLocations: locs,
   });
   assert.equal(firstOverdue.overdueMissingJournal, true);
+  assert.equal(firstOverdue.overdueMissingJournalDueDate, '2026-12-05');
   assert.equal(firstOverdue.rawAttendanceLocked, true);
   assert.equal(firstOverdue.attendanceLocked, true);
   assert.equal(firstOverdue.remainingUnlockChances, MAX_JOURNAL_UNLOCK_COUNT);
 
   const unlockedToday = evaluateStudentJournalAndLockoutState({
     studentId: 'stu-1',
-    today: '2026-12-05',
-    attendanceRecords: [mkAtt('2026-12-01')],
+    today: '2026-12-09',
+    attendanceRecords: fiveDays,
     dailyJournals: [],
     journalReviews: [],
+    currentLocationId: 'loc-1',
+    practiceLocations: locs,
     student: {
       journalUnlockCount: 2,
-      journalLockBypassDate: '2026-12-05',
+      journalLockBypassDate: '2026-12-09',
       lastJournalUnlockBy: 'Pak Budi (Admin)',
     },
   });
@@ -1519,8 +1637,7 @@ test('v1.3 evaluateStudentJournalAndLockoutState unlocks Cycle 1 after 1st pract
   assert.equal(unlockedToday.attendanceLocked, false);
   assert.equal(unlockedToday.remainingUnlockChances, 1);
 
-  // Submitted journal unvalidated by Admin > 3 days -> attendance locked
-  const fiveDays = [1, 2, 3, 4, 5].map((d) => mkAtt(`2026-12-0${d}`));
+  // Submitted journal unvalidated by Admin > 3 days -> warning only, student stays unlocked
   const unvalidatedOverdue = evaluateStudentJournalAndLockoutState({
     studentId: 'stu-1',
     today: '2026-12-10',
@@ -1536,11 +1653,14 @@ test('v1.3 evaluateStudentJournalAndLockoutState unlocks Cycle 1 after 1st pract
       } as DailyJournal,
     ],
     journalReviews: [],
+    currentLocationId: 'loc-1',
+    practiceLocations: locs,
   });
   assert.equal(unvalidatedOverdue.overdueUnvalidatedByAdmin, true);
-  assert.equal(unvalidatedOverdue.attendanceLocked, true);
+  assert.equal(unvalidatedOverdue.attendanceLocked, false);
+  assert.ok(unvalidatedOverdue.supervisorDelayWarnings.some((w) => w.includes('Admin Tempat Praktik')));
 
-  // 20 practice days with 4 Admin-validated journals awaiting Guru (> 3 delayed) -> locked
+  // 20 practice days with 4 Admin-validated journals awaiting Guru (> 3 delayed) -> warning only, student stays unlocked
   const manyAtts = Array.from({ length: 20 }, (_, i) =>
     mkAtt(`2026-12-${String(i + 1).padStart(2, '0')}`)
   );
@@ -1572,13 +1692,62 @@ test('v1.3 evaluateStudentJournalAndLockoutState unlocks Cycle 1 after 1st pract
     attendanceRecords: manyAtts,
     dailyJournals: fourJournals,
     journalReviews: fourReviews,
+    currentLocationId: 'loc-1',
+    practiceLocations: locs,
   });
   assert.equal(guruDelayLocked.pendingTeacherJournalCount, 4);
   assert.equal(guruDelayLocked.exceededTeacherValidationDelay, true);
-  assert.equal(guruDelayLocked.attendanceLocked, true);
+  assert.equal(guruDelayLocked.attendanceLocked, false);
+  assert.ok(guruDelayLocked.supervisorDelayWarnings.some((w) => w.includes('Guru Pembimbing')));
 
   assert.equal(hasAdminValidatedJournal(fourJournals[0], fourReviews), true);
   assert.equal(hasTeacherValidatedJournal(fourJournals[0], fourReviews), false);
+
+  // Edit history map & formatter check
+  const editMap = buildRecordEditHistoryMap(
+    [
+      {
+        id: 'log-1',
+        timestamp: '2026-12-10T09:15:00Z',
+        userId: 'usr-ind-1',
+        userName: 'Pak Budi',
+        userRole: 'admin_industri',
+        module: 'Absensi',
+        action: 'Koreksi Absensi',
+        recordId: 'att-loc-1-2026-12-01',
+        beforeData: 'Alpa',
+        afterData: 'Hadir',
+        reason: 'Kendala jaringan di lokasi',
+        ipAddress: '127.0.0.1',
+        device: 'Browser',
+        result: 'Berhasil',
+        isFlagged: true,
+      },
+      {
+        id: 'log-ignore',
+        timestamp: '2026-12-10T08:00:00Z',
+        userId: 'usr-stu-1',
+        userName: 'Sistem',
+        userRole: 'siswa',
+        module: 'Absensi',
+        action: 'Check-in',
+        recordId: 'att-loc-1-2026-12-01',
+        beforeData: '',
+        afterData: 'Hadir',
+        reason: '',
+        ipAddress: '127.0.0.1',
+        device: 'Browser',
+        result: 'Berhasil',
+        isFlagged: false,
+      },
+    ],
+    ['Absensi', 'Validasi']
+  );
+  assert.equal(editMap.get('att-loc-1-2026-12-01')?.length, 1);
+  const text = formatRecordEditHistoryText(editMap.get('att-loc-1-2026-12-01'));
+  assert.match(text, /Asli \[Alpa\] → Baru \[Hadir\]/);
+  assert.match(text, /Alasan: Kendala jaringan di lokasi/);
+  assert.equal(formatRecordEditHistoryText([]), 'Data asli (belum pernah diubah)');
 });
 
 test('v1.3 buildTeacherVisitObservationRoster and validateVisitAttachmentDataUrl work cleanly', () => {

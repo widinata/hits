@@ -150,6 +150,8 @@ export const StudentSearchDetailPanel: React.FC<StudentSearchDetailPanelProps> =
         journalReviews: reviews,
         leaveRequests: leaveList,
         student: stu,
+        currentLocationId: activePlacement?.locationId ?? null,
+        practiceLocations: db.practiceLocations,
       });
 
       const warnings = db.warnings

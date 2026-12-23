@@ -13,7 +13,9 @@ const RADIUS_PREVIEW_CLASS: Record<BorderRadiusMode, string> = {
   round: 'rounded-full',
 };
 
-export const FloatingThemePanel: React.FC = () => {
+export const FloatingThemePanel: React.FC<{ hasBottomNav?: boolean }> = ({
+  hasBottomNav = false,
+}) => {
   const { theme, activeTheme, setTheme, radius, setRadius } = useTheme();
   const [open, setOpen] = useState(false);
   const [copiedHex, setCopiedHex] = useState<string | null>(null);
@@ -38,7 +40,11 @@ export const FloatingThemePanel: React.FC = () => {
   ];
 
   return (
-    <div className="fixed bottom-20 md:bottom-5 right-4 z-[85] print:hidden flex flex-col items-end gap-2.5">
+    <div
+      className={`fixed right-4 z-[85] print:hidden flex flex-col items-end gap-2.5 ${
+        hasBottomNav ? 'bottom-20 lg:bottom-5' : 'bottom-4 lg:bottom-5'
+      }`}
+    >
       {open && (
         <aside
           aria-label="Panel pengaturan tema warna dan sudut"

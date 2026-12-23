@@ -5,6 +5,7 @@ import {
   Calendar,
   CalendarClock,
   CheckCircle2,
+  Circle,
   ClipboardCheck,
   Clock,
   Compass,
@@ -50,6 +51,14 @@ import { LayoutShell, type NavDestination } from '../LayoutShell';
 import { AttendanceRadiusMap } from '../shared/AttendanceRadiusMap';
 import { EmptyState } from '../shared/EmptyState';
 import { AttendanceRecapPanel } from '../shared/AttendanceRecapPanel';
+import { ExternalLinkGuide } from '../shared/ExternalLinkGuide';
+import {
+  clearJournalDraftFromStorage,
+  formatDraftSavedTime,
+  loadJournalDraftFromStorage,
+  saveJournalDraftToStorage,
+  type JournalFormDraft,
+} from '../../lib/journalDraft';
 import { JournalRecapPanel } from '../shared/JournalRecapPanel';
 import {
   buildShowcaseLocations,
@@ -231,9 +240,11 @@ export const StudentWorkspace: React.FC = () => {
             journalReviews: db.journalReviews,
             leaveRequests: studentRequests,
             student,
+            currentLocationId: placement?.locationId ?? null,
+            practiceLocations: db.practiceLocations,
           })
         : null,
-    [student, today, studentAttendance, studentJournals, db.journalReviews, studentRequests]
+    [student, today, studentAttendance, studentJournals, db.journalReviews, studentRequests, placement?.locationId, db.practiceLocations]
   );
 
   // Real-time Digital Clock above Tanggal Aktif
@@ -610,6 +621,78 @@ export const StudentWorkspace: React.FC = () => {
   const [jRef, setJRef] = useState('');
   const [jDoc, setJDoc] = useState('');
   const [jUrl, setJUrl] = useState('');
+  const [savedLocalDraft, setSavedLocalDraft] = useState<JournalFormDraft | null>(null);
+  const [draftSavedAt, setDraftSavedAt] = useState<string>('');
+  const draftHydratedRef = useRef(false);
+
+  // Check for saved local draft on student load (only offers restore banner, never overwrites silently)
+  useEffect(() => {
+    if (!student?.id || draftHydratedRef.current) return;
+    draftHydratedRef.current = true;
+    const found = loadJournalDraftFromStorage(student.id);
+    if (found) {
+      setSavedLocalDraft(found);
+    }
+  }, [student?.id]);
+
+  // Auto-save new journal form edits to device storage
+  useEffect(() => {
+    if (!student?.id || editingJournal) return;
+    const hasAnyInput = [jComp, jAct, jOut, jObs, jSol, jRef, jDoc, jUrl].some(
+      (v) => v.trim().length > 0
+    );
+    if (!hasAnyInput) return;
+
+    const timer = window.setTimeout(() => {
+      const nowIso = new Date().toISOString();
+      const saved = saveJournalDraftToStorage({
+        studentId: student.id,
+        periodStartDate: jDate,
+        competency: jComp,
+        activities: jAct,
+        outcomes: jOut,
+        obstacles: jObs,
+        solutions: jSol,
+        reflection: jRef,
+        documentationName: jDoc,
+        evidenceUrl: jUrl,
+        savedAt: nowIso,
+      });
+      if (saved) {
+        setDraftSavedAt(nowIso);
+        setSavedLocalDraft(null);
+      }
+    }, 600);
+
+    return () => window.clearTimeout(timer);
+  }, [student?.id, editingJournal, jDate, jComp, jAct, jOut, jObs, jSol, jRef, jDoc, jUrl]);
+
+  const restoreLocalDraft = () => {
+    if (!savedLocalDraft) return;
+    if (savedLocalDraft.periodStartDate) setJDate(savedLocalDraft.periodStartDate);
+    setJComp(savedLocalDraft.competency);
+    setJAct(savedLocalDraft.activities);
+    setJOut(savedLocalDraft.outcomes);
+    setJObs(savedLocalDraft.obstacles);
+    setJSol(savedLocalDraft.solutions);
+    setJRef(savedLocalDraft.reflection);
+    setJDoc(savedLocalDraft.documentationName);
+    setJUrl(savedLocalDraft.evidenceUrl);
+    setDraftSavedAt(savedLocalDraft.savedAt);
+    setSavedLocalDraft(null);
+    setFeedback({
+      ok: true,
+      message: 'Draft lokal berhasil dipulihkan ke formulir jurnal.',
+    });
+  };
+
+  const discardLocalDraft = () => {
+    if (student?.id) {
+      clearJournalDraftFromStorage(student.id);
+    }
+    setSavedLocalDraft(null);
+    setDraftSavedAt('');
+  };
 
   const startEditJournal = (j: DailyJournal) => {
     setEditingJournal(j);
@@ -653,6 +736,9 @@ export const StudentWorkspace: React.FC = () => {
       contactReminder: res.contactReminder,
     });
     if (res.ok && submit) {
+      clearJournalDraftFromStorage(student.id);
+      setSavedLocalDraft(null);
+      setDraftSavedAt('');
       setEditingJournal(null);
       setJComp('');
       setJAct('');
@@ -1051,6 +1137,30 @@ export const StudentWorkspace: React.FC = () => {
                   </div>
                 )}
 
+                {/* Non-blocking warning when supervisor validation is delayed (student stays unlocked) */}
+                {!journalLockState?.attendanceLocked &&
+                  journalLockState &&
+                  journalLockState.supervisorDelayWarnings.length > 0 && (
+                    <div className="mt-4 bg-amber-50 border border-amber-300 rounded-xl p-3.5 text-xs text-amber-950 space-y-1">
+                      <div className="flex items-start gap-2">
+                        <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+                        <div className="space-y-1">
+                          <p className="font-bold">
+                            Peringatan Validasi Pembimbing (Absensi Tetap Terbuka)
+                          </p>
+                          {journalLockState.supervisorDelayWarnings.map((warn, idx) => (
+                            <p key={idx}>{warn}</p>
+                          ))}
+                          <p className="text-amber-800">
+                            Anda tetap dapat melakukan absensi harian karena jurnal sudah dikirim. Mohon ingatkan{' '}
+                            <strong>{mentor?.name ?? 'Admin Tempat Praktik'}</strong> /{' '}
+                            <strong>{teacher?.name ?? 'Guru Pembimbing'}</strong>.
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
                 {/* Guided 3-Step Check-in Flow (No Photo Proof) */}
                 {!todayAttendance?.checkInTime && location && !journalLockState?.attendanceLocked && (
                   <div className="mt-4 space-y-4">
@@ -1260,7 +1370,65 @@ export const StudentWorkspace: React.FC = () => {
                 )}
               </div>
 
-              <div className="mt-5 flex flex-wrap gap-3">
+              {/* Live Check-in Prerequisite Checklist */}
+              {!todayAttendance?.checkInTime && location && !journalLockState?.attendanceLocked && (
+                <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50/80 p-3">
+                  <p className="text-[11px] font-bold uppercase tracking-wide text-slate-600 mb-2">
+                    Daftar Cek Sebelum Check-in
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-xs">
+                    {[
+                      {
+                        label: 'Peran/divisi tugas dipilih',
+                        done: Boolean(effectiveTaskRole),
+                      },
+                      {
+                        label: 'GPS terkini sudah dikunci (3s)',
+                        done: gpsLocked && studentLat !== null && studentLng !== null,
+                      },
+                      attendanceType === 'tugas_luar'
+                        ? {
+                            label: 'Detail tugas luar min. 5 karakter',
+                            done: externalTaskDetail.trim().length >= 5,
+                          }
+                        : {
+                            label: `Dalam radius zona merah (${adminRadiusMeters}m)`,
+                            done: gpsLocked && withinAdminRadius,
+                          },
+                      ...(attendanceType === 'praktek_ditempat' && db.settings.requireDynamicQr
+                        ? [
+                            {
+                              label: 'QR / Barcode Admin sudah di-scan',
+                              done: Boolean(qrInput.trim()),
+                            },
+                          ]
+                        : []),
+                    ].map((check) => (
+                      <div
+                        key={check.label}
+                        className={`inline-flex items-center gap-1.5 ${
+                          check.done ? 'text-emerald-800 font-medium' : 'text-slate-600'
+                        }`}
+                      >
+                        {check.done ? (
+                          <CheckCircle2
+                            className="w-3.5 h-3.5 text-emerald-600 shrink-0"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <Circle
+                            className="w-3.5 h-3.5 text-slate-400 shrink-0"
+                            aria-hidden="true"
+                          />
+                        )}
+                        <span>{check.label}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="mt-4 flex flex-wrap gap-3">
                 {!todayAttendance?.checkInTime ? (
                   <button
                     type="button"
@@ -1516,6 +1684,7 @@ export const StudentWorkspace: React.FC = () => {
                 studentAttendance.some((r) => r.locationId === l.id)
               )}
               placements={db.placements.filter((p) => p.studentId === student.id)}
+              activityLogs={db.activityLogs}
               today={today}
               title={`Rekapitulasi Absensi — ${student.name}`}
               onFeedback={setFeedback}
@@ -1880,6 +2049,7 @@ export const StudentWorkspace: React.FC = () => {
                   studentJournals.some((j) => j.locationId === l.id)
               )}
               placements={db.placements.filter((p) => p.studentId === student.id)}
+              activityLogs={db.activityLogs}
               today={today}
               title={`Rekapitulasi Jurnal — ${student.name}`}
               defaultStudentId={student.id}
@@ -1944,18 +2114,28 @@ export const StudentWorkspace: React.FC = () => {
                     {journalLockState.attendanceLocked ? (
                       <p className="font-semibold">
                         {journalLockState.lockReasons.join(' ')}{' '}
-                        {journalLockState.remainingUnlockChances > 0
+                        {journalLockState.previousLocationJournalPending
+                          ? `Formulir di bawah otomatis diarahkan ke ${journalLockState.previousLocationName ?? 'tempat praktik sebelumnya'}.`
+                          : journalLockState.remainingUnlockChances > 0
                           ? `Admin Tempat Praktik (${mentor?.name ?? 'Admin'}) atau Guru Pembimbing (${teacher?.name ?? 'Guru'}) dapat membuka kunci absensi sementara (sisa kuota: ${journalLockState.remainingUnlockChances}/3).`
                           : 'Kuota buka kunci absensi sementara (3/3) sudah habis. Wajib selesaikan & validasikan jurnal.'}
                       </p>
                     ) : journalLockState.canCreateNewJournal ? (
                       <p>
-                        Siklus jurnal ke-{journalLockState.submittedJournalCount + 1} sudah terbuka (siklus ke-1 langsung wajib setelah absensi pulang / tugas luar / izin-sakit pertama kali, lalu setiap 5 hari praktik). Segera kirim jurnal dan konfirmasi ke <strong>{mentor?.name ?? 'Admin Tempat Praktik'}</strong> &amp; <strong>{teacher?.name ?? 'Guru Pembimbing'}</strong> agar divalidasi maks. 3 hari.
+                        {journalLockState.previousLocationJournalPending ? (
+                          <>
+                            <strong>Wajib jurnal penutup pindah lokasi:</strong> formulir jurnal diarahkan ke <strong>{journalLockState.previousLocationName ?? 'lokasi sebelumnya'}</strong> ({journalLockState.previousLocationUnloggedDays} hari praktik belum dilaporkan).
+                          </>
+                        ) : (
+                          <>
+                            Siklus jurnal ke-{journalLockState.submittedJournalCount + 1} sudah terbuka (5 hari praktik terpenuhi). Segera kirim jurnal dan konfirmasi ke <strong>{mentor?.name ?? 'Admin Tempat Praktik'}</strong> &amp; <strong>{teacher?.name ?? 'Guru Pembimbing'}</strong> agar divalidasi maks. 3 hari. Setelah dikirim, siklus otomatis berlanjut ke 5 hari praktik berikutnya.
+                          </>
+                        )}
                       </p>
                     ) : (
                       <p>
-                        Jurnal ke-1 wajib diisi setelah absensi pertama kali (pulang/tugas luar/izin/sakit), dan jurnal berikutnya setiap 5 hari praktik. Tersisa{' '}
-                        <strong>{journalLockState.daysUntilNextCycle} hari praktik</strong> lagi untuk membuka siklus berikutnya.
+                        Jurnal dapat diisi setelah melakukan <strong>5x praktik / pada hari ke-5 praktik</strong> di tempat praktik aktif. Setelah dikirim, otomatis lanjut ke siklus berikutnya. Tersisa{' '}
+                        <strong>{journalLockState.daysUntilNextCycle} hari praktik</strong> lagi untuk membuka siklus jurnal ke-{journalLockState.submittedJournalCount + 1}.
                         {journalLockState.pendingTeacherJournalCount > 0 && (
                           <span>
                             {' '}
@@ -1986,6 +2166,40 @@ export const StudentWorkspace: React.FC = () => {
                     </button>
                   )}
                 </div>
+
+                {!editingJournal && savedLocalDraft && (
+                  <div className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <p className="font-bold">Ditemukan draft jurnal tersimpan di perangkat ini</p>
+                      <p className="text-amber-900 mt-0.5">
+                        {savedLocalDraft.competency ? `“${savedLocalDraft.competency}” · ` : ''}
+                        Disimpan pukul {formatDraftSavedTime(savedLocalDraft.savedAt) || '-'} agar tulisan Anda tidak hilang.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={restoreLocalDraft}
+                        className="px-3 py-1.5 text-xs font-semibold text-white bg-amber-700 hover:bg-amber-800 rounded-lg cursor-pointer"
+                      >
+                        Pulihkan Draft
+                      </button>
+                      <button
+                        type="button"
+                        onClick={discardLocalDraft}
+                        className="px-2.5 py-1.5 text-xs font-semibold text-amber-900 border border-amber-300 hover:bg-amber-100 rounded-lg cursor-pointer"
+                      >
+                        Buang
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {!editingJournal && !savedLocalDraft && draftSavedAt && (
+                  <p className="mb-3 text-[11px] font-medium text-emerald-700">
+                    Draft otomatis tersimpan di perangkat ini (pukul {formatDraftSavedTime(draftSavedAt)}).
+                  </p>
+                )}
 
                 <div className="space-y-4">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -2112,6 +2326,7 @@ export const StudentWorkspace: React.FC = () => {
                         placeholder="https://drive.google.com/file/d/..."
                         className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
                       />
+                      <ExternalLinkGuide url={jUrl} />
                     </div>
                     <div>
                       <label htmlFor="j-doc" className="block text-xs font-semibold text-slate-700 mb-1">
@@ -2361,9 +2576,10 @@ export const StudentWorkspace: React.FC = () => {
                     placeholder="https://drive.google.com/file/d/.../view?usp=sharing"
                     className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
                   />
-                  <p className="text-[11px] text-slate-500 mt-1">
-                    Pastikan izin berbagi Google Drive diatur ke <em>Siapa saja yang memiliki link</em> agar Admin &amp; Guru dapat memverifikasi surat.
-                  </p>
+                  <ExternalLinkGuide
+                    url={reqAttachmentUrl}
+                    helperText='Pastikan izin berbagi Google Drive diatur ke "Siapa saja yang memiliki tautan" (Pelihat) agar Admin & Guru dapat memverifikasi surat.'
+                  />
                 </div>
                 <div>
                   <label htmlFor="req-file" className="block text-xs font-semibold text-slate-700 mb-1">
