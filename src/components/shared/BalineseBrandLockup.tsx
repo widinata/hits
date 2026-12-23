@@ -48,8 +48,22 @@ export const BalineseOrnamentDivider: React.FC<{
 };
 
 export const BalineseBrandLockup: React.FC<{
-  variant: 'auth' | 'sidebar' | 'mobile' | 'print';
+  variant: 'auth' | 'sidebar' | 'sidebar-collapsed' | 'mobile' | 'print';
 }> = ({ variant }) => {
+  if (variant === 'sidebar-collapsed') {
+    return (
+      <div className="flex items-center justify-center" title={`SimaPraktik HITS · v${APP_VERSION}`}>
+        <div className="w-10 h-10 rounded-full overflow-hidden ring-2 ring-[#D4AF37]/80 bg-[#0B1726] shadow-xs shrink-0">
+          <img
+            src={HITS_LOGO_SRC}
+            alt="Logo Program HITS"
+            className="w-full h-full object-cover"
+          />
+        </div>
+      </div>
+    );
+  }
+
   if (variant === 'print') {
     return (
       <div className="flex items-center justify-between gap-4 pb-3 border-b-2 border-[#112238]">

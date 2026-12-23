@@ -1,5 +1,18 @@
-import React, { useState } from 'react';
-import { Archive, Camera, Loader2, Lock, LogOut, RotateCcw } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import {
+  Archive,
+  Camera,
+  ChevronLeft,
+  ChevronRight,
+  Loader2,
+  Lock,
+  LogOut,
+  Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
+  RotateCcw,
+  X,
+} from 'lucide-react';
 import { useAppStore } from '../context/AppStore';
 import { APP_VERSION } from '../domain/rules';
 import type { RoleCode } from '../domain/types';
@@ -30,6 +43,16 @@ const ROLE_DISPLAY: Record<RoleCode, string> = {
   super_admin: 'Super Admin',
 };
 
+const SIDEBAR_COLLAPSE_STORAGE_KEY = 'simapraktik_sidebar_collapsed';
+
+const readInitialSidebarCollapsed = (): boolean => {
+  try {
+    return window.localStorage.getItem(SIDEBAR_COLLAPSE_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+};
+
 export const LayoutShell: React.FC<{
   destinations: NavDestination[];
   activeTab: string;
@@ -50,6 +73,51 @@ export const LayoutShell: React.FC<{
     logout,
   } = useAppStore();
   const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(readInitialSidebarCollapsed);
+  const [railTooltip, setRailTooltip] = useState<{
+    label: string;
+    badgeCount?: number;
+    top: number;
+  } | null>(null);
+
+  const toggleSidebarCollapsed = () => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(SIDEBAR_COLLAPSE_STORAGE_KEY, next ? '1' : '0');
+      } catch {
+        // Ignore storage errors (private mode / blocked storage)
+      }
+      setRailTooltip(null);
+      return next;
+    });
+  };
+
+  // Close mobile drawer on Escape and prevent background scrolling while open
+  useEffect(() => {
+    if (!mobileDrawerOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileDrawerOpen(false);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [mobileDrawerOpen]);
+
+  // Close drawer if viewport expands to desktop
+  useEffect(() => {
+    const mq = window.matchMedia('(min-width: 1024px)');
+    const onChange = (e: MediaQueryListEvent) => {
+      if (e.matches) setMobileDrawerOpen(false);
+    };
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
 
   if (!currentUser) return null;
 
@@ -57,6 +125,175 @@ export const LayoutShell: React.FC<{
 
   // Keep bottom bar to max 5 crisp thumb-zone items on mobile
   const mobileBottomItems = destinations.slice(0, 5);
+  const hasOverflowBadge = destinations
+    .slice(5)
+    .some((item) => typeof item.badgeCount === 'number' && item.badgeCount > 0);
+  const totalBadgeCount = destinations.reduce(
+    (sum, item) => sum + (typeof item.badgeCount === 'number' ? item.badgeCount : 0),
+    0
+  );
+
+  const handleSelectFromNav = (id: string) => {
+    onSelectTab(id);
+    setMobileDrawerOpen(false);
+  };
+
+  const renderDrawerContent = () => (
+    <>
+      <div className="px-4 py-4 border-b border-[#1E3554] flex items-center justify-between gap-2">
+        <BalineseBrandLockup variant="sidebar" />
+        <button
+          type="button"
+          onClick={() => setMobileDrawerOpen(false)}
+          aria-label="Tutup menu navigasi"
+          className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg text-slate-300 hover:text-white hover:bg-[#1C3557] transition-colors shrink-0 cursor-pointer"
+        >
+          <X className="w-5 h-5" aria-hidden="true" />
+        </button>
+      </div>
+
+      {/* Profile Card */}
+      <div className="px-4 py-4 border-b border-[#1E3554]">
+        <div className="flex items-center gap-3">
+          <UserAvatar
+            name={currentUser.name}
+            avatarUrl={currentUser.avatarUrl}
+            size="md"
+            variant="dark"
+          />
+          <div className="min-w-0 flex-1">
+            <div className="text-sm font-semibold text-white truncate">
+              {currentUser.name}
+            </div>
+            <div className="text-[11px] text-[#E6C77A] mt-0.5 truncate">
+              {ROLE_DISPLAY[currentUser.role]} · {currentUser.identityNumber}
+            </div>
+          </div>
+        </div>
+        <button
+          type="button"
+          disabled={isReadOnlyArchive}
+          onClick={() => {
+            setMobileDrawerOpen(false);
+            setProfileModalOpen(true);
+          }}
+          className="mt-3 w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-200 bg-[#182E4B] hover:bg-[#1F3A5E] border border-[#2B486E] rounded-lg transition-colors disabled:opacity-50 cursor-pointer"
+        >
+          <Camera className="w-3.5 h-3.5 text-[#E6C77A]" aria-hidden="true" />
+          Profil &amp; Kata Sandi
+        </button>
+      </div>
+
+      {/* Complete Navigation List */}
+      <nav aria-label="Menu navigasi mobile" className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
+        {destinations.map((item) => {
+          const Icon = item.icon;
+          const isActive = item.id === activeTab;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => handleSelectFromNav(item.id)}
+              aria-current={isActive ? 'page' : undefined}
+              className={`relative w-full flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors min-h-[44px] cursor-pointer ${
+                isActive
+                  ? 'bg-[#1C3557] text-[#F5DC93] font-semibold border border-[#C99A3B]/45 shadow-xs'
+                  : 'text-slate-300 hover:bg-[#182E4B] hover:text-white border border-transparent'
+              }`}
+            >
+              {isActive && (
+                <span
+                  aria-hidden="true"
+                  className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-[#E6C77A]"
+                />
+              )}
+              <span className="flex items-center gap-2.5 min-w-0">
+                <Icon
+                  className={`w-4 h-4 shrink-0 ${
+                    isActive ? 'text-[#E6C77A]' : 'text-slate-400'
+                  }`}
+                  aria-hidden="true"
+                />
+                <span className="truncate">{item.label}</span>
+              </span>
+              {typeof item.badgeCount === 'number' && item.badgeCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded-md bg-[#C99A3B]/20 border border-[#C99A3B]/40 text-[11px] font-mono tabular-nums font-semibold text-[#F5DC93] shrink-0">
+                  {item.badgeCount}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Drawer Footer */}
+      <div className="p-4 border-t border-[#1E3554] space-y-3">
+        {canUseSimulationMode && quickUsers.length > 0 && (
+          <div>
+            <label
+              htmlFor="mobile-drawer-role-switcher"
+              className="block text-[11px] font-medium text-[#E6C77A] mb-1"
+            >
+              Peran Uji Coba (Khusus Super Admin)
+            </label>
+            <select
+              id="mobile-drawer-role-switcher"
+              value={quickUsers.some((u) => u.id === currentUser.id) ? currentUser.id : ''}
+              onChange={(e) => {
+                if (e.target.value) {
+                  setMobileDrawerOpen(false);
+                  void loginAsUserId(e.target.value);
+                }
+              }}
+              className="w-full px-2.5 py-2 text-xs font-medium border border-[#2B486E] rounded-lg bg-[#182E4B] text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#C99A3B]"
+            >
+              {!quickUsers.some((u) => u.id === currentUser.id) && (
+                <option value="">{currentUser.name} (Super Admin Aktif)</option>
+              )}
+              {quickUsers.map((u) => (
+                <option key={u.id} value={u.id}>
+                  {ROLE_DISPLAY[u.role]} — {u.name}
+                  {u.department ? ` (${u.department})` : ''}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        {isSimulatingRole && (
+          <button
+            type="button"
+            onClick={() => {
+              setMobileDrawerOpen(false);
+              void exitSimulationMode();
+            }}
+            className="w-full flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#112238] bg-[#F2D58B] hover:bg-[#E6C77A] rounded-lg transition-colors min-h-[40px] cursor-pointer"
+          >
+            <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+            Kembali ke Super Admin
+          </button>
+        )}
+
+        <PWAInstallButton variant="dark" />
+        <ThemeSwitcher variant="dark" />
+
+        <button
+          type="button"
+          onClick={() => {
+            setMobileDrawerOpen(false);
+            void logout();
+          }}
+          className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-slate-200 border border-[#2B486E] bg-[#162A44] rounded-lg hover:bg-[#1E3758] transition-colors min-h-[42px] cursor-pointer"
+        >
+          <LogOut className="w-3.5 h-3.5 text-[#E6C77A]" aria-hidden="true" />
+          Keluar Akun
+        </button>
+        <div className="text-center text-[10px] font-mono text-slate-400">
+          SimaPraktik HITS · Versi {APP_VERSION}
+        </div>
+      </div>
+    </>
+  );
 
   return (
     <div className="min-h-screen bg-[#FAF8F4] flex flex-col lg:flex-row">
@@ -75,146 +312,397 @@ export const LayoutShell: React.FC<{
           </div>
         </div>
       )}
-      {/* Desktop Sidebar (288px) — Deep Balinese Indigo/Navy with Gold Accents */}
-      <aside className="hidden lg:flex lg:flex-col lg:w-72 lg:fixed lg:inset-y-0 bg-[#112238] text-slate-100 border-r border-[#1F3554] z-30 print:hidden">
-        <div className="px-4 py-4 border-b border-[#1E3554]">
-          <BalineseBrandLockup variant="sidebar" />
+
+      {/* Mobile Navigation Drawer Backdrop + Panel */}
+      <div
+        className={`lg:hidden fixed inset-0 z-50 transition-opacity duration-300 print:hidden ${
+          mobileDrawerOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+        }`}
+        aria-hidden={!mobileDrawerOpen}
+      >
+        <button
+          type="button"
+          tabIndex={mobileDrawerOpen ? 0 : -1}
+          aria-label="Tutup latar menu"
+          onClick={() => setMobileDrawerOpen(false)}
+          className="absolute inset-0 w-full h-full bg-[#0A1626]/65 backdrop-blur-[2px] cursor-pointer"
+        />
+        <aside
+          id="mobile-nav-drawer"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Menu Navigasi Utama"
+          className={`absolute inset-y-0 left-0 w-[min(86vw,320px)] bg-[#112238] text-slate-100 border-r border-[#243E63] shadow-2xl flex flex-col transition-transform duration-300 ease-out ${
+            mobileDrawerOpen ? 'translate-x-0' : '-translate-x-full'
+          }`}
+        >
+          {renderDrawerContent()}
+        </aside>
+      </div>
+
+      {/* Desktop Collapsible Sidebar (288px expanded / 78px collapsed) */}
+      <aside
+        aria-label="Sidebar navigasi desktop"
+        className={`hidden lg:flex lg:flex-col lg:fixed lg:inset-y-0 bg-[#112238] text-slate-100 border-r border-[#1F3554] z-30 transition-[width] duration-300 ease-in-out print:hidden ${
+          sidebarCollapsed ? 'lg:w-[78px]' : 'lg:w-72'
+        }`}
+      >
+        {/* Subtle Edge Collapse/Expand Pill */}
+        <button
+          type="button"
+          onClick={toggleSidebarCollapsed}
+          aria-label={sidebarCollapsed ? 'Perluas sidebar' : 'Ciutkan sidebar'}
+          aria-expanded={!sidebarCollapsed}
+          title={sidebarCollapsed ? 'Perluas sidebar' : 'Ciutkan sidebar'}
+          className="absolute -right-3.5 top-16 z-40 w-7 h-7 rounded-full bg-[#112238] text-[#E6C77A] border border-[#C99A3B]/60 shadow-md hover:bg-[#1C3557] hover:text-[#F5DC93] flex items-center justify-center transition-colors cursor-pointer"
+        >
+          {sidebarCollapsed ? (
+            <ChevronRight className="w-4 h-4" aria-hidden="true" />
+          ) : (
+            <ChevronLeft className="w-4 h-4" aria-hidden="true" />
+          )}
+        </button>
+
+        {/* Brand Header */}
+        <div
+          className={`border-b border-[#1E3554] transition-all duration-300 ${
+            sidebarCollapsed ? 'px-2 py-4' : 'px-4 py-4'
+          }`}
+        >
+          <BalineseBrandLockup variant={sidebarCollapsed ? 'sidebar-collapsed' : 'sidebar'} />
         </div>
 
-        {/* Interactive Profile Card with Avatar */}
-        <div className="px-4 py-4 border-b border-[#1E3554]">
-          <div className="flex items-center gap-3">
-            <UserAvatar
-              name={currentUser.name}
-              avatarUrl={currentUser.avatarUrl}
-              size="md"
-              variant="dark"
-            />
-            <div className="min-w-0 flex-1">
-              <div className="text-sm font-semibold text-white truncate">
-                {currentUser.name}
+        {/* Interactive Profile Card */}
+        <div
+          className={`border-b border-[#1E3554] transition-all duration-300 ${
+            sidebarCollapsed ? 'px-2 py-3.5 flex justify-center' : 'px-4 py-4'
+          }`}
+        >
+          {sidebarCollapsed ? (
+            <button
+              type="button"
+              disabled={isReadOnlyArchive}
+              onClick={() => setProfileModalOpen(true)}
+              onMouseEnter={(e) => {
+                const rect = e.currentTarget.getBoundingClientRect();
+                setRailTooltip({
+                  label: `${currentUser.name} · Profil & Sandi`,
+                  top: rect.top + rect.height / 2,
+                });
+              }}
+              onMouseLeave={() => setRailTooltip(null)}
+              aria-label={`Profil ${currentUser.name}`}
+              className="rounded-full hover:ring-2 hover:ring-[#E6C77A] transition-all disabled:opacity-50 cursor-pointer"
+            >
+              <UserAvatar
+                name={currentUser.name}
+                avatarUrl={currentUser.avatarUrl}
+                size="md"
+                variant="dark"
+              />
+            </button>
+          ) : (
+            <>
+              <div className="flex items-center gap-3">
+                <UserAvatar
+                  name={currentUser.name}
+                  avatarUrl={currentUser.avatarUrl}
+                  size="md"
+                  variant="dark"
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="text-sm font-semibold text-white truncate">
+                    {currentUser.name}
+                  </div>
+                  <div className="text-[11px] text-[#E6C77A] mt-0.5 truncate">
+                    {ROLE_DISPLAY[currentUser.role]} · {currentUser.identityNumber}
+                  </div>
+                </div>
               </div>
-              <div className="text-[11px] text-[#E6C77A] mt-0.5 truncate">
-                {ROLE_DISPLAY[currentUser.role]} · {currentUser.identityNumber}
-              </div>
-            </div>
-          </div>
-          <button
-            type="button"
-            disabled={isReadOnlyArchive}
-            onClick={() => setProfileModalOpen(true)}
-            className="mt-3 w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-200 bg-[#182E4B] hover:bg-[#1F3A5E] border border-[#2B486E] rounded-lg transition-colors disabled:opacity-50"
-          >
-            <Camera className="w-3.5 h-3.5 text-[#E6C77A]" aria-hidden="true" />
-            Profil &amp; Kata Sandi
-          </button>
+              <button
+                type="button"
+                disabled={isReadOnlyArchive}
+                onClick={() => setProfileModalOpen(true)}
+                className="mt-3 w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-200 bg-[#182E4B] hover:bg-[#1F3A5E] border border-[#2B486E] rounded-lg transition-colors disabled:opacity-50 cursor-pointer"
+              >
+                <Camera className="w-3.5 h-3.5 text-[#E6C77A]" aria-hidden="true" />
+                Profil &amp; Kata Sandi
+              </button>
+            </>
+          )}
         </div>
 
-        <nav aria-label="Menu utama" className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
+        {/* Navigation Links */}
+        <nav
+          aria-label="Menu utama"
+          onScroll={() => setRailTooltip(null)}
+          className={`flex-1 overflow-y-auto py-4 space-y-1.5 ${
+            sidebarCollapsed ? 'px-2.5' : 'px-3'
+          }`}
+        >
           {destinations.map((item) => {
             const Icon = item.icon;
             const isActive = item.id === activeTab;
+            const hasBadge = typeof item.badgeCount === 'number' && item.badgeCount > 0;
             return (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => onSelectTab(item.id)}
-                className={`w-full flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors min-h-[42px] ${
-                  isActive
-                    ? 'bg-[#1C3557] text-[#F5DC93] font-semibold border border-[#C99A3B]/45'
-                    : 'text-slate-300 hover:bg-[#182E4B] hover:text-white border border-transparent'
+                onMouseEnter={(e) => {
+                  if (!sidebarCollapsed) return;
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  setRailTooltip({
+                    label: item.label,
+                    badgeCount: hasBadge ? item.badgeCount : undefined,
+                    top: rect.top + rect.height / 2,
+                  });
+                }}
+                onMouseLeave={() => setRailTooltip(null)}
+                onFocus={(e) => {
+                  if (!sidebarCollapsed) return;
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  setRailTooltip({
+                    label: item.label,
+                    badgeCount: hasBadge ? item.badgeCount : undefined,
+                    top: rect.top + rect.height / 2,
+                  });
+                }}
+                onBlur={() => setRailTooltip(null)}
+                aria-label={sidebarCollapsed ? item.label : undefined}
+                aria-current={isActive ? 'page' : undefined}
+                title={sidebarCollapsed ? item.label : undefined}
+                className={`relative transition-colors cursor-pointer ${
+                  sidebarCollapsed
+                    ? `w-11 h-11 mx-auto flex items-center justify-center rounded-xl ${
+                        isActive
+                          ? 'bg-[#1C3557] text-[#F5DC93] border border-[#C99A3B]/55 shadow-xs'
+                          : 'text-slate-300 hover:bg-[#182E4B] hover:text-white border border-transparent'
+                      }`
+                    : `w-full flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-lg text-sm font-medium min-h-[42px] ${
+                        isActive
+                          ? 'bg-[#1C3557] text-[#F5DC93] font-semibold border border-[#C99A3B]/45'
+                          : 'text-slate-300 hover:bg-[#182E4B] hover:text-white border border-transparent'
+                      }`
                 }`}
               >
-                <span className="flex items-center gap-2.5 min-w-0">
-                  <Icon
-                    className={`w-4 h-4 shrink-0 ${
-                      isActive ? 'text-[#E6C77A]' : 'text-slate-400'
-                    }`}
+                {isActive && (
+                  <span
                     aria-hidden="true"
+                    className={`absolute left-0 rounded-r-full bg-[#E6C77A] ${
+                      sidebarCollapsed ? 'top-2.5 bottom-2.5 w-1 -left-2.5' : 'top-2 bottom-2 w-1'
+                    }`}
                   />
-                  <span className="truncate">{item.label}</span>
-                </span>
-                {typeof item.badgeCount === 'number' && item.badgeCount > 0 && (
-                  <span className="text-xs font-mono tabular-nums font-semibold text-[#F5DC93] shrink-0">
-                    {item.badgeCount}
-                  </span>
+                )}
+                {sidebarCollapsed ? (
+                  <>
+                    <Icon
+                      className={`w-5 h-5 shrink-0 ${
+                        isActive ? 'text-[#E6C77A]' : 'text-slate-300'
+                      }`}
+                      aria-hidden="true"
+                    />
+                    {hasBadge && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#E6C77A] ring-2 ring-[#112238]"
+                      />
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <Icon
+                        className={`w-4 h-4 shrink-0 ${
+                          isActive ? 'text-[#E6C77A]' : 'text-slate-400'
+                        }`}
+                        aria-hidden="true"
+                      />
+                      <span className="truncate">{item.label}</span>
+                    </span>
+                    {hasBadge && (
+                      <span className="px-1.5 py-0.5 rounded-md bg-[#C99A3B]/20 border border-[#C99A3B]/40 text-[11px] font-mono tabular-nums font-semibold text-[#F5DC93] shrink-0">
+                        {item.badgeCount}
+                      </span>
+                    )}
+                  </>
                 )}
               </button>
             );
           })}
         </nav>
 
-        <div className="p-4 border-t border-[#1E3554] space-y-3">
-          {canUseSimulationMode && quickUsers.length > 0 && (
-            <div>
-              <label
-                htmlFor="desktop-role-switcher"
-                className="block text-[11px] font-medium text-[#E6C77A] mb-1"
+        {/* Sidebar Footer */}
+        <div
+          className={`border-t border-[#1E3554] transition-all duration-300 ${
+            sidebarCollapsed ? 'p-2.5 space-y-2' : 'p-4 space-y-3'
+          }`}
+        >
+          {!sidebarCollapsed ? (
+            <>
+              {canUseSimulationMode && quickUsers.length > 0 && (
+                <div>
+                  <label
+                    htmlFor="desktop-role-switcher"
+                    className="block text-[11px] font-medium text-[#E6C77A] mb-1"
+                  >
+                    Peran Uji Coba (Khusus Super Admin)
+                  </label>
+                  <select
+                    id="desktop-role-switcher"
+                    value={quickUsers.some((u) => u.id === currentUser.id) ? currentUser.id : ''}
+                    onChange={(e) => {
+                      if (e.target.value) void loginAsUserId(e.target.value);
+                    }}
+                    className="w-full px-2.5 py-2 text-xs font-medium border border-[#2B486E] rounded-lg bg-[#182E4B] text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#C99A3B]"
+                  >
+                    {!quickUsers.some((u) => u.id === currentUser.id) && (
+                      <option value="">{currentUser.name} (Super Admin Aktif)</option>
+                    )}
+                    {quickUsers.map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {ROLE_DISPLAY[u.role]} — {u.name}
+                        {u.department ? ` (${u.department})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {isSimulatingRole && (
+                <button
+                  type="button"
+                  onClick={() => void exitSimulationMode()}
+                  className="w-full flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#112238] bg-[#F2D58B] hover:bg-[#E6C77A] rounded-lg transition-colors min-h-[38px] cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                  Kembali ke Super Admin
+                </button>
+              )}
+
+              <PWAInstallButton variant="dark" />
+              <ThemeSwitcher variant="dark" />
+
+              <button
+                type="button"
+                onClick={() => void logout()}
+                className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-slate-200 border border-[#2B486E] bg-[#162A44] rounded-lg hover:bg-[#1E3758] transition-colors min-h-[40px] cursor-pointer"
               >
-                Peran Uji Coba (Khusus Super Admin)
-              </label>
-              <select
-                id="desktop-role-switcher"
-                value={quickUsers.some((u) => u.id === currentUser.id) ? currentUser.id : ''}
-                onChange={(e) => {
-                  if (e.target.value) void loginAsUserId(e.target.value);
+                <LogOut className="w-3.5 h-3.5 text-[#E6C77A]" aria-hidden="true" />
+                Keluar Akun
+              </button>
+              <div className="text-center text-[10px] font-mono text-slate-400">
+                SimaPraktik HITS · Versi {APP_VERSION}
+              </div>
+            </>
+          ) : (
+            <div className="flex flex-col items-center gap-2">
+              {isSimulatingRole && (
+                <button
+                  type="button"
+                  onClick={() => void exitSimulationMode()}
+                  onMouseEnter={(e) => {
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    setRailTooltip({
+                      label: 'Kembali ke Super Admin',
+                      top: rect.top + rect.height / 2,
+                    });
+                  }}
+                  onMouseLeave={() => setRailTooltip(null)}
+                  aria-label="Kembali ke Super Admin"
+                  className="w-11 h-11 flex items-center justify-center rounded-xl text-[#112238] bg-[#F2D58B] hover:bg-[#E6C77A] transition-colors cursor-pointer"
+                >
+                  <RotateCcw className="w-4 h-4" aria-hidden="true" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={toggleSidebarCollapsed}
+                onMouseEnter={(e) => {
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  setRailTooltip({
+                    label: 'Perluas Menu & Tema',
+                    top: rect.top + rect.height / 2,
+                  });
                 }}
-                className="w-full px-2.5 py-2 text-xs font-medium border border-[#2B486E] rounded-lg bg-[#182E4B] text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#C99A3B]"
+                onMouseLeave={() => setRailTooltip(null)}
+                aria-label="Perluas sidebar"
+                className="w-11 h-11 flex items-center justify-center rounded-xl text-[#E6C77A] bg-[#182E4B] hover:bg-[#1F3A5E] border border-[#2B486E] transition-colors cursor-pointer"
               >
-                {!quickUsers.some((u) => u.id === currentUser.id) && (
-                  <option value="">{currentUser.name} (Super Admin Aktif)</option>
-                )}
-                {quickUsers.map((u) => (
-                  <option key={u.id} value={u.id}>
-                    {ROLE_DISPLAY[u.role]} — {u.name}
-                    {u.department ? ` (${u.department})` : ''}
-                  </option>
-                ))}
-              </select>
+                <PanelLeftOpen className="w-4 h-4" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                onClick={() => void logout()}
+                onMouseEnter={(e) => {
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  setRailTooltip({
+                    label: 'Keluar Akun',
+                    top: rect.top + rect.height / 2,
+                  });
+                }}
+                onMouseLeave={() => setRailTooltip(null)}
+                aria-label="Keluar Akun"
+                className="w-11 h-11 flex items-center justify-center rounded-xl text-slate-200 bg-[#162A44] hover:bg-[#1E3758] border border-[#2B486E] transition-colors cursor-pointer"
+              >
+                <LogOut className="w-4 h-4 text-[#E6C77A]" aria-hidden="true" />
+              </button>
+              <div className="text-[9px] font-mono text-slate-400">v{APP_VERSION}</div>
             </div>
           )}
-
-          {isSimulatingRole && (
-            <button
-              type="button"
-              onClick={() => void exitSimulationMode()}
-              className="w-full flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#112238] bg-[#F2D58B] hover:bg-[#E6C77A] rounded-lg transition-colors min-h-[38px]"
-            >
-              <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-              Kembali ke Super Admin
-            </button>
-          )}
-
-          <PWAInstallButton variant="dark" />
-
-          <ThemeSwitcher variant="dark" />
-
-          <button
-            type="button"
-            onClick={() => void logout()}
-            className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-slate-200 border border-[#2B486E] bg-[#162A44] rounded-lg hover:bg-[#1E3758] transition-colors min-h-[40px]"
-          >
-            <LogOut className="w-3.5 h-3.5 text-[#E6C77A]" aria-hidden="true" />
-            Keluar Akun
-          </button>
-          <div className="text-center text-[10px] font-mono text-slate-400">
-            SimaPraktik HITS · Versi {APP_VERSION}
-          </div>
         </div>
       </aside>
 
+      {/* Non-clipped Floating Tooltip for Collapsed Desktop Sidebar */}
+      {sidebarCollapsed && railTooltip && (
+        <div
+          role="tooltip"
+          style={{ top: railTooltip.top }}
+          className="hidden lg:flex fixed left-[88px] -translate-y-1/2 z-[60] pointer-events-none items-center gap-2 px-3 py-1.5 rounded-lg bg-[#0F1E33] text-white border border-[#C99A3B]/50 shadow-xl text-xs font-medium whitespace-nowrap"
+        >
+          <span>{railTooltip.label}</span>
+          {typeof railTooltip.badgeCount === 'number' && railTooltip.badgeCount > 0 && (
+            <span className="px-1.5 py-0.5 rounded bg-[#C99A3B]/25 text-[#F5DC93] font-mono text-[10px] font-bold">
+              {railTooltip.badgeCount}
+            </span>
+          )}
+        </div>
+      )}
+
       {/* Main Column */}
-      <div className="flex-1 lg:pl-72 flex flex-col min-w-0 print:pl-0">
-        {/* Compact Mobile Header */}
-        <header className="lg:hidden sticky top-0 z-30 h-[56px] bg-white/95 backdrop-blur-md border-b border-[#E7E0D3] px-3 flex items-center justify-between gap-2 print:hidden">
-          <BalineseBrandLockup variant="mobile" />
+      <div
+        className={`flex-1 flex flex-col min-w-0 transition-[padding] duration-300 ease-in-out print:pl-0 ${
+          sidebarCollapsed ? 'lg:pl-[78px]' : 'lg:pl-72'
+        }`}
+      >
+        {/* Compact Mobile Header with Hamburger Menu Button */}
+        <header className="lg:hidden sticky top-0 z-30 h-[58px] bg-white/95 backdrop-blur-md border-b border-[#E7E0D3] px-2.5 flex items-center justify-between gap-2 print:hidden">
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            <button
+              type="button"
+              onClick={() => setMobileDrawerOpen(true)}
+              aria-label="Buka menu navigasi"
+              aria-expanded={mobileDrawerOpen}
+              aria-controls="mobile-nav-drawer"
+              className="relative min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-[#112238] text-[#F5DC93] hover:bg-[#1B3352] shadow-xs shrink-0 transition-colors cursor-pointer"
+            >
+              <Menu className="w-5 h-5" aria-hidden="true" />
+              {(hasOverflowBadge || totalBadgeCount > 0) && (
+                <span
+                  aria-hidden="true"
+                  className="absolute top-1.5 right-1.5 w-2.5 h-2.5 rounded-full bg-amber-400 ring-2 ring-[#112238]"
+                />
+              )}
+            </button>
+            <BalineseBrandLockup variant="mobile" />
+          </div>
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
               disabled={isReadOnlyArchive}
               onClick={() => setProfileModalOpen(true)}
               aria-label="Ubah foto profil"
-              className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-full hover:ring-2 hover:ring-[#C99A3B] shrink-0 disabled:opacity-60"
+              className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-full hover:ring-2 hover:ring-[#C99A3B] shrink-0 disabled:opacity-60 cursor-pointer"
             >
               <UserAvatar
                 name={currentUser.name}
@@ -222,48 +710,45 @@ export const LayoutShell: React.FC<{
                 size="sm"
               />
             </button>
-            {canUseSimulationMode && quickUsers.length > 0 && (
-              <select
-                aria-label="Ganti peran uji coba"
-                value={quickUsers.some((u) => u.id === currentUser.id) ? currentUser.id : ''}
-                onChange={(e) => {
-                  if (e.target.value) void loginAsUserId(e.target.value);
-                }}
-                className="max-w-[108px] px-2 py-1.5 text-xs font-medium border border-[#D8CEBC] rounded-lg bg-white text-slate-800 truncate"
-              >
-                {!quickUsers.some((u) => u.id === currentUser.id) && (
-                  <option value="">{currentUser.name}</option>
-                )}
-                {quickUsers.map((u) => (
-                  <option key={u.id} value={u.id}>
-                    {u.role === 'guru' ? `Guru: ${u.name}` : ROLE_DISPLAY[u.role]}
-                  </option>
-                ))}
-              </select>
-            )}
             <button
               type="button"
               onClick={() => void logout()}
               aria-label="Keluar dari akun"
-              className="min-h-[36px] min-w-[36px] flex items-center justify-center text-slate-600 hover:text-[#112238] rounded-lg shrink-0"
+              className="min-h-[36px] min-w-[36px] flex items-center justify-center text-slate-600 hover:text-[#112238] rounded-lg shrink-0 cursor-pointer"
             >
               <LogOut className="w-4 h-4" aria-hidden="true" />
             </button>
           </div>
         </header>
 
-        {/* Desktop Context Top Bar */}
-        <header className="hidden lg:flex h-16 bg-white/90 backdrop-blur-xs border-b border-[#E7E0D3] px-8 items-center justify-between gap-4 print:hidden">
-          <div className="text-sm text-slate-600 flex items-center gap-2 min-w-0">
-            <span className="font-semibold text-[#112238]">
-              {ROLE_DISPLAY[currentUser.role]}
-            </span>
-            <span className="text-[#C99A3B]" aria-hidden="true">
-              /
-            </span>
-            <span className="truncate text-slate-700">
-              {destinations.find((d) => d.id === activeTab)?.label ?? 'Ringkasan'}
-            </span>
+        {/* Desktop Context Top Bar with Sidebar Collapse Button */}
+        <header className="hidden lg:flex sticky top-0 z-20 h-16 bg-white/90 backdrop-blur-xs border-b border-[#E7E0D3] px-6 xl:px-8 items-center justify-between gap-4 print:hidden">
+          <div className="text-sm text-slate-600 flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={toggleSidebarCollapsed}
+              aria-label={sidebarCollapsed ? 'Perluas sidebar' : 'Ciutkan sidebar'}
+              aria-expanded={!sidebarCollapsed}
+              title={sidebarCollapsed ? 'Perluas sidebar' : 'Ciutkan sidebar'}
+              className="inline-flex items-center justify-center w-9 h-9 rounded-lg border border-[#E7E0D3] bg-[#FAF8F4] hover:bg-[#F3ECE0] text-[#112238] transition-colors shrink-0 cursor-pointer"
+            >
+              {sidebarCollapsed ? (
+                <PanelLeftOpen className="w-4 h-4 text-[#9A6B16]" aria-hidden="true" />
+              ) : (
+                <PanelLeftClose className="w-4 h-4 text-[#112238]" aria-hidden="true" />
+              )}
+            </button>
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="font-semibold text-[#112238]">
+                {ROLE_DISPLAY[currentUser.role]}
+              </span>
+              <span className="text-[#C99A3B]" aria-hidden="true">
+                /
+              </span>
+              <span className="truncate text-slate-700">
+                {destinations.find((d) => d.id === activeTab)?.label ?? 'Ringkasan'}
+              </span>
+            </div>
           </div>
           <div className="flex items-center gap-3 shrink-0">
             <PWAInstallButton variant="compact" />
@@ -272,7 +757,7 @@ export const LayoutShell: React.FC<{
               <button
                 type="button"
                 onClick={() => void exitSimulationMode()}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#112238] bg-[#FBF5E8] border border-[#C99A3B] hover:bg-[#F3E7CC] rounded-lg transition-colors"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#112238] bg-[#FBF5E8] border border-[#C99A3B] hover:bg-[#F3E7CC] rounded-lg transition-colors cursor-pointer"
               >
                 <RotateCcw className="w-3.5 h-3.5 text-[#9A6B16]" aria-hidden="true" />
                 Mode Uji Coba · Kembali ke Super Admin
@@ -282,7 +767,7 @@ export const LayoutShell: React.FC<{
               type="button"
               disabled={isReadOnlyArchive}
               onClick={() => setProfileModalOpen(true)}
-              className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-[#E7E0D3] bg-[#FAF8F4] hover:bg-[#F3ECE0] transition-colors text-xs text-slate-700 disabled:opacity-60"
+              className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-[#E7E0D3] bg-[#FAF8F4] hover:bg-[#F3ECE0] transition-colors text-xs text-slate-700 disabled:opacity-60 cursor-pointer"
             >
               <UserAvatar
                 name={currentUser.name}
@@ -331,7 +816,7 @@ export const LayoutShell: React.FC<{
                 <button
                   type="button"
                   onClick={() => void setActiveArchiveView(null)}
-                  className="px-3 py-1.5 text-xs font-semibold text-white bg-[#112238] hover:bg-[#1B3354] rounded-lg shrink-0"
+                  className="px-3 py-1.5 text-xs font-semibold text-white bg-[#112238] hover:bg-[#1B3354] rounded-lg shrink-0 cursor-pointer"
                 >
                   Kembali ke Sesi Aktif
                 </button>
@@ -347,38 +832,10 @@ export const LayoutShell: React.FC<{
               <button
                 type="button"
                 onClick={() => void exitSimulationMode()}
-                className="font-semibold text-[#8A5D12] underline shrink-0"
+                className="font-semibold text-[#8A5D12] underline shrink-0 cursor-pointer"
               >
                 Kembali ke Super Admin
               </button>
-            </div>
-          )}
-
-          {/* Mobile secondary link only for destinations beyond the 5 bottom tabs */}
-          {destinations.length > 5 && (
-            <div className="lg:hidden mb-4 flex items-center justify-between gap-2 pb-2 border-b border-[#E7E0D3] overflow-x-auto print:hidden">
-              <span className="text-xs font-medium text-slate-600 shrink-0">
-                Menu Lainnya:
-              </span>
-              <div className="flex items-center gap-2">
-                {destinations.slice(5).map((item) => {
-                  const isActive = item.id === activeTab;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => onSelectTab(item.id)}
-                      className={`px-3 py-1.5 text-xs font-semibold rounded-lg whitespace-nowrap shrink-0 min-h-[36px] transition-colors ${
-                        isActive
-                          ? 'bg-[#112238] text-[#F5DC93]'
-                          : 'bg-white border border-[#D8CEBC] text-slate-700'
-                      }`}
-                    >
-                      {item.label}
-                    </button>
-                  );
-                })}
-              </div>
             </div>
           )}
 
@@ -401,7 +858,7 @@ export const LayoutShell: React.FC<{
                 key={item.id}
                 type="button"
                 onClick={() => onSelectTab(item.id)}
-                className={`flex flex-col items-center justify-center min-h-[44px] px-1 transition-colors ${
+                className={`flex flex-col items-center justify-center min-h-[44px] px-1 transition-colors cursor-pointer ${
                   isActive ? 'text-[#112238] font-semibold' : 'text-slate-500'
                 }`}
               >
