@@ -21,6 +21,8 @@ import { useAppStore } from '../../context/AppStore';
 import { HOSPITALITY_TASK_ROLE_PRESETS } from '../../data/seedData';
 import {
   classifyShiftCategory,
+  detectYearMonthFromMatrixRows,
+  formatYearMonthLabelId,
   generateMonthlyLocationScheduleRows,
   getEffectiveAttendanceStatus,
   getMonthDateColumns,
@@ -28,6 +30,7 @@ import {
   MATRIX_SHIFT_CODES,
   parseMatrixMonthlyScheduleRows,
   parseMonthlyScheduleCsv,
+  shiftYearMonth,
   timeToMinutes,
   type ParsedMonthlyScheduleRow,
   type ShiftVisualCategory,
@@ -276,8 +279,14 @@ export const ScheduleManagerPanel: React.FC<{
   const [genOffDays, setGenOffDays] = useState<number[]>([7]);
   const [genTaskRole, setGenTaskRole] = useState<string>(HOSPITALITY_TASK_ROLE_PRESETS[0]);
 
+  // Excel Template Download Modal State
+  const [templateModalOpen, setTemplateModalOpen] = useState<boolean>(false);
+  const [templateMonth, setTemplateMonth] = useState<string>(today.slice(0, 7));
+
   // Excel / CSV Upload Preview State
   const [uploadFileName, setUploadFileName] = useState<string>('');
+  const [uploadDetectedMonth, setUploadDetectedMonth] = useState<string | null>(null);
+  const [uploadMonthSource, setUploadMonthSource] = useState<string>('');
   const [parsedRows, setParsedRows] = useState<ParsedMonthlyScheduleRow[]>([]);
   const [parseErrors, setParseErrors] = useState<string[]>([]);
   const [parsingUpload, setParsingUpload] = useState<boolean>(false);
@@ -630,19 +639,30 @@ export const ScheduleManagerPanel: React.FC<{
     selectedAdminObj,
   ]);
 
-  const handleDownloadTemplate = () => {
+  const currentYearMonth = today.slice(0, 7);
+  const nextYearMonth = shiftYearMonth(currentYearMonth, 1);
+  const twoMonthsAhead = shiftYearMonth(currentYearMonth, 2);
+
+  const handleDownloadTemplate = (requestedMonth?: string) => {
+    const targetMonth =
+      requestedMonth && /^\d{4}-\d{2}$/.test(requestedMonth)
+        ? requestedMonth
+        : templateMonth && /^\d{4}-\d{2}$/.test(templateMonth)
+        ? templateMonth
+        : monthFilter || currentYearMonth;
+    const label = formatYearMonthLabelId(targetMonth);
     downloadMonthlyScheduleTemplateExcel({
-      yearMonth: monthFilter || today.slice(0, 7),
+      yearMonth: targetMonth,
       students: filteredStudentsForSelect.length > 0 ? filteredStudentsForSelect : students,
       placements,
       locations: resolvedLocations,
       locationShifts: resolvedLocationShifts,
       existingSchedules: schedules,
     });
+    setTemplateModalOpen(false);
     onFeedback({
       ok: true,
-      message:
-        'Template jadwal matriks bulanan (Excel .xlsx) berhasil diunduh. Isi pertemuan siswa × tanggal dengan kode: 1=Pagi, 2=Middle, 3=Siang, 4=Libur.',
+      message: `Template Excel jadwal shift untuk ${label} (${targetMonth}) berhasil diunduh. Judul dan kolom "Bulan (YYYY-MM)" sudah terisi otomatis.`,
     });
   };
 
@@ -657,13 +677,28 @@ export const ScheduleManagerPanel: React.FC<{
       if (!parsedFile.ok) {
         setParsedRows([]);
         setParseErrors([parsedFile.message]);
+        setUploadDetectedMonth(null);
+        setUploadMonthSource('');
         onFeedback({ ok: false, message: parsedFile.message });
         return;
       }
 
+      const contentMonth = detectYearMonthFromMatrixRows(parsedFile.rows);
       const sheetMonthMatch = parsedFile.sheetName.match(/(\d{4}-\d{2})/);
       const fileMonthMatch = file.name.match(/(\d{4}-\d{2})/);
-      const targetMonth = sheetMonthMatch?.[1] || fileMonthMatch?.[1] || monthFilter || today.slice(0, 7);
+
+      let targetMonth = monthFilter || currentYearMonth;
+      let monthSource = 'pilihan bulan aktif';
+      if (contentMonth) {
+        targetMonth = contentMonth;
+        monthSource = 'isi kolom/judul Excel';
+      } else if (sheetMonthMatch?.[1]) {
+        targetMonth = sheetMonthMatch[1];
+        monthSource = 'nama sheet';
+      } else if (fileMonthMatch?.[1]) {
+        targetMonth = fileMonthMatch[1];
+        monthSource = 'nama file';
+      }
 
       const useMatrix = isMatrixScheduleRows(parsedFile.rows);
       const result = useMatrix
@@ -682,19 +717,27 @@ export const ScheduleManagerPanel: React.FC<{
             allowedStudentIds
           );
 
-      if (useMatrix && targetMonth !== monthFilter) {
-        setMonthFilter(targetMonth);
+      const resolvedMonth =
+        useMatrix && result.validRows[0]?.date
+          ? result.validRows[0].date.slice(0, 7)
+          : targetMonth;
+
+      if (useMatrix && resolvedMonth !== monthFilter) {
+        setMonthFilter(resolvedMonth);
       }
 
+      setUploadDetectedMonth(useMatrix ? resolvedMonth : null);
+      setUploadMonthSource(useMatrix ? monthSource : '');
       setParsedRows(result.validRows);
       setParseErrors(result.errors);
       if (result.validRows.length === 0 && result.errors.length > 0) {
         onFeedback({ ok: false, message: result.errors[0] });
       } else {
+        const label = formatYearMonthLabelId(resolvedMonth);
         onFeedback({
           ok: true,
           message: useMatrix
-            ? `File matriks ${file.name} (${targetMonth}) dibaca: ${result.validRows.length} jadwal harian valid siap diterapkan (jam mengikuti pengaturan admin).`
+            ? `File matriks ${file.name} untuk ${label} (${resolvedMonth}, terdeteksi dari ${monthSource}) dibaca: ${result.validRows.length} jadwal harian valid siap diterapkan.`
             : `File ${file.name} dibaca: ${result.validRows.length} baris jadwal valid siap diterapkan.`,
         });
       }
@@ -713,6 +756,8 @@ export const ScheduleManagerPanel: React.FC<{
         setParsedRows([]);
         setParseErrors([]);
         setUploadFileName('');
+        setUploadDetectedMonth(null);
+        setUploadMonthSource('');
       }
     } finally {
       setApplyingUpload(false);
@@ -877,7 +922,10 @@ export const ScheduleManagerPanel: React.FC<{
             </button>
             <button
               type="button"
-              onClick={handleDownloadTemplate}
+              onClick={() => {
+                setTemplateMonth(monthFilter || currentYearMonth);
+                setTemplateModalOpen(true);
+              }}
               className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-blue-800 border border-blue-200 bg-blue-50 hover:bg-blue-100 rounded-lg min-h-[40px] cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" aria-hidden="true" />
@@ -931,7 +979,7 @@ export const ScheduleManagerPanel: React.FC<{
             </span>
           ))}
           <span className="text-slate-600">
-            · Jam shift otomatis mengikuti <strong>Daftar Shift Lokasi</strong> yang diatur admin.
+            · Kolom <strong>Bulan (YYYY-MM)</strong> &amp; judul sheet menampilkan bulan jadwal dengan jelas sehingga jadwal bulan berikutnya bisa disusun kapan saja. Jam shift otomatis mengikuti <strong>Daftar Shift Lokasi</strong>.
           </span>
         </div>
 
@@ -1080,13 +1128,22 @@ export const ScheduleManagerPanel: React.FC<{
         {(parsedRows.length > 0 || parseErrors.length > 0) && (
           <div className="bg-slate-50 border border-slate-200 rounded-lg p-4 space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div className="text-xs text-slate-800">
-                File: <span className="font-mono font-semibold">{uploadFileName}</span> ·{' '}
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-800">
+                <span>
+                  File: <span className="font-mono font-semibold">{uploadFileName}</span>
+                </span>
+                {uploadDetectedMonth && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-blue-100 border border-blue-200 text-blue-900 font-semibold">
+                    Bulan: {formatYearMonthLabelId(uploadDetectedMonth)} ({uploadDetectedMonth})
+                    {uploadMonthSource ? ` · dari ${uploadMonthSource}` : ''}
+                  </span>
+                )}
+                <span>·</span>
                 <span className="font-semibold text-emerald-700">
                   {parsedRows.length} baris valid
                 </span>
                 {parseErrors.length > 0 && (
-                  <span className="font-semibold text-red-700 ml-2">
+                  <span className="font-semibold text-red-700">
                     · {parseErrors.length} baris bermasalah
                   </span>
                 )}
@@ -1098,6 +1155,8 @@ export const ScheduleManagerPanel: React.FC<{
                     setParsedRows([]);
                     setParseErrors([]);
                     setUploadFileName('');
+                    setUploadDetectedMonth(null);
+                    setUploadMonthSource('');
                   }}
                   className="px-3 py-1.5 text-xs font-semibold text-slate-700 border border-slate-300 bg-white rounded-lg"
                 >
@@ -1359,9 +1418,35 @@ export const ScheduleManagerPanel: React.FC<{
             </select>
           </div>
           <div>
-            <label htmlFor="sch-month" className="block text-xs font-semibold text-slate-700 mb-1">
-              Bulan
-            </label>
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <label htmlFor="sch-month" className="block text-xs font-semibold text-slate-700">
+                Bulan ({formatYearMonthLabelId(effectiveMatrixMonth)})
+              </label>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setMonthFilter(currentYearMonth)}
+                  className={`px-1.5 py-0.5 text-[10px] font-semibold rounded border cursor-pointer ${
+                    effectiveMatrixMonth === currentYearMonth
+                      ? 'bg-blue-700 text-white border-blue-700'
+                      : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                  }`}
+                >
+                  Bulan Ini
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMonthFilter(nextYearMonth)}
+                  className={`px-1.5 py-0.5 text-[10px] font-semibold rounded border cursor-pointer ${
+                    effectiveMatrixMonth === nextYearMonth
+                      ? 'bg-blue-700 text-white border-blue-700'
+                      : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                  }`}
+                >
+                  Bulan Berikutnya
+                </button>
+              </div>
+            </div>
             <input
               id="sch-month"
               type="month"
@@ -1380,9 +1465,9 @@ export const ScheduleManagerPanel: React.FC<{
             <Calendar className="w-4 h-4 text-slate-600" aria-hidden="true" />
             <span>
               {viewMode === 'matrix'
-                ? `Matriks Shift & Kehadiran per Tempat Praktik (${effectiveMatrixMonth})`
+                ? `Matriks Shift & Kehadiran per Tempat Praktik — ${formatYearMonthLabelId(effectiveMatrixMonth)} (${effectiveMatrixMonth})`
                 : viewMode === 'calendar'
-                ? `Histori Absen Bulanan Siswa (${effectiveMatrixMonth})`
+                ? `Histori Absen Bulanan Siswa — ${formatYearMonthLabelId(effectiveMatrixMonth)} (${effectiveMatrixMonth})`
                 : `Daftar Shift & Status Absensi (${scopedSchedules.length} entri)`}
             </span>
           </div>
@@ -2206,9 +2291,35 @@ export const ScheduleManagerPanel: React.FC<{
               </select>
             </div>
             <div>
-              <label htmlFor="gen-month" className="block text-xs font-semibold text-slate-700 mb-1">
-                Bulan Jadwal
-              </label>
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <label htmlFor="gen-month" className="block text-xs font-semibold text-slate-700">
+                  Bulan Jadwal
+                </label>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setGenMonth(currentYearMonth)}
+                    className={`px-1.5 py-0.5 text-[10px] font-semibold rounded border cursor-pointer ${
+                      genMonth === currentYearMonth
+                        ? 'bg-emerald-700 text-white border-emerald-700'
+                        : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                    }`}
+                  >
+                    Bulan Ini
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setGenMonth(nextYearMonth)}
+                    className={`px-1.5 py-0.5 text-[10px] font-semibold rounded border cursor-pointer ${
+                      genMonth === nextYearMonth
+                        ? 'bg-emerald-700 text-white border-emerald-700'
+                        : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                    }`}
+                  >
+                    Bulan Berikutnya
+                  </button>
+                </div>
+              </div>
               <input
                 id="gen-month"
                 type="month"
@@ -2216,6 +2327,9 @@ export const ScheduleManagerPanel: React.FC<{
                 onChange={(e) => setGenMonth(e.target.value)}
                 className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
               />
+              <p className="mt-1 text-[11px] font-medium text-emerald-800">
+                Periode terpilih: {formatYearMonthLabelId(genMonth || currentYearMonth)}
+              </p>
             </div>
           </div>
 
@@ -2332,6 +2446,100 @@ export const ScheduleManagerPanel: React.FC<{
             </button>
           </div>
         </form>
+      </Modal>
+
+      {/* Modal: Unduh Template Excel Jadwal Shift */}
+      <Modal
+        open={templateModalOpen}
+        onClose={() => setTemplateModalOpen(false)}
+        title="Unduh Template Excel Jadwal Shift"
+        subtitle="Pilih bulan target sebelum mengunduh agar judul sheet dan kolom Bulan (YYYY-MM) terisi sesuai bulan yang ingin disusun."
+      >
+        <div className="space-y-4">
+          <div>
+            <label htmlFor="tpl-month" className="block text-xs font-semibold text-slate-700 mb-1.5">
+              Bulan Target Template
+            </label>
+            <div className="flex flex-wrap gap-1.5 mb-2">
+              {[
+                { label: `Bulan Ini (${formatYearMonthLabelId(currentYearMonth)})`, value: currentYearMonth },
+                { label: `Bulan Berikutnya (${formatYearMonthLabelId(nextYearMonth)})`, value: nextYearMonth },
+                { label: `+2 Bulan (${formatYearMonthLabelId(twoMonthsAhead)})`, value: twoMonthsAhead },
+              ].map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => setTemplateMonth(opt.value)}
+                  className={`px-2.5 py-1.5 text-xs font-semibold rounded-lg border cursor-pointer transition-colors ${
+                    templateMonth === opt.value
+                      ? 'bg-blue-700 text-white border-blue-700'
+                      : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            <input
+              id="tpl-month"
+              type="month"
+              value={templateMonth}
+              onChange={(e) => setTemplateMonth(e.target.value)}
+              className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg bg-white"
+            />
+          </div>
+
+          <div className="rounded-lg border border-blue-200 bg-blue-50/70 p-3 text-xs text-slate-700 space-y-1">
+            <p className="font-semibold text-blue-950">Isi File yang Akan Diunduh</p>
+            <p>
+              Periode:{' '}
+              <strong className="text-slate-900">
+                {formatYearMonthLabelId(templateMonth || currentYearMonth)}
+              </strong>{' '}
+              ({templateMonth || currentYearMonth})
+            </p>
+            <p>
+              Nama sheet:{' '}
+              <span className="font-mono text-slate-900">
+                Jadwal {templateMonth || currentYearMonth}
+              </span>
+            </p>
+            <p>
+              Nama file:{' '}
+              <span className="font-mono text-slate-900">
+                template-jadwal-shift-{templateMonth || currentYearMonth}-
+                {formatYearMonthLabelId(templateMonth || currentYearMonth)
+                  .toLowerCase()
+                  .replace(/\s+/g, '-')}
+                .xlsx
+              </span>
+            </p>
+            <p>
+              Kolom{' '}
+              <span className="font-mono font-semibold text-slate-900">Bulan (YYYY-MM)</span>{' '}
+              sudah terisi otomatis di setiap baris siswa sehingga Anda dapat langsung menyusun
+              jadwal bulan berikutnya tanpa menunggu pergantian bulan.
+            </p>
+          </div>
+
+          <div className="flex justify-end gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => setTemplateModalOpen(false)}
+              className="px-3.5 py-2 text-xs font-semibold text-slate-700 border border-slate-300 bg-white hover:bg-slate-50 rounded-lg cursor-pointer"
+            >
+              Batal
+            </button>
+            <button
+              type="button"
+              onClick={() => handleDownloadTemplate(templateMonth)}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" aria-hidden="true" />
+              Unduh Template {formatYearMonthLabelId(templateMonth || currentYearMonth)}
+            </button>
+          </div>
+        </div>
       </Modal>
 
       {/* Unified Modal: Edit Absensi, Validasi Admin/Guru & Edit Shift */}

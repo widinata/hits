@@ -28,6 +28,7 @@ export const REQUIRED_TABLES: readonly TableMigrationSpec[] = [
       registered_class text,
       registered_major text,
       otp_verified boolean NOT NULL DEFAULT false,
+      must_change_password boolean NOT NULL DEFAULT false,
       avatar_url text,
       created_at text NOT NULL DEFAULT ''
     )`,
@@ -71,7 +72,23 @@ export const REQUIRED_TABLES: readonly TableMigrationSpec[] = [
       teacher_id text NOT NULL,
       journal_unlock_count integer NOT NULL DEFAULT 0,
       journal_lock_bypass_date text,
-      last_journal_unlock_by text
+      last_journal_unlock_by text,
+      birth_place text,
+      birth_date text,
+      gender text,
+      religion text,
+      address text,
+      parent_name text,
+      parent_phone text,
+      personal_summary text,
+      languages text,
+      skills text,
+      certifications text,
+      organizations text,
+      hobbies text,
+      height_cm integer,
+      weight_kg integer,
+      profile_completed_at text
     )`,
   },
   {
@@ -176,6 +193,7 @@ export const REQUIRED_TABLES: readonly TableMigrationSpec[] = [
       device_info text NOT NULL,
       qr_verified boolean NOT NULL DEFAULT false,
       photo_proof_name text,
+      photo_proof_url text,
       attendance_status text NOT NULL,
       validation_status text NOT NULL,
       incomplete_warning boolean NOT NULL DEFAULT false
@@ -679,6 +697,32 @@ export const REQUIRED_COLUMNS: readonly ColumnMigrationSpec[] = [
     column: 'registered_major',
     ddl: `ALTER TABLE users ADD COLUMN IF NOT EXISTS registered_major text`,
   },
+  {
+    table: 'attendance_records',
+    column: 'photo_proof_url',
+    ddl: `ALTER TABLE attendance_records ADD COLUMN IF NOT EXISTS photo_proof_url text`,
+  },
+  {
+    table: 'users',
+    column: 'must_change_password',
+    ddl: `ALTER TABLE users ADD COLUMN IF NOT EXISTS must_change_password boolean NOT NULL DEFAULT false`,
+  },
+  { table: 'students', column: 'birth_place', ddl: `ALTER TABLE students ADD COLUMN IF NOT EXISTS birth_place text` },
+  { table: 'students', column: 'birth_date', ddl: `ALTER TABLE students ADD COLUMN IF NOT EXISTS birth_date text` },
+  { table: 'students', column: 'gender', ddl: `ALTER TABLE students ADD COLUMN IF NOT EXISTS gender text` },
+  { table: 'students', column: 'religion', ddl: `ALTER TABLE students ADD COLUMN IF NOT EXISTS religion text` },
+  { table: 'students', column: 'address', ddl: `ALTER TABLE students ADD COLUMN IF NOT EXISTS address text` },
+  { table: 'students', column: 'parent_name', ddl: `ALTER TABLE students ADD COLUMN IF NOT EXISTS parent_name text` },
+  { table: 'students', column: 'parent_phone', ddl: `ALTER TABLE students ADD COLUMN IF NOT EXISTS parent_phone text` },
+  { table: 'students', column: 'personal_summary', ddl: `ALTER TABLE students ADD COLUMN IF NOT EXISTS personal_summary text` },
+  { table: 'students', column: 'languages', ddl: `ALTER TABLE students ADD COLUMN IF NOT EXISTS languages text` },
+  { table: 'students', column: 'skills', ddl: `ALTER TABLE students ADD COLUMN IF NOT EXISTS skills text` },
+  { table: 'students', column: 'certifications', ddl: `ALTER TABLE students ADD COLUMN IF NOT EXISTS certifications text` },
+  { table: 'students', column: 'organizations', ddl: `ALTER TABLE students ADD COLUMN IF NOT EXISTS organizations text` },
+  { table: 'students', column: 'hobbies', ddl: `ALTER TABLE students ADD COLUMN IF NOT EXISTS hobbies text` },
+  { table: 'students', column: 'height_cm', ddl: `ALTER TABLE students ADD COLUMN IF NOT EXISTS height_cm integer` },
+  { table: 'students', column: 'weight_kg', ddl: `ALTER TABLE students ADD COLUMN IF NOT EXISTS weight_kg integer` },
+  { table: 'students', column: 'profile_completed_at', ddl: `ALTER TABLE students ADD COLUMN IF NOT EXISTS profile_completed_at text` },
 ];
 
 let schemaSyncPromise: Promise<void> | null = null;

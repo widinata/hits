@@ -104,6 +104,7 @@ function sanitizeUser(u: {
   registeredClass?: string | null;
   registeredMajor?: string | null;
   otpVerified: boolean;
+  mustChangePassword?: boolean;
   avatarUrl?: string | null;
   createdAt: string;
 }): User {
@@ -122,6 +123,7 @@ function sanitizeUser(u: {
     registeredClass: u.registeredClass ?? null,
     registeredMajor: u.registeredMajor ?? null,
     otpVerified: u.otpVerified,
+    mustChangePassword: Boolean(u.mustChangePassword),
     avatarUrl: u.avatarUrl ?? null,
     createdAt: u.createdAt,
   };
@@ -371,6 +373,65 @@ export async function findUserRecordByEmail(email: string) {
   } catch (error) {
     console.error('Database query failed (findUserRecordByEmail):', error);
     throw new Error(diagnoseDatabaseError(error), { cause: error });
+  }
+}
+
+export async function findUserRecordByEmailOrNis(identifier: string) {
+  try {
+    return await withDbRetry(async () => {
+      await ensureSeededIfEmpty();
+      const raw = identifier.trim();
+      if (!raw) return null;
+
+      // If identifier looks like an email, lookup by email directly
+      if (raw.includes('@')) {
+        const rows = await db
+          .select()
+          .from(users)
+          .where(eq(users.email, raw.toLowerCase()))
+          .limit(1);
+        return rows[0] ?? null;
+      }
+
+      // Otherwise treat as student NIS (primary key code for students)
+      const normalizedNis = raw.replace(/\s+/g, '');
+      const studentRows = await db
+        .select({ userId: students.userId })
+        .from(students)
+        .where(eq(students.nis, normalizedNis))
+        .limit(1);
+
+      if (studentRows[0]?.userId) {
+        const byStudent = await db
+          .select()
+          .from(users)
+          .where(eq(users.id, studentRows[0].userId))
+          .limit(1);
+        if (byStudent[0]) return byStudent[0];
+      }
+
+      // Fallback: match student pending registration identityNumber (role = 'siswa')
+      const byIdentity = await db
+        .select()
+        .from(users)
+        .where(and(eq(users.role, 'siswa'), eq(users.identityNumber, normalizedNis)))
+        .limit(1);
+      return byIdentity[0] ?? null;
+    });
+  } catch (error) {
+    console.error('Database query failed (findUserRecordByEmailOrNis):', error);
+    throw new Error(diagnoseDatabaseError(error), { cause: error });
+  }
+}
+
+export async function markUserMustChangePassword(userId: string, required: boolean) {
+  try {
+    await db
+      .update(users)
+      .set({ mustChangePassword: required })
+      .where(eq(users.id, userId));
+  } catch (error) {
+    console.warn('Could not persist mustChangePassword flag:', error);
   }
 }
 
@@ -650,6 +711,22 @@ export async function captureFullDatabaseSnapshot(): Promise<{
       journalUnlockCount: Number(s.journalUnlockCount ?? 0),
       journalLockBypassDate: s.journalLockBypassDate ?? null,
       lastJournalUnlockBy: s.lastJournalUnlockBy ?? null,
+      birthPlace: s.birthPlace ?? null,
+      birthDate: s.birthDate ?? null,
+      gender: s.gender ?? null,
+      religion: s.religion ?? null,
+      address: s.address ?? null,
+      parentName: s.parentName ?? null,
+      parentPhone: s.parentPhone ?? null,
+      personalSummary: s.personalSummary ?? null,
+      languages: s.languages ?? null,
+      skills: s.skills ?? null,
+      certifications: s.certifications ?? null,
+      organizations: s.organizations ?? null,
+      hobbies: s.hobbies ?? null,
+      heightCm: s.heightCm ?? null,
+      weightKg: s.weightKg ?? null,
+      profileCompletedAt: s.profileCompletedAt ?? null,
     })),
     teachers: teacherRows,
     practiceLocations: locationRows.map((l) => ({
@@ -691,6 +768,7 @@ export async function captureFullDatabaseSnapshot(): Promise<{
       overtimeConfirmed: Boolean(a.overtimeConfirmed),
       overtimeMinutes: a.overtimeMinutes ?? null,
       overtimeNote: a.overtimeNote ?? null,
+      photoProofUrl: a.photoProofUrl ?? null,
       attendanceStatus: a.attendanceStatus as AttendanceRecord['attendanceStatus'],
       validationStatus: a.validationStatus as AttendanceRecord['validationStatus'],
     })),

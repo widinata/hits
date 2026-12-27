@@ -29,6 +29,7 @@ import {
   computeCompetencyAverages,
   deriveCheckOutStatusForRecord,
   evaluateStudentJournalAndLockoutState,
+  evaluateStudentReadinessStatus,
   getEffectiveAttendanceStatus,
   matchesStudentSearchQuery,
   MAX_JOURNAL_UNLOCK_COUNT,
@@ -36,6 +37,7 @@ import {
 } from '../../domain/rules';
 import type { Student, User } from '../../domain/types';
 import { PriorityLabel, StatusLabel } from './StatusLabel';
+import { StudentReadinessName } from './StudentReadinessBadge';
 import {
   compareTableValues,
   SortableTh,
@@ -174,6 +176,14 @@ export const StudentSearchDetailPanel: React.FC<StudentSearchDetailPanelProps> =
 
       const totalStars = reviews.reduce((acc, r) => acc + (r.starRating || 0), 0);
 
+      const readiness = evaluateStudentReadinessStatus({
+        student: stu,
+        placements: db.placements,
+        schedules: db.schedules,
+        today,
+        lockState,
+      });
+
       return {
         student: stu,
         user,
@@ -188,6 +198,7 @@ export const StudentSearchDetailPanel: React.FC<StudentSearchDetailPanelProps> =
         validations,
         competencyAvg,
         lockState,
+        readiness,
         warnings,
         openWarningsCount: warnings.filter((w) => w.status !== 'Resolved').length,
         leaveList,
@@ -351,8 +362,15 @@ export const StudentSearchDetailPanel: React.FC<StudentSearchDetailPanelProps> =
                         variant={isSelected ? 'dark' : 'light'}
                       />
                       <div className="min-w-0 flex-1">
-                        <div className="font-semibold text-sm truncate">
-                          {entry.student.name}
+                        <div className="text-sm leading-snug">
+                          <StudentReadinessName
+                            name={entry.student.name}
+                            status={entry.readiness.status}
+                            label={entry.readiness.label}
+                            detail={entry.readiness.detail}
+                            darkSurface={isSelected}
+                            compact
+                          />
                         </div>
                         <div
                           className={`text-[11px] font-mono truncate ${

@@ -49,6 +49,7 @@ import {
   updateDailyJournalRecordDb,
   updateDailyScheduleDb,
   updateJournalReviewDb,
+  updateStudentCvProfileDb,
   updateSystemSettingsDb,
   updateUserAccountStatusDb,
   updateUserAvatarDb,
@@ -65,6 +66,7 @@ import {
   ensureSeededIfEmpty,
   exportUsersCsvForSuperAdmin,
   findUserRecordByEmail,
+  findUserRecordByEmailOrNis,
   findUserRecordById,
   getPublicDemoDirectory,
   getPublicHighlights,
@@ -72,11 +74,13 @@ import {
   insertLoginLog,
   isArchiveReadOnlyActive,
   loadScopedDatabaseState,
+  markUserMustChangePassword,
   resetAllToSeedData,
 } from './db/repository.ts';
 import { students, users } from './db/schema.ts';
 import {
   APP_VERSION,
+  DEFAULT_TEMP_PASSWORD,
   formatStudentClassAndMajor,
   getNextAdminKeyCode,
   normalizeIdentityKey,
@@ -318,17 +322,18 @@ export function createApiApp(): express.Express {
       }
 
       await ensureSeededIfEmpty();
-      const email = String(req.body?.email ?? '').trim().toLowerCase();
+      const rawIdentifier = String(req.body?.identifier ?? req.body?.email ?? '').trim();
+      const normalizedIdentifier = rawIdentifier.toLowerCase();
       const password = String(req.body?.password ?? '');
       const note = String(req.body?.note ?? 'Login kredensial berhasil');
-      if (!email || !password) {
+      if (!rawIdentifier || !password) {
         return res.status(400).json({
           ok: false,
-          message: 'Email dan kata sandi wajib diisi.',
+          message: 'Email/NIS dan kata sandi wajib diisi.',
         });
       }
 
-      const accountKey = `acct:${clientIp}:${email}`;
+      const accountKey = `acct:${clientIp}:${normalizedIdentifier}`;
       const memStatus = loginFailedAccountLimiter.peek(accountKey);
       if (!memStatus.allowed) {
         res.setHeader('Retry-After', String(memStatus.retryAfterSeconds));
@@ -342,8 +347,10 @@ export function createApiApp(): express.Express {
 
       // Serverless-safe check against persistent login_logs failures in the last 15 minutes
       const sinceIso = new Date(Date.now() - 15 * 60 * 1000).toISOString().slice(0, 19);
+      const userRow = await findUserRecordByEmailOrNis(rawIdentifier);
+      const rateLimitEmail = userRow?.email ?? normalizedIdentifier;
       const recentFails = await countRecentFailedLogins({
-        email,
+        email: rateLimitEmail,
         ipAddress: clientIp,
         sinceIso,
       });
@@ -356,7 +363,6 @@ export function createApiApp(): express.Express {
         });
       }
 
-      const userRow = await findUserRecordByEmail(email);
       const ts = new Date().toISOString().slice(0, 19);
 
       if (!userRow) {
@@ -364,17 +370,20 @@ export function createApiApp(): express.Express {
         await insertLoginLog({
           id: `lin-${Date.now()}`,
           timestamp: ts,
-          email,
+          email: normalizedIdentifier,
           userName: 'Tidak Dikenal',
           role: 'unknown',
           status: 'Failed',
           ipAddress: clientIp,
           device: 'Web Browser',
-          note: 'Email tidak terdaftar',
+          note: rawIdentifier.includes('@') ? 'Email tidak terdaftar' : 'NIS siswa tidak terdaftar',
         });
-        return res
-          .status(401)
-          .json({ ok: false, message: 'Email tidak terdaftar dalam sistem.' });
+        return res.status(401).json({
+          ok: false,
+          message: rawIdentifier.includes('@')
+            ? 'Email tidak terdaftar dalam sistem.'
+            : 'NIS siswa tidak terdaftar dalam sistem.',
+        });
       }
 
       if (!verifyPassword(password, userRow.passwordHash)) {
@@ -419,6 +428,17 @@ export function createApiApp(): express.Express {
         });
       }
 
+      // Detect if a student is still using the default temporary password
+      const isDefaultPasswordUsed =
+        userRow.role === 'siswa' && password === DEFAULT_TEMP_PASSWORD;
+      const mustChangePassword =
+        userRow.role === 'siswa' &&
+        (Boolean(userRow.mustChangePassword) || isDefaultPasswordUsed);
+
+      if (mustChangePassword && !userRow.mustChangePassword) {
+        await markUserMustChangePassword(userRow.id, true);
+      }
+
       const cleanUser: User = {
         id: userRow.id,
         name: userRow.name,
@@ -429,6 +449,7 @@ export function createApiApp(): express.Express {
         status: userRow.status as User['status'],
         identityNumber: userRow.identityNumber,
         otpVerified: userRow.otpVerified,
+        mustChangePassword,
         avatarUrl: userRow.avatarUrl ?? null,
         createdAt: userRow.createdAt,
       };
@@ -439,6 +460,7 @@ export function createApiApp(): express.Express {
         email: cleanUser.email,
       });
 
+      const loginViaLabel = rawIdentifier.includes('@') ? 'Email' : 'NIS';
       await insertLoginLog({
         id: `lin-${Date.now()}`,
         timestamp: ts,
@@ -448,7 +470,7 @@ export function createApiApp(): express.Express {
         status: 'Success',
         ipAddress: req.ip || 'web-client',
         device: 'Web Browser',
-        note,
+        note: `${note} (via ${loginViaLabel})${mustChangePassword ? ' · Wajib ganti password default' : ''}`,
       });
 
       await insertActivityLog({
@@ -461,7 +483,7 @@ export function createApiApp(): express.Express {
         module: 'Akun',
         recordId: cleanUser.id,
         beforeData: null,
-        afterData: `Role: ${cleanUser.role}`,
+        afterData: `Role: ${cleanUser.role} (${loginViaLabel})`,
         reason: 'Autentikasi pengguna ke sistem database',
         ipAddress: req.ip || 'web-client',
         device: 'Web Browser',
@@ -471,7 +493,9 @@ export function createApiApp(): express.Express {
       const state = await loadScopedDatabaseState(cleanUser);
       return res.json({
         ok: true,
-        message: `Selamat datang, ${cleanUser.name}.`,
+        message: mustChangePassword
+          ? `Selamat datang, ${cleanUser.name}. Demi keamanan, segera ganti kata sandi default Anda.`
+          : `Selamat datang, ${cleanUser.name}.`,
         token,
         user: cleanUser,
         state,
@@ -2150,7 +2174,52 @@ export function createApiApp(): express.Express {
         newPassword: String(req.body?.newPassword ?? ''),
         confirmPassword: String(req.body?.confirmPassword ?? ''),
       });
-      return await sendMutationWithState(actor, res, result);
+      if (!result.ok) {
+        return res.status(400).json(result);
+      }
+      const updatedActor: User = { ...actor, mustChangePassword: false };
+      return await sendMutationWithState(updatedActor, res, result);
+    } catch (error: any) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+
+  app.patch('/api/actions/student/cv-profile', requireAuth, async (req: AuthRequest, res) => {
+    const actor = requireRole(req, res, ['siswa']);
+    if (!actor) return;
+    if (req.simOriginSuperAdminId) {
+      return res.status(403).json({
+        ok: false,
+        message: 'Tidak dapat mengubah identitas CV siswa saat mode uji coba peran aktif.',
+      });
+    }
+    try {
+      const result = await updateStudentCvProfileDb(actor, {
+        phone: String(req.body?.phone ?? ''),
+        birthPlace: String(req.body?.birthPlace ?? ''),
+        birthDate: String(req.body?.birthDate ?? ''),
+        gender: String(req.body?.gender ?? ''),
+        religion: String(req.body?.religion ?? ''),
+        address: String(req.body?.address ?? ''),
+        parentName: String(req.body?.parentName ?? ''),
+        parentPhone: String(req.body?.parentPhone ?? ''),
+        personalSummary: String(req.body?.personalSummary ?? ''),
+        languages: String(req.body?.languages ?? ''),
+        skills: String(req.body?.skills ?? ''),
+        certifications: typeof req.body?.certifications === 'string' ? req.body.certifications : null,
+        organizations: typeof req.body?.organizations === 'string' ? req.body.organizations : null,
+        hobbies: typeof req.body?.hobbies === 'string' ? req.body.hobbies : null,
+        heightCm: req.body?.heightCm ?? null,
+        weightKg: req.body?.weightKg ?? null,
+      });
+      if (!result.ok) {
+        return res.status(400).json(result);
+      }
+      const updatedActor: User = {
+        ...actor,
+        phone: String(req.body?.phone ?? actor.phone).trim(),
+      };
+      return await sendMutationWithState(updatedActor, res, result);
     } catch (error: any) {
       return res.status(500).json({ ok: false, message: error.message });
     }

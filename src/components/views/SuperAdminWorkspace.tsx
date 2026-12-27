@@ -9,6 +9,7 @@ import {
   Edit3,
   Eye,
   FileSpreadsheet,
+  FolderKanban,
   History,
   Home,
   KeyRound,
@@ -31,6 +32,7 @@ import {
   DEFAULT_TEMP_PASSWORD,
   deriveCheckOutStatusForRecord,
   evaluateStudentJournalAndLockoutState,
+  evaluateStudentReadinessStatus,
   formatPendingAdminConfirmationText,
   formatStudentClassAndMajor,
   getEffectiveAttendanceStatus,
@@ -71,6 +73,7 @@ import { AttendanceJournalChartsPanel } from '../shared/AttendanceJournalChartsP
 import { BulkPlacementModal } from '../shared/BulkPlacementModal';
 import { ConfirmDialog, type ConfirmTone } from '../shared/ConfirmDialog';
 import { AttendanceRecapPanel } from '../shared/AttendanceRecapPanel';
+import { AttendanceSelfieProofBadge } from '../shared/AttendanceSelfieProofBadge';
 import { JournalRecapPanel } from '../shared/JournalRecapPanel';
 import { Modal } from '../shared/Modal';
 import { MonthlyAttendanceCalendarPanel } from '../shared/MonthlyAttendanceCalendarPanel';
@@ -87,6 +90,7 @@ import { RoleTutorialAndMindMapPage } from '../shared/RoleTutorialAndMindMapPage
 import { ScheduleManagerPanel } from '../shared/ScheduleManagerPanel';
 import { StatusLabel } from '../shared/StatusLabel';
 import { StudentPortfolioRecapPanel } from '../shared/StudentPortfolioRecapPanel';
+import { StudentReadinessName } from '../shared/StudentReadinessBadge';
 import { StudentSearchDetailPanel } from '../shared/StudentSearchDetailPanel';
 import {
   compareTableValues,
@@ -611,20 +615,22 @@ export const SuperAdminWorkspace: React.FC = () => {
   };
 
   const destinations: NavDestination[] = [
-    { id: 'dashboard', label: 'Control Center', shortLabel: 'Kontrol', icon: Home },
-    { id: 'cari_siswa', label: 'Cari Siswa', shortLabel: 'Cari', icon: Search },
+    { id: 'dashboard', label: 'Control Center', shortLabel: 'Kontrol', icon: Home, group: 'Utama' },
+    { id: 'cari_siswa', label: 'Cari Siswa', shortLabel: 'Cari', icon: Search, group: 'Utama' },
     {
       id: 'users',
-      label: 'User & Approval Akun',
+      label: 'User & Approval',
       shortLabel: 'Pengguna',
       icon: Users,
       badgeCount: pendingApprovals.length,
+      group: 'Pengguna & Penempatan',
     },
-    { id: 'penempatan', label: 'Lokasi & Penempatan', shortLabel: 'Lokasi', icon: MapPin },
-    { id: 'jurnal', label: 'Jurnal, Absensi & Nilai', shortLabel: 'Data Praktik', icon: BookOpen },
-    { id: 'audit', label: 'Audit Trail & Login', shortLabel: 'Audit', icon: History },
-    { id: 'settings', label: 'Pengaturan Sistem', shortLabel: 'Setelan', icon: Settings },
-    { id: 'panduan', label: 'Tutorial & Mind Map Peran', shortLabel: 'Tutorial & Mind Map', icon: Compass },
+    { id: 'penempatan', label: 'Lokasi, Penempatan & Jadwal', shortLabel: 'Lokasi', icon: MapPin, group: 'Pengguna & Penempatan' },
+    { id: 'jurnal', label: 'Jurnal, Absensi & Nilai', shortLabel: 'Data Praktik', icon: BookOpen, group: 'Data Praktik & Laporan' },
+    { id: 'portofolio', label: 'Portofolio Siswa', shortLabel: 'Portofolio', icon: FolderKanban, group: 'Data Praktik & Laporan' },
+    { id: 'audit', label: 'Audit Trail & Login', shortLabel: 'Audit', icon: History, group: 'Sistem & Bantuan' },
+    { id: 'settings', label: 'Pengaturan Sistem', shortLabel: 'Setelan', icon: Settings, group: 'Sistem & Bantuan' },
+    { id: 'panduan', label: 'Panduan & Mind Map', shortLabel: 'Panduan', icon: Compass, group: 'Sistem & Bantuan' },
   ];
 
   return (
@@ -1570,9 +1576,31 @@ export const SuperAdminWorkspace: React.FC = () => {
                               <td className="py-2 px-2 text-center font-mono tabular-nums text-slate-500">
                                 {idx + 1}
                               </td>
-                              <td className="py-2 px-3 font-semibold text-slate-900">
-                                {stu.name}{' '}
-                                <span className="font-normal text-slate-500">({stu.className})</span>
+                              <td className="py-2 px-3">
+                                <StudentReadinessName
+                                  name={stu.name}
+                                  classNameSuffix={stu.className}
+                                  status={
+                                    evaluateStudentReadinessStatus({
+                                      student: stu,
+                                      placements: db.placements,
+                                      schedules: db.schedules,
+                                      today,
+                                      lockState: evaluateStudentJournalAndLockoutState({
+                                        studentId: stu.id,
+                                        today,
+                                        attendanceRecords: db.attendanceRecords,
+                                        dailyJournals: db.dailyJournals,
+                                        journalReviews: db.journalReviews,
+                                        leaveRequests: db.leaveRequests,
+                                        student: stu,
+                                        currentLocationId: plc?.locationId ?? null,
+                                        practiceLocations: db.practiceLocations,
+                                      }),
+                                    }).status
+                                  }
+                                  compact
+                                />
                               </td>
                               <td className="py-2 px-3 text-slate-700">{tch?.name ?? '—'}</td>
                               <td className="py-2 px-3 text-slate-700">
@@ -2441,6 +2469,13 @@ export const SuperAdminWorkspace: React.FC = () => {
                                     Tugas Luar: {att.externalTaskDetail}
                                   </span>
                                 )}
+                                <AttendanceSelfieProofBadge
+                                  photoProofUrl={att.photoProofUrl}
+                                  photoProofName={att.photoProofName}
+                                  distanceMeters={att.attendanceType === 'tugas_luar' ? att.distanceMeters : null}
+                                  studentName={stu?.name}
+                                  date={att.date}
+                                />
                               </td>
                               <td className="py-3 px-4 text-xs text-slate-600">
                                 {loc?.name ?? att.locationId}
@@ -2734,6 +2769,32 @@ export const SuperAdminWorkspace: React.FC = () => {
           onInspectLocation={(id) => setDetailLocationId(id)}
           isReadOnlyArchive={isReadOnlyArchive}
         />
+      )}
+
+      {activeTab === 'portofolio' && (
+        <div className="space-y-4">
+          <div>
+            <h1 className="text-xl font-bold text-slate-900">Portofolio Seluruh Siswa</h1>
+            <p className="text-sm text-slate-600 mt-0.5">
+              Pantau, cetak, atau unduh portofolio PKL lengkap beserta riwayat kehadiran, jurnal, dan penilaian seluruh siswa Program HITS.
+            </p>
+          </div>
+          <StudentPortfolioRecapPanel
+            students={db.students}
+            users={db.users}
+            teachers={db.teachers}
+            locations={db.practiceLocations}
+            practiceAdmins={db.practiceAdmins}
+            placements={db.placements}
+            attendanceRecords={db.attendanceRecords}
+            attendanceValidations={db.attendanceValidations}
+            dailyJournals={db.dailyJournals}
+            journalReviews={db.journalReviews}
+            settings={db.settings}
+            today={today}
+            onFeedback={setFeedback}
+          />
+        </div>
       )}
 
       {activeTab === 'panduan' && (

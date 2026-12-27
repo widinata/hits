@@ -298,7 +298,8 @@ export const AuthGate: React.FC = () => {
               {mode === 'login' ? 'Masuk ke Portal Praktik' : 'Pendaftaran Akun Baru'}
             </h2>
             <p className="text-xs text-slate-600 mt-0.5">
-              Gunakan email &amp; kata sandi akun resmi yang sudah disetujui Super Admin.
+              Siswa dapat masuk menggunakan <strong>NIS</strong> atau <strong>email terdaftar</strong>.
+              Peran lain gunakan email resmi yang sudah disetujui Super Admin.
             </p>
           </div>
 
@@ -346,17 +347,21 @@ export const AuthGate: React.FC = () => {
                     htmlFor="login-email"
                     className="block text-xs font-semibold text-slate-700 mb-1.5"
                   >
-                    Email Terdaftar
+                    Email Terdaftar atau NIS Siswa
                   </label>
                   <input
                     id="login-email"
-                    type="email"
+                    type="text"
+                    autoComplete="username"
                     required
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder="nama@smkn1kubutambahan.sch.id"
+                    placeholder="Email atau NIS siswa (cth: 20241099)"
                     className="w-full px-3.5 py-2.5 text-sm border border-[#D8CEBC] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#B6862C]"
                   />
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    Jika siswa masih memakai kata sandi default, sistem akan meminta ganti kata sandi saat masuk.
+                  </p>
                 </div>
                 <div>
                   <label

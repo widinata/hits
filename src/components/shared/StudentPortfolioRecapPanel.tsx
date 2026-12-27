@@ -21,6 +21,7 @@ import {
 } from '../../domain/rules';
 import {
   downloadExcelWorkbook,
+  downloadStudentCvPdf,
   downloadStudentHistoryPdf,
 } from '../../lib/excelAndPdf';
 import type {
@@ -453,6 +454,33 @@ export const StudentPortfolioRecapPanel: React.FC<StudentPortfolioRecapPanelProp
             </button>
             <button
               type="button"
+              onClick={() => {
+                if (!activeStudent) return;
+                const filename = downloadStudentCvPdf({
+                  student: activeStudent,
+                  user: studentUser,
+                  placements: studentPlacements,
+                  locations,
+                  teachers,
+                  attendancePercentage:
+                    scopedAttendance.length > 0 ? attendanceSummary.attendancePercentage : null,
+                  competencyAverages,
+                  totalStars: starMetrics.totalStars,
+                  completedJournalsCount: starMetrics.completedCount,
+                  printedDate: today,
+                });
+                onFeedback?.({
+                  ok: true,
+                  message: `Curriculum Vitae PDF berhasil diunduh (${filename}).`,
+                });
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#112238] bg-[#F2D58B] hover:bg-[#E7C670] rounded-lg min-h-[40px] cursor-pointer"
+            >
+              <FileDown className="w-3.5 h-3.5" aria-hidden="true" />
+              Unduh CV (PDF)
+            </button>
+            <button
+              type="button"
               onClick={handlePrint}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#112238] hover:bg-[#1B3352] rounded-lg min-h-[40px] cursor-pointer"
             >
@@ -624,6 +652,50 @@ export const StudentPortfolioRecapPanel: React.FC<StudentPortfolioRecapPanelProp
                     : 'Belum ditempatkan'}
                 </p>
               </div>
+              {(activeStudent.birthPlace || activeStudent.birthDate) && (
+                <div>
+                  <p className="text-slate-500">Tempat, Tgl Lahir</p>
+                  <p className="font-semibold text-slate-900">
+                    {[activeStudent.birthPlace, activeStudent.birthDate].filter(Boolean).join(', ')}
+                  </p>
+                </div>
+              )}
+              {(activeStudent.gender || activeStudent.religion) && (
+                <div>
+                  <p className="text-slate-500">JK &amp; Agama</p>
+                  <p className="font-semibold text-slate-900">
+                    {[activeStudent.gender, activeStudent.religion].filter(Boolean).join(' · ')}
+                  </p>
+                </div>
+              )}
+              {(activeStudent.parentName || activeStudent.parentPhone) && (
+                <div>
+                  <p className="text-slate-500">Orang Tua / Wali</p>
+                  <p className="font-semibold text-slate-900">
+                    {[activeStudent.parentName, activeStudent.parentPhone].filter(Boolean).join(' · ')}
+                  </p>
+                </div>
+              )}
+              {activeStudent.address && (
+                <div className="sm:col-span-2 lg:col-span-3">
+                  <p className="text-slate-500">Alamat Domisili</p>
+                  <p className="text-slate-800">{activeStudent.address}</p>
+                </div>
+              )}
+              {(activeStudent.languages || activeStudent.skills) && (
+                <div className="sm:col-span-2 lg:col-span-3 flex flex-wrap gap-x-6 gap-y-1">
+                  {activeStudent.languages && (
+                    <p className="text-slate-800">
+                      <span className="text-slate-500">Bahasa:</span> {activeStudent.languages}
+                    </p>
+                  )}
+                  {activeStudent.skills && (
+                    <p className="text-slate-800">
+                      <span className="text-slate-500">Keahlian:</span> {activeStudent.skills}
+                    </p>
+                  )}
+                </div>
+              )}
             </div>
           </section>
 

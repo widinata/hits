@@ -100,8 +100,8 @@ export function formatMinutesToHHmm(totalMinutes: number): string {
 }
 
 export interface GpsCheckInInput {
-  studentLat: number;
-  studentLng: number;
+  studentLat?: number | null;
+  studentLng?: number | null;
   locationLat: number;
   locationLng: number;
   radiusMeters: number;
@@ -116,17 +116,48 @@ export interface GpsCheckInInput {
   expectedQrCode?: string;
   attendanceType?: AttendanceType;
   externalTaskDetail?: string | null;
+  photoProofName?: string | null;
+  photoProofUrl?: string | null;
+  isOfflineFallback?: boolean;
+  gpsErrorFallback?: boolean;
 }
 
 export interface GpsCheckInEvaluation {
   allowed: boolean;
   distanceMeters: number;
+  distanceMeasured: boolean;
   withinRadius: boolean;
   gpsAccurateEnough: boolean;
   qrMatched: boolean;
   attendanceStatus: AttendanceStatus;
   warnings: string[];
   rejectionReason: string | null;
+}
+
+export function sanitizeSelfieProofDataUrl(raw?: string | null): {
+  valid: boolean;
+  normalized: string | null;
+  error?: string;
+} {
+  if (!raw || !String(raw).trim()) {
+    return { valid: true, normalized: null };
+  }
+  const trimmed = String(raw).trim();
+  if (!/^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
+    return {
+      valid: false,
+      normalized: null,
+      error: 'Format foto selfie tidak valid. Gunakan JPG, PNG, atau WebP.',
+    };
+  }
+  if (trimmed.length > 1_800_000) {
+    return {
+      valid: false,
+      normalized: null,
+      error: 'Ukuran foto selfie terlalu besar setelah dikompresi (maks. ~1,3 MB).',
+    };
+  }
+  return { valid: true, normalized: trimmed };
 }
 
 export const DAILY_ATTENDANCE_MIN_MINUTES = 6 * 60; // 06:00
@@ -196,18 +227,25 @@ export function getEffectiveAttendanceStatus(
 }
 
 export function evaluateGpsCheckIn(input: GpsCheckInInput): GpsCheckInEvaluation {
-  const distanceMeters = calculateHaversineDistanceMeters(
-    input.studentLat,
-    input.studentLng,
-    input.locationLat,
-    input.locationLng
-  );
+  const hasValidCoords =
+    typeof input.studentLat === 'number' &&
+    Number.isFinite(input.studentLat) &&
+    typeof input.studentLng === 'number' &&
+    Number.isFinite(input.studentLng);
+  const distanceMeters = hasValidCoords
+    ? calculateHaversineDistanceMeters(
+        input.studentLat as number,
+        input.studentLng as number,
+        input.locationLat,
+        input.locationLng
+      )
+    : 0;
   const effectiveRadiusMeters = Math.min(
     MAX_ATTENDANCE_RADIUS_METERS,
     Math.max(10, Math.round(Number(input.radiusMeters) || 150))
   );
-  const withinRadius = distanceMeters <= effectiveRadiusMeters;
-  const gpsAccurateEnough = input.gpsAccuracyMeters <= input.maxGpsAccuracyMeters;
+  const withinRadius = hasValidCoords && distanceMeters <= effectiveRadiusMeters;
+  const gpsAccurateEnough = hasValidCoords && input.gpsAccuracyMeters <= input.maxGpsAccuracyMeters;
   const attendanceType: AttendanceType = input.attendanceType ?? 'praktek_ditempat';
   const dailyWindow = evaluateDailyAttendanceTimeWindow(input.checkInTime);
 
@@ -216,6 +254,7 @@ export function evaluateGpsCheckIn(input: GpsCheckInInput): GpsCheckInEvaluation
       return {
         allowed: false,
         distanceMeters,
+        distanceMeasured: hasValidCoords,
         withinRadius,
         gpsAccurateEnough,
         qrMatched: true,
@@ -229,22 +268,62 @@ export function evaluateGpsCheckIn(input: GpsCheckInInput): GpsCheckInEvaluation
       return {
         allowed: false,
         distanceMeters,
+        distanceMeasured: hasValidCoords,
         withinRadius,
         gpsAccurateEnough,
         qrMatched: true,
         attendanceStatus: 'Belum Absen',
         warnings: [],
-        rejectionReason: 'Detail kegiatan tugas luar wajib diisi minimal 5 karakter.',
+        rejectionReason: 'Keterangan kegiatan tugas luar (atau alasan GPS error/offline) wajib diisi minimal 5 karakter.',
       };
+    }
+    const requiresSelfie =
+      Boolean(input.isOfflineFallback) || Boolean(input.gpsErrorFallback) || !hasValidCoords;
+    const selfieCheck = sanitizeSelfieProofDataUrl(input.photoProofUrl);
+    if (!selfieCheck.valid) {
+      return {
+        allowed: false,
+        distanceMeters,
+        distanceMeasured: hasValidCoords,
+        withinRadius,
+        gpsAccurateEnough,
+        qrMatched: true,
+        attendanceStatus: 'Belum Absen',
+        warnings: [],
+        rejectionReason: selfieCheck.error || 'Format foto selfie tidak valid.',
+      };
+    }
+    const hasSelfieProof = Boolean(selfieCheck.normalized || input.photoProofName?.trim());
+    if (requiresSelfie && !hasSelfieProof) {
+      return {
+        allowed: false,
+        distanceMeters,
+        distanceMeasured: hasValidCoords,
+        withinRadius,
+        gpsAccurateEnough,
+        qrMatched: true,
+        attendanceStatus: 'Belum Absen',
+        warnings: [],
+        rejectionReason:
+          'Untuk absen Tugas Luar saat offline atau GPS bermasalah, wajib melampirkan foto selfie dan keterangan minimal 5 karakter.',
+      };
+    }
+    const tlWarnings: string[] = [];
+    if (!hasValidCoords) {
+      tlWarnings.push('Koordinat GPS tidak tersedia; bukti foto selfie dilampirkan untuk verifikasi pembimbing.');
+    }
+    if (input.isOfflineFallback) {
+      tlWarnings.push('Absen dicatat dalam mode offline menggunakan foto selfie dan keterangan.');
     }
     return {
       allowed: true,
       distanceMeters,
+      distanceMeasured: hasValidCoords,
       withinRadius,
       gpsAccurateEnough,
       qrMatched: true,
       attendanceStatus: 'Tugas Luar',
-      warnings: [],
+      warnings: tlWarnings,
       rejectionReason: null,
     };
   }
@@ -257,10 +336,26 @@ export function evaluateGpsCheckIn(input: GpsCheckInInput): GpsCheckInEvaluation
 
   const warnings: string[] = [];
 
+  if (!hasValidCoords) {
+    return {
+      allowed: false,
+      distanceMeters: 0,
+      distanceMeasured: false,
+      withinRadius: false,
+      gpsAccurateEnough: false,
+      qrMatched,
+      attendanceStatus: 'Belum Absen',
+      warnings,
+      rejectionReason:
+        'Lokasi GPS belum terbaca. Jika GPS error atau sedang offline, gunakan alternatif Absen Tugas Luar dengan melampirkan foto selfie dan keterangan.',
+    };
+  }
+
   if (!input.hasActiveSchedule) {
     return {
       allowed: false,
       distanceMeters,
+      distanceMeasured: true,
       withinRadius,
       gpsAccurateEnough,
       qrMatched,
@@ -288,6 +383,7 @@ export function evaluateGpsCheckIn(input: GpsCheckInInput): GpsCheckInEvaluation
     return {
       allowed: false,
       distanceMeters,
+      distanceMeasured: true,
       withinRadius,
       gpsAccurateEnough,
       qrMatched,
@@ -301,6 +397,7 @@ export function evaluateGpsCheckIn(input: GpsCheckInInput): GpsCheckInEvaluation
     return {
       allowed: false,
       distanceMeters,
+      distanceMeasured: true,
       withinRadius,
       gpsAccurateEnough,
       qrMatched,
@@ -314,6 +411,7 @@ export function evaluateGpsCheckIn(input: GpsCheckInInput): GpsCheckInEvaluation
     return {
       allowed: false,
       distanceMeters,
+      distanceMeasured: true,
       withinRadius,
       gpsAccurateEnough,
       qrMatched,
@@ -327,6 +425,7 @@ export function evaluateGpsCheckIn(input: GpsCheckInInput): GpsCheckInEvaluation
     return {
       allowed: false,
       distanceMeters,
+      distanceMeasured: true,
       withinRadius,
       gpsAccurateEnough,
       qrMatched,
@@ -340,6 +439,7 @@ export function evaluateGpsCheckIn(input: GpsCheckInInput): GpsCheckInEvaluation
     return {
       allowed: false,
       distanceMeters,
+      distanceMeasured: true,
       withinRadius,
       gpsAccurateEnough,
       qrMatched,
@@ -354,6 +454,7 @@ export function evaluateGpsCheckIn(input: GpsCheckInInput): GpsCheckInEvaluation
   return {
     allowed: true,
     distanceMeters,
+    distanceMeasured: true,
     withinRadius,
     gpsAccurateEnough,
     qrMatched,
@@ -2211,6 +2312,32 @@ export function buildAcademicYearBackupPackage(params: {
   };
 }
 
+export type StudentHighlightStatus =
+  | 'unassigned'
+  | 'no_schedule'
+  | 'missing_journal'
+  | 'pending_validation';
+
+export interface HighlightedStudentItem {
+  studentId: string;
+  name: string;
+  className?: string;
+  status: StudentHighlightStatus;
+  detail?: string;
+}
+
+export type StudentReadinessStatus =
+  | 'unassigned'
+  | 'no_schedule'
+  | 'missing_journal'
+  | 'ok';
+
+export interface StudentReadinessResult {
+  status: StudentReadinessStatus;
+  label: string;
+  detail: string;
+}
+
 export interface RoleNotificationItem {
   id: string;
   severity: 'high' | 'medium' | 'info';
@@ -2218,6 +2345,90 @@ export interface RoleNotificationItem {
   detail: string;
   targetTab: string;
   dueBadge?: string;
+  highlightedStudents?: HighlightedStudentItem[];
+}
+
+export function evaluateStudentReadinessStatus(params: {
+  student: Student;
+  placements: StudentPlacement[];
+  schedules: PracticeSchedule[];
+  today: string;
+  lockState?: {
+    previousLocationJournalPending?: boolean;
+    previousLocationName?: string | null;
+    overdueMissingJournal?: boolean;
+    canCreateNewJournal?: boolean;
+    practiceDaysCount?: number;
+  } | null;
+}): StudentReadinessResult {
+  const { student, placements, schedules, today, lockState } = params;
+  const activePlacement = placements.find(
+    (p) => p.studentId === student.id && p.status === 'Aktif'
+  );
+  if (!activePlacement) {
+    return {
+      status: 'unassigned',
+      label: 'Belum Bertugas',
+      detail: 'Siswa belum memiliki penempatan tempat praktik aktif.',
+    };
+  }
+  const hasUpcomingSchedule = schedules.some(
+    (s) => s.studentId === student.id && s.date >= today
+  );
+  if (!hasUpcomingSchedule) {
+    return {
+      status: 'no_schedule',
+      label: 'Belum Dapat Jadwal',
+      detail: 'Penempatan aktif tetapi belum memiliki jadwal shift mulai hari ini.',
+    };
+  }
+  if (lockState?.previousLocationJournalPending) {
+    return {
+      status: 'missing_journal',
+      label: 'Jurnal Pindah Tertunda',
+      detail: `Wajib mengisi jurnal di ${lockState.previousLocationName ?? 'tempat praktik sebelumnya'}.`,
+    };
+  }
+  if (lockState?.overdueMissingJournal) {
+    return {
+      status: 'missing_journal',
+      label: 'Belum Buat Jurnal',
+      detail: 'Jurnal siklus 5 hari praktik sudah melewati tenggat pengisian.',
+    };
+  }
+  if (lockState?.canCreateNewJournal) {
+    return {
+      status: 'missing_journal',
+      label: 'Belum Buat Jurnal',
+      detail: `Siklus 5 hari praktik telah tercapai (${lockState.practiceDaysCount ?? 5} hari), jurnal siap diisi.`,
+    };
+  }
+  return { status: 'ok', label: 'Siap', detail: '' };
+}
+
+function severitySortRank(severity: RoleNotificationItem['severity']): number {
+  if (severity === 'high') return 0;
+  if (severity === 'medium') return 1;
+  return 2;
+}
+
+function uniqueHighlightedStudents(
+  list: HighlightedStudentItem[]
+): HighlightedStudentItem[] {
+  const seen = new Set<string>();
+  const out: HighlightedStudentItem[] = [];
+  for (const item of list) {
+    if (seen.has(item.studentId)) continue;
+    seen.add(item.studentId);
+    out.push(item);
+  }
+  return out;
+}
+
+function isAttendanceScoreIncomplete(validation?: AttendanceValidation): boolean {
+  if (!validation) return true;
+  const s = validation.scores;
+  return !s || s.sikap <= 0 || s.disiplin <= 0 || s.keterampilan <= 0 || s.inisiatif <= 0;
 }
 
 function daysBetweenIsoDates(fromIso: string, toIso: string): number {
@@ -2235,6 +2446,56 @@ export function buildRoleNotificationItems(params: {
 }): RoleNotificationItem[] {
   const { role, userId, today, data } = params;
   const items: RoleNotificationItem[] = [];
+  const finalize = (list: RoleNotificationItem[]) =>
+    [...list].sort((a, b) => severitySortRank(a.severity) - severitySortRank(b.severity));
+
+  const studentById = new Map(data.students.map((s) => [s.id, s]));
+  const validationByAttId = new Map(data.attendanceValidations.map((v) => [v.attendanceId, v]));
+
+  const collectMissingJournalStudents = (students: Student[]) => {
+    const urgent: HighlightedStudentItem[] = [];
+    const reminder: HighlightedStudentItem[] = [];
+    for (const s of students) {
+      const activePlc = data.placements.find((p) => p.studentId === s.id && p.status === 'Aktif');
+      const lockState = evaluateStudentJournalAndLockoutState({
+        studentId: s.id,
+        today,
+        attendanceRecords: data.attendanceRecords,
+        dailyJournals: data.dailyJournals,
+        journalReviews: data.journalReviews,
+        leaveRequests: data.leaveRequests,
+        student: s,
+        currentLocationId: activePlc?.locationId ?? null,
+        practiceLocations: data.practiceLocations,
+      });
+      if (lockState.previousLocationJournalPending) {
+        urgent.push({
+          studentId: s.id,
+          name: s.name,
+          className: s.className,
+          status: 'missing_journal',
+          detail: `Jurnal pindah lokasi (${lockState.previousLocationName ?? 'lama'}) belum diisi`,
+        });
+      } else if (lockState.overdueMissingJournal) {
+        urgent.push({
+          studentId: s.id,
+          name: s.name,
+          className: s.className,
+          status: 'missing_journal',
+          detail: 'Melewati tenggat pengisian jurnal 5 hari',
+        });
+      } else if (lockState.canCreateNewJournal) {
+        reminder.push({
+          studentId: s.id,
+          name: s.name,
+          className: s.className,
+          status: 'missing_journal',
+          detail: `${lockState.practiceDaysCount} hari praktik siap dijurnalkan`,
+        });
+      }
+    }
+    return { urgent, reminder, all: [...urgent, ...reminder] };
+  };
 
   if (role === 'siswa') {
     const stu = data.students.find((s) => s.userId === userId);
@@ -2366,7 +2627,7 @@ export function buildRoleNotificationItems(params: {
         });
       }
     }
-    return items;
+    return finalize(items);
   }
 
   if (role === 'admin_industri') {
@@ -2374,12 +2635,19 @@ export function buildRoleNotificationItems(params: {
     const locId = padm?.locationId;
     const locPlc = data.placements.filter((p) => p.locationId === locId && p.status === 'Aktif');
     const stuIds = new Set(locPlc.map((p) => p.studentId));
+    const locStudents = data.students.filter((s) => stuIds.has(s.id));
     const pendingVal = data.attendanceRecords.filter(
       (a) => a.locationId === locId && a.validationStatus === 'Menunggu validasi'
     );
     const overdueValCount = pendingVal.filter(
       (a) => daysBetweenIsoDates(a.date, today) >= 2
     ).length;
+    const unscoredAtt = data.attendanceRecords.filter(
+      (a) =>
+        a.locationId === locId &&
+        a.validationStatus === 'Valid' &&
+        isAttendanceScoreIncomplete(validationByAttId.get(a.id))
+    );
     const pendingCorr = data.attendanceCorrections.filter(
       (c) => stuIds.has(c.studentId) && c.status === 'Waiting Verification'
     );
@@ -2389,6 +2657,16 @@ export function buildRoleNotificationItems(params: {
     const overdueJrnCount = pendingJrn.filter(
       (j) => daysBetweenIsoDates(j.date, today) >= 3
     ).length;
+    const missingJournals = collectMissingJournalStudents(locStudents);
+    const noScheduleStudents: HighlightedStudentItem[] = locStudents
+      .filter((s) => !data.schedules.some((sc) => sc.studentId === s.id && sc.date >= today))
+      .map((s) => ({
+        studentId: s.id,
+        name: s.name,
+        className: s.className,
+        status: 'no_schedule',
+        detail: 'Belum memiliki jadwal shift mulai hari ini',
+      }));
     const pendingLeave = data.leaveRequests.filter(
       (r) =>
         stuIds.has(r.studentId) &&
@@ -2406,19 +2684,76 @@ export function buildRoleNotificationItems(params: {
         detail: 'Validasi penempatan siswa yang didaftarkan oleh Guru Pembimbing.',
         targetTab: 'dashboard',
         dueBadge: 'Perlu Persetujuan',
+        highlightedStudents: uniqueHighlightedStudents(
+          pendingPlacements
+            .map((p) => studentById.get(p.studentId))
+            .filter((s): s is Student => Boolean(s))
+            .map((s) => ({
+              studentId: s.id,
+              name: s.name,
+              className: s.className,
+              status: 'unassigned' as const,
+            }))
+        ),
       });
     }
     if (pendingVal.length > 0) {
       items.push({
         id: 'notif-ind-val',
         severity: 'high',
-        title: `${pendingVal.length} Absensi Menunggu Validasi`,
+        title: `${pendingVal.length} Absensi Menunggu Validasi & Penilaian`,
         detail:
           overdueValCount > 0
             ? `${overdueValCount} absensi telah tertunda ≥ 2 hari. Periksa GPS/QR dan beri nilai kompetensi 1–5.`
             : 'Periksa bukti GPS/QR dan beri nilai kompetensi siswa skala 1–5.',
         targetTab: 'validasi',
         dueBadge: overdueValCount > 0 ? `Terlewat ${overdueValCount} Entri` : 'Validasi Harian',
+        highlightedStudents: uniqueHighlightedStudents(
+          pendingVal
+            .map((a) => studentById.get(a.studentId))
+            .filter((s): s is Student => Boolean(s))
+            .map((s) => ({
+              studentId: s.id,
+              name: s.name,
+              className: s.className,
+              status: 'pending_validation' as const,
+            }))
+        ),
+      });
+    }
+    if (unscoredAtt.length > 0) {
+      items.push({
+        id: 'notif-ind-unscored',
+        severity: 'medium',
+        title: `${unscoredAtt.length} Absensi Valid Belum Diberi Nilai Kompetensi`,
+        detail: 'Lengkapi penilaian sikap, disiplin, keterampilan, dan inisiatif (skala 1–5).',
+        targetTab: 'validasi',
+        dueBadge: 'Belum Dinilai',
+        highlightedStudents: uniqueHighlightedStudents(
+          unscoredAtt
+            .map((a) => studentById.get(a.studentId))
+            .filter((s): s is Student => Boolean(s))
+            .map((s) => ({
+              studentId: s.id,
+              name: s.name,
+              className: s.className,
+              status: 'pending_validation' as const,
+            }))
+        ),
+      });
+    }
+    if (missingJournals.all.length > 0) {
+      const hasUrgent = missingJournals.urgent.length > 0;
+      items.push({
+        id: 'notif-ind-missing-jrn',
+        severity: hasUrgent ? 'high' : 'medium',
+        title: `${missingJournals.all.length} Siswa Belum Membuat Jurnal Praktik`,
+        detail: hasUrgent
+          ? `${missingJournals.urgent.length} siswa melewati tenggat/jurnal pindah lokasi dan ${missingJournals.reminder.length} siswa sudah mencapai siklus 5 hari praktik.`
+          : 'Ingatkan siswa yang telah mencapai 5 hari praktik agar segera mengisi dan mengajukan jurnal.',
+        targetTab: 'jurnal',
+        dueBadge: hasUrgent ? 'Mendesak!' : 'Belum Buat Jurnal',
+        highlightedStudents: missingJournals.all,
       });
     }
     if (pendingJrn.length > 0) {
@@ -2432,6 +2767,28 @@ export function buildRoleNotificationItems(params: {
             : 'Validasi wajib dilakukan maksimal 3 hari setelah pengisian jurnal siswa.',
         targetTab: 'jurnal',
         dueBadge: overdueJrnCount > 0 ? 'Tenggat > 3 Hari!' : 'Antrean Validasi',
+        highlightedStudents: uniqueHighlightedStudents(
+          pendingJrn
+            .map((j) => studentById.get(j.studentId))
+            .filter((s): s is Student => Boolean(s))
+            .map((s) => ({
+              studentId: s.id,
+              name: s.name,
+              className: s.className,
+              status: 'pending_validation' as const,
+            }))
+        ),
+      });
+    }
+    if (noScheduleStudents.length > 0) {
+      items.push({
+        id: 'notif-ind-no-schedule',
+        severity: 'medium',
+        title: `${noScheduleStudents.length} Siswa Belum Mendapat Jadwal Shift`,
+        detail: 'Siswa sudah aktif ditempatkan namun belum memiliki jadwal shift mulai hari ini.',
+        targetTab: 'jadwal',
+        dueBadge: 'Belum Ada Jadwal',
+        highlightedStudents: noScheduleStudents,
       });
     }
     if (pendingCorr.length > 0) {
@@ -2453,13 +2810,36 @@ export function buildRoleNotificationItems(params: {
         targetTab: 'izin',
       });
     }
-    return items;
+    return finalize(items);
   }
 
   if (role === 'guru') {
     const teacher = data.teachers.find((t) => t.userId === userId);
     const myStudents = data.students.filter((s) => !teacher || s.teacherId === teacher.id);
     const myIds = new Set(myStudents.map((s) => s.id));
+    const unassignedStudents: HighlightedStudentItem[] = myStudents
+      .filter((s) => !data.placements.some((p) => p.studentId === s.id && p.status === 'Aktif'))
+      .map((s) => ({
+        studentId: s.id,
+        name: s.name,
+        className: s.className,
+        status: 'unassigned',
+        detail: 'Belum memiliki penempatan praktik aktif',
+      }));
+    const noScheduleStudents: HighlightedStudentItem[] = myStudents
+      .filter(
+        (s) =>
+          data.placements.some((p) => p.studentId === s.id && p.status === 'Aktif') &&
+          !data.schedules.some((sc) => sc.studentId === s.id && sc.date >= today)
+      )
+      .map((s) => ({
+        studentId: s.id,
+        name: s.name,
+        className: s.className,
+        status: 'no_schedule',
+        detail: 'Belum memiliki jadwal shift mulai hari ini',
+      }));
+    const missingJournals = collectMissingJournalStudents(myStudents);
     const notCheckedIn = myStudents.filter(
       (s) => !data.attendanceRecords.some((a) => a.studentId === s.id && a.date === today)
     );
@@ -2468,6 +2848,13 @@ export function buildRoleNotificationItems(params: {
     );
     const pendingGuruAtt = data.attendanceValidations.filter(
       (v) => myAttIds.has(v.attendanceId) && !v.teacherValidatedAt
+    );
+    const unscoredMyAtt = data.attendanceRecords.filter(
+      (a) =>
+        myIds.has(a.studentId) &&
+        (a.validationStatus === 'Menunggu validasi' ||
+          (a.validationStatus === 'Valid' &&
+            isAttendanceScoreIncomplete(validationByAttId.get(a.id))))
     );
     const pendingJrn = data.dailyJournals.filter(
       (j) =>
@@ -2503,6 +2890,17 @@ export function buildRoleNotificationItems(params: {
       (l) => l.isFlagged && l.timestamp.startsWith(today)
     ).length;
 
+    if (unassignedStudents.length > 0) {
+      items.push({
+        id: 'notif-guru-unassigned',
+        severity: 'high',
+        title: `${unassignedStudents.length} Siswa Belum Bertugas / Ditempatkan`,
+        detail: 'Segera tetapkan tempat praktik dan jadwal shift agar siswa dapat mulai absensi PKL.',
+        targetTab: 'jadwal',
+        dueBadge: 'Belum Bertugas!',
+        highlightedStudents: unassignedStudents,
+      });
+    }
     if (myVisits.length === 0) {
       items.push({
         id: 'notif-guru-visit',
@@ -2524,14 +2922,29 @@ export function buildRoleNotificationItems(params: {
         dueBadge: 'Perlu Pembinaan',
       });
     }
-    if (pendingGuruAtt.length > 0) {
+    if (missingJournals.all.length > 0) {
+      const hasUrgent = missingJournals.urgent.length > 0;
       items.push({
-        id: 'notif-guru-att-val',
+        id: 'notif-guru-missing-jrn',
+        severity: hasUrgent ? 'high' : 'medium',
+        title: `${missingJournals.all.length} Siswa Belum Membuat Jurnal Praktik`,
+        detail: hasUrgent
+          ? `${missingJournals.urgent.length} siswa melewati tenggat/wajib jurnal pindah lokasi, ${missingJournals.reminder.length} siswa siap mengisi siklus 5 hari.`
+          : 'Pantau dan ingatkan siswa bimbingan yang sudah mencapai 5 hari praktik agar segera mengisi jurnal.',
+        targetTab: 'jurnal',
+        dueBadge: hasUrgent ? 'Mendesak!' : 'Belum Buat Jurnal',
+        highlightedStudents: missingJournals.all,
+      });
+    }
+    if (noScheduleStudents.length > 0) {
+      items.push({
+        id: 'notif-guru-no-schedule',
         severity: 'medium',
-        title: `${pendingGuruAtt.length} Validasi Absen Siap Ditinjau Guru`,
-        detail: 'Absensi telah divalidasi industri dan menunggu pengesahan Guru Pembimbing.',
-        targetTab: 'rekap',
-        dueBadge: 'Tahap Guru',
+        title: `${noScheduleStudents.length} Siswa Belum Mendapat Jadwal Shift`,
+        detail: 'Siswa sudah memiliki penempatan aktif tetapi belum terjadwal mulai hari ini.',
+        targetTab: 'jadwal',
+        dueBadge: 'Belum Ada Jadwal',
+        highlightedStudents: noScheduleStudents,
       });
     }
     if (pendingJrn.length > 0) {
@@ -2545,6 +2958,48 @@ export function buildRoleNotificationItems(params: {
             : 'Validasi guru maksimal tertunda 3 kali jurnal agar siswa tetap bisa absen.',
         targetTab: 'jurnal',
         dueBadge: delayedStudentsCount > 0 ? 'Batas Tertunda ≥ 3!' : 'Tahap Guru',
+        highlightedStudents: uniqueHighlightedStudents(
+          pendingJrn
+            .map((j) => studentById.get(j.studentId))
+            .filter((s): s is Student => Boolean(s))
+            .map((s) => ({
+              studentId: s.id,
+              name: s.name,
+              className: s.className,
+              status: 'pending_validation' as const,
+            }))
+        ),
+      });
+    }
+    if (pendingGuruAtt.length > 0) {
+      items.push({
+        id: 'notif-guru-att-val',
+        severity: 'medium',
+        title: `${pendingGuruAtt.length} Validasi & Penilaian Absen Siap Ditinjau Guru`,
+        detail: 'Absensi telah divalidasi industri dan menunggu pengesahan Guru Pembimbing.',
+        targetTab: 'rekap',
+        dueBadge: 'Tahap Guru',
+      });
+    }
+    if (unscoredMyAtt.length > 0 && pendingGuruAtt.length === 0) {
+      items.push({
+        id: 'notif-guru-unscored',
+        severity: 'medium',
+        title: `${unscoredMyAtt.length} Absensi Siswa Belum Selesai Divalidasi / Dinilai`,
+        detail: 'Koordinasikan dengan admin tempat praktik agar validasi dan nilai kompetensi segera diselesaikan.',
+        targetTab: 'rekap',
+        dueBadge: 'Belum Dinilai',
+        highlightedStudents: uniqueHighlightedStudents(
+          unscoredMyAtt
+            .map((a) => studentById.get(a.studentId))
+            .filter((s): s is Student => Boolean(s))
+            .map((s) => ({
+              studentId: s.id,
+              name: s.name,
+              className: s.className,
+              status: 'pending_validation' as const,
+            }))
+        ),
       });
     }
     if (notCheckedIn.length > 0) {
@@ -2576,7 +3031,7 @@ export function buildRoleNotificationItems(params: {
         targetTab: 'jadwal',
       });
     }
-    return items;
+    return finalize(items);
   }
 
   // super_admin
@@ -2584,11 +3039,46 @@ export function buildRoleNotificationItems(params: {
   const overdueUsers = pendingUsers.filter(
     (u) => daysBetweenIsoDates(u.createdAt, today) >= 2
   ).length;
+  const unassignedAll: HighlightedStudentItem[] = data.students
+    .filter((s) => !data.placements.some((p) => p.studentId === s.id && p.status === 'Aktif'))
+    .map((s) => ({
+      studentId: s.id,
+      name: s.name,
+      className: s.className,
+      status: 'unassigned',
+      detail: 'Belum memiliki penempatan praktik aktif',
+    }));
+  const noScheduleAll: HighlightedStudentItem[] = data.students
+    .filter(
+      (s) =>
+        data.placements.some((p) => p.studentId === s.id && p.status === 'Aktif') &&
+        !data.schedules.some((sc) => sc.studentId === s.id && sc.date >= today)
+    )
+    .map((s) => ({
+      studentId: s.id,
+      name: s.name,
+      className: s.className,
+      status: 'no_schedule',
+      detail: 'Belum memiliki jadwal shift mulai hari ini',
+    }));
+  const missingJournalsAll = collectMissingJournalStudents(data.students);
   const flaggedToday = data.activityLogs.filter(
     (l) => l.isFlagged && l.timestamp.startsWith(today)
   ).length;
-  const pendingJrnAll = data.dailyJournals.filter(
+  const pendingJrnAllList = data.dailyJournals.filter(
     (j) => j.status === 'Submitted' || j.status === 'Reviewed by Admin'
+  );
+  const overdueJrnAllCount = pendingJrnAllList.filter(
+    (j) => daysBetweenIsoDates(j.date, today) >= 3
+  ).length;
+  const pendingAttAllList = data.attendanceRecords.filter(
+    (a) =>
+      a.validationStatus === 'Menunggu validasi' ||
+      (a.validationStatus === 'Valid' &&
+        isAttendanceScoreIncomplete(validationByAttId.get(a.id)))
+  );
+  const overdueAttAllCount = pendingAttAllList.filter(
+    (a) => daysBetweenIsoDates(a.date, today) >= 2
   ).length;
 
   if (pendingUsers.length > 0) {
@@ -2604,6 +3094,90 @@ export function buildRoleNotificationItems(params: {
       dueBadge: overdueUsers > 0 ? `${overdueUsers} Menunggu ≥ 2 Hari` : 'Antrean Approval',
     });
   }
+  if (unassignedAll.length > 0) {
+    items.push({
+      id: 'notif-sa-unassigned',
+      severity: 'high',
+      title: `${unassignedAll.length} Siswa Belum Bertugas / Ditempatkan`,
+      detail: 'Tentukan tempat praktik dan admin industri agar siswa bisa memulai absensi PKL.',
+      targetTab: 'penempatan',
+      dueBadge: 'Belum Bertugas!',
+      highlightedStudents: unassignedAll,
+    });
+  }
+  if (missingJournalsAll.all.length > 0) {
+    const hasUrgent = missingJournalsAll.urgent.length > 0;
+    items.push({
+      id: 'notif-sa-missing-jrn',
+      severity: hasUrgent ? 'high' : 'medium',
+      title: `${missingJournalsAll.all.length} Siswa Belum Membuat Jurnal Praktik`,
+      detail: hasUrgent
+        ? `${missingJournalsAll.urgent.length} siswa melewati tenggat/wajib jurnal pindah lokasi, ${missingJournalsAll.reminder.length} siswa siap mengisi siklus 5 hari.`
+        : 'Pantau siswa yang telah mencapai siklus 5 hari praktik namun belum mengisi jurnal.',
+      targetTab: 'jurnal',
+      dueBadge: hasUrgent ? 'Mendesak!' : 'Belum Buat Jurnal',
+      highlightedStudents: missingJournalsAll.all,
+    });
+  }
+  if (noScheduleAll.length > 0) {
+    items.push({
+      id: 'notif-sa-no-schedule',
+      severity: 'medium',
+      title: `${noScheduleAll.length} Siswa Belum Mendapat Jadwal Shift`,
+      detail: 'Penempatan sudah aktif namun jadwal shift mulai hari ini belum disusun.',
+      targetTab: 'penempatan',
+      dueBadge: 'Belum Ada Jadwal',
+      highlightedStudents: noScheduleAll,
+    });
+  }
+  if (pendingJrnAllList.length > 0) {
+    items.push({
+      id: 'notif-sa-jrn',
+      severity: overdueJrnAllCount > 0 ? 'high' : 'medium',
+      title: `${pendingJrnAllList.length} Jurnal Menunggu Validasi Admin/Guru`,
+      detail:
+        overdueJrnAllCount > 0
+          ? `${overdueJrnAllCount} jurnal tertunda ≥ 3 hari (berisiko mengunci absensi siswa).`
+          : 'Pantau rekap dan dorong percepatan validasi jurnal pada menu Jurnal, Absensi & Nilai.',
+      targetTab: 'jurnal',
+      dueBadge: overdueJrnAllCount > 0 ? `Tertunda ≥ 3 Hari` : 'Antrean Validasi',
+      highlightedStudents: uniqueHighlightedStudents(
+        pendingJrnAllList
+          .map((j) => studentById.get(j.studentId))
+          .filter((s): s is Student => Boolean(s))
+          .map((s) => ({
+            studentId: s.id,
+            name: s.name,
+            className: s.className,
+            status: 'pending_validation' as const,
+          }))
+      ),
+    });
+  }
+  if (pendingAttAllList.length > 0) {
+    items.push({
+      id: 'notif-sa-att-val',
+      severity: overdueAttAllCount > 0 ? 'high' : 'medium',
+      title: `${pendingAttAllList.length} Absensi Belum Divalidasi / Belum Dinilai`,
+      detail:
+        overdueAttAllCount > 0
+          ? `${overdueAttAllCount} absensi tertunda ≥ 2 hari. Segera tindak lanjuti penilaian kompetensi.`
+          : 'Cek antrean validasi dan nilai kompetensi siswa pada menu Jurnal, Absensi & Nilai.',
+      targetTab: 'jurnal',
+      dueBadge: overdueAttAllCount > 0 ? `Tertunda ≥ 2 Hari` : 'Belum Dinilai',
+      highlightedStudents: uniqueHighlightedStudents(
+        pendingAttAllList
+          .map((a) => studentById.get(a.studentId))
+          .filter((s): s is Student => Boolean(s))
+          .map((s) => ({
+            studentId: s.id,
+            name: s.name,
+            className: s.className,
+            status: 'pending_validation' as const,
+          }))
+      ),
+    });
+  }
   if (flaggedToday > 0) {
     items.push({
       id: 'notif-sa-flagged',
@@ -2614,17 +3188,8 @@ export function buildRoleNotificationItems(params: {
       dueBadge: 'Audit Hari Ini',
     });
   }
-  if (pendingJrnAll > 0) {
-    items.push({
-      id: 'notif-sa-jrn',
-      severity: 'info',
-      title: `${pendingJrnAll} Jurnal Sedang Dalam Proses Review`,
-      detail: 'Pantau rekap berkala pada menu Rekap Jurnal HITS.',
-      targetTab: 'jurnal',
-    });
-  }
 
-  return items;
+  return finalize(items);
 }
 
 export interface PublicMonthlyTopStudent {
@@ -4088,6 +4653,137 @@ function normalizePersonName(raw: string): string {
     .toLowerCase();
 }
 
+const INDONESIAN_MONTH_NAMES = [
+  'Januari',
+  'Februari',
+  'Maret',
+  'April',
+  'Mei',
+  'Juni',
+  'Juli',
+  'Agustus',
+  'September',
+  'Oktober',
+  'November',
+  'Desember',
+] as const;
+
+const MONTH_NAME_TO_NUM: Record<string, number> = {
+  januari: 1,
+  jan: 1,
+  january: 1,
+  februari: 2,
+  feb: 2,
+  february: 2,
+  maret: 3,
+  mar: 3,
+  march: 3,
+  april: 4,
+  apr: 4,
+  mei: 5,
+  may: 5,
+  juni: 6,
+  jun: 6,
+  june: 6,
+  juli: 7,
+  jul: 7,
+  july: 7,
+  agustus: 8,
+  agt: 8,
+  agu: 8,
+  aug: 8,
+  august: 8,
+  september: 9,
+  sep: 9,
+  sept: 9,
+  oktober: 10,
+  okt: 10,
+  oct: 10,
+  october: 10,
+  november: 11,
+  nov: 11,
+  desember: 12,
+  des: 12,
+  dec: 12,
+  december: 12,
+};
+
+export function formatYearMonthLabelId(yearMonth: string): string {
+  const m = String(yearMonth ?? '').trim().match(/^(\d{4})-(\d{2})$/);
+  if (!m) return String(yearMonth ?? '');
+  const year = Number(m[1]);
+  const monthIdx = Number(m[2]) - 1;
+  if (monthIdx < 0 || monthIdx > 11) return yearMonth;
+  return `${INDONESIAN_MONTH_NAMES[monthIdx]} ${year}`;
+}
+
+export function shiftYearMonth(yearMonth: string, offsetMonths: number): string {
+  const m = String(yearMonth ?? '').trim().match(/^(\d{4})-(\d{2})$/);
+  if (!m) return yearMonth;
+  const year = Number(m[1]);
+  const month = Number(m[2]) - 1;
+  const d = new Date(Date.UTC(year, month + offsetMonths, 1));
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
+function normalizeYearMonthValue(raw: string): string | null {
+  const cleaned = String(raw ?? '').trim().replace(/^'+/, '');
+  if (!cleaned) return null;
+  const iso = cleaned.match(/(\d{4})[-/](\d{1,2})\b/);
+  if (iso) {
+    const y = Number(iso[1]);
+    const mo = Number(iso[2]);
+    if (y >= 2000 && y <= 2100 && mo >= 1 && mo <= 12) {
+      return `${y}-${String(mo).padStart(2, '0')}`;
+    }
+  }
+  const named = cleaned
+    .toLowerCase()
+    .match(
+      /\b(januari|january|jan|februari|february|feb|maret|march|mar|april|apr|mei|may|juni|june|jun|juli|july|jul|agustus|august|agt|agu|aug|september|sept|sep|oktober|october|okt|oct|november|nov|desember|december|des|dec)\b[\s\-/]*(20\d{2})\b/
+    );
+  if (named) {
+    const mo = MONTH_NAME_TO_NUM[named[1]];
+    const y = Number(named[2]);
+    if (mo && y >= 2000 && y <= 2100) {
+      return `${y}-${String(mo).padStart(2, '0')}`;
+    }
+  }
+  return null;
+}
+
+export function detectYearMonthFromMatrixRows(rows: string[][]): string | null {
+  if (!rows || rows.length === 0) return null;
+  const headerRowIdx = findMatrixHeaderRowIndex(rows);
+  if (headerRowIdx >= 0) {
+    const header = (rows[headerRowIdx] ?? []).map((h) => String(h ?? '').trim().toLowerCase());
+    const idxMonth = header.findIndex(
+      (h) => h.includes('bulan') || h.includes('periode') || h === 'month' || h === 'yyyy-mm'
+    );
+    if (idxMonth >= 0) {
+      for (let r = headerRowIdx + 1; r < rows.length; r++) {
+        const val = normalizeYearMonthValue(rows[r]?.[idxMonth] ?? '');
+        if (val) return val;
+      }
+    }
+    // Check title/metadata rows above header
+    for (let r = 0; r < headerRowIdx; r++) {
+      for (const cell of rows[r] ?? []) {
+        const val = normalizeYearMonthValue(cell);
+        if (val) return val;
+      }
+    }
+  } else {
+    for (let r = 0; r < Math.min(rows.length, 4); r++) {
+      for (const cell of rows[r] ?? []) {
+        const val = normalizeYearMonthValue(cell);
+        if (val) return val;
+      }
+    }
+  }
+  return null;
+}
+
 export function parseMatrixMonthlyScheduleRows(params: {
   rows: string[][];
   yearMonth: string;
@@ -4114,19 +4810,19 @@ export function parseMatrixMonthlyScheduleRows(params: {
     };
   }
 
-  const [yearNum, monthNum] = yearMonth.split('-').map(Number);
-  const daysInMonth = new Date(yearNum, monthNum, 0).getDate();
-
   const header = rows[headerRowIdx].map((h) => String(h ?? '').trim());
   const headerLower = header.map((h) => h.toLowerCase());
   const idxNis = headerLower.findIndex((h) => h === 'nis' || h.includes('nis') || h.includes('no induk'));
   const idxName = headerLower.findIndex((h) => h.includes('nama'));
+  const idxMonth = headerLower.findIndex(
+    (h) => h.includes('bulan') || h.includes('periode') || h === 'month' || h === 'yyyy-mm'
+  );
 
   const dayColumnIndices: Array<{ colIdx: number; day: number }> = [];
   for (let c = 0; c < header.length; c++) {
     const day = extractDayNumberFromHeaderCell(header[c]);
     if (day === null) continue;
-    if (day >= 1 && day <= daysInMonth) {
+    if (day >= 1 && day <= 31) {
       dayColumnIndices.push({ colIdx: c, day });
     }
   }
@@ -4140,7 +4836,7 @@ export function parseMatrixMonthlyScheduleRows(params: {
   if (dayColumnIndices.length === 0) {
     return {
       validRows: [],
-      errors: [`Header matriks tidak memiliki kolom tanggal 1 sampai ${daysInMonth} untuk bulan ${yearMonth}.`],
+      errors: [`Header matriks tidak memiliki kolom tanggal 1 sampai akhir bulan (${yearMonth}).`],
     };
   }
 
@@ -4164,6 +4860,17 @@ export function parseMatrixMonthlyScheduleRows(params: {
     ) {
       continue;
     }
+
+    const rawRowMonth = idxMonth >= 0 ? String(row[idxMonth] ?? '').trim() : '';
+    const rowYearMonth = rawRowMonth ? normalizeYearMonthValue(rawRowMonth) : yearMonth;
+    if (!rowYearMonth) {
+      errors.push(
+        `Baris ${r + 1}: format bulan "${rawRowMonth}" tidak valid. Gunakan format YYYY-MM (contoh: 2027-01).`
+      );
+      continue;
+    }
+    const [rowYearNum, rowMonthNum] = rowYearMonth.split('-').map(Number);
+    const rowDaysInMonth = new Date(rowYearNum, rowMonthNum, 0).getDate();
 
     const student = students.find(
       (s) =>
@@ -4194,6 +4901,7 @@ export function parseMatrixMonthlyScheduleRows(params: {
     for (const { colIdx, day } of dayColumnIndices) {
       const rawCell = String(row[colIdx] ?? '').trim();
       if (!rawCell) continue;
+      if (day > rowDaysInMonth) continue;
       const code = normalizeMatrixShiftCode(rawCell);
       if (!code) {
         errors.push(
@@ -4202,7 +4910,7 @@ export function parseMatrixMonthlyScheduleRows(params: {
         continue;
       }
       const resolved = resolveLocationShiftByCode(code, locShifts);
-      const dateStr = `${yearMonth}-${String(day).padStart(2, '0')}`;
+      const dateStr = `${rowYearMonth}-${String(day).padStart(2, '0')}`;
       dedupedRows.set(`${student.id}::${dateStr}`, {
         studentId: student.id,
         placementId: placement.id,
@@ -4386,5 +5094,236 @@ export function formatRecordEditHistoryText(
     })
     .join('\n');
 }
+
+export const STUDENT_GENDER_OPTIONS = ['Laki-laki', 'Perempuan'] as const;
+export type StudentGender = (typeof STUDENT_GENDER_OPTIONS)[number];
+
+export const STUDENT_RELIGION_OPTIONS = [
+  'Hindu',
+  'Islam',
+  'Kristen',
+  'Katolik',
+  'Buddha',
+  'Konghucu',
+  'Lainnya',
+] as const;
+
+export function normalizeLoginIdentifier(raw: string): string {
+  return raw.trim();
+}
+
+export function isLoginIdentifierEmail(raw: string): boolean {
+  return raw.trim().includes('@');
+}
+
+export interface StudentCvProfileInput {
+  phone: string;
+  birthPlace: string;
+  birthDate: string;
+  gender: string;
+  religion: string;
+  address: string;
+  parentName: string;
+  parentPhone: string;
+  personalSummary: string;
+  languages: string;
+  skills: string;
+  certifications?: string | null;
+  organizations?: string | null;
+  hobbies?: string | null;
+  heightCm?: number | string | null;
+  weightKg?: number | string | null;
+}
+
+export interface StudentCvCompletenessResult {
+  complete: boolean;
+  percentage: number;
+  filledCount: number;
+  totalRequired: number;
+  missingFields: Array<{ key: string; label: string }>;
+}
+
+const cleanOptionalText = (val: unknown, maxLen: number): string | null => {
+  if (typeof val !== 'string') return null;
+  const trimmed = val.trim();
+  if (!trimmed) return null;
+  return trimmed.slice(0, maxLen);
+};
+
+const countDigits = (raw: string | null | undefined): number =>
+  (raw ?? '').replace(/\D/g, '').length;
+
+const isValidIsoBirthDate = (raw: string | null | undefined): boolean => {
+  if (!raw || !/^\d{4}-\d{2}-\d{2}$/.test(raw)) return false;
+  const year = Number.parseInt(raw.slice(0, 4), 10);
+  const month = Number.parseInt(raw.slice(5, 7), 10);
+  const day = Number.parseInt(raw.slice(8, 10), 10);
+  if (year < 1990 || year > 2020 || month < 1 || month > 12 || day < 1 || day > 31) {
+    return false;
+  }
+  const dt = new Date(`${raw}T00:00:00Z`);
+  return (
+    !Number.isNaN(dt.getTime()) &&
+    dt.getUTCFullYear() === year &&
+    dt.getUTCMonth() + 1 === month &&
+    dt.getUTCDate() === day
+  );
+};
+
+export function evaluateStudentCvCompleteness(
+  student: Partial<Student> | null | undefined,
+  user?: Pick<User, 'phone'> | null
+): StudentCvCompletenessResult {
+  const checks: Array<{ key: string; label: string; ok: boolean }> = [
+    { key: 'phone', label: 'No. HP / WhatsApp Siswa', ok: countDigits(user?.phone) >= 8 },
+    { key: 'birthPlace', label: 'Tempat Lahir', ok: Boolean(student?.birthPlace?.trim()) },
+    { key: 'birthDate', label: 'Tanggal Lahir', ok: isValidIsoBirthDate(student?.birthDate) },
+    {
+      key: 'gender',
+      label: 'Jenis Kelamin',
+      ok: STUDENT_GENDER_OPTIONS.includes((student?.gender ?? '').trim() as StudentGender),
+    },
+    { key: 'religion', label: 'Agama', ok: Boolean(student?.religion?.trim()) },
+    { key: 'address', label: 'Alamat Lengkap Domisili', ok: (student?.address?.trim().length ?? 0) >= 10 },
+    { key: 'parentName', label: 'Nama Orang Tua / Wali', ok: (student?.parentName?.trim().length ?? 0) >= 2 },
+    { key: 'parentPhone', label: 'No. HP Orang Tua / Wali', ok: countDigits(student?.parentPhone) >= 8 },
+    {
+      key: 'personalSummary',
+      label: 'Tentang Saya / Ringkasan Profil',
+      ok: (student?.personalSummary?.trim().length ?? 0) >= 20,
+    },
+    { key: 'languages', label: 'Penguasaan Bahasa', ok: Boolean(student?.languages?.trim()) },
+    { key: 'skills', label: 'Keahlian / Keterampilan', ok: Boolean(student?.skills?.trim()) },
+  ];
+
+  const missingFields = checks.filter((c) => !c.ok).map(({ key, label }) => ({ key, label }));
+  const filledCount = checks.length - missingFields.length;
+  const totalRequired = checks.length;
+  const percentage = Math.round((filledCount / totalRequired) * 100);
+
+  return {
+    complete: missingFields.length === 0,
+    percentage,
+    filledCount,
+    totalRequired,
+    missingFields,
+  };
+}
+
+export function sanitizeStudentCvProfileInput(input: StudentCvProfileInput): {
+  ok: boolean;
+  message?: string;
+  data?: {
+    phone: string;
+    birthPlace: string;
+    birthDate: string;
+    gender: string;
+    religion: string;
+    address: string;
+    parentName: string;
+    parentPhone: string;
+    personalSummary: string;
+    languages: string;
+    skills: string;
+    certifications: string | null;
+    organizations: string | null;
+    hobbies: string | null;
+    heightCm: number | null;
+    weightKg: number | null;
+  };
+} {
+  const phone = String(input.phone ?? '').trim().slice(0, 30);
+  const birthPlace = String(input.birthPlace ?? '').trim().slice(0, 80);
+  const birthDate = String(input.birthDate ?? '').trim();
+  const gender = String(input.gender ?? '').trim();
+  const religion = String(input.religion ?? '').trim().slice(0, 40);
+  const address = String(input.address ?? '').trim().slice(0, 400);
+  const parentName = String(input.parentName ?? '').trim().slice(0, 120);
+  const parentPhone = String(input.parentPhone ?? '').trim().slice(0, 30);
+  const personalSummary = String(input.personalSummary ?? '').trim().slice(0, 1200);
+  const languages = String(input.languages ?? '').trim().slice(0, 300);
+  const skills = String(input.skills ?? '').trim().slice(0, 500);
+  const certifications = cleanOptionalText(input.certifications, 800);
+  const organizations = cleanOptionalText(input.organizations, 600);
+  const hobbies = cleanOptionalText(input.hobbies, 300);
+
+  if (countDigits(phone) < 8) {
+    return { ok: false, message: 'No. HP / WhatsApp siswa wajib valid (minimal 8 digit).' };
+  }
+  if (!birthPlace) {
+    return { ok: false, message: 'Tempat lahir wajib diisi.' };
+  }
+  if (!isValidIsoBirthDate(birthDate)) {
+    return { ok: false, message: 'Tanggal lahir tidak valid (gunakan format YYYY-MM-DD).' };
+  }
+  if (!STUDENT_GENDER_OPTIONS.includes(gender as StudentGender)) {
+    return { ok: false, message: 'Pilih jenis kelamin Laki-laki atau Perempuan.' };
+  }
+  if (!religion) {
+    return { ok: false, message: 'Agama wajib diisi.' };
+  }
+  if (address.length < 10) {
+    return { ok: false, message: 'Alamat lengkap domisili wajib diisi (minimal 10 karakter).' };
+  }
+  if (parentName.length < 2) {
+    return { ok: false, message: 'Nama orang tua / wali wajib diisi.' };
+  }
+  if (countDigits(parentPhone) < 8) {
+    return { ok: false, message: 'No. HP orang tua / wali wajib valid (minimal 8 digit).' };
+  }
+  if (personalSummary.length < 20) {
+    return {
+      ok: false,
+      message: 'Ringkasan profil ("Tentang Saya") minimal 20 karakter agar siap dipakai pada CV.',
+    };
+  }
+  if (!languages) {
+    return { ok: false, message: 'Penguasaan bahasa wajib diisi (contoh: Bahasa Indonesia, Bahasa Inggris).' };
+  }
+  if (!skills) {
+    return { ok: false, message: 'Keahlian / keterampilan wajib diisi.' };
+  }
+
+  let heightCm: number | null = null;
+  if (input.heightCm !== undefined && input.heightCm !== null && String(input.heightCm).trim() !== '') {
+    const parsedH = Number(input.heightCm);
+    if (!Number.isFinite(parsedH) || parsedH < 100 || parsedH > 250) {
+      return { ok: false, message: 'Tinggi badan harus berupa angka antara 100 hingga 250 cm.' };
+    }
+    heightCm = Math.round(parsedH);
+  }
+
+  let weightKg: number | null = null;
+  if (input.weightKg !== undefined && input.weightKg !== null && String(input.weightKg).trim() !== '') {
+    const parsedW = Number(input.weightKg);
+    if (!Number.isFinite(parsedW) || parsedW < 25 || parsedW > 200) {
+      return { ok: false, message: 'Berat badan harus berupa angka antara 25 hingga 200 kg.' };
+    }
+    weightKg = Math.round(parsedW);
+  }
+
+  return {
+    ok: true,
+    data: {
+      phone,
+      birthPlace,
+      birthDate,
+      gender,
+      religion,
+      address,
+      parentName,
+      parentPhone,
+      personalSummary,
+      languages,
+      skills,
+      certifications,
+      organizations,
+      hobbies,
+      heightCm,
+      weightKg,
+    },
+  };
+}
+
 
 

@@ -10,9 +10,11 @@ import {
   MAX_ATTENDANCE_RADIUS_METERS,
   normalizeIdentityKey,
   parseBulkUsersCsv,
+  sanitizeStudentCvProfileInput,
   validateAvatarImageUrl,
   validateStrongPassword,
   validateStudentNik,
+  type StudentCvProfileInput,
 } from '../../domain/rules.ts';
 import type {
   AccountStatus,
@@ -449,7 +451,10 @@ export async function resetUserPasswordDb(
 
     await db
       .update(users)
-      .set({ passwordHash: hashPassword(DEFAULT_TEMP_PASSWORD) })
+      .set({
+        passwordHash: hashPassword(DEFAULT_TEMP_PASSWORD),
+        mustChangePassword: true,
+      })
       .where(eq(users.id, userId));
 
     await insertActivityLog(
@@ -571,6 +576,7 @@ export async function createUserBySuperAdminDb(
       email: cleanEmail,
       phone: cleanPhone,
       passwordHash: hashPassword(defaultPass),
+      mustChangePassword: defaultPass === DEFAULT_TEMP_PASSWORD,
       role: input.role,
       status: 'active',
       identityNumber: cleanId,
@@ -880,6 +886,13 @@ export async function changeOwnPasswordDb(
       };
     }
 
+    if (newPassword === DEFAULT_TEMP_PASSWORD) {
+      return {
+        ok: false,
+        message: 'Kata sandi baru tidak boleh sama dengan kata sandi default sistem. Buat kata sandi pribadi yang unik.',
+      };
+    }
+
     const [target] = await db
       .select()
       .from(users)
@@ -895,7 +908,7 @@ export async function changeOwnPasswordDb(
 
     await db
       .update(users)
-      .set({ passwordHash: hashPassword(newPassword) })
+      .set({ passwordHash: hashPassword(newPassword), mustChangePassword: false })
       .where(eq(users.id, actor.id));
 
     await insertActivityLog(
@@ -1023,6 +1036,7 @@ export async function bulkCreateUsersDb(
         email: row.email,
         phone: row.phone,
         passwordHash: hashPassword(row.defaultPassword),
+        mustChangePassword: row.defaultPassword === DEFAULT_TEMP_PASSWORD,
         role: row.role,
         status: 'active',
         identityNumber: resolvedId,
@@ -1213,7 +1227,12 @@ export async function updateUserBySuperAdminDb(
         phone: cleanPhone,
         identityNumber: cleanId,
         ...(nextNik !== undefined ? { nik: nextNik } : {}),
-        ...(cleanNewPassword ? { passwordHash: hashPassword(cleanNewPassword) } : {}),
+        ...(cleanNewPassword
+          ? {
+              passwordHash: hashPassword(cleanNewPassword),
+              mustChangePassword: cleanNewPassword === DEFAULT_TEMP_PASSWORD,
+            }
+          : {}),
       })
       .where(eq(users.id, target.id));
 
@@ -1774,4 +1793,91 @@ export async function setActiveArchiveViewDb(
     throw new Error('Gagal mengubah mode pantau arsip.', { cause: error });
   }
 }
+
+export async function updateStudentCvProfileDb(
+  actor: User,
+  input: StudentCvProfileInput
+): Promise<MutationResult> {
+  try {
+    if (actor.role !== 'siswa') {
+      return { ok: false, message: 'Hanya siswa yang dapat memperbarui profil identitas & CV siswa sendiri.' };
+    }
+    const sanitized = sanitizeStudentCvProfileInput(input);
+    if (!sanitized.ok || !sanitized.data) {
+      return { ok: false, message: sanitized.message || 'Data identitas & CV siswa belum lengkap.' };
+    }
+
+    const [studentRow] = await db
+      .select()
+      .from(students)
+      .where(eq(students.userId, actor.id))
+      .limit(1);
+    if (!studentRow) {
+      return { ok: false, message: 'Profil siswa belum terhubung dengan data induk sekolah.' };
+    }
+
+    const data = sanitized.data;
+    const completedAt = nowIso();
+    const beforeSnapshot = [
+      `HP: ${actor.phone || '-'}`,
+      `TTL: ${studentRow.birthPlace || '-'}, ${studentRow.birthDate || '-'}`,
+      `JK: ${studentRow.gender || '-'}`,
+      `Alamat: ${studentRow.address ? studentRow.address.slice(0, 60) : '-'}`,
+    ].join(' | ');
+    const afterSnapshot = [
+      `HP: ${data.phone}`,
+      `TTL: ${data.birthPlace}, ${data.birthDate}`,
+      `JK: ${data.gender}`,
+      `Alamat: ${data.address.slice(0, 60)}`,
+    ].join(' | ');
+
+    await db
+      .update(users)
+      .set({ phone: data.phone })
+      .where(eq(users.id, actor.id));
+
+    await db
+      .update(students)
+      .set({
+        birthPlace: data.birthPlace,
+        birthDate: data.birthDate,
+        gender: data.gender,
+        religion: data.religion,
+        address: data.address,
+        parentName: data.parentName,
+        parentPhone: data.parentPhone,
+        personalSummary: data.personalSummary,
+        languages: data.languages,
+        skills: data.skills,
+        certifications: data.certifications,
+        organizations: data.organizations,
+        hobbies: data.hobbies,
+        heightCm: data.heightCm,
+        weightKg: data.weightKg,
+        profileCompletedAt: completedAt,
+      })
+      .where(eq(students.id, studentRow.id));
+
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: 'Pembaruan Identitas & CV Siswa',
+        module: 'Akun',
+        recordId: studentRow.id,
+        beforeData: beforeSnapshot,
+        afterData: afterSnapshot,
+        reason: 'Melengkapi data identitas untuk Curriculum Vitae (CV) siswa',
+        result: 'Berhasil',
+      })
+    );
+
+    return {
+      ok: true,
+      message: 'Identitas lengkap & data Curriculum Vitae (CV) Anda berhasil disimpan.',
+    };
+  } catch (error) {
+    console.error('updateStudentCvProfileDb failed:', error);
+    throw new Error('Gagal menyimpan data identitas & CV siswa.', { cause: error });
+  }
+}
+
 

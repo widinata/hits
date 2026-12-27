@@ -63,6 +63,7 @@ export const requireAuth = async (
         status: dbUser.status as User['status'],
         identityNumber: dbUser.identityNumber,
         otpVerified: dbUser.otpVerified,
+        mustChangePassword: Boolean(dbUser.mustChangePassword),
         avatarUrl: dbUser.avatarUrl ?? null,
         createdAt: dbUser.createdAt,
       };
@@ -112,6 +113,7 @@ export const requireAuth = async (
       status: dbUser.status as User['status'],
       identityNumber: dbUser.identityNumber,
       otpVerified: dbUser.otpVerified,
+      mustChangePassword: Boolean(dbUser.mustChangePassword),
       avatarUrl: dbUser.avatarUrl ?? null,
       createdAt: dbUser.createdAt,
     };

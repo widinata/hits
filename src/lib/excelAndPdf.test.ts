@@ -12,13 +12,16 @@ import {
   sanitizeSheetName,
 } from './excelAndPdf';
 import {
+  detectYearMonthFromMatrixRows,
   filterAttendanceByRecapCriteria,
   formatPendingAdminConfirmationText,
+  formatYearMonthLabelId,
   isMatrixScheduleRows,
   parseMatrixMonthlyScheduleRows,
   resolveAttendanceSignatories,
   resolveJournalSignatories,
   resolveLocationAdminNames,
+  shiftYearMonth,
   summarizeAttendanceRecap,
 } from '../domain/rules';
 import type {
@@ -188,23 +191,39 @@ test('matrix monthly schedule Excel template builds vertical students x horizont
 
   assert.equal(sheets.length, 2);
   assert.equal(sheets[0].name, 'Jadwal 2026-12');
-  assert.deepEqual(sheets[0].headers.slice(0, 5), ['NIS', 'Nama Siswa', 'Tempat Praktik', '1', '2']);
-  assert.equal(sheets[0].headers.length, 3 + 31);
-  assert.equal(sheets[0].rows[0][3], 1);
-  assert.equal(sheets[0].rows[0][4], 2);
-  assert.equal(sheets[0].rows[0][5], 3);
-  assert.equal(sheets[0].rows[0][6], 4);
+  assert.ok(sheets[0].titleRows && sheets[0].titleRows.length >= 2);
+  assert.match(String(sheets[0].titleRows[0][0]), /DESEMBER 2026 \(2026-12\)/);
+  assert.deepEqual(sheets[0].headers.slice(0, 6), [
+    'NIS',
+    'Nama Siswa',
+    'Tempat Praktik',
+    'Bulan (YYYY-MM)',
+    '1',
+    '2',
+  ]);
+  assert.equal(sheets[0].headers.length, 4 + 31);
+  assert.equal(sheets[0].rows[0][3], '2026-12');
+  assert.equal(sheets[0].rows[0][4], 1);
+  assert.equal(sheets[0].rows[0][5], 2);
+  assert.equal(sheets[0].rows[0][6], 3);
+  assert.equal(sheets[0].rows[0][7], 4);
   assert.equal(sheets[1].name, 'Kode Shift & Jam');
-  assert.match(String(sheets[1].rows[6][2]), /06:30-14:30/);
+  assert.match(String(sheets[1].rows[0][1]), /Desember 2026 \(2026-12\)/);
+  assert.match(String(sheets[1].rows[7][2]), /06:30-14:30/);
 
   // Inject an invalid code on day 5 for stu-1 and code 3 on day 1 for stu-2
-  sheets[0].rows[0][7] = '9';
-  sheets[0].rows[1][3] = 3;
+  sheets[0].rows[0][8] = '9';
+  sheets[0].rows[1][4] = 3;
 
   const wb = buildWorkbookFromSheets(sheets);
   const buffer = XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;
   const parsedRows = parseSpreadsheetBufferToRows(buffer);
   assert.equal(isMatrixScheduleRows(parsedRows), true);
+  assert.equal(detectYearMonthFromMatrixRows(parsedRows), '2026-12');
+
+  // Verify Indonesian month helpers
+  assert.equal(formatYearMonthLabelId('2027-01'), 'Januari 2027');
+  assert.equal(shiftYearMonth('2026-12', 1), '2027-01');
 
   // Super Admin (no allowedStudentIds) can upload both stu-1 and stu-2
   const superAdminParsed = parseMatrixMonthlyScheduleRows({
@@ -233,6 +252,34 @@ test('matrix monthly schedule Excel template builds vertical students x horizont
   assert.equal(day4?.isHoliday, true);
   assert.equal(stu2Day1?.shiftName, 'Shift Siang FO');
   assert.equal(stu2Day1?.endTime, '21:30');
+
+  // Verify changing the Bulan (YYYY-MM) cell directly in Excel schedules next month
+  const nextMonthSheets = buildMonthlyScheduleTemplateSheets({
+    yearMonth: '2026-12',
+    students,
+    placements,
+    locations,
+    locationShifts,
+    existingSchedules,
+  });
+  nextMonthSheets[0].rows[1][3] = '2027-01';
+  nextMonthSheets[0].rows[1][4] = 2;
+  const nextWb = buildWorkbookFromSheets(nextMonthSheets);
+  const nextBuf = XLSX.write(nextWb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;
+  const nextParsedRows = parseSpreadsheetBufferToRows(nextBuf);
+  const mixedMonthParsed = parseMatrixMonthlyScheduleRows({
+    rows: nextParsedRows,
+    yearMonth: '2026-12',
+    students,
+    placements,
+    locationShifts,
+  });
+  assert.ok(
+    mixedMonthParsed.validRows.some((r) => r.studentId === 'stu-2' && r.date === '2027-01-01' && r.shiftName === 'Middle Kitchen')
+  );
+  assert.ok(
+    mixedMonthParsed.validRows.some((r) => r.studentId === 'stu-1' && r.date === '2026-12-01')
+  );
 
   // Scoped user cannot upload out-of-scope students
   const scopedParsed = parseMatrixMonthlyScheduleRows({

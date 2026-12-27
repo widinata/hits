@@ -50,8 +50,9 @@ export const ROLE_GUIDES: Record<RoleCode, RoleGuideSpec> = {
         accentHex: '#15803D',
         targetTab: 'absensi',
         nodes: [
-          'Konfirmasi peran tugas harian (atau pilih Tugas Luar + detail kegiatan)',
+          'Konfirmasi peran tugas harian (atau pilih Tugas Luar + keterangan kegiatan)',
           'Kunci koordinat GPS (hitung mundur 3 dtk, radius maks. 250 m) & scan/token QR',
+          'Jika GPS error atau offline, gunakan alternatif Tugas Luar dengan foto selfie & keterangan (jarak ke pusat lokasi tetap diukur bila GPS aktif)',
           'Jam buka absen harian 06:00–24:00; check-in 1 jam sblm shift',
           'Check-out maks. 2 jam sblm s.d. 1 jam stl pulang (>1 jam = Lembur)',
           'Tidak absen pulang hingga lewat hari otomatis dihitung Alpa',
@@ -118,11 +119,12 @@ export const ROLE_GUIDES: Record<RoleCode, RoleGuideSpec> = {
         summary:
           'Presensi berlangsung pukul 06:00–24:00 dengan verifikasi peran tugas, peta radius merah 3 detik, dan scan barcode QR.',
         details: [
-          'Masuk tab Absensi & Koreksi: konfirmasi peran tugas harian (atau pilih Tugas Luar tanpa shift dengan mengisi detail kegiatan).',
+          'Masuk tab Absensi & Koreksi: konfirmasi peran tugas harian (atau pilih Tugas Luar tanpa shift dengan mengisi keterangan kegiatan).',
           'Kunci GPS terkini (hitung mundur 3 detik di dalam zona merah radius maks. 250 m), scan/isi token QR dari Admin, lalu Check-in (maks. 1 jam sebelum shift).',
+          'Jika GPS error atau perangkat sedang offline, gunakan alternatif Tugas Luar dengan melampirkan foto selfie dan keterangan (lokasi tetap dicatat dan jaraknya diukur ke titik pusat tempat praktik bila GPS tersedia).',
           'Saat selesai bertugas, wajib tekan Check-out (tersedia 3 jam sebelum hingga 1 jam sesudah jam pulang; lewat 1 jam tercatat Lembur hingga 24:00). Masuk dibuka 1 jam sebelum shift s.d. 3 jam sesudah shift (Terlambat). Presensi masuk tanpa absen pulang otomatis berstatus Alpa setelah melewati hari.',
         ],
-        tip: 'Pantau dua lingkaran waktu (Rounder Jam Datang & Jam Pulang) serta kode warna harian pada tab Absensi Bulanan.',
+        tip: 'Jika GPS error/offline, segera tekan tombol Pakai Tugas Luar di halaman Absensi agar kehadiran tetap tercatat dengan bukti foto selfie & keterangan.',
         targetTab: 'absensi',
         targetLabel: 'Buka Absensi & Koreksi',
       },

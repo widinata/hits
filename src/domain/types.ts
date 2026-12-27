@@ -15,6 +15,7 @@ export interface User {
   registeredClass?: string | null;
   registeredMajor?: string | null;
   otpVerified: boolean;
+  mustChangePassword?: boolean;
   avatarUrl?: string | null;
   createdAt: string;
 }
@@ -31,6 +32,22 @@ export interface Student {
   journalUnlockCount?: number;
   journalLockBypassDate?: string | null;
   lastJournalUnlockBy?: string | null;
+  birthPlace?: string | null;
+  birthDate?: string | null; // YYYY-MM-DD
+  gender?: string | null; // Laki-laki | Perempuan
+  religion?: string | null;
+  address?: string | null;
+  parentName?: string | null;
+  parentPhone?: string | null;
+  personalSummary?: string | null;
+  languages?: string | null;
+  skills?: string | null;
+  certifications?: string | null;
+  organizations?: string | null;
+  hobbies?: string | null;
+  heightCm?: number | null;
+  weightKg?: number | null;
+  profileCompletedAt?: string | null;
 }
 
 export interface Teacher {
@@ -178,6 +195,7 @@ export interface AttendanceRecord {
   deviceInfo: string;
   qrVerified: boolean;
   photoProofName: string | null;
+  photoProofUrl?: string | null;
   attendanceStatus: AttendanceStatus;
   validationStatus: ValidationStatus;
   incompleteWarning: boolean;

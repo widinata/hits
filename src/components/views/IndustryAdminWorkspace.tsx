@@ -11,6 +11,7 @@ import {
   Eye,
   FileCheck,
   FileSpreadsheet,
+  FolderKanban,
   Home,
   Loader2,
   LockOpen,
@@ -30,6 +31,7 @@ import {
   computeCompetencyAverages,
   deriveCheckOutStatusForRecord,
   evaluateStudentJournalAndLockoutState,
+  evaluateStudentReadinessStatus,
   formatCsvExport,
   getEffectiveAttendanceStatus,
   hasAdminValidatedJournal,
@@ -59,6 +61,7 @@ import { AttendanceJournalChartsPanel } from '../shared/AttendanceJournalChartsP
 import { ConfirmDialog, type ConfirmTone } from '../shared/ConfirmDialog';
 import { EmptyState } from '../shared/EmptyState';
 import { AttendanceRecapPanel } from '../shared/AttendanceRecapPanel';
+import { AttendanceSelfieProofBadge } from '../shared/AttendanceSelfieProofBadge';
 import { JournalRecapPanel } from '../shared/JournalRecapPanel';
 import {
   buildShowcaseLocations,
@@ -82,6 +85,7 @@ import {
   QuickNoteChips,
 } from '../shared/QuickNoteChips';
 import { RoleTutorialAndMindMapPage } from '../shared/RoleTutorialAndMindMapPage';
+import { StudentReadinessName } from '../shared/StudentReadinessBadge';
 import { ScheduleManagerPanel } from '../shared/ScheduleManagerPanel';
 import { JournalStarSummaryStrip, StarRatingPicker } from '../shared/StarRatingControl';
 import { StatusLabel } from '../shared/StatusLabel';
@@ -559,25 +563,18 @@ export const IndustryAdminWorkspace: React.FC = () => {
   };
 
   const destinations: NavDestination[] = [
-    { id: 'dashboard', label: 'Dashboard Tempat Praktik', shortLabel: 'Beranda', icon: Home },
-    { id: 'cari_siswa', label: 'Cari Siswa', shortLabel: 'Cari', icon: Search },
+    { id: 'dashboard', label: 'Beranda Lokasi', shortLabel: 'Beranda', icon: Home, group: 'Operasional Harian' },
+    { id: 'cari_siswa', label: 'Cari Siswa', shortLabel: 'Cari', icon: Search, group: 'Operasional Harian' },
     {
       id: 'validasi',
-      label: 'Validasi & Evaluasi',
+      label: 'Validasi & Penilaian',
       shortLabel: 'Validasi',
       icon: CheckSquare,
       badgeCount:
         pendingPlacements.length +
         pendingValidations.length +
         localCorrections.filter((c) => c.status === 'Waiting Verification').length,
-    },
-    { id: 'jadwal', label: 'Jadwal & Shift', shortLabel: 'Jadwal', icon: Calendar },
-    {
-      id: 'jurnal',
-      label: 'Jurnal Siswa',
-      shortLabel: 'Jurnal',
-      icon: BookOpen,
-      badgeCount: localJournals.filter((j) => j.status === 'Submitted').length,
+      group: 'Operasional Harian',
     },
     {
       id: 'izin',
@@ -587,9 +584,20 @@ export const IndustryAdminWorkspace: React.FC = () => {
       badgeCount: localLeaveRequests.filter(
         (r) => r.status === 'Waiting Verification' || r.status === 'Late Submission'
       ).length,
+      group: 'Operasional Harian',
     },
-    { id: 'lokasi', label: 'Profil & Rekap Lokasi', shortLabel: 'Lokasi', icon: Building2 },
-    { id: 'panduan', label: 'Tutorial & Mind Map Peran', shortLabel: 'Tutorial & Mind Map', icon: Compass },
+    { id: 'jadwal', label: 'Jadwal & Shift', shortLabel: 'Jadwal', icon: Calendar, group: 'Jadwal & Shift' },
+    {
+      id: 'jurnal',
+      label: 'Jurnal & Rekap',
+      shortLabel: 'Jurnal',
+      icon: BookOpen,
+      badgeCount: localJournals.filter((j) => j.status === 'Submitted').length,
+      group: 'Laporan & Portofolio',
+    },
+    { id: 'portofolio', label: 'Portofolio Siswa', shortLabel: 'Portofolio', icon: FolderKanban, group: 'Laporan & Portofolio' },
+    { id: 'lokasi', label: 'Profil, QR & Rekap Lokasi', shortLabel: 'Lokasi', icon: Building2, group: 'Profil & Bantuan' },
+    { id: 'panduan', label: 'Panduan & Mind Map', shortLabel: 'Panduan', icon: Compass, group: 'Profil & Bantuan' },
   ];
 
   return (
@@ -802,10 +810,25 @@ export const IndustryAdminWorkspace: React.FC = () => {
                     currentLocationId: plc?.locationId ?? location?.id ?? null,
                     practiceLocations: db.practiceLocations,
                   });
+                  const readiness = evaluateStudentReadinessStatus({
+                    student: stu,
+                    placements: db.placements,
+                    schedules: db.schedules,
+                    today,
+                    lockState,
+                  });
+                  const rowHighlight =
+                    readiness.status === 'unassigned'
+                      ? 'bg-red-50/70 -mx-2 px-2 rounded-lg'
+                      : readiness.status === 'no_schedule'
+                      ? 'bg-amber-50/70 -mx-2 px-2 rounded-lg'
+                      : readiness.status === 'missing_journal'
+                      ? 'bg-orange-50/50 -mx-2 px-2 rounded-lg'
+                      : '';
                   return (
                     <div
                       key={stu.id}
-                      className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      className={`py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${rowHighlight}`}
                     >
                       <div className="flex items-start gap-3 min-w-0">
                         <UserAvatar
@@ -814,11 +837,19 @@ export const IndustryAdminWorkspace: React.FC = () => {
                           size="sm"
                         />
                         <div className="min-w-0">
-                          <div className="text-sm font-semibold text-slate-900 truncate">
-                            {stu.name}
+                          <div className="flex flex-wrap items-center gap-1.5 text-sm">
+                            <StudentReadinessName
+                              name={stu.name}
+                              status={readiness.status}
+                              label={readiness.label}
+                              detail={readiness.detail}
+                            />
                           </div>
                           <div className="text-xs text-slate-600 truncate">
-                            {stu.className} · {plc?.shiftName} ({plc?.checkInStart}–{plc?.checkOutEnd})
+                            {stu.className} · {plc?.shiftName ?? 'Belum ada shift'}
+                            {plc?.checkInStart && plc?.checkOutEnd
+                              ? ` (${plc.checkInStart}–${plc.checkOutEnd})`
+                              : ''}
                             {plc?.assignedDivision ? ` · Bagian: ${plc.assignedDivision}` : ''}
                           </div>
                           {attToday && (
@@ -1307,6 +1338,13 @@ export const IndustryAdminWorkspace: React.FC = () => {
                                     Divisi penempatan: {plc?.assignedDivision}
                                   </span>
                                 )}
+                                <AttendanceSelfieProofBadge
+                                  photoProofUrl={att.photoProofUrl}
+                                  photoProofName={att.photoProofName}
+                                  distanceMeters={att.attendanceType === 'tugas_luar' ? att.distanceMeters : null}
+                                  studentName={stu?.name}
+                                  date={att.date}
+                                />
                               </td>
                               <td className="py-3 px-4 font-mono tabular-nums text-xs text-slate-700 whitespace-nowrap">
                                 {att.checkInTime ?? '—'} / {att.checkOutTime ?? '—'}
@@ -2680,6 +2718,34 @@ export const IndustryAdminWorkspace: React.FC = () => {
           onInspectLocation={(id) => setDetailLocationId(id)}
           isReadOnlyArchive={isReadOnlyArchive}
         />
+      )}
+
+      {activeTab === 'portofolio' && (
+        <div className="space-y-4">
+          <div>
+            <h1 className="text-xl font-bold text-slate-900">Portofolio Siswa di Lokasi</h1>
+            <p className="text-sm text-slate-600 mt-0.5">
+              Ringkasan capaian kehadiran, jurnal, bintang, dan nilai kompetensi seluruh siswa yang praktik di lokasi ini.
+            </p>
+          </div>
+          <StudentPortfolioRecapPanel
+            students={localStudents}
+            users={db.users}
+            teachers={db.teachers}
+            locations={db.practiceLocations}
+            practiceAdmins={db.practiceAdmins}
+            placements={db.placements.filter(
+              (p) => p.locationId === location?.id && localStudentIds.has(p.studentId)
+            )}
+            attendanceRecords={localAttendance}
+            attendanceValidations={db.attendanceValidations}
+            dailyJournals={localJournals}
+            journalReviews={db.journalReviews}
+            settings={db.settings}
+            today={today}
+            onFeedback={setFeedback}
+          />
+        </div>
       )}
 
       {activeTab === 'panduan' && (

@@ -15,6 +15,7 @@ import {
 import type {
   NamedSupervisorReminder,
   ParsedMonthlyScheduleRow,
+  StudentCvProfileInput,
 } from '../domain/rules';
 import type {
   AccountStatus,
@@ -125,7 +126,7 @@ interface AppContextValue {
   // Auth & Registration
   loginAsUserId: (userId: string) => Promise<ActionResult>;
   exitSimulationMode: () => Promise<ActionResult>;
-  loginWithCredentials: (email: string, password: string) => Promise<ActionResult>;
+  loginWithCredentials: (identifier: string, password: string) => Promise<ActionResult>;
   logout: () => Promise<void>;
   registerAccount: (input: {
     name: string;
@@ -142,13 +143,17 @@ interface AppContextValue {
   // Student Attendance & Corrections
   performGpsCheckIn: (input: {
     studentId: string;
-    lat: number;
-    lng: number;
-    accuracyMeters?: number;
+    lat?: number | null;
+    lng?: number | null;
+    accuracyMeters?: number | null;
     taskRole: string;
     qrCode?: string;
     attendanceType?: 'praktek_ditempat' | 'tugas_luar';
     externalTaskDetail?: string;
+    photoProofName?: string | null;
+    photoProofUrl?: string | null;
+    isOfflineFallback?: boolean;
+    gpsErrorFallback?: boolean;
     customTime?: string;
   }) => Promise<ActionResult>;
   performCheckOut: (
@@ -394,6 +399,7 @@ interface AppContextValue {
     newPassword: string;
     confirmPassword: string;
   }) => Promise<ActionResult>;
+  updateStudentCvProfile: (input: StudentCvProfileInput) => Promise<ActionResult>;
   resetDemoDatabase: (confirmationText?: string) => Promise<ActionResult>;
 
   // Role Workflow & CRUD Extensions
@@ -962,14 +968,14 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
   }, [isOnline, currentUser, offlineQueue, syncOfflineQueueNow]);
 
   const loginWithCredentials = async (
-    email: string,
+    identifier: string,
     password: string
   ): Promise<ActionResult> => {
     try {
       const res = await fetch(apiUrl('/api/auth/login'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({ identifier, email: identifier, password }),
       });
       const data = await res.json();
       if (!res.ok || !data?.ok || !data.token) {
@@ -1341,6 +1347,9 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
   const changeOwnPassword: AppContextValue['changeOwnPassword'] = (input) =>
     apiAction('/api/actions/profile/password', 'PATCH', input);
 
+  const updateStudentCvProfile: AppContextValue['updateStudentCvProfile'] = (input) =>
+    apiAction('/api/actions/student/cv-profile', 'PATCH', input);
+
   const resetDemoDatabase = async (confirmationText?: string): Promise<ActionResult> =>
     apiAction('/api/actions/reset-demo', 'POST', { confirmationText });
 
@@ -1550,6 +1559,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
         sendEmailNotificationDigest,
         updateProfileAvatar,
         changeOwnPassword,
+        updateStudentCvProfile,
         resetDemoDatabase,
         assignStudentTeacher,
         bulkAssignStudentTeacher,

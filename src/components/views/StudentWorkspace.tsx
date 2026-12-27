@@ -4,6 +4,7 @@ import {
   BookOpen,
   Calendar,
   CalendarClock,
+  Camera,
   CheckCircle2,
   Circle,
   ClipboardCheck,
@@ -12,13 +13,18 @@ import {
   ExternalLink,
   Eye,
   FileText,
+  FolderKanban,
   Home,
+  IdCard,
+  Lightbulb,
   LockOpen,
   MapPin,
   Navigation,
   Printer,
   QrCode,
+  Trash2,
   TrendingUp,
+  WifiOff,
 } from 'lucide-react';
 import { useAppStore } from '../../context/AppStore';
 import { HOSPITALITY_TASK_ROLE_PRESETS } from '../../data/seedData';
@@ -29,6 +35,7 @@ import {
   canStudentEditJournal,
   computeCompetencyAverages,
   deriveCheckOutStatusForRecord,
+  evaluateStudentCvCompleteness,
   evaluateStudentJournalAndLockoutState,
   formatMinutesToHHmm,
   getEffectiveAttendanceStatus,
@@ -68,10 +75,14 @@ import {
 import { Modal } from '../shared/Modal';
 import { MonthlyAttendanceCalendarPanel } from '../shared/MonthlyAttendanceCalendarPanel';
 import { NotificationAlertPanel } from '../shared/NotificationAlertPanel';
+import { AttendanceSelfieProofBadge } from '../shared/AttendanceSelfieProofBadge';
 import { StudentQrScannerModal } from '../shared/QrBarcodeToolkit';
 import { RoleTutorialAndMindMapPage } from '../shared/RoleTutorialAndMindMapPage';
 import { JournalStarSummaryStrip } from '../shared/StarRatingControl';
 import { PriorityLabel, StatusLabel } from '../shared/StatusLabel';
+import { ForcedPasswordChangeModal } from '../shared/ForcedPasswordChangeModal';
+import { StudentCvProfilePanel } from '../shared/StudentCvProfilePanel';
+import { StudentJournalReminderModal } from '../shared/StudentJournalReminderModal';
 import { StudentPortfolioRecapPanel } from '../shared/StudentPortfolioRecapPanel';
 import {
   compareTableValues,
@@ -86,6 +97,7 @@ export const StudentWorkspace: React.FC = () => {
     db,
     currentUser,
     today,
+    isOnline,
     isReadOnlyArchive,
     performGpsCheckIn,
     performCheckOut,
@@ -93,6 +105,7 @@ export const StudentWorkspace: React.FC = () => {
     submitLeaveOrSickRequest,
     saveDailyJournal,
     respondToWarning,
+    updateStudentCvProfile,
   } = useAppStore();
 
   const [activeTab, setActiveTab] = useState<string>('dashboard');
@@ -190,6 +203,11 @@ export const StudentWorkspace: React.FC = () => {
     (w) => w.status !== 'Resolved' && w.status !== 'Closed'
   ).length;
 
+  const cvCompleteness = useMemo(
+    () => evaluateStudentCvCompleteness(student, currentUser),
+    [student, currentUser]
+  );
+
   const [detailLocationId, setDetailLocationId] = useState<string | null>(null);
 
   const showcaseLocations = useMemo(
@@ -282,6 +300,12 @@ export const StudentWorkspace: React.FC = () => {
   const [gpsLoading, setGpsLoading] = useState<boolean>(false);
   const [gpsErrorMsg, setGpsErrorMsg] = useState<string>('');
   const countdownTimerRef = useRef<number | null>(null);
+  const externalDetailRef = useRef<HTMLTextAreaElement | null>(null);
+  const selfieInputRef = useRef<HTMLInputElement | null>(null);
+  const [selfieDataUrl, setSelfieDataUrl] = useState<string | null>(null);
+  const [selfieFileName, setSelfieFileName] = useState<string>('');
+  const [selfieError, setSelfieError] = useState<string>('');
+  const [selfieUploading, setSelfieUploading] = useState<boolean>(false);
 
   const [qrInput, setQrInput] = useState<string>('');
   const [qrScannerOpen, setQrScannerOpen] = useState<boolean>(false);
@@ -434,8 +458,85 @@ export const StudentWorkspace: React.FC = () => {
     );
   };
 
+  const compressSelfieToDataUrl = async (file: File): Promise<string> => {
+    if (!/^image\/(jpeg|jpg|png|webp)$/i.test(file.type)) {
+      throw new Error('Gunakan file gambar berformat JPG, PNG, atau WebP.');
+    }
+    if (file.size > 6 * 1024 * 1024) {
+      throw new Error('Ukuran foto selfie maksimal 6 MB.');
+    }
+    const bitmapUrl = URL.createObjectURL(file);
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('File gambar tidak dapat dibaca.'));
+        el.src = bitmapUrl;
+      });
+      const maxWidth = 640;
+      const scale = img.width > maxWidth ? maxWidth / img.width : 1;
+      const width = Math.max(1, Math.round(img.width * scale));
+      const height = Math.max(1, Math.round(img.height * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('Browser gagal memproses gambar selfie.');
+      ctx.drawImage(img, 0, 0, width, height);
+      let quality = 0.72;
+      let dataUrl = canvas.toDataURL('image/jpeg', quality);
+      while (dataUrl.length > 420_000 && quality > 0.35) {
+        quality -= 0.12;
+        dataUrl = canvas.toDataURL('image/jpeg', quality);
+      }
+      if (dataUrl.length > 1_600_000) {
+        throw new Error('Foto selfie terlalu besar setelah dikompresi. Coba ambil ulang.');
+      }
+      return dataUrl;
+    } finally {
+      URL.revokeObjectURL(bitmapUrl);
+    }
+  };
+
+  const handleSelfieChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setSelfieUploading(true);
+    setSelfieError('');
+    try {
+      const compressed = await compressSelfieToDataUrl(file);
+      setSelfieDataUrl(compressed);
+      setSelfieFileName(file.name || `selfie-${today}.jpg`);
+      setFeedback({ ok: true, message: `Foto selfie (${file.name || 'kamera'}) berhasil dilampirkan.` });
+    } catch (err: any) {
+      const msg = err?.message || 'Gagal memproses foto selfie.';
+      setSelfieError(msg);
+      setFeedback({ ok: false, message: msg });
+    } finally {
+      setSelfieUploading(false);
+    }
+  };
+
+  const handleSwitchToTugasLuarFallback = () => {
+    setAttendanceType('tugas_luar');
+    if (!externalTaskDetail.trim()) {
+      const reasonPrefix = !isOnline
+        ? 'Offline (jaringan terputus) — '
+        : gpsErrorMsg
+        ? 'GPS error / lokasi tidak terbaca — '
+        : '';
+      if (reasonPrefix) setExternalTaskDetail(reasonPrefix);
+    }
+    window.setTimeout(() => externalDetailRef.current?.focus(), 60);
+  };
+
   const effectiveTaskRole =
     taskRolePreset === 'Lainnya' ? customTaskRole.trim() : taskRolePreset;
+  const hasGpsCoordsLocked = gpsLocked && studentLat !== null && studentLng !== null;
+  const needsSelfieForTugasLuar =
+    attendanceType === 'tugas_luar' && (!isOnline || Boolean(gpsErrorMsg) || !hasGpsCoordsLocked);
+  const hasSelfieProof = Boolean(selfieDataUrl);
 
   const canSubmitCheckIn = useMemo(() => {
     if (
@@ -447,10 +548,12 @@ export const StudentWorkspace: React.FC = () => {
       return false;
     }
     if (!effectiveTaskRole) return false;
-    if (!gpsLocked || studentLat === null || studentLng === null) return false;
     if (attendanceType === 'tugas_luar') {
-      return externalTaskDetail.trim().length >= 5;
+      if (externalTaskDetail.trim().length < 5) return false;
+      if (needsSelfieForTugasLuar && !hasSelfieProof) return false;
+      return true;
     }
+    if (!hasGpsCoordsLocked) return false;
     if (!withinAdminRadius) return false;
     if (db.settings.requireDynamicQr && !qrInput.trim()) return false;
     return true;
@@ -460,18 +563,18 @@ export const StudentWorkspace: React.FC = () => {
     todayAttendance?.checkInTime,
     journalLockState?.attendanceLocked,
     effectiveTaskRole,
-    gpsLocked,
-    studentLat,
-    studentLng,
+    hasGpsCoordsLocked,
     attendanceType,
     externalTaskDetail,
+    needsSelfieForTugasLuar,
+    hasSelfieProof,
     withinAdminRadius,
     db.settings.requireDynamicQr,
     qrInput,
   ]);
 
   const handleCheckIn = async () => {
-    if (!student || studentLat === null || studentLng === null) return;
+    if (!student) return;
     if (!effectiveTaskRole) {
       setFeedback({
         ok: false,
@@ -479,40 +582,59 @@ export const StudentWorkspace: React.FC = () => {
       });
       return;
     }
-    if (!gpsLocked) {
-      setFeedback({
-        ok: false,
-        message: 'Silakan konfirmasi & kunci GPS terkini (hitung mundur 3 detik) terlebih dahulu.',
-      });
-      return;
-    }
-    if (attendanceType === 'praktek_ditempat' && !withinAdminRadius) {
-      setFeedback({
-        ok: false,
-        message: `Posisi berada ${liveDistance ?? 0}m di luar batas zona radius admin (${adminRadiusMeters}m). Tidak dapat melakukan absen.`,
-      });
-      return;
-    }
-    if (attendanceType === 'tugas_luar' && externalTaskDetail.trim().length < 5) {
-      setFeedback({
-        ok: false,
-        message: 'Detail kegiatan tugas luar wajib diisi minimal 5 karakter.',
-      });
-      return;
+    if (attendanceType === 'praktek_ditempat') {
+      if (!hasGpsCoordsLocked) {
+        setFeedback({
+          ok: false,
+          message:
+            'Silakan kunci GPS terkini (3 detik) terlebih dahulu. Jika GPS error atau offline, gunakan alternatif Tugas Luar dengan foto selfie dan keterangan.',
+        });
+        return;
+      }
+      if (!withinAdminRadius) {
+        setFeedback({
+          ok: false,
+          message: `Posisi berada ${liveDistance ?? 0}m di luar batas zona radius admin (${adminRadiusMeters}m). Tidak dapat melakukan absen.`,
+        });
+        return;
+      }
+    } else {
+      if (externalTaskDetail.trim().length < 5) {
+        setFeedback({
+          ok: false,
+          message: 'Keterangan kegiatan tugas luar (atau alasan GPS error/offline) wajib diisi minimal 5 karakter.',
+        });
+        return;
+      }
+      if (needsSelfieForTugasLuar && !hasSelfieProof) {
+        setFeedback({
+          ok: false,
+          message:
+            'Untuk absen Tugas Luar saat offline atau GPS belum terkunci/error, wajib melampirkan foto selfie.',
+        });
+        return;
+      }
     }
 
     const res = await performGpsCheckIn({
       studentId: student.id,
-      lat: studentLat,
-      lng: studentLng,
-      accuracyMeters: studentAcc ?? 15,
+      lat: hasGpsCoordsLocked ? studentLat : null,
+      lng: hasGpsCoordsLocked ? studentLng : null,
+      accuracyMeters: hasGpsCoordsLocked ? (studentAcc ?? 15) : null,
       taskRole: effectiveTaskRole,
       qrCode: attendanceType === 'praktek_ditempat' ? qrInput.trim() : undefined,
       attendanceType,
       externalTaskDetail: attendanceType === 'tugas_luar' ? externalTaskDetail.trim() : undefined,
+      photoProofName: attendanceType === 'tugas_luar' ? selfieFileName || null : null,
+      photoProofUrl: attendanceType === 'tugas_luar' ? selfieDataUrl : null,
+      isOfflineFallback: attendanceType === 'tugas_luar' && !isOnline,
+      gpsErrorFallback: attendanceType === 'tugas_luar' && Boolean(gpsErrorMsg || !hasGpsCoordsLocked),
     });
     setFeedback({ ok: res.ok, message: res.message });
     if (res.ok) {
+      const distLabel = hasGpsCoordsLocked
+        ? `Jarak ${liveDistance ?? 0}m dari titik pusat`
+        : 'GPS tidak tersedia (selfie terlampir)';
       setAttendanceConfirmModal({
         kind: 'checkin',
         title:
@@ -524,7 +646,7 @@ export const StudentWorkspace: React.FC = () => {
         statusLabel: attendanceType === 'tugas_luar' ? 'Tugas Luar' : 'Check-in Tercatat',
         detailLabel:
           attendanceType === 'tugas_luar'
-            ? `${effectiveTaskRole} · ${externalTaskDetail.trim()}`
+            ? `${effectiveTaskRole} · ${distLabel} · ${externalTaskDetail.trim()}`
             : `${effectiveTaskRole} · Jarak ${liveDistance ?? 0}m`,
       });
     }
@@ -805,20 +927,30 @@ export const StudentWorkspace: React.FC = () => {
   const [warningReplyMap, setWarningReplyMap] = useState<Record<string, string>>({});
 
   const destinations: NavDestination[] = [
-    { id: 'dashboard', label: 'Dashboard Praktik', shortLabel: 'Beranda', icon: Home },
-    { id: 'absensi', label: 'Absensi & Koreksi', shortLabel: 'Absensi', icon: ClipboardCheck },
-    { id: 'kalender', label: 'Tampilan Absen Bulanan', shortLabel: 'Kalender', icon: Calendar },
-    { id: 'jurnal', label: 'Jurnal Harian', shortLabel: 'Jurnal', icon: BookOpen },
-    { id: 'izin', label: 'Izin & Sakit', shortLabel: 'Izin/Sakit', icon: FileText },
+    { id: 'dashboard', label: 'Absen & Beranda', shortLabel: 'Beranda', icon: Home, group: 'Harian' },
+    { id: 'izin', label: 'Izin & Sakit', shortLabel: 'Izin/Sakit', icon: FileText, group: 'Harian' },
+    { id: 'jadwal', label: 'Jadwal & Lokasi', shortLabel: 'Jadwal', icon: MapPin, group: 'Jadwal & Absensi' },
+    { id: 'kalender', label: 'Kalender Bulanan', shortLabel: 'Kalender', icon: Calendar, group: 'Jadwal & Absensi' },
+    { id: 'absensi', label: 'Riwayat & Rekap Absen', shortLabel: 'Absensi', icon: ClipboardCheck, group: 'Jadwal & Absensi' },
+    { id: 'jurnal', label: 'Jurnal Praktik', shortLabel: 'Jurnal', icon: BookOpen, group: 'Laporan & Nilai' },
     {
       id: 'perkembangan',
-      label: 'Progres & Warning',
-      shortLabel: 'Progres',
+      label: 'Nilai & Warning',
+      shortLabel: 'Nilai',
       icon: TrendingUp,
       badgeCount: openWarningsCount,
+      group: 'Laporan & Nilai',
     },
-    { id: 'jadwal', label: 'Jadwal & Lokasi', shortLabel: 'Lokasi', icon: MapPin },
-    { id: 'panduan', label: 'Tutorial & Mind Map Peran', shortLabel: 'Tutorial & Mind Map', icon: Compass },
+    { id: 'portofolio', label: 'Portofolio PKL', shortLabel: 'Portofolio', icon: FolderKanban, group: 'Laporan & Nilai' },
+    {
+      id: 'cv',
+      label: 'Identitas & CV',
+      shortLabel: 'Profil & CV',
+      icon: IdCard,
+      badgeCount: cvCompleteness.complete ? 0 : 1,
+      group: 'Profil & Bantuan',
+    },
+    { id: 'panduan', label: 'Panduan & Mind Map', shortLabel: 'Panduan', icon: Compass, group: 'Profil & Bantuan' },
   ];
 
   if (!student) {
@@ -873,6 +1005,33 @@ export const StudentWorkspace: React.FC = () => {
             onNavigateTab={setActiveTab}
             onFeedback={setFeedback}
           />
+
+          {!cvCompleteness.complete && (
+            <div className="rounded-xl border border-[#C99A3B] bg-[#FBF5E8] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-1 min-w-0">
+                <div className="text-xs font-bold text-[#112238] flex items-center gap-1.5">
+                  <IdCard className="w-4 h-4 text-[#9A6B16] shrink-0" aria-hidden="true" />
+                  Identitas &amp; Data Curriculum Vitae (CV) Belum Lengkap ({cvCompleteness.percentage}%)
+                </div>
+                <p className="text-xs text-[#6B4A10]">
+                  Lengkapi{' '}
+                  <span className="font-semibold">
+                    {cvCompleteness.missingFields.length} kolom wajib
+                  </span>{' '}
+                  ({cvCompleteness.missingFields.slice(0, 4).map((f) => f.label).join(', ')}
+                  {cvCompleteness.missingFields.length > 4 ? ', dll.' : ''}) agar data Anda bisa diunduh
+                  menjadi CV PDF resmi.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveTab('cv')}
+                className="px-4 py-2 text-xs font-semibold text-white bg-[#112238] hover:bg-[#1B3352] rounded-lg shrink-0 min-h-[40px] cursor-pointer"
+              >
+                Lengkapi Identitas &amp; CV
+              </button>
+            </div>
+          )}
 
           {(!student.teacherId || !placement) && (
             <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-900">
@@ -1045,6 +1204,13 @@ export const StudentWorkspace: React.FC = () => {
                                 ? ` · ${todayAttendance.externalTaskDetail}`
                                 : ''}
                             </div>
+                            <AttendanceSelfieProofBadge
+                              photoProofUrl={todayAttendance.photoProofUrl}
+                              photoProofName={todayAttendance.photoProofName}
+                              distanceMeters={todayAttendance.distanceMeters}
+                              studentName={student?.name}
+                              date={todayAttendance.date}
+                            />
                           </div>
                         );
                       })()}
@@ -1202,9 +1368,56 @@ export const StudentWorkspace: React.FC = () => {
                             Tugas Luar (Tanpa Shift)
                           </span>
                           <span className="block text-[11px] opacity-80 mt-0.5">
-                            Mencantumkan detail kegiatan tugas luar lokasi
+                            Alternatif saat bertugas di luar, GPS error, atau offline (jarak ke pusat lokasi tetap dicatat bila GPS aktif)
                           </span>
                         </button>
+                      </div>
+
+                      {/* Saran Alternatif Tugas Luar untuk Siswa */}
+                      <div
+                        className={`rounded-lg border px-3 py-2.5 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+                          !isOnline || gpsErrorMsg
+                            ? 'bg-amber-50 border-amber-300 text-amber-950'
+                            : 'bg-sky-50 border-sky-200 text-sky-950'
+                        }`}
+                      >
+                        <div className="flex items-start gap-2">
+                          {!isOnline ? (
+                            <WifiOff className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+                          ) : (
+                            <Lightbulb
+                              className={`w-4 h-4 shrink-0 mt-0.5 ${
+                                gpsErrorMsg ? 'text-amber-700' : 'text-sky-700'
+                              }`}
+                              aria-hidden="true"
+                            />
+                          )}
+                          <div className="space-y-0.5">
+                            <p className="font-bold">
+                              {!isOnline
+                                ? 'Perangkat sedang offline — Gunakan Alternatif Tugas Luar'
+                                : gpsErrorMsg
+                                ? 'GPS bermasalah — Gunakan Alternatif Tugas Luar'
+                                : 'Saran untuk Siswa: GPS Error atau Offline?'}
+                            </p>
+                            <p className="leading-snug opacity-90">
+                              Anda dapat menggunakan absen <strong>Tugas Luar</strong> sebagai alternatif jika GPS error atau jaringan offline dengan melampirkan <strong>foto selfie</strong> dan <strong>keterangan</strong>. Jika GPS tersedia, lokasi tetap dicatat dan jaraknya diukur ke titik pusat tempat praktik.
+                            </p>
+                          </div>
+                        </div>
+                        {attendanceType !== 'tugas_luar' && (
+                          <button
+                            type="button"
+                            onClick={handleSwitchToTugasLuarFallback}
+                            className={`shrink-0 px-3 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer ${
+                              !isOnline || gpsErrorMsg
+                                ? 'bg-amber-700 hover:bg-amber-800 text-white'
+                                : 'bg-sky-700 hover:bg-sky-800 text-white'
+                            }`}
+                          >
+                            Pakai Tugas Luar
+                          </button>
+                        )}
                       </div>
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1250,21 +1463,104 @@ export const StudentWorkspace: React.FC = () => {
                       </div>
 
                       {attendanceType === 'tugas_luar' && (
-                        <div>
-                          <label
-                            htmlFor="checkin-external-detail"
-                            className="block text-xs font-semibold text-indigo-950 mb-1"
-                          >
-                            Detail Kegiatan Tugas Luar (Wajib, min. 5 karakter)
-                          </label>
-                          <textarea
-                            id="checkin-external-detail"
-                            rows={2}
-                            value={externalTaskDetail}
-                            onChange={(e) => setExternalTaskDetail(e.target.value)}
-                            placeholder="Contoh: Mendampingi tim Banquet Catering event luar hotel di Bali Nusa Dua Convention Center..."
-                            className="w-full px-3 py-2 text-xs border border-indigo-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-indigo-600"
-                          />
+                        <div className="space-y-3 rounded-lg border border-indigo-200 bg-indigo-50/60 p-3">
+                          <div>
+                            <label
+                              htmlFor="checkin-external-detail"
+                              className="block text-xs font-semibold text-indigo-950 mb-1"
+                            >
+                              Keterangan Tugas Luar / Alasan GPS Error atau Offline (Wajib, min. 5 karakter)
+                            </label>
+                            <textarea
+                              ref={externalDetailRef}
+                              id="checkin-external-detail"
+                              rows={2}
+                              value={externalTaskDetail}
+                              onChange={(e) => setExternalTaskDetail(e.target.value)}
+                              placeholder="Contoh: Event banquet luar hotel / atau alasan: GPS error di basement, sinyal offline..."
+                              className="w-full px-3 py-2 text-xs border border-indigo-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-indigo-600"
+                            />
+                          </div>
+
+                          <div className="space-y-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div>
+                                <span className="block text-xs font-semibold text-indigo-950">
+                                  Foto Selfie Bukti Kehadiran{' '}
+                                  {needsSelfieForTugasLuar ? (
+                                    <span className="text-red-700 font-bold">(Wajib saat offline / GPS belum terkunci)</span>
+                                  ) : (
+                                    <span className="text-indigo-700 font-normal">(Disarankan)</span>
+                                  )}
+                                </span>
+                                <span className="block text-[11px] text-slate-600">
+                                  Gunakan kamera depan (selfie) di lokasi praktik / kegiatan sebagai bukti verifikasi pembimbing.
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <input
+                                  ref={selfieInputRef}
+                                  type="file"
+                                  accept="image/*"
+                                  capture="user"
+                                  onChange={handleSelfieChange}
+                                  className="hidden"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => selfieInputRef.current?.click()}
+                                  disabled={selfieUploading}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-indigo-700 hover:bg-indigo-800 rounded-lg cursor-pointer disabled:opacity-60"
+                                >
+                                  <Camera className="w-3.5 h-3.5" aria-hidden="true" />
+                                  {selfieUploading
+                                    ? 'Memproses...'
+                                    : selfieDataUrl
+                                    ? 'Ganti Foto Selfie'
+                                    : 'Ambil / Unggah Selfie'}
+                                </button>
+                                {selfieDataUrl && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSelfieDataUrl(null);
+                                      setSelfieFileName('');
+                                      setSelfieError('');
+                                    }}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 rounded-lg cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                    Hapus
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                            {selfieError && (
+                              <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-2.5 py-1.5">
+                                {selfieError}
+                              </p>
+                            )}
+                            {selfieDataUrl && (
+                              <div className="flex items-center gap-3 bg-white border border-indigo-200 rounded-lg p-2">
+                                <img
+                                  src={selfieDataUrl}
+                                  alt="Preview foto selfie absensi"
+                                  className="w-16 h-16 rounded-lg object-cover border border-slate-200 shrink-0"
+                                />
+                                <div className="min-w-0 text-xs">
+                                  <p className="font-semibold text-emerald-800">
+                                    Foto selfie siap dilampirkan
+                                  </p>
+                                  <p className="text-slate-500 truncate">{selfieFileName}</p>
+                                  {hasGpsCoordsLocked && liveDistance !== null && (
+                                    <p className="text-indigo-700 font-mono mt-0.5">
+                                      Jarak terukur: {liveDistance} m dari titik pusat {location.name}
+                                    </p>
+                                  )}
+                                </div>
+                              </div>
+                            )}
+                          </div>
                         </div>
                       )}
                     </div>
@@ -1272,9 +1568,16 @@ export const StudentWorkspace: React.FC = () => {
                     {/* STEP 2: Konfirmasi GPS Terkini + MAP Zona Merah + Kunci 3 Detik */}
                     <div className="rounded-xl border border-slate-200 bg-white p-3.5 space-y-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-xs font-bold text-slate-900 uppercase tracking-wide">
-                          2. Konfirmasi GPS Terkini &amp; Peta Zona Merah (Kunci 3 Detik)
-                        </span>
+                        <div>
+                          <span className="text-xs font-bold text-slate-900 uppercase tracking-wide block">
+                            2. Konfirmasi GPS Terkini &amp; Peta Zona Merah (Kunci 3 Detik)
+                          </span>
+                          {attendanceType === 'tugas_luar' && (
+                            <span className="text-[11px] text-slate-600 block mt-0.5">
+                              Jika GPS tersedia, jarak tetap diukur ke titik pusat {location.name}. Jika GPS error/offline, cukup lampirkan foto selfie &amp; keterangan di Langkah 1.
+                            </span>
+                          )}
+                        </div>
                         <button
                           type="button"
                           onClick={handleDetectAndLockGps}
@@ -1305,10 +1608,25 @@ export const StudentWorkspace: React.FC = () => {
                         countdownSeconds={gpsCountdown}
                       />
 
+                      {attendanceType === 'tugas_luar' && hasGpsCoordsLocked && liveDistance !== null && (
+                        <div className="text-xs text-indigo-900 bg-indigo-50 border border-indigo-200 rounded-lg px-3 py-2 font-medium">
+                          Lokasi Tugas Luar tercatat: jarak <strong>{liveDistance} meter</strong> dari titik pusat <strong>{location.name}</strong>.
+                        </div>
+                      )}
+
                       {gpsErrorMsg && (
-                        <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
-                          {gpsErrorMsg}
-                        </p>
+                        <div className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                          <span>{gpsErrorMsg}</span>
+                          {attendanceType !== 'tugas_luar' && (
+                            <button
+                              type="button"
+                              onClick={handleSwitchToTugasLuarFallback}
+                              className="shrink-0 px-2.5 py-1 rounded bg-red-700 hover:bg-red-800 text-white text-[11px] font-semibold cursor-pointer"
+                            >
+                              Beralih ke Tugas Luar
+                            </button>
+                          )}
+                        </div>
                       )}
 
                       {attendanceType === 'praktek_ditempat' &&
@@ -1383,26 +1701,39 @@ export const StudentWorkspace: React.FC = () => {
                         done: Boolean(effectiveTaskRole),
                       },
                       {
-                        label: 'GPS terkini sudah dikunci (3s)',
-                        done: gpsLocked && studentLat !== null && studentLng !== null,
+                        label:
+                          attendanceType === 'tugas_luar'
+                            ? 'GPS terkunci (opsional; ukur jarak ke pusat)'
+                            : 'GPS terkini sudah dikunci (3s)',
+                        done: hasGpsCoordsLocked,
                       },
-                      attendanceType === 'tugas_luar'
-                        ? {
-                            label: 'Detail tugas luar min. 5 karakter',
-                            done: externalTaskDetail.trim().length >= 5,
-                          }
-                        : {
-                            label: `Dalam radius zona merah (${adminRadiusMeters}m)`,
-                            done: gpsLocked && withinAdminRadius,
-                          },
-                      ...(attendanceType === 'praktek_ditempat' && db.settings.requireDynamicQr
+                      ...(attendanceType === 'tugas_luar'
                         ? [
                             {
-                              label: 'QR / Barcode Admin sudah di-scan',
-                              done: Boolean(qrInput.trim()),
+                              label: 'Keterangan tugas luar min. 5 karakter',
+                              done: externalTaskDetail.trim().length >= 5,
+                            },
+                            {
+                              label: needsSelfieForTugasLuar
+                                ? 'Foto selfie dilampirkan (wajib saat offline/GPS blm terkunci)'
+                                : 'Foto selfie dilampirkan (disarankan)',
+                              done: hasSelfieProof,
                             },
                           ]
-                        : []),
+                        : [
+                            {
+                              label: `Dalam radius zona merah (${adminRadiusMeters}m)`,
+                              done: hasGpsCoordsLocked && withinAdminRadius,
+                            },
+                            ...(db.settings.requireDynamicQr
+                              ? [
+                                  {
+                                    label: 'QR / Barcode Admin sudah di-scan',
+                                    done: Boolean(qrInput.trim()),
+                                  },
+                                ]
+                              : []),
+                          ]),
                     ].map((check) => (
                       <div
                         key={check.label}
@@ -1882,6 +2213,13 @@ export const StudentWorkspace: React.FC = () => {
                                     Tugas Luar: {att.externalTaskDetail}
                                   </span>
                                 )}
+                                <AttendanceSelfieProofBadge
+                                  photoProofUrl={att.photoProofUrl}
+                                  photoProofName={att.photoProofName}
+                                  distanceMeters={att.attendanceType === 'tugas_luar' ? att.distanceMeters : null}
+                                  studentName={student?.name}
+                                  date={att.date}
+                                />
                               </td>
                               <td className="py-3 px-4 font-mono tabular-nums text-slate-900">
                                 {att.checkInTime ?? '—'}
@@ -2849,11 +3187,29 @@ export const StudentWorkspace: React.FC = () => {
           </section>
 
           <section className="lg:col-span-6 bg-white border border-slate-200 rounded-xl p-5">
-            <div className="flex items-center gap-2 mb-4">
-              <CalendarClock className="w-4 h-4 text-slate-700" aria-hidden="true" />
-              <h2 className="text-base font-semibold text-slate-900">
-                Jadwal &amp; Shift Praktik Aktif
-              </h2>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+              <div className="flex items-center gap-2">
+                <CalendarClock className="w-4 h-4 text-slate-700" aria-hidden="true" />
+                <h2 className="text-base font-semibold text-slate-900">
+                  Jadwal &amp; Shift Praktik Aktif
+                </h2>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('kalender')}
+                  className="px-2.5 py-1 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg cursor-pointer"
+                >
+                  Kalender Bulanan
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('absensi')}
+                  className="px-2.5 py-1 text-xs font-semibold text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg cursor-pointer"
+                >
+                  Riwayat &amp; Rekap
+                </button>
+              </div>
             </div>
             <div className="divide-y divide-slate-100">
               {db.schedules
@@ -2912,11 +3268,82 @@ export const StudentWorkspace: React.FC = () => {
         </div>
       )}
 
+      {activeTab === 'cv' && currentUser && (
+        <StudentCvProfilePanel
+          student={student}
+          user={currentUser}
+          placements={db.placements.filter((p) => p.studentId === student.id)}
+          locations={db.practiceLocations}
+          teachers={db.teachers}
+          attendanceRecords={studentAttendance}
+          attendanceValidations={db.attendanceValidations}
+          dailyJournals={studentJournals}
+          journalReviews={db.journalReviews}
+          settings={db.settings}
+          today={today}
+          readOnly={isReadOnlyArchive}
+          onSave={updateStudentCvProfile}
+          onFeedback={setFeedback}
+        />
+      )}
+
+      {activeTab === 'portofolio' && (
+        <div className="space-y-4">
+          <div>
+            <h1 className="text-xl font-bold text-slate-900">Portofolio PKL</h1>
+            <p className="text-sm text-slate-600 mt-0.5">
+              Ringkasan capaian kehadiran, jurnal tervalidasi, bintang, dan nilai kompetensi yang siap dicetak atau diunduh.
+            </p>
+          </div>
+          <StudentPortfolioRecapPanel
+            students={[student]}
+            users={db.users}
+            teachers={db.teachers}
+            locations={db.practiceLocations}
+            practiceAdmins={db.practiceAdmins}
+            placements={db.placements.filter((p) => p.studentId === student.id)}
+            attendanceRecords={studentAttendance}
+            attendanceValidations={db.attendanceValidations}
+            dailyJournals={studentJournals}
+            journalReviews={db.journalReviews}
+            settings={db.settings}
+            today={today}
+            defaultStudentId={student.id}
+            hideStudentSelector
+            onFeedback={setFeedback}
+          />
+        </div>
+      )}
+
       {activeTab === 'panduan' && (
         <RoleTutorialAndMindMapPage
           defaultRole="siswa"
           activeUserRole={currentUser?.role}
           onNavigateTab={setActiveTab}
+        />
+      )}
+
+      <ForcedPasswordChangeModal
+        onSuccess={() => {
+          setFeedback({
+            ok: true,
+            message: cvCompleteness.complete
+              ? 'Kata sandi pribadi berhasil diperbarui.'
+              : 'Kata sandi berhasil diperbarui. Silakan lengkapi identitas & data CV Anda.',
+          });
+          if (!cvCompleteness.complete) {
+            setActiveTab('cv');
+          }
+        }}
+      />
+
+      {student && (
+        <StudentJournalReminderModal
+          studentId={student.id}
+          today={today}
+          blockedByPasswordChange={Boolean(currentUser?.mustChangePassword)}
+          lockState={journalLockState}
+          onGoToJournal={() => setActiveTab('jurnal')}
         />
       )}
 

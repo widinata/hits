@@ -34,6 +34,7 @@ import {
   parseBulkUsersCsv,
   parseMonthlyScheduleCsv,
   sanitizeExternalHttpUrl,
+  sanitizeSelfieProofDataUrl,
   swapScheduleShifts,
   validateAvatarImageUrl,
   APP_VERSION,
@@ -49,7 +50,9 @@ import {
   buildTeacherVisitObservationRoster,
   evaluateDailyAttendanceTimeWindow,
   evaluatePasswordStrength,
+  evaluateStudentCvCompleteness,
   evaluateStudentJournalAndLockoutState,
+  evaluateStudentReadinessStatus,
   formatAdminKeyCode,
   formatStudentClassAndMajor,
   generateDefaultPlacementSchedules,
@@ -58,10 +61,12 @@ import {
   hasAdminValidatedJournal,
   hasTeacherValidatedJournal,
   isCanonicalAdminKeyCode,
+  isLoginIdentifierEmail,
   matchesStudentSearchQuery,
   isMatrixScheduleRows,
   normalizeBulkDivisionAssignments,
   normalizeEditableTaskRole,
+  sanitizeStudentCvProfileInput,
   normalizeHHmmInput,
   normalizeStudentNik,
   normalizeUniqueIdSelection,
@@ -2270,3 +2275,442 @@ test('compareTableValues sorts strings, numbers, and keeps empty values at the e
     [100, 10, 2, 1]
   );
 });
+
+test('Tugas Luar works as GPS-error/offline fallback with mandatory selfie and distance-to-center measurement', () => {
+  const validSelfie = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/';
+  assert.equal(sanitizeSelfieProofDataUrl(validSelfie).valid, true);
+  assert.equal(sanitizeSelfieProofDataUrl('javascript:alert(1)').valid, false);
+  assert.equal(sanitizeSelfieProofDataUrl('https://evil.example/x.jpg').valid, false);
+
+  const base = {
+    locationLat: -8.69,
+    locationLng: 115.26,
+    radiusMeters: 150,
+    gpsAccuracyMeters: 15,
+    maxGpsAccuracyMeters: 80,
+    scheduledStartTime: '08:00',
+    checkInTime: '08:05',
+    lateGraceMinutes: 10,
+    hasActiveSchedule: true,
+    requireDynamicQr: true,
+    expectedQrCode: 'QR1',
+  };
+
+  // Praktek di tempat without GPS -> rejected with suggestion to use Tugas Luar
+  const inPlaceNoGps = evaluateGpsCheckIn({
+    ...base,
+    studentLat: null,
+    studentLng: null,
+    attendanceType: 'praktek_ditempat',
+  });
+  assert.equal(inPlaceNoGps.allowed, false);
+  assert.equal(inPlaceNoGps.distanceMeasured, false);
+  assert.match(inPlaceNoGps.rejectionReason ?? '', /Tugas Luar/i);
+
+  // Tugas Luar with GPS outside radius -> allowed & distance measured to center
+  const tlWithGps = evaluateGpsCheckIn({
+    ...base,
+    studentLat: -8.70,
+    studentLng: 115.26,
+    attendanceType: 'tugas_luar',
+    externalTaskDetail: 'Banquet event di luar hotel',
+  });
+  assert.equal(tlWithGps.allowed, true);
+  assert.equal(tlWithGps.distanceMeasured, true);
+  assert.ok(tlWithGps.distanceMeters > 500);
+  assert.equal(tlWithGps.attendanceStatus, 'Tugas Luar');
+
+  // Tugas Luar without GPS and without selfie -> rejected
+  const tlNoGpsNoSelfie = evaluateGpsCheckIn({
+    ...base,
+    studentLat: null,
+    studentLng: null,
+    attendanceType: 'tugas_luar',
+    externalTaskDetail: 'GPS error di basement hotel',
+    gpsErrorFallback: true,
+  });
+  assert.equal(tlNoGpsNoSelfie.allowed, false);
+  assert.match(tlNoGpsNoSelfie.rejectionReason ?? '', /foto selfie/i);
+
+  // Tugas Luar offline without selfie (even if GPS exists) -> rejected
+  const tlOfflineNoSelfie = evaluateGpsCheckIn({
+    ...base,
+    studentLat: -8.6905,
+    studentLng: 115.26,
+    attendanceType: 'tugas_luar',
+    externalTaskDetail: 'Sinyal internet offline di area dapur',
+    isOfflineFallback: true,
+  });
+  assert.equal(tlOfflineNoSelfie.allowed, false);
+  assert.match(tlOfflineNoSelfie.rejectionReason ?? '', /foto selfie/i);
+
+  // Tugas Luar offline + no GPS + selfie + detail -> allowed with warnings
+  const tlOfflineWithSelfie = evaluateGpsCheckIn({
+    ...base,
+    studentLat: null,
+    studentLng: null,
+    attendanceType: 'tugas_luar',
+    externalTaskDetail: 'Offline dan GPS error di area basement',
+    isOfflineFallback: true,
+    gpsErrorFallback: true,
+    photoProofName: 'selfie-siswa.jpg',
+    photoProofUrl: validSelfie,
+  });
+  assert.equal(tlOfflineWithSelfie.allowed, true);
+  assert.equal(tlOfflineWithSelfie.distanceMeasured, false);
+  assert.equal(tlOfflineWithSelfie.attendanceStatus, 'Tugas Luar');
+  assert.ok(tlOfflineWithSelfie.warnings.length >= 1);
+
+  // Tugas Luar offline + GPS + selfie + detail -> allowed AND distance measured to center
+  const tlOfflineWithGpsAndSelfie = evaluateGpsCheckIn({
+    ...base,
+    studentLat: -8.692,
+    studentLng: 115.26,
+    attendanceType: 'tugas_luar',
+    externalTaskDetail: 'Offline saat tugas luar catering',
+    isOfflineFallback: true,
+    photoProofName: 'selfie-offline.jpg',
+    photoProofUrl: validSelfie,
+  });
+  assert.equal(tlOfflineWithGpsAndSelfie.allowed, true);
+  assert.equal(tlOfflineWithGpsAndSelfie.distanceMeasured, true);
+  assert.ok(tlOfflineWithGpsAndSelfie.distanceMeters > 150);
+});
+
+test('isLoginIdentifierEmail and Student CV completeness/sanitization rules work cleanly', () => {
+  assert.equal(isLoginIdentifierEmail('siswa@smkn1kubutambahan.sch.id'), true);
+  assert.equal(isLoginIdentifierEmail('20241099'), false);
+
+  const emptyStatus = evaluateStudentCvCompleteness({}, { phone: '-' });
+  assert.equal(emptyStatus.complete, false);
+  assert.equal(emptyStatus.percentage, 0);
+  assert.ok(emptyStatus.missingFields.length === 11);
+
+  const badInput = sanitizeStudentCvProfileInput({
+    phone: '123',
+    birthPlace: 'Buleleng',
+    birthDate: '2008-05-14',
+    gender: 'Laki-laki',
+    religion: 'Hindu',
+    address: 'Jl. Kubutambahan No. 1, Buleleng, Bali',
+    parentName: 'Wayan Sudarma',
+    parentPhone: '081234567890',
+    personalSummary: 'Siswa perhotelan yang teliti dan ramah dalam melayani tamu hotel.',
+    languages: 'Bahasa Indonesia, Bahasa Inggris',
+    skills: 'Housekeeping, Table Setup',
+  });
+  assert.equal(badInput.ok, false);
+
+  const badHeight = sanitizeStudentCvProfileInput({
+    phone: '081234567899',
+    birthPlace: 'Buleleng',
+    birthDate: '2008-05-14',
+    gender: 'Laki-laki',
+    religion: 'Hindu',
+    address: 'Jl. Kubutambahan No. 1, Buleleng, Bali',
+    parentName: 'Wayan Sudarma',
+    parentPhone: '081234567890',
+    personalSummary: 'Siswa perhotelan yang teliti dan ramah dalam melayani tamu hotel.',
+    languages: 'Bahasa Indonesia, Bahasa Inggris',
+    skills: 'Housekeeping, Table Setup',
+    heightCm: 400,
+  });
+  assert.equal(badHeight.ok, false);
+
+  const validInput = sanitizeStudentCvProfileInput({
+    phone: ' 081234567899 ',
+    birthPlace: ' Buleleng ',
+    birthDate: '2008-05-14',
+    gender: 'Laki-laki',
+    religion: 'Hindu',
+    address: 'Jl. Raya Kubutambahan No. 12, Buleleng, Bali',
+    parentName: 'Wayan Sudarma',
+    parentPhone: '081234567890',
+    personalSummary: 'Siswa perhotelan yang disiplin, ramah, dan terbiasa pada bagian Housekeeping dan F&B.',
+    languages: 'Bahasa Indonesia (Aktif), Bahasa Inggris (Menengah)',
+    skills: 'Making Bed, Table Setup, Guest Service',
+    certifications: 'Juara 2 Making Bed Kabupaten Buleleng',
+    organizations: 'OSIS SMKN 1 Kubutambahan',
+    hobbies: 'Hospitality & Kuliner',
+    heightCm: 170,
+    weightKg: 60,
+  });
+  assert.equal(validInput.ok, true);
+  assert.ok(validInput.data);
+  assert.equal(validInput.data.phone, '081234567899');
+  assert.equal(validInput.data.heightCm, 170);
+
+  const fullStatus = evaluateStudentCvCompleteness(
+    {
+      ...validInput.data,
+    },
+    { phone: validInput.data.phone }
+  );
+  assert.equal(fullStatus.complete, true);
+  assert.equal(fullStatus.percentage, 100);
+  assert.equal(fullStatus.missingFields.length, 0);
+});
+
+test('evaluateStudentReadinessStatus highlights unassigned, no_schedule, missing_journal, and ok accurately', () => {
+  const stu = {
+    id: 'stu-1',
+    userId: 'u-1',
+    nis: '20241001',
+    name: 'Ketut Budi',
+    className: 'XII PH 1',
+    major: 'Perhotelan',
+    teacherId: 'tch-1',
+  };
+  const activePlc = {
+    id: 'plc-1',
+    studentId: 'stu-1',
+    locationId: 'loc-1',
+    practiceAdminId: 'adm-1',
+    teacherId: 'tch-1',
+    startDate: '2026-12-01',
+    endDate: '2027-02-28',
+    practiceDays: [1, 2, 3, 4, 5],
+    shiftName: 'Pagi',
+    checkInStart: '07:00',
+    checkOutEnd: '15:00',
+    radiusMeters: 150,
+    status: 'Aktif' as const,
+  };
+  const schedToday = {
+    id: 'sch-1',
+    studentId: 'stu-1',
+    placementId: 'plc-1',
+    locationId: 'loc-1',
+    date: '2026-12-15',
+    shiftName: 'Pagi',
+    startTime: '07:00',
+    endTime: '15:00',
+    isHoliday: false,
+  };
+
+  assert.equal(
+    evaluateStudentReadinessStatus({
+      student: stu,
+      placements: [],
+      schedules: [],
+      today: '2026-12-15',
+    }).status,
+    'unassigned'
+  );
+
+  assert.equal(
+    evaluateStudentReadinessStatus({
+      student: stu,
+      placements: [activePlc],
+      schedules: [{ ...schedToday, date: '2026-12-10' }],
+      today: '2026-12-15',
+    }).status,
+    'no_schedule'
+  );
+
+  assert.equal(
+    evaluateStudentReadinessStatus({
+      student: stu,
+      placements: [activePlc],
+      schedules: [schedToday],
+      today: '2026-12-15',
+      lockState: { canCreateNewJournal: true, practiceDaysCount: 5 },
+    }).status,
+    'missing_journal'
+  );
+
+  assert.equal(
+    evaluateStudentReadinessStatus({
+      student: stu,
+      placements: [activePlc],
+      schedules: [schedToday],
+      today: '2026-12-15',
+      lockState: { canCreateNewJournal: false, overdueMissingJournal: false },
+    }).status,
+    'ok'
+  );
+});
+
+test('buildRoleNotificationItems emits high-contrast sorted alerts for unassigned, no_schedule, missing_journal, and pending validations', () => {
+  const baseSettings = {
+    lateGraceMinutes: 10,
+    defaultRadiusMeters: 150,
+    maxGpsAccuracyMeters: 60,
+    lateRepeatThreshold: 3,
+    consecutiveAlpaThreshold: 2,
+    validationDelayHours: 24,
+    overdueJournalDays: 2,
+    countLateAsPresent: true,
+    excludeExcusedFromDenominator: true,
+    requireDynamicQr: true,
+    allowParentSickNote: true,
+  };
+
+  const students = [
+    { id: 'stu-unassigned', userId: 'u-1', nis: '101', name: 'Komang Unassigned', className: 'XII PH 1', major: 'HITS', teacherId: 'tch-1' },
+    { id: 'stu-nosched', userId: 'u-2', nis: '102', name: 'Nadia TanpaJadwal', className: 'XII PH 1', major: 'HITS', teacherId: 'tch-1' },
+    { id: 'stu-missjrn', userId: 'u-3', nis: '103', name: 'Made BelumJurnal', className: 'XII PH 1', major: 'HITS', teacherId: 'tch-1' },
+  ];
+
+  const placements = [
+    {
+      id: 'plc-nosched',
+      studentId: 'stu-nosched',
+      locationId: 'loc-1',
+      practiceAdminId: 'adm-1',
+      teacherId: 'tch-1',
+      startDate: '2026-12-01',
+      endDate: '2027-02-28',
+      practiceDays: [1, 2, 3, 4, 5],
+      shiftName: 'Pagi',
+      checkInStart: '07:00',
+      checkOutEnd: '15:00',
+      radiusMeters: 150,
+      status: 'Aktif' as const,
+    },
+    {
+      id: 'plc-missjrn',
+      studentId: 'stu-missjrn',
+      locationId: 'loc-1',
+      practiceAdminId: 'adm-1',
+      teacherId: 'tch-1',
+      startDate: '2026-12-01',
+      endDate: '2027-02-28',
+      practiceDays: [1, 2, 3, 4, 5],
+      shiftName: 'Pagi',
+      checkInStart: '07:00',
+      checkOutEnd: '15:00',
+      radiusMeters: 150,
+      status: 'Aktif' as const,
+    },
+  ];
+
+  const fivePracticeAtt: AttendanceRecord[] = [
+    '2026-12-01',
+    '2026-12-02',
+    '2026-12-03',
+    '2026-12-04',
+    '2026-12-05',
+  ].map((date, i) => ({
+    id: `att-j-${i}`,
+    studentId: 'stu-missjrn',
+    placementId: 'plc-missjrn',
+    locationId: 'loc-1',
+    date,
+    shiftName: 'Pagi',
+    taskRole: 'Front Office',
+    attendanceType: 'praktek_ditempat',
+    checkInTime: '07:00',
+    checkOutTime: '15:00',
+    checkInLat: -8.1,
+    checkInLng: 115.1,
+    checkInAccuracyMeters: 10,
+    distanceMeters: 20,
+    deviceInfo: 'Test',
+    qrVerified: true,
+    photoProofName: null,
+    attendanceStatus: 'Hadir',
+    validationStatus: 'Valid',
+    incompleteWarning: false,
+  }));
+
+  const sharedData = {
+    users: [],
+    students,
+    teachers: [{ id: 'tch-1', userId: 'u-tch', nip: '99', name: 'Pak Guru', department: 'HITS', phone: '081' }],
+    practiceLocations: [],
+    locationShifts: [],
+    practiceAdmins: [{ id: 'adm-1', userId: 'u-adm', locationId: 'loc-1', name: 'Bu Admin', position: 'HRD' }],
+    placements,
+    schedules: [
+      {
+        id: 'sch-m',
+        studentId: 'stu-missjrn',
+        placementId: 'plc-missjrn',
+        locationId: 'loc-1',
+        date: '2026-12-15',
+        shiftName: 'Pagi',
+        startTime: '07:00',
+        endTime: '15:00',
+        isHoliday: false,
+      },
+    ],
+    attendanceRecords: fivePracticeAtt,
+    attendanceValidations: [],
+    attendanceCorrections: [],
+    leaveRequests: [],
+    dailyJournals: [
+      {
+        id: 'jrn-pending-1',
+        studentId: 'stu-nosched',
+        placementId: 'plc-nosched',
+        locationId: 'loc-1',
+        date: '2026-12-14',
+        status: 'Submitted',
+      } as DailyJournal,
+    ],
+    journalReviews: [],
+    teacherVisits: [],
+    warnings: [],
+    activityLogs: [],
+    loginLogs: [],
+    settings: baseSettings,
+  };
+
+  const rank = (s: 'high' | 'medium' | 'info') => (s === 'high' ? 0 : s === 'medium' ? 1 : 2);
+
+  const guruNotifs = buildRoleNotificationItems({
+    role: 'guru',
+    userId: 'u-tch',
+    today: '2026-12-15',
+    data: sharedData,
+  });
+  for (let i = 1; i < guruNotifs.length; i++) {
+    assert.ok(rank(guruNotifs[i - 1].severity) <= rank(guruNotifs[i].severity));
+  }
+  const guruUnassigned = guruNotifs.find((n) => n.id === 'notif-guru-unassigned');
+  assert.ok(guruUnassigned);
+  assert.equal(guruUnassigned.severity, 'high');
+  assert.equal(guruUnassigned.highlightedStudents?.[0].name, 'Komang Unassigned');
+  assert.equal(guruUnassigned.highlightedStudents?.[0].status, 'unassigned');
+
+  const guruNoSched = guruNotifs.find((n) => n.id === 'notif-guru-no-schedule');
+  assert.ok(guruNoSched);
+  assert.equal(guruNoSched.severity, 'medium');
+  assert.equal(guruNoSched.highlightedStudents?.[0].name, 'Nadia TanpaJadwal');
+
+  const guruMissJrn = guruNotifs.find((n) => n.id === 'notif-guru-missing-jrn');
+  assert.ok(guruMissJrn);
+  assert.ok(guruMissJrn.highlightedStudents?.some((s) => s.name === 'Made BelumJurnal'));
+
+  const indNotifs = buildRoleNotificationItems({
+    role: 'admin_industri',
+    userId: 'u-adm',
+    today: '2026-12-15',
+    data: sharedData,
+  });
+  for (let i = 1; i < indNotifs.length; i++) {
+    assert.ok(rank(indNotifs[i - 1].severity) <= rank(indNotifs[i].severity));
+  }
+  assert.ok(indNotifs.find((n) => n.id === 'notif-ind-missing-jrn'));
+  assert.ok(indNotifs.find((n) => n.id === 'notif-ind-no-schedule'));
+  assert.ok(indNotifs.find((n) => n.id === 'notif-ind-unscored'));
+  assert.ok(indNotifs.find((n) => n.id === 'notif-ind-jrn'));
+
+  const saNotifs = buildRoleNotificationItems({
+    role: 'super_admin',
+    userId: 'u-sa',
+    today: '2026-12-15',
+    data: sharedData,
+  });
+  for (let i = 1; i < saNotifs.length; i++) {
+    assert.ok(rank(saNotifs[i - 1].severity) <= rank(saNotifs[i].severity));
+  }
+  assert.equal(saNotifs.find((n) => n.id === 'notif-sa-unassigned')?.severity, 'high');
+  assert.equal(saNotifs.find((n) => n.id === 'notif-sa-no-schedule')?.severity, 'medium');
+  assert.ok(saNotifs.find((n) => n.id === 'notif-sa-missing-jrn'));
+  assert.equal(saNotifs.find((n) => n.id === 'notif-sa-jrn')?.severity, 'medium');
+  assert.ok(saNotifs.find((n) => n.id === 'notif-sa-att-val'));
+});
+
+

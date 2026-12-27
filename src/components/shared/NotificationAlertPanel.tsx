@@ -1,13 +1,23 @@
 import React, { useMemo, useState } from 'react';
-import { Bell, CheckCircle2, ChevronRight, Mail } from 'lucide-react';
+import {
+  AlertTriangle,
+  Bell,
+  CheckCircle2,
+  ChevronRight,
+  Info,
+  Mail,
+} from 'lucide-react';
 import { useAppStore } from '../../context/AppStore';
 import { buildRoleNotificationItems } from '../../domain/rules';
+import { StudentReadinessName } from './StudentReadinessBadge';
 import type { FeedbackBanner } from './ToastBanner';
 
 interface NotificationAlertPanelProps {
   onNavigateTab: (tabId: string) => void;
   onFeedback: (fb: FeedbackBanner) => void;
 }
+
+const MAX_VISIBLE_STUDENTS = 8;
 
 export const NotificationAlertPanel: React.FC<NotificationAlertPanelProps> = ({
   onNavigateTab,
@@ -35,8 +45,14 @@ export const NotificationAlertPanel: React.FC<NotificationAlertPanelProps> = ({
 
   if (!currentUser) return null;
 
+  const highCount = items.filter((i) => i.severity === 'high').length;
+  const mediumCount = items.filter((i) => i.severity === 'medium').length;
+  const infoCount = items.filter((i) => i.severity === 'info').length;
+
   const subject = `Ringkasan Notifikasi SimaPraktik HITS — ${today}`;
-  const summaryLines = items.map((item) => `[${item.severity.toUpperCase()}] ${item.title}: ${item.detail}`);
+  const summaryLines = items.map(
+    (item) => `[${item.severity.toUpperCase()}] ${item.title}: ${item.detail}`
+  );
   const mailtoHref = `mailto:${encodeURIComponent(currentUser.email)}?subject=${encodeURIComponent(
     subject
   )}&body=${encodeURIComponent(
@@ -75,7 +91,10 @@ export const NotificationAlertPanel: React.FC<NotificationAlertPanelProps> = ({
           : 'SimaPraktik HITS — Tidak ada antrean tertunda';
       const bodyText =
         items.length > 0
-          ? items.slice(0, 2).map((i) => `• ${i.title}`).join('\n')
+          ? items
+              .slice(0, 2)
+              .map((i) => `• ${i.title}`)
+              .join('\n')
           : 'Seluruh absensi dan jurnal hari ini sudah terpantau aman.';
 
       new window.Notification(headline, {
@@ -112,21 +131,38 @@ export const NotificationAlertPanel: React.FC<NotificationAlertPanelProps> = ({
     onFeedback({ ok: res.ok, message: res.message });
   };
 
+  const panelBorderClass =
+    highCount > 0
+      ? 'border-red-300 ring-1 ring-red-100'
+      : mediumCount > 0
+      ? 'border-amber-300 ring-1 ring-amber-100'
+      : 'border-slate-200';
+
   return (
     <section
       aria-label="Pusat Notifikasi Browser dan Email"
-      className="bg-white border border-slate-200 rounded-xl p-5 space-y-4"
+      className={`bg-white border ${panelBorderClass} rounded-xl p-5 space-y-4`}
     >
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div>
-          <div className="flex items-center gap-2">
-            <Bell className="w-4 h-4 text-blue-700" aria-hidden="true" />
+          <div className="flex flex-wrap items-center gap-2">
+            <Bell
+              className={`w-4 h-4 ${
+                highCount > 0
+                  ? 'text-red-600'
+                  : mediumCount > 0
+                  ? 'text-amber-600'
+                  : 'text-blue-700'
+              }`}
+              aria-hidden="true"
+            />
             <h2 className="text-base font-semibold text-slate-900">
-              Pusat Notifikasi (Browser &amp; Email)
+              Pusat Notifikasi &amp; Peringatan
             </h2>
           </div>
           <p className="text-xs text-slate-600 mt-0.5">
-            Pengingat otomatis khusus via browser dan email resmi (<span className="font-mono">{currentUser.email}</span>) tanpa WhatsApp pihak ketiga.
+            Pengingat jurnal, validasi, penilaian, dan kesiapan siswa via browser &amp; email (
+            <span className="font-mono">{currentUser.email}</span>).
           </p>
         </div>
 
@@ -161,65 +197,135 @@ export const NotificationAlertPanel: React.FC<NotificationAlertPanelProps> = ({
         </div>
       </div>
 
+      {items.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          {highCount > 0 && (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md font-bold bg-red-700 text-white">
+              <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
+              {highCount} Sangat Urgen
+            </span>
+          )}
+          {mediumCount > 0 && (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md font-bold bg-amber-400 text-amber-950 border border-amber-500">
+              <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
+              {mediumCount} Peringatan Kuning
+            </span>
+          )}
+          {infoCount > 0 && (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md font-semibold bg-sky-100 text-sky-900 border border-sky-200">
+              <Info className="w-3.5 h-3.5" aria-hidden="true" />
+              {infoCount} Informasi
+            </span>
+          )}
+        </div>
+      )}
+
       {items.length === 0 ? (
         <div className="flex items-center gap-2 text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3.5 py-2.5">
           <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
           <span>Tidak ada pengingat mendesak hari ini. Semua tugas terpantau rapi.</span>
         </div>
       ) : (
-        <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg overflow-hidden">
-          {items.map((item) => (
-            <div
-              key={item.id}
-              className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-white hover:bg-slate-50"
-            >
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2 text-xs">
-                  <span
-                    className={`font-semibold ${
-                      item.severity === 'high'
-                        ? 'text-red-700'
-                        : item.severity === 'medium'
-                        ? 'text-amber-700'
-                        : 'text-blue-700'
+        <div className="space-y-2.5">
+          {items.map((item) => {
+            const isHigh = item.severity === 'high';
+            const isMedium = item.severity === 'medium';
+
+            const cardClass = isHigh
+              ? 'bg-red-50 border border-red-300 border-l-4 border-l-red-600'
+              : isMedium
+              ? 'bg-amber-50 border border-amber-400 border-l-4 border-l-amber-500'
+              : 'bg-sky-50/70 border border-sky-200 border-l-4 border-l-sky-500';
+
+            const badgeClass = isHigh
+              ? 'bg-red-700 text-white'
+              : isMedium
+              ? 'bg-amber-400 text-amber-950'
+              : 'bg-sky-100 text-sky-900 border border-sky-200';
+
+            const dueBadgeClass = isHigh
+              ? 'bg-white text-red-800 border-red-300'
+              : isMedium
+              ? 'bg-white text-amber-950 border-amber-400'
+              : 'bg-white text-sky-800 border-sky-200';
+
+            const ctaClass = isHigh
+              ? 'bg-red-700 hover:bg-red-800 text-white'
+              : isMedium
+              ? 'bg-amber-500 hover:bg-amber-600 text-amber-950'
+              : 'bg-white hover:bg-sky-100 text-sky-800 border border-sky-300';
+
+            const students = item.highlightedStudents ?? [];
+            const visibleStudents = students.slice(0, MAX_VISIBLE_STUDENTS);
+            const remainingCount = students.length - visibleStudents.length;
+
+            return (
+              <div
+                key={item.id}
+                className={`rounded-lg px-4 py-3 flex flex-col sm:flex-row sm:items-start justify-between gap-3 ${cardClass}`}
+              >
+                <div className="min-w-0 space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <span
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-bold uppercase tracking-wide ${badgeClass}`}
+                    >
+                      {isHigh
+                        ? 'Sangat Urgen'
+                        : isMedium
+                        ? 'Peringatan Kuning'
+                        : 'Info'}
+                    </span>
+                    <span className="font-bold text-slate-900">{item.title}</span>
+                    {item.dueBadge && (
+                      <span
+                        className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold border ${dueBadgeClass}`}
+                      >
+                        {item.dueBadge}
+                      </span>
+                    )}
+                  </div>
+                  <p
+                    className={`text-xs leading-relaxed ${
+                      isHigh
+                        ? 'text-red-950'
+                        : isMedium
+                        ? 'text-amber-950'
+                        : 'text-slate-700'
                     }`}
                   >
-                    {item.severity === 'high'
-                      ? 'Prioritas Tinggi'
-                      : item.severity === 'medium'
-                      ? 'Perlu Tindakan'
-                      : 'Informasi'}
-                  </span>
-                  <span aria-hidden="true" className="text-slate-400">
-                    ·
-                  </span>
-                  <span className="font-semibold text-slate-900">{item.title}</span>
-                  {item.dueBadge && (
-                    <span
-                      className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold border ${
-                        item.severity === 'high'
-                          ? 'bg-red-50 text-red-700 border-red-200'
-                          : item.severity === 'medium'
-                          ? 'bg-amber-50 text-amber-800 border-amber-200'
-                          : 'bg-blue-50 text-blue-700 border-blue-200'
-                      }`}
-                    >
-                      {item.dueBadge}
-                    </span>
+                    {item.detail}
+                  </p>
+                  {visibleStudents.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                      {visibleStudents.map((stu) => (
+                        <StudentReadinessName
+                          key={`${item.id}-${stu.studentId}`}
+                          name={stu.name}
+                          status={stu.status}
+                          detail={stu.detail}
+                          showStatusLabel={false}
+                          compact
+                        />
+                      ))}
+                      {remainingCount > 0 && (
+                        <span className="text-[11px] font-semibold text-slate-700 px-1.5 py-0.5">
+                          +{remainingCount} siswa lainnya
+                        </span>
+                      )}
+                    </div>
                   )}
                 </div>
-                <p className="text-xs text-slate-600 mt-0.5">{item.detail}</p>
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab(item.targetTab)}
+                  className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap shrink-0 self-start sm:self-center cursor-pointer ${ctaClass}`}
+                >
+                  Tindak Lanjuti
+                  <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => onNavigateTab(item.targetTab)}
-                className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline whitespace-nowrap shrink-0 self-start sm:self-center"
-              >
-                Tindak Lanjuti
-                <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
-              </button>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </section>

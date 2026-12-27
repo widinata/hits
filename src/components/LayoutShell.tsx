@@ -35,6 +35,7 @@ export interface NavDestination {
   shortLabel: string;
   icon: React.ComponentType<{ className?: string }>;
   badgeCount?: number;
+  group?: string;
 }
 
 const ROLE_DISPLAY: Record<RoleCode, string> = {
@@ -196,43 +197,55 @@ export const LayoutShell: React.FC<{
       </div>
 
       {/* Complete Navigation List */}
-      <nav aria-label="Menu navigasi mobile" className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
-        {destinations.map((item) => {
+      <nav aria-label="Menu navigasi mobile" className="flex-1 overflow-y-auto px-3 py-3 space-y-1">
+        {destinations.map((item, idx) => {
           const Icon = item.icon;
           const isActive = item.id === activeTab;
+          const prevGroup = idx > 0 ? destinations[idx - 1].group : undefined;
+          const showGroupHeader = Boolean(item.group && item.group !== prevGroup);
           return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => handleSelectFromNav(item.id)}
-              aria-current={isActive ? 'page' : undefined}
-              className={`relative w-full flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors min-h-[44px] cursor-pointer ${
-                isActive
-                  ? 'bg-[#1C3557] text-[#F5DC93] font-semibold border border-[#C99A3B]/45 shadow-xs'
-                  : 'text-slate-300 hover:bg-[#182E4B] hover:text-white border border-transparent'
-              }`}
-            >
-              {isActive && (
-                <span
-                  aria-hidden="true"
-                  className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-[#E6C77A]"
-                />
-              )}
-              <span className="flex items-center gap-2.5 min-w-0">
-                <Icon
-                  className={`w-4 h-4 shrink-0 ${
-                    isActive ? 'text-[#E6C77A]' : 'text-slate-400'
+            <React.Fragment key={item.id}>
+              {showGroupHeader && (
+                <div
+                  className={`px-3 pb-1 text-[10px] font-bold uppercase tracking-[0.14em] text-[#E6C77A]/80 ${
+                    idx > 0 ? 'pt-4 mt-2 border-t border-[#1E3554]' : 'pt-1'
                   }`}
-                  aria-hidden="true"
-                />
-                <span className="truncate">{item.label}</span>
-              </span>
-              {typeof item.badgeCount === 'number' && item.badgeCount > 0 && (
-                <span className="px-1.5 py-0.5 rounded-md bg-[#C99A3B]/20 border border-[#C99A3B]/40 text-[11px] font-mono tabular-nums font-semibold text-[#F5DC93] shrink-0">
-                  {item.badgeCount}
-                </span>
+                >
+                  {item.group}
+                </div>
               )}
-            </button>
+              <button
+                type="button"
+                onClick={() => handleSelectFromNav(item.id)}
+                aria-current={isActive ? 'page' : undefined}
+                className={`relative w-full flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors min-h-[44px] cursor-pointer ${
+                  isActive
+                    ? 'bg-[#1C3557] text-[#F5DC93] font-semibold border border-[#C99A3B]/45 shadow-xs'
+                    : 'text-slate-300 hover:bg-[#182E4B] hover:text-white border border-transparent'
+                }`}
+              >
+                {isActive && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-[#E6C77A]"
+                  />
+                )}
+                <span className="flex items-center gap-2.5 min-w-0">
+                  <Icon
+                    className={`w-4 h-4 shrink-0 ${
+                      isActive ? 'text-[#E6C77A]' : 'text-slate-400'
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span className="truncate">{item.label}</span>
+                </span>
+                {typeof item.badgeCount === 'number' && item.badgeCount > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-md bg-[#C99A3B]/20 border border-[#C99A3B]/40 text-[11px] font-mono tabular-nums font-semibold text-[#F5DC93] shrink-0">
+                    {item.badgeCount}
+                  </span>
+                )}
+              </button>
+            </React.Fragment>
           );
         })}
       </nav>
@@ -447,98 +460,118 @@ export const LayoutShell: React.FC<{
         <nav
           aria-label="Menu utama"
           onScroll={() => setRailTooltip(null)}
-          className={`flex-1 overflow-y-auto py-4 space-y-1.5 ${
+          className={`flex-1 overflow-y-auto py-3 space-y-1 ${
             sidebarCollapsed ? 'px-2.5' : 'px-3'
           }`}
         >
-          {destinations.map((item) => {
+          {destinations.map((item, idx) => {
             const Icon = item.icon;
             const isActive = item.id === activeTab;
             const hasBadge = typeof item.badgeCount === 'number' && item.badgeCount > 0;
+            const prevGroup = idx > 0 ? destinations[idx - 1].group : undefined;
+            const showGroupBreak = Boolean(item.group && item.group !== prevGroup);
             return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => onSelectTab(item.id)}
-                onMouseEnter={(e) => {
-                  if (!sidebarCollapsed) return;
-                  const rect = e.currentTarget.getBoundingClientRect();
-                  setRailTooltip({
-                    label: item.label,
-                    badgeCount: hasBadge ? item.badgeCount : undefined,
-                    top: rect.top + rect.height / 2,
-                  });
-                }}
-                onMouseLeave={() => setRailTooltip(null)}
-                onFocus={(e) => {
-                  if (!sidebarCollapsed) return;
-                  const rect = e.currentTarget.getBoundingClientRect();
-                  setRailTooltip({
-                    label: item.label,
-                    badgeCount: hasBadge ? item.badgeCount : undefined,
-                    top: rect.top + rect.height / 2,
-                  });
-                }}
-                onBlur={() => setRailTooltip(null)}
-                aria-label={sidebarCollapsed ? item.label : undefined}
-                aria-current={isActive ? 'page' : undefined}
-                title={sidebarCollapsed ? item.label : undefined}
-                className={`relative transition-colors cursor-pointer ${
-                  sidebarCollapsed
-                    ? `w-11 h-11 mx-auto flex items-center justify-center rounded-xl ${
-                        isActive
-                          ? 'bg-[#1C3557] text-[#F5DC93] border border-[#C99A3B]/55 shadow-xs'
-                          : 'text-slate-300 hover:bg-[#182E4B] hover:text-white border border-transparent'
-                      }`
-                    : `w-full flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-lg text-sm font-medium min-h-[42px] ${
-                        isActive
-                          ? 'bg-[#1C3557] text-[#F5DC93] font-semibold border border-[#C99A3B]/45'
-                          : 'text-slate-300 hover:bg-[#182E4B] hover:text-white border border-transparent'
-                      }`
-                }`}
-              >
-                {isActive && (
-                  <span
-                    aria-hidden="true"
-                    className={`absolute left-0 rounded-r-full bg-[#E6C77A] ${
-                      sidebarCollapsed ? 'top-2.5 bottom-2.5 w-1 -left-2.5' : 'top-2 bottom-2 w-1'
-                    }`}
-                  />
-                )}
-                {sidebarCollapsed ? (
-                  <>
-                    <Icon
-                      className={`w-5 h-5 shrink-0 ${
-                        isActive ? 'text-[#E6C77A]' : 'text-slate-300'
-                      }`}
-                      aria-hidden="true"
-                    />
-                    {hasBadge && (
-                      <span
+              <React.Fragment key={item.id}>
+                {showGroupBreak &&
+                  (sidebarCollapsed ? (
+                    idx > 0 && (
+                      <div
                         aria-hidden="true"
-                        className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#E6C77A] ring-2 ring-[#112238]"
+                        className="my-2 mx-2 border-t border-[#1E3554]"
                       />
-                    )}
-                  </>
-                ) : (
-                  <>
-                    <span className="flex items-center gap-2.5 min-w-0">
+                    )
+                  ) : (
+                    <div
+                      className={`px-3 pb-1 text-[10px] font-bold uppercase tracking-[0.14em] text-[#E6C77A]/80 ${
+                        idx > 0 ? 'pt-3.5 mt-2 border-t border-[#1E3554]' : 'pt-1'
+                      }`}
+                    >
+                      {item.group}
+                    </div>
+                  ))}
+                <button
+                  type="button"
+                  onClick={() => onSelectTab(item.id)}
+                  onMouseEnter={(e) => {
+                    if (!sidebarCollapsed) return;
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    setRailTooltip({
+                      label: item.label,
+                      badgeCount: hasBadge ? item.badgeCount : undefined,
+                      top: rect.top + rect.height / 2,
+                    });
+                  }}
+                  onMouseLeave={() => setRailTooltip(null)}
+                  onFocus={(e) => {
+                    if (!sidebarCollapsed) return;
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    setRailTooltip({
+                      label: item.label,
+                      badgeCount: hasBadge ? item.badgeCount : undefined,
+                      top: rect.top + rect.height / 2,
+                    });
+                  }}
+                  onBlur={() => setRailTooltip(null)}
+                  aria-label={sidebarCollapsed ? item.label : undefined}
+                  aria-current={isActive ? 'page' : undefined}
+                  title={sidebarCollapsed ? item.label : undefined}
+                  className={`relative transition-colors cursor-pointer ${
+                    sidebarCollapsed
+                      ? `w-11 h-11 mx-auto flex items-center justify-center rounded-xl ${
+                          isActive
+                            ? 'bg-[#1C3557] text-[#F5DC93] border border-[#C99A3B]/55 shadow-xs'
+                            : 'text-slate-300 hover:bg-[#182E4B] hover:text-white border border-transparent'
+                        }`
+                      : `w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-lg text-sm font-medium min-h-[40px] ${
+                          isActive
+                            ? 'bg-[#1C3557] text-[#F5DC93] font-semibold border border-[#C99A3B]/45'
+                            : 'text-slate-300 hover:bg-[#182E4B] hover:text-white border border-transparent'
+                        }`
+                  }`}
+                >
+                  {isActive && (
+                    <span
+                      aria-hidden="true"
+                      className={`absolute left-0 rounded-r-full bg-[#E6C77A] ${
+                        sidebarCollapsed ? 'top-2.5 bottom-2.5 w-1 -left-2.5' : 'top-2 bottom-2 w-1'
+                      }`}
+                    />
+                  )}
+                  {sidebarCollapsed ? (
+                    <>
                       <Icon
-                        className={`w-4 h-4 shrink-0 ${
-                          isActive ? 'text-[#E6C77A]' : 'text-slate-400'
+                        className={`w-5 h-5 shrink-0 ${
+                          isActive ? 'text-[#E6C77A]' : 'text-slate-300'
                         }`}
                         aria-hidden="true"
                       />
-                      <span className="truncate">{item.label}</span>
-                    </span>
-                    {hasBadge && (
-                      <span className="px-1.5 py-0.5 rounded-md bg-[#C99A3B]/20 border border-[#C99A3B]/40 text-[11px] font-mono tabular-nums font-semibold text-[#F5DC93] shrink-0">
-                        {item.badgeCount}
+                      {hasBadge && (
+                        <span
+                          aria-hidden="true"
+                          className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#E6C77A] ring-2 ring-[#112238]"
+                        />
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <Icon
+                          className={`w-4 h-4 shrink-0 ${
+                            isActive ? 'text-[#E6C77A]' : 'text-slate-400'
+                          }`}
+                          aria-hidden="true"
+                        />
+                        <span className="truncate">{item.label}</span>
                       </span>
-                    )}
-                  </>
-                )}
-              </button>
+                      {hasBadge && (
+                        <span className="px-1.5 py-0.5 rounded-md bg-[#C99A3B]/20 border border-[#C99A3B]/40 text-[11px] font-mono tabular-nums font-semibold text-[#F5DC93] shrink-0">
+                          {item.badgeCount}
+                        </span>
+                      )}
+                    </>
+                  )}
+                </button>
+              </React.Fragment>
             );
           })}
         </nav>

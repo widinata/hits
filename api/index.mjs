@@ -69,6 +69,7 @@ var init_schema = __esm({
         registeredClass: text("registered_class"),
         registeredMajor: text("registered_major"),
         otpVerified: boolean("otp_verified").notNull().default(false),
+        mustChangePassword: boolean("must_change_password").notNull().default(false),
         avatarUrl: text("avatar_url"),
         createdAt: text("created_at").notNull()
       },
@@ -107,7 +108,23 @@ var init_schema = __esm({
         teacherId: text("teacher_id").notNull(),
         journalUnlockCount: integer("journal_unlock_count").notNull().default(0),
         journalLockBypassDate: text("journal_lock_bypass_date"),
-        lastJournalUnlockBy: text("last_journal_unlock_by")
+        lastJournalUnlockBy: text("last_journal_unlock_by"),
+        birthPlace: text("birth_place"),
+        birthDate: text("birth_date"),
+        gender: text("gender"),
+        religion: text("religion"),
+        address: text("address"),
+        parentName: text("parent_name"),
+        parentPhone: text("parent_phone"),
+        personalSummary: text("personal_summary"),
+        languages: text("languages"),
+        skills: text("skills"),
+        certifications: text("certifications"),
+        organizations: text("organizations"),
+        hobbies: text("hobbies"),
+        heightCm: integer("height_cm"),
+        weightKg: integer("weight_kg"),
+        profileCompletedAt: text("profile_completed_at")
       },
       (table) => [
         uniqueIndex("students_nis_unique").on(table.nis),
@@ -199,6 +216,7 @@ var init_schema = __esm({
       deviceInfo: text("device_info").notNull(),
       qrVerified: boolean("qr_verified").notNull().default(false),
       photoProofName: text("photo_proof_name"),
+      photoProofUrl: text("photo_proof_url"),
       attendanceStatus: text("attendance_status").notNull(),
       validationStatus: text("validation_status").notNull(),
       incompleteWarning: boolean("incomplete_warning").notNull().default(false)
@@ -1972,6 +1990,27 @@ function formatMinutesToHHmm(totalMinutes) {
   const m = String(norm % 60).padStart(2, "0");
   return `${h}:${m}`;
 }
+function sanitizeSelfieProofDataUrl(raw) {
+  if (!raw || !String(raw).trim()) {
+    return { valid: true, normalized: null };
+  }
+  const trimmed = String(raw).trim();
+  if (!/^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
+    return {
+      valid: false,
+      normalized: null,
+      error: "Format foto selfie tidak valid. Gunakan JPG, PNG, atau WebP."
+    };
+  }
+  if (trimmed.length > 18e5) {
+    return {
+      valid: false,
+      normalized: null,
+      error: "Ukuran foto selfie terlalu besar setelah dikompresi (maks. ~1,3 MB)."
+    };
+  }
+  return { valid: true, normalized: trimmed };
+}
 function normalizeHHmmInput(raw) {
   const cleaned = String(raw ?? "").trim().replace(/\./g, ":");
   const match = /^(\d{1,2}):(\d{1,2})(?::\d{1,2})?$/.exec(cleaned);
@@ -2017,18 +2056,19 @@ function getEffectiveAttendanceStatus(record, referenceDate) {
   return record.attendanceStatus;
 }
 function evaluateGpsCheckIn(input) {
-  const distanceMeters = calculateHaversineDistanceMeters(
+  const hasValidCoords = typeof input.studentLat === "number" && Number.isFinite(input.studentLat) && typeof input.studentLng === "number" && Number.isFinite(input.studentLng);
+  const distanceMeters = hasValidCoords ? calculateHaversineDistanceMeters(
     input.studentLat,
     input.studentLng,
     input.locationLat,
     input.locationLng
-  );
+  ) : 0;
   const effectiveRadiusMeters = Math.min(
     MAX_ATTENDANCE_RADIUS_METERS,
     Math.max(10, Math.round(Number(input.radiusMeters) || 150))
   );
-  const withinRadius = distanceMeters <= effectiveRadiusMeters;
-  const gpsAccurateEnough = input.gpsAccuracyMeters <= input.maxGpsAccuracyMeters;
+  const withinRadius = hasValidCoords && distanceMeters <= effectiveRadiusMeters;
+  const gpsAccurateEnough = hasValidCoords && input.gpsAccuracyMeters <= input.maxGpsAccuracyMeters;
   const attendanceType = input.attendanceType ?? "praktek_ditempat";
   const dailyWindow = evaluateDailyAttendanceTimeWindow(input.checkInTime);
   if (attendanceType === "tugas_luar") {
@@ -2036,6 +2076,7 @@ function evaluateGpsCheckIn(input) {
       return {
         allowed: false,
         distanceMeters,
+        distanceMeasured: hasValidCoords,
         withinRadius,
         gpsAccurateEnough,
         qrMatched: true,
@@ -2049,31 +2090,83 @@ function evaluateGpsCheckIn(input) {
       return {
         allowed: false,
         distanceMeters,
+        distanceMeasured: hasValidCoords,
         withinRadius,
         gpsAccurateEnough,
         qrMatched: true,
         attendanceStatus: "Belum Absen",
         warnings: [],
-        rejectionReason: "Detail kegiatan tugas luar wajib diisi minimal 5 karakter."
+        rejectionReason: "Keterangan kegiatan tugas luar (atau alasan GPS error/offline) wajib diisi minimal 5 karakter."
       };
+    }
+    const requiresSelfie = Boolean(input.isOfflineFallback) || Boolean(input.gpsErrorFallback) || !hasValidCoords;
+    const selfieCheck = sanitizeSelfieProofDataUrl(input.photoProofUrl);
+    if (!selfieCheck.valid) {
+      return {
+        allowed: false,
+        distanceMeters,
+        distanceMeasured: hasValidCoords,
+        withinRadius,
+        gpsAccurateEnough,
+        qrMatched: true,
+        attendanceStatus: "Belum Absen",
+        warnings: [],
+        rejectionReason: selfieCheck.error || "Format foto selfie tidak valid."
+      };
+    }
+    const hasSelfieProof = Boolean(selfieCheck.normalized || input.photoProofName?.trim());
+    if (requiresSelfie && !hasSelfieProof) {
+      return {
+        allowed: false,
+        distanceMeters,
+        distanceMeasured: hasValidCoords,
+        withinRadius,
+        gpsAccurateEnough,
+        qrMatched: true,
+        attendanceStatus: "Belum Absen",
+        warnings: [],
+        rejectionReason: "Untuk absen Tugas Luar saat offline atau GPS bermasalah, wajib melampirkan foto selfie dan keterangan minimal 5 karakter."
+      };
+    }
+    const tlWarnings = [];
+    if (!hasValidCoords) {
+      tlWarnings.push("Koordinat GPS tidak tersedia; bukti foto selfie dilampirkan untuk verifikasi pembimbing.");
+    }
+    if (input.isOfflineFallback) {
+      tlWarnings.push("Absen dicatat dalam mode offline menggunakan foto selfie dan keterangan.");
     }
     return {
       allowed: true,
       distanceMeters,
+      distanceMeasured: hasValidCoords,
       withinRadius,
       gpsAccurateEnough,
       qrMatched: true,
       attendanceStatus: "Tugas Luar",
-      warnings: [],
+      warnings: tlWarnings,
       rejectionReason: null
     };
   }
   const qrMatched = !input.requireDynamicQr || Boolean(input.providedQrCode) && input.providedQrCode?.trim().toUpperCase() === input.expectedQrCode?.trim().toUpperCase();
   const warnings2 = [];
+  if (!hasValidCoords) {
+    return {
+      allowed: false,
+      distanceMeters: 0,
+      distanceMeasured: false,
+      withinRadius: false,
+      gpsAccurateEnough: false,
+      qrMatched,
+      attendanceStatus: "Belum Absen",
+      warnings: warnings2,
+      rejectionReason: "Lokasi GPS belum terbaca. Jika GPS error atau sedang offline, gunakan alternatif Absen Tugas Luar dengan melampirkan foto selfie dan keterangan."
+    };
+  }
   if (!input.hasActiveSchedule) {
     return {
       allowed: false,
       distanceMeters,
+      distanceMeasured: true,
       withinRadius,
       gpsAccurateEnough,
       qrMatched,
@@ -2096,6 +2189,7 @@ function evaluateGpsCheckIn(input) {
     return {
       allowed: false,
       distanceMeters,
+      distanceMeasured: true,
       withinRadius,
       gpsAccurateEnough,
       qrMatched,
@@ -2108,6 +2202,7 @@ function evaluateGpsCheckIn(input) {
     return {
       allowed: false,
       distanceMeters,
+      distanceMeasured: true,
       withinRadius,
       gpsAccurateEnough,
       qrMatched,
@@ -2120,6 +2215,7 @@ function evaluateGpsCheckIn(input) {
     return {
       allowed: false,
       distanceMeters,
+      distanceMeasured: true,
       withinRadius,
       gpsAccurateEnough,
       qrMatched,
@@ -2132,6 +2228,7 @@ function evaluateGpsCheckIn(input) {
     return {
       allowed: false,
       distanceMeters,
+      distanceMeasured: true,
       withinRadius,
       gpsAccurateEnough,
       qrMatched,
@@ -2144,6 +2241,7 @@ function evaluateGpsCheckIn(input) {
     return {
       allowed: false,
       distanceMeters,
+      distanceMeasured: true,
       withinRadius,
       gpsAccurateEnough,
       qrMatched,
@@ -2156,6 +2254,7 @@ function evaluateGpsCheckIn(input) {
   return {
     allowed: true,
     distanceMeters,
+    distanceMeasured: true,
     withinRadius,
     gpsAccurateEnough,
     qrMatched,
@@ -3378,7 +3477,96 @@ function addDaysIso2(baseIso, offsetDays) {
   date.setUTCDate(date.getUTCDate() + offsetDays);
   return date.toISOString().slice(0, 10);
 }
-var MAX_ATTENDANCE_RADIUS_METERS, DAILY_ATTENDANCE_MIN_MINUTES, DAILY_ATTENDANCE_MAX_MINUTES, MAX_JOURNAL_UNLOCK_COUNT, WARNING_TRANSITIONS, APP_VERSION, DEFAULT_TEMP_PASSWORD, STUDENT_CLASS_LEVELS, STUDENT_MAJOR_GROUPS, INDONESIAN_MONTHS;
+function sanitizeStudentCvProfileInput(input) {
+  const phone = String(input.phone ?? "").trim().slice(0, 30);
+  const birthPlace = String(input.birthPlace ?? "").trim().slice(0, 80);
+  const birthDate = String(input.birthDate ?? "").trim();
+  const gender = String(input.gender ?? "").trim();
+  const religion = String(input.religion ?? "").trim().slice(0, 40);
+  const address = String(input.address ?? "").trim().slice(0, 400);
+  const parentName = String(input.parentName ?? "").trim().slice(0, 120);
+  const parentPhone = String(input.parentPhone ?? "").trim().slice(0, 30);
+  const personalSummary = String(input.personalSummary ?? "").trim().slice(0, 1200);
+  const languages = String(input.languages ?? "").trim().slice(0, 300);
+  const skills = String(input.skills ?? "").trim().slice(0, 500);
+  const certifications = cleanOptionalText(input.certifications, 800);
+  const organizations = cleanOptionalText(input.organizations, 600);
+  const hobbies = cleanOptionalText(input.hobbies, 300);
+  if (countDigits(phone) < 8) {
+    return { ok: false, message: "No. HP / WhatsApp siswa wajib valid (minimal 8 digit)." };
+  }
+  if (!birthPlace) {
+    return { ok: false, message: "Tempat lahir wajib diisi." };
+  }
+  if (!isValidIsoBirthDate(birthDate)) {
+    return { ok: false, message: "Tanggal lahir tidak valid (gunakan format YYYY-MM-DD)." };
+  }
+  if (!STUDENT_GENDER_OPTIONS.includes(gender)) {
+    return { ok: false, message: "Pilih jenis kelamin Laki-laki atau Perempuan." };
+  }
+  if (!religion) {
+    return { ok: false, message: "Agama wajib diisi." };
+  }
+  if (address.length < 10) {
+    return { ok: false, message: "Alamat lengkap domisili wajib diisi (minimal 10 karakter)." };
+  }
+  if (parentName.length < 2) {
+    return { ok: false, message: "Nama orang tua / wali wajib diisi." };
+  }
+  if (countDigits(parentPhone) < 8) {
+    return { ok: false, message: "No. HP orang tua / wali wajib valid (minimal 8 digit)." };
+  }
+  if (personalSummary.length < 20) {
+    return {
+      ok: false,
+      message: 'Ringkasan profil ("Tentang Saya") minimal 20 karakter agar siap dipakai pada CV.'
+    };
+  }
+  if (!languages) {
+    return { ok: false, message: "Penguasaan bahasa wajib diisi (contoh: Bahasa Indonesia, Bahasa Inggris)." };
+  }
+  if (!skills) {
+    return { ok: false, message: "Keahlian / keterampilan wajib diisi." };
+  }
+  let heightCm = null;
+  if (input.heightCm !== void 0 && input.heightCm !== null && String(input.heightCm).trim() !== "") {
+    const parsedH = Number(input.heightCm);
+    if (!Number.isFinite(parsedH) || parsedH < 100 || parsedH > 250) {
+      return { ok: false, message: "Tinggi badan harus berupa angka antara 100 hingga 250 cm." };
+    }
+    heightCm = Math.round(parsedH);
+  }
+  let weightKg = null;
+  if (input.weightKg !== void 0 && input.weightKg !== null && String(input.weightKg).trim() !== "") {
+    const parsedW = Number(input.weightKg);
+    if (!Number.isFinite(parsedW) || parsedW < 25 || parsedW > 200) {
+      return { ok: false, message: "Berat badan harus berupa angka antara 25 hingga 200 kg." };
+    }
+    weightKg = Math.round(parsedW);
+  }
+  return {
+    ok: true,
+    data: {
+      phone,
+      birthPlace,
+      birthDate,
+      gender,
+      religion,
+      address,
+      parentName,
+      parentPhone,
+      personalSummary,
+      languages,
+      skills,
+      certifications,
+      organizations,
+      hobbies,
+      heightCm,
+      weightKg
+    }
+  };
+}
+var MAX_ATTENDANCE_RADIUS_METERS, DAILY_ATTENDANCE_MIN_MINUTES, DAILY_ATTENDANCE_MAX_MINUTES, MAX_JOURNAL_UNLOCK_COUNT, WARNING_TRANSITIONS, APP_VERSION, DEFAULT_TEMP_PASSWORD, STUDENT_CLASS_LEVELS, STUDENT_MAJOR_GROUPS, INDONESIAN_MONTHS, STUDENT_GENDER_OPTIONS, cleanOptionalText, countDigits, isValidIsoBirthDate;
 var init_rules = __esm({
   "src/domain/rules.ts"() {
     MAX_ATTENDANCE_RADIUS_METERS = 250;
@@ -3420,6 +3608,25 @@ var init_rules = __esm({
       "November",
       "Desember"
     ];
+    STUDENT_GENDER_OPTIONS = ["Laki-laki", "Perempuan"];
+    cleanOptionalText = (val, maxLen) => {
+      if (typeof val !== "string") return null;
+      const trimmed = val.trim();
+      if (!trimmed) return null;
+      return trimmed.slice(0, maxLen);
+    };
+    countDigits = (raw) => (raw ?? "").replace(/\D/g, "").length;
+    isValidIsoBirthDate = (raw) => {
+      if (!raw || !/^\d{4}-\d{2}-\d{2}$/.test(raw)) return false;
+      const year = Number.parseInt(raw.slice(0, 4), 10);
+      const month = Number.parseInt(raw.slice(5, 7), 10);
+      const day = Number.parseInt(raw.slice(8, 10), 10);
+      if (year < 1990 || year > 2020 || month < 1 || month > 12 || day < 1 || day > 31) {
+        return false;
+      }
+      const dt = /* @__PURE__ */ new Date(`${raw}T00:00:00Z`);
+      return !Number.isNaN(dt.getTime()) && dt.getUTCFullYear() === year && dt.getUTCMonth() + 1 === month && dt.getUTCDate() === day;
+    };
   }
 });
 
@@ -3624,6 +3831,7 @@ var init_runtimeSchemaSync = __esm({
       registered_class text,
       registered_major text,
       otp_verified boolean NOT NULL DEFAULT false,
+      must_change_password boolean NOT NULL DEFAULT false,
       avatar_url text,
       created_at text NOT NULL DEFAULT ''
     )`
@@ -3667,7 +3875,23 @@ var init_runtimeSchemaSync = __esm({
       teacher_id text NOT NULL,
       journal_unlock_count integer NOT NULL DEFAULT 0,
       journal_lock_bypass_date text,
-      last_journal_unlock_by text
+      last_journal_unlock_by text,
+      birth_place text,
+      birth_date text,
+      gender text,
+      religion text,
+      address text,
+      parent_name text,
+      parent_phone text,
+      personal_summary text,
+      languages text,
+      skills text,
+      certifications text,
+      organizations text,
+      hobbies text,
+      height_cm integer,
+      weight_kg integer,
+      profile_completed_at text
     )`
       },
       {
@@ -3772,6 +3996,7 @@ var init_runtimeSchemaSync = __esm({
       device_info text NOT NULL,
       qr_verified boolean NOT NULL DEFAULT false,
       photo_proof_name text,
+      photo_proof_url text,
       attendance_status text NOT NULL,
       validation_status text NOT NULL,
       incomplete_warning boolean NOT NULL DEFAULT false
@@ -4273,7 +4498,33 @@ var init_runtimeSchemaSync = __esm({
         table: "users",
         column: "registered_major",
         ddl: `ALTER TABLE users ADD COLUMN IF NOT EXISTS registered_major text`
-      }
+      },
+      {
+        table: "attendance_records",
+        column: "photo_proof_url",
+        ddl: `ALTER TABLE attendance_records ADD COLUMN IF NOT EXISTS photo_proof_url text`
+      },
+      {
+        table: "users",
+        column: "must_change_password",
+        ddl: `ALTER TABLE users ADD COLUMN IF NOT EXISTS must_change_password boolean NOT NULL DEFAULT false`
+      },
+      { table: "students", column: "birth_place", ddl: `ALTER TABLE students ADD COLUMN IF NOT EXISTS birth_place text` },
+      { table: "students", column: "birth_date", ddl: `ALTER TABLE students ADD COLUMN IF NOT EXISTS birth_date text` },
+      { table: "students", column: "gender", ddl: `ALTER TABLE students ADD COLUMN IF NOT EXISTS gender text` },
+      { table: "students", column: "religion", ddl: `ALTER TABLE students ADD COLUMN IF NOT EXISTS religion text` },
+      { table: "students", column: "address", ddl: `ALTER TABLE students ADD COLUMN IF NOT EXISTS address text` },
+      { table: "students", column: "parent_name", ddl: `ALTER TABLE students ADD COLUMN IF NOT EXISTS parent_name text` },
+      { table: "students", column: "parent_phone", ddl: `ALTER TABLE students ADD COLUMN IF NOT EXISTS parent_phone text` },
+      { table: "students", column: "personal_summary", ddl: `ALTER TABLE students ADD COLUMN IF NOT EXISTS personal_summary text` },
+      { table: "students", column: "languages", ddl: `ALTER TABLE students ADD COLUMN IF NOT EXISTS languages text` },
+      { table: "students", column: "skills", ddl: `ALTER TABLE students ADD COLUMN IF NOT EXISTS skills text` },
+      { table: "students", column: "certifications", ddl: `ALTER TABLE students ADD COLUMN IF NOT EXISTS certifications text` },
+      { table: "students", column: "organizations", ddl: `ALTER TABLE students ADD COLUMN IF NOT EXISTS organizations text` },
+      { table: "students", column: "hobbies", ddl: `ALTER TABLE students ADD COLUMN IF NOT EXISTS hobbies text` },
+      { table: "students", column: "height_cm", ddl: `ALTER TABLE students ADD COLUMN IF NOT EXISTS height_cm integer` },
+      { table: "students", column: "weight_kg", ddl: `ALTER TABLE students ADD COLUMN IF NOT EXISTS weight_kg integer` },
+      { table: "students", column: "profile_completed_at", ddl: `ALTER TABLE students ADD COLUMN IF NOT EXISTS profile_completed_at text` }
     ];
     schemaSyncPromise = null;
   }
@@ -4296,6 +4547,7 @@ function sanitizeUser(u) {
     registeredClass: u.registeredClass ?? null,
     registeredMajor: u.registeredMajor ?? null,
     otpVerified: u.otpVerified,
+    mustChangePassword: Boolean(u.mustChangePassword),
     avatarUrl: u.avatarUrl ?? null,
     createdAt: u.createdAt
   };
@@ -4489,6 +4741,37 @@ async function findUserRecordByEmail(email) {
   } catch (error) {
     console.error("Database query failed (findUserRecordByEmail):", error);
     throw new Error(diagnoseDatabaseError(error), { cause: error });
+  }
+}
+async function findUserRecordByEmailOrNis(identifier) {
+  try {
+    return await withDbRetry(async () => {
+      await ensureSeededIfEmpty();
+      const raw = identifier.trim();
+      if (!raw) return null;
+      if (raw.includes("@")) {
+        const rows = await db.select().from(users).where(eq(users.email, raw.toLowerCase())).limit(1);
+        return rows[0] ?? null;
+      }
+      const normalizedNis = raw.replace(/\s+/g, "");
+      const studentRows = await db.select({ userId: students.userId }).from(students).where(eq(students.nis, normalizedNis)).limit(1);
+      if (studentRows[0]?.userId) {
+        const byStudent = await db.select().from(users).where(eq(users.id, studentRows[0].userId)).limit(1);
+        if (byStudent[0]) return byStudent[0];
+      }
+      const byIdentity = await db.select().from(users).where(and(eq(users.role, "siswa"), eq(users.identityNumber, normalizedNis))).limit(1);
+      return byIdentity[0] ?? null;
+    });
+  } catch (error) {
+    console.error("Database query failed (findUserRecordByEmailOrNis):", error);
+    throw new Error(diagnoseDatabaseError(error), { cause: error });
+  }
+}
+async function markUserMustChangePassword(userId, required) {
+  try {
+    await db.update(users).set({ mustChangePassword: required }).where(eq(users.id, userId));
+  } catch (error) {
+    console.warn("Could not persist mustChangePassword flag:", error);
   }
 }
 async function findUserRecordById(id) {
@@ -4695,7 +4978,23 @@ async function captureFullDatabaseSnapshot() {
       nik: s.nik ?? null,
       journalUnlockCount: Number(s.journalUnlockCount ?? 0),
       journalLockBypassDate: s.journalLockBypassDate ?? null,
-      lastJournalUnlockBy: s.lastJournalUnlockBy ?? null
+      lastJournalUnlockBy: s.lastJournalUnlockBy ?? null,
+      birthPlace: s.birthPlace ?? null,
+      birthDate: s.birthDate ?? null,
+      gender: s.gender ?? null,
+      religion: s.religion ?? null,
+      address: s.address ?? null,
+      parentName: s.parentName ?? null,
+      parentPhone: s.parentPhone ?? null,
+      personalSummary: s.personalSummary ?? null,
+      languages: s.languages ?? null,
+      skills: s.skills ?? null,
+      certifications: s.certifications ?? null,
+      organizations: s.organizations ?? null,
+      hobbies: s.hobbies ?? null,
+      heightCm: s.heightCm ?? null,
+      weightKg: s.weightKg ?? null,
+      profileCompletedAt: s.profileCompletedAt ?? null
     })),
     teachers: teacherRows,
     practiceLocations: locationRows.map((l) => ({
@@ -4735,6 +5034,7 @@ async function captureFullDatabaseSnapshot() {
       overtimeConfirmed: Boolean(a.overtimeConfirmed),
       overtimeMinutes: a.overtimeMinutes ?? null,
       overtimeNote: a.overtimeNote ?? null,
+      photoProofUrl: a.photoProofUrl ?? null,
       attendanceStatus: a.attendanceStatus,
       validationStatus: a.validationStatus
     })),
@@ -5540,9 +5840,19 @@ async function performGpsCheckInDb(actor, input) {
     const nowTime = hasValidOfflineTime ? requestedOfflineTime : input.customTime || nowHHmm();
     const hasShiftToday = Boolean(schedule ? !schedule.isHoliday : placement);
     const scheduledStart = schedule?.startTime ?? placement.checkInStart;
+    const hasCoords = typeof input.lat === "number" && Number.isFinite(input.lat) && typeof input.lng === "number" && Number.isFinite(input.lng);
+    const selfieCheck = sanitizeSelfieProofDataUrl(input.photoProofUrl);
+    if (!selfieCheck.valid) {
+      return {
+        ok: false,
+        message: selfieCheck.error || "Format foto selfie tidak valid."
+      };
+    }
+    const cleanPhotoProofName = (input.photoProofName ?? "").trim() || (selfieCheck.normalized ? `selfie-${today}.jpg` : null);
+    const isOfflineMode = Boolean(input.isOfflineFallback) || Boolean(input.isOfflineSync);
     const evalRes = evaluateGpsCheckIn({
-      studentLat: input.lat,
-      studentLng: input.lng,
+      studentLat: hasCoords ? input.lat : null,
+      studentLng: hasCoords ? input.lng : null,
       locationLat: location.latitude,
       locationLng: location.longitude,
       radiusMeters: adminRadiusMeters,
@@ -5556,7 +5866,11 @@ async function performGpsCheckInDb(actor, input) {
       providedQrCode: input.qrCode,
       expectedQrCode: location.dynamicQrCode,
       attendanceType,
-      externalTaskDetail: cleanExternalDetail
+      externalTaskDetail: cleanExternalDetail,
+      photoProofName: cleanPhotoProofName,
+      photoProofUrl: selfieCheck.normalized,
+      isOfflineFallback: isOfflineMode,
+      gpsErrorFallback: Boolean(input.gpsErrorFallback)
     });
     if (!evalRes.allowed) {
       return {
@@ -5582,31 +5896,34 @@ async function performGpsCheckInDb(actor, input) {
       overtimeConfirmed: false,
       overtimeMinutes: null,
       overtimeNote: null,
-      checkInLat: input.lat,
-      checkInLng: input.lng,
-      checkInAccuracyMeters: input.accuracyMeters ?? 10,
-      distanceMeters: evalRes.distanceMeters,
-      deviceInfo: "Web / Mobile Browser",
+      checkInLat: hasCoords ? input.lat : null,
+      checkInLng: hasCoords ? input.lng : null,
+      checkInAccuracyMeters: hasCoords ? input.accuracyMeters ?? 10 : null,
+      distanceMeters: evalRes.distanceMeasured ? evalRes.distanceMeters : null,
+      deviceInfo: isOfflineMode ? "Web / Mobile Browser (Offline)" : "Web / Mobile Browser",
       qrVerified: isQrMatched,
-      photoProofName: null,
+      photoProofName: cleanPhotoProofName,
+      photoProofUrl: selfieCheck.normalized,
       attendanceStatus: evalRes.attendanceStatus,
       validationStatus: "Menunggu validasi",
       incompleteWarning: false
     });
+    const distanceSummary = evalRes.distanceMeasured ? `${evalRes.distanceMeters}m dari titik pusat tempat praktik` : "GPS tidak tersedia (alternatif offline/GPS error)";
+    const selfieSummary = cleanPhotoProofName ? ` \xB7 Selfie: ${cleanPhotoProofName}` : "";
     await insertActivityLog(
       buildAuditEntry(actor, {
         action: attendanceType === "tugas_luar" ? "Check-in Tugas Luar" : "Check-in GPS",
         module: "Absensi",
         recordId,
         beforeData: null,
-        afterData: attendanceType === "tugas_luar" ? `Status: Tugas Luar \xB7 Peran: ${cleanTaskRole} \xB7 Jam: ${nowTime} \xB7 Kegiatan: ${cleanExternalDetail}` : `Status: ${evalRes.attendanceStatus} \xB7 Peran Tugas: ${cleanTaskRole} \xB7 Jam: ${nowTime} \xB7 Jarak: ${evalRes.distanceMeters}m (batas ${adminRadiusMeters}m)`,
-        reason: (attendanceType === "tugas_luar" ? "Absensi Tugas Luar tanpa shift" : "Absensi masuk sesuai jadwal praktik HITS") + (hasValidOfflineTime ? ` (Disinkronkan dari antrean offline, waktu perangkat ${nowTime})` : ""),
+        afterData: attendanceType === "tugas_luar" ? `Status: Tugas Luar \xB7 Peran: ${cleanTaskRole} \xB7 Jam: ${nowTime} \xB7 Jarak: ${distanceSummary} \xB7 Kegiatan: ${cleanExternalDetail}${selfieSummary}` : `Status: ${evalRes.attendanceStatus} \xB7 Peran Tugas: ${cleanTaskRole} \xB7 Jam: ${nowTime} \xB7 Jarak: ${evalRes.distanceMeters}m (batas ${adminRadiusMeters}m)`,
+        reason: (attendanceType === "tugas_luar" ? isOfflineMode || !evalRes.distanceMeasured ? "Absensi Tugas Luar (alternatif GPS error/offline dengan foto selfie)" : "Absensi Tugas Luar tanpa shift" : "Absensi masuk sesuai jadwal praktik HITS") + (hasValidOfflineTime ? ` (Disinkronkan dari antrean offline, waktu perangkat ${nowTime})` : ""),
         result: "Berhasil"
       })
     );
     return {
       ok: true,
-      message: attendanceType === "tugas_luar" ? `Absen Tugas Luar berhasil tercatat pukul ${nowTime} (${cleanTaskRole}). Menunggu validasi admin tempat praktik.` : `Absen masuk berhasil tercatat pukul ${nowTime} (${evalRes.attendanceStatus} \xB7 Tugas: ${cleanTaskRole}, jarak ${evalRes.distanceMeters}m/${adminRadiusMeters}m). Menunggu validasi admin tempat praktik.`
+      message: attendanceType === "tugas_luar" ? `Absen Tugas Luar berhasil tercatat pukul ${nowTime} (${cleanTaskRole} \xB7 ${distanceSummary}${selfieSummary}). Menunggu validasi admin tempat praktik.` : `Absen masuk berhasil tercatat pukul ${nowTime} (${evalRes.attendanceStatus} \xB7 Tugas: ${cleanTaskRole}, jarak ${evalRes.distanceMeters}m/${adminRadiusMeters}m). Menunggu validasi admin tempat praktik.`
     };
   } catch (error) {
     console.error("performGpsCheckInDb failed:", error);
@@ -8667,7 +8984,10 @@ async function resetUserPasswordDb(actor, userId) {
   try {
     const [target] = await db.select().from(users).where(eq6(users.id, userId)).limit(1);
     if (!target) return { ok: false, message: "Pengguna tidak ditemukan." };
-    await db.update(users).set({ passwordHash: hashPassword(DEFAULT_TEMP_PASSWORD) }).where(eq6(users.id, userId));
+    await db.update(users).set({
+      passwordHash: hashPassword(DEFAULT_TEMP_PASSWORD),
+      mustChangePassword: true
+    }).where(eq6(users.id, userId));
     await insertActivityLog(
       buildAuditEntry(actor, {
         action: "Reset Kata Sandi Pengguna",
@@ -8760,6 +9080,7 @@ async function createUserBySuperAdminDb(actor, input) {
       email: cleanEmail,
       phone: cleanPhone,
       passwordHash: hashPassword(defaultPass),
+      mustChangePassword: defaultPass === DEFAULT_TEMP_PASSWORD,
       role: input.role,
       status: "active",
       identityNumber: cleanId,
@@ -8996,6 +9317,12 @@ async function changeOwnPasswordDb(actor, input) {
         message: "Kata sandi baru tidak boleh sama dengan kata sandi saat ini."
       };
     }
+    if (newPassword === DEFAULT_TEMP_PASSWORD) {
+      return {
+        ok: false,
+        message: "Kata sandi baru tidak boleh sama dengan kata sandi default sistem. Buat kata sandi pribadi yang unik."
+      };
+    }
     const [target] = await db.select().from(users).where(eq6(users.id, actor.id)).limit(1);
     if (!target) {
       return { ok: false, message: "Akun pengguna tidak ditemukan." };
@@ -9003,7 +9330,7 @@ async function changeOwnPasswordDb(actor, input) {
     if (!verifyPassword(currentPassword, target.passwordHash)) {
       return { ok: false, message: "Kata sandi saat ini salah." };
     }
-    await db.update(users).set({ passwordHash: hashPassword(newPassword) }).where(eq6(users.id, actor.id));
+    await db.update(users).set({ passwordHash: hashPassword(newPassword), mustChangePassword: false }).where(eq6(users.id, actor.id));
     await insertActivityLog(
       buildAuditEntry(actor, {
         action: "Ubah Kata Sandi Akun",
@@ -9114,6 +9441,7 @@ async function bulkCreateUsersDb(actor, input) {
         email: row.email,
         phone: row.phone,
         passwordHash: hashPassword(row.defaultPassword),
+        mustChangePassword: row.defaultPassword === DEFAULT_TEMP_PASSWORD,
         role: row.role,
         status: "active",
         identityNumber: resolvedId,
@@ -9256,7 +9584,10 @@ async function updateUserBySuperAdminDb(actor, userId, input) {
       phone: cleanPhone,
       identityNumber: cleanId,
       ...nextNik !== void 0 ? { nik: nextNik } : {},
-      ...cleanNewPassword ? { passwordHash: hashPassword(cleanNewPassword) } : {}
+      ...cleanNewPassword ? {
+        passwordHash: hashPassword(cleanNewPassword),
+        mustChangePassword: cleanNewPassword === DEFAULT_TEMP_PASSWORD
+      } : {}
     }).where(eq6(users.id, target.id));
     if (target.role === "siswa") {
       const stu = allStuRows.find((s) => s.userId === target.id);
@@ -9684,6 +10015,72 @@ async function setActiveArchiveViewDb(actor, archiveId) {
     throw new Error("Gagal mengubah mode pantau arsip.", { cause: error });
   }
 }
+async function updateStudentCvProfileDb(actor, input) {
+  try {
+    if (actor.role !== "siswa") {
+      return { ok: false, message: "Hanya siswa yang dapat memperbarui profil identitas & CV siswa sendiri." };
+    }
+    const sanitized = sanitizeStudentCvProfileInput(input);
+    if (!sanitized.ok || !sanitized.data) {
+      return { ok: false, message: sanitized.message || "Data identitas & CV siswa belum lengkap." };
+    }
+    const [studentRow] = await db.select().from(students).where(eq6(students.userId, actor.id)).limit(1);
+    if (!studentRow) {
+      return { ok: false, message: "Profil siswa belum terhubung dengan data induk sekolah." };
+    }
+    const data = sanitized.data;
+    const completedAt = nowIso();
+    const beforeSnapshot = [
+      `HP: ${actor.phone || "-"}`,
+      `TTL: ${studentRow.birthPlace || "-"}, ${studentRow.birthDate || "-"}`,
+      `JK: ${studentRow.gender || "-"}`,
+      `Alamat: ${studentRow.address ? studentRow.address.slice(0, 60) : "-"}`
+    ].join(" | ");
+    const afterSnapshot = [
+      `HP: ${data.phone}`,
+      `TTL: ${data.birthPlace}, ${data.birthDate}`,
+      `JK: ${data.gender}`,
+      `Alamat: ${data.address.slice(0, 60)}`
+    ].join(" | ");
+    await db.update(users).set({ phone: data.phone }).where(eq6(users.id, actor.id));
+    await db.update(students).set({
+      birthPlace: data.birthPlace,
+      birthDate: data.birthDate,
+      gender: data.gender,
+      religion: data.religion,
+      address: data.address,
+      parentName: data.parentName,
+      parentPhone: data.parentPhone,
+      personalSummary: data.personalSummary,
+      languages: data.languages,
+      skills: data.skills,
+      certifications: data.certifications,
+      organizations: data.organizations,
+      hobbies: data.hobbies,
+      heightCm: data.heightCm,
+      weightKg: data.weightKg,
+      profileCompletedAt: completedAt
+    }).where(eq6(students.id, studentRow.id));
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: "Pembaruan Identitas & CV Siswa",
+        module: "Akun",
+        recordId: studentRow.id,
+        beforeData: beforeSnapshot,
+        afterData: afterSnapshot,
+        reason: "Melengkapi data identitas untuk Curriculum Vitae (CV) siswa",
+        result: "Berhasil"
+      })
+    );
+    return {
+      ok: true,
+      message: "Identitas lengkap & data Curriculum Vitae (CV) Anda berhasil disimpan."
+    };
+  } catch (error) {
+    console.error("updateStudentCvProfileDb failed:", error);
+    throw new Error("Gagal menyimpan data identitas & CV siswa.", { cause: error });
+  }
+}
 var init_usersAndAdmin = __esm({
   "src/db/mutations/usersAndAdmin.ts"() {
     init_seedData();
@@ -10056,6 +10453,7 @@ var init_auth = __esm({
             status: dbUser.status,
             identityNumber: dbUser.identityNumber,
             otpVerified: dbUser.otpVerified,
+            mustChangePassword: Boolean(dbUser.mustChangePassword),
             avatarUrl: dbUser.avatarUrl ?? null,
             createdAt: dbUser.createdAt
           };
@@ -10096,6 +10494,7 @@ var init_auth = __esm({
           status: dbUser.status,
           identityNumber: dbUser.identityNumber,
           otpVerified: dbUser.otpVerified,
+          mustChangePassword: Boolean(dbUser.mustChangePassword),
           avatarUrl: dbUser.avatarUrl ?? null,
           createdAt: dbUser.createdAt
         };
@@ -10281,16 +10680,17 @@ function createApiApp() {
         });
       }
       await ensureSeededIfEmpty();
-      const email = String(req.body?.email ?? "").trim().toLowerCase();
+      const rawIdentifier = String(req.body?.identifier ?? req.body?.email ?? "").trim();
+      const normalizedIdentifier = rawIdentifier.toLowerCase();
       const password = String(req.body?.password ?? "");
       const note = String(req.body?.note ?? "Login kredensial berhasil");
-      if (!email || !password) {
+      if (!rawIdentifier || !password) {
         return res.status(400).json({
           ok: false,
-          message: "Email dan kata sandi wajib diisi."
+          message: "Email/NIS dan kata sandi wajib diisi."
         });
       }
-      const accountKey = `acct:${clientIp}:${email}`;
+      const accountKey = `acct:${clientIp}:${normalizedIdentifier}`;
       const memStatus = loginFailedAccountLimiter.peek(accountKey);
       if (!memStatus.allowed) {
         res.setHeader("Retry-After", String(memStatus.retryAfterSeconds));
@@ -10302,8 +10702,10 @@ function createApiApp() {
         });
       }
       const sinceIso = new Date(Date.now() - 15 * 60 * 1e3).toISOString().slice(0, 19);
+      const userRow = await findUserRecordByEmailOrNis(rawIdentifier);
+      const rateLimitEmail = userRow?.email ?? normalizedIdentifier;
       const recentFails = await countRecentFailedLogins({
-        email,
+        email: rateLimitEmail,
         ipAddress: clientIp,
         sinceIso
       });
@@ -10314,22 +10716,24 @@ function createApiApp() {
           message: "Terlalu banyak percobaan kata sandi yang salah dalam 15 menit terakhir. Silakan tunggu 15 menit."
         });
       }
-      const userRow = await findUserRecordByEmail(email);
       const ts = (/* @__PURE__ */ new Date()).toISOString().slice(0, 19);
       if (!userRow) {
         loginFailedAccountLimiter.consume(accountKey);
         await insertLoginLog({
           id: `lin-${Date.now()}`,
           timestamp: ts,
-          email,
+          email: normalizedIdentifier,
           userName: "Tidak Dikenal",
           role: "unknown",
           status: "Failed",
           ipAddress: clientIp,
           device: "Web Browser",
-          note: "Email tidak terdaftar"
+          note: rawIdentifier.includes("@") ? "Email tidak terdaftar" : "NIS siswa tidak terdaftar"
         });
-        return res.status(401).json({ ok: false, message: "Email tidak terdaftar dalam sistem." });
+        return res.status(401).json({
+          ok: false,
+          message: rawIdentifier.includes("@") ? "Email tidak terdaftar dalam sistem." : "NIS siswa tidak terdaftar dalam sistem."
+        });
       }
       if (!verifyPassword(password, userRow.passwordHash)) {
         const failRes = loginFailedAccountLimiter.consume(accountKey);
@@ -10368,6 +10772,11 @@ function createApiApp() {
           message: "Akun menunggu persetujuan Super Admin sebelum dapat digunakan."
         });
       }
+      const isDefaultPasswordUsed = userRow.role === "siswa" && password === DEFAULT_TEMP_PASSWORD;
+      const mustChangePassword = userRow.role === "siswa" && (Boolean(userRow.mustChangePassword) || isDefaultPasswordUsed);
+      if (mustChangePassword && !userRow.mustChangePassword) {
+        await markUserMustChangePassword(userRow.id, true);
+      }
       const cleanUser = {
         id: userRow.id,
         name: userRow.name,
@@ -10378,6 +10787,7 @@ function createApiApp() {
         status: userRow.status,
         identityNumber: userRow.identityNumber,
         otpVerified: userRow.otpVerified,
+        mustChangePassword,
         avatarUrl: userRow.avatarUrl ?? null,
         createdAt: userRow.createdAt
       };
@@ -10386,6 +10796,7 @@ function createApiApp() {
         role: cleanUser.role,
         email: cleanUser.email
       });
+      const loginViaLabel = rawIdentifier.includes("@") ? "Email" : "NIS";
       await insertLoginLog({
         id: `lin-${Date.now()}`,
         timestamp: ts,
@@ -10395,7 +10806,7 @@ function createApiApp() {
         status: "Success",
         ipAddress: req.ip || "web-client",
         device: "Web Browser",
-        note
+        note: `${note} (via ${loginViaLabel})${mustChangePassword ? " \xB7 Wajib ganti password default" : ""}`
       });
       await insertActivityLog({
         id: `log-${Date.now()}`,
@@ -10407,7 +10818,7 @@ function createApiApp() {
         module: "Akun",
         recordId: cleanUser.id,
         beforeData: null,
-        afterData: `Role: ${cleanUser.role}`,
+        afterData: `Role: ${cleanUser.role} (${loginViaLabel})`,
         reason: "Autentikasi pengguna ke sistem database",
         ipAddress: req.ip || "web-client",
         device: "Web Browser",
@@ -10416,7 +10827,7 @@ function createApiApp() {
       const state = await loadScopedDatabaseState(cleanUser);
       return res.json({
         ok: true,
-        message: `Selamat datang, ${cleanUser.name}.`,
+        message: mustChangePassword ? `Selamat datang, ${cleanUser.name}. Demi keamanan, segera ganti kata sandi default Anda.` : `Selamat datang, ${cleanUser.name}.`,
         token,
         user: cleanUser,
         state
@@ -11849,7 +12260,51 @@ function createApiApp() {
         newPassword: String(req.body?.newPassword ?? ""),
         confirmPassword: String(req.body?.confirmPassword ?? "")
       });
-      return await sendMutationWithState(actor, res, result);
+      if (!result.ok) {
+        return res.status(400).json(result);
+      }
+      const updatedActor = { ...actor, mustChangePassword: false };
+      return await sendMutationWithState(updatedActor, res, result);
+    } catch (error) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+  app.patch("/api/actions/student/cv-profile", requireAuth, async (req, res) => {
+    const actor = requireRole(req, res, ["siswa"]);
+    if (!actor) return;
+    if (req.simOriginSuperAdminId) {
+      return res.status(403).json({
+        ok: false,
+        message: "Tidak dapat mengubah identitas CV siswa saat mode uji coba peran aktif."
+      });
+    }
+    try {
+      const result = await updateStudentCvProfileDb(actor, {
+        phone: String(req.body?.phone ?? ""),
+        birthPlace: String(req.body?.birthPlace ?? ""),
+        birthDate: String(req.body?.birthDate ?? ""),
+        gender: String(req.body?.gender ?? ""),
+        religion: String(req.body?.religion ?? ""),
+        address: String(req.body?.address ?? ""),
+        parentName: String(req.body?.parentName ?? ""),
+        parentPhone: String(req.body?.parentPhone ?? ""),
+        personalSummary: String(req.body?.personalSummary ?? ""),
+        languages: String(req.body?.languages ?? ""),
+        skills: String(req.body?.skills ?? ""),
+        certifications: typeof req.body?.certifications === "string" ? req.body.certifications : null,
+        organizations: typeof req.body?.organizations === "string" ? req.body.organizations : null,
+        hobbies: typeof req.body?.hobbies === "string" ? req.body.hobbies : null,
+        heightCm: req.body?.heightCm ?? null,
+        weightKg: req.body?.weightKg ?? null
+      });
+      if (!result.ok) {
+        return res.status(400).json(result);
+      }
+      const updatedActor = {
+        ...actor,
+        phone: String(req.body?.phone ?? actor.phone).trim()
+      };
+      return await sendMutationWithState(updatedActor, res, result);
     } catch (error) {
       return res.status(500).json({ ok: false, message: error.message });
     }

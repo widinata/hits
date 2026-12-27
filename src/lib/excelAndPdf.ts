@@ -6,6 +6,7 @@ import {
   buildRecordEditHistoryMap,
   computeJournalStarSummary,
   formatRecordEditHistoryText,
+  formatYearMonthLabelId,
   getEffectiveAttendanceStatus,
   isMatrixScheduleRows,
   MATRIX_SHIFT_CODES,
@@ -304,6 +305,7 @@ export function buildMonthlyScheduleTemplateSheets(params: {
   const safeMonth = /^\d{4}-\d{2}$/.test(params.yearMonth)
     ? params.yearMonth
     : new Date().toISOString().slice(0, 7);
+  const monthLabel = formatYearMonthLabelId(safeMonth);
   const [yearNum, monthNum] = safeMonth.split('-').map(Number);
   const daysInMonth = new Date(yearNum, monthNum, 0).getDate();
   const dayHeaders = Array.from({ length: daysInMonth }, (_, i) => String(i + 1));
@@ -340,7 +342,7 @@ export function buildMonthlyScheduleTemplateSheets(params: {
         dayCells.push('');
       }
     }
-    rows.push([stu.nis, stu.name, locName, ...dayCells]);
+    rows.push([stu.nis, stu.name, locName, safeMonth, ...dayCells]);
   }
 
   if (rows.length === 0) {
@@ -349,11 +351,13 @@ export function buildMonthlyScheduleTemplateSheets(params: {
       '26101',
       'Nama Siswa Contoh',
       params.locations[0]?.name ?? 'Nama Tempat Praktik',
+      safeMonth,
       ...dayHeaders.map((_, idx) => samplePattern[idx % samplePattern.length]),
     ]);
   }
 
   const legendRows: ExcelCellValue[][] = [
+    ['Periode Template', `${monthLabel} (${safeMonth})`, `Jumlah hari: ${daysInMonth} hari. Untuk menyusun jadwal bulan berikutnya, ubah isi kolom "Bulan (YYYY-MM)" (contoh: 2027-01) lalu unggah kembali.`],
     ['Kode 1', 'Pagi', 'Mengikuti jam shift Pagi yang telah diatur admin masing-masing lokasi.'],
     ['Kode 2', 'Middle', 'Mengikuti jam shift Middle yang telah diatur admin masing-masing lokasi.'],
     ['Kode 3', 'Siang', 'Mengikuti jam shift Siang/Afternoon yang telah diatur admin masing-masing lokasi.'],
@@ -377,7 +381,17 @@ export function buildMonthlyScheduleTemplateSheets(params: {
   return [
     {
       name: `Jadwal ${safeMonth}`,
-      headers: ['NIS', 'Nama Siswa', 'Tempat Praktik', ...dayHeaders],
+      titleRows: [
+        [`JADWAL SHIFT BULANAN SIMAPRAKTIK HITS — ${monthLabel.toUpperCase()} (${safeMonth})`],
+        [
+          'Bulan Jadwal:',
+          safeMonth,
+          'Keterangan:',
+          `${monthLabel} (${daysInMonth} hari)`,
+          'Kode: 1=Pagi | 2=Middle | 3=Siang | 4=Libur | Kosong=Lewati',
+        ],
+      ],
+      headers: ['NIS', 'Nama Siswa', 'Tempat Praktik', 'Bulan (YYYY-MM)', ...dayHeaders],
       rows,
     },
     {
@@ -396,8 +410,12 @@ export function downloadMonthlyScheduleTemplateExcel(params: {
   locationShifts?: LocationShift[];
   existingSchedules?: PracticeSchedule[];
 }): void {
+  const safeMonth = /^\d{4}-\d{2}$/.test(params.yearMonth)
+    ? params.yearMonth
+    : new Date().toISOString().slice(0, 7);
+  const slug = formatYearMonthLabelId(safeMonth).toLowerCase().replace(/\s+/g, '-');
   const sheets = buildMonthlyScheduleTemplateSheets(params);
-  downloadExcelWorkbook(`template-jadwal-matriks-${params.yearMonth}.xlsx`, sheets);
+  downloadExcelWorkbook(`template-jadwal-shift-${safeMonth}-${slug}.xlsx`, sheets);
 }
 
 export interface StudentHistoryPdfParams {
@@ -1481,5 +1499,298 @@ export function downloadJournalRecapPdf(params: JournalRecapExportParams): strin
   doc.save(filename);
   return filename;
 }
+
+export interface StudentCvPdfParams {
+  student: Student;
+  user?: { email?: string | null; phone?: string | null; avatarUrl?: string | null } | null;
+  placements: StudentPlacement[];
+  locations: PracticeLocation[];
+  teachers: Teacher[];
+  attendancePercentage?: number | null;
+  competencyAverages?: {
+    sikap: number;
+    disiplin: number;
+    keterampilan: number;
+    inisiatif: number;
+    overall: number;
+    count: number;
+  } | null;
+  totalStars?: number;
+  completedJournalsCount?: number;
+  printedDate: string;
+}
+
+/**
+ * Generates and downloads a polished A4 Curriculum Vitae (CV) PDF for a student
+ * combining complete student identity fields with live PKL/HITS practice records.
+ */
+export function downloadStudentCvPdf(params: StudentCvPdfParams): string {
+  const { student, user, placements, locations, teachers } = params;
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const margin = 14;
+  const contentWidth = pageWidth - margin * 2;
+
+  // Header Banner (Hospitality Navy & Gold)
+  doc.setFillColor(17, 34, 56);
+  doc.rect(0, 0, pageWidth, 40, 'F');
+  doc.setFillColor(201, 154, 59);
+  doc.rect(0, 40, pageWidth, 2, 'F');
+
+  // Optional embedded data-URI portrait (safe local base64 images only)
+  let textStartX = margin;
+  const avatar = user?.avatarUrl?.trim() ?? '';
+  if (/^data:image\/(jpeg|jpg|png);base64,/i.test(avatar)) {
+    try {
+      const fmt = /^data:image\/png/i.test(avatar) ? 'PNG' : 'JPEG';
+      doc.setFillColor(255, 255, 255);
+      doc.rect(margin - 0.8, 7.2, 25.6, 25.6, 'F');
+      doc.addImage(avatar, fmt, margin, 8, 24, 24);
+      textStartX = margin + 30;
+    } catch {
+      textStartX = margin;
+    }
+  }
+
+  doc.setTextColor(242, 213, 139);
+  doc.setFontSize(8);
+  doc.setFont('helvetica', 'bold');
+  doc.text('CURRICULUM VITAE · PROGRAM HITS SMKN 1 KUBUTAMBAHAN', textStartX, 11.5);
+
+  doc.setTextColor(255, 255, 255);
+  doc.setFontSize(17);
+  doc.setFont('helvetica', 'bold');
+  doc.text(student.name.toUpperCase(), textStartX, 19.5, {
+    maxWidth: pageWidth - margin - textStartX,
+  });
+
+  doc.setTextColor(226, 232, 240);
+  doc.setFontSize(9);
+  doc.setFont('helvetica', 'normal');
+  doc.text(
+    `Siswa Kompetensi Perhotelan · Kelas ${student.className} · ${student.major} · NIS ${student.nis}`,
+    textStartX,
+    26.5
+  );
+  const contactLine = [
+    user?.phone && user.phone !== '-' ? `Telp/WA: ${user.phone}` : null,
+    user?.email ? `Email: ${user.email}` : null,
+  ]
+    .filter(Boolean)
+    .join('   |   ');
+  if (contactLine) {
+    doc.setFontSize(8.2);
+    doc.text(contactLine, textStartX, 32.5, {
+      maxWidth: pageWidth - margin - textStartX,
+    });
+  }
+
+  const drawSectionHeading = (title: string, yPos: number): number => {
+    doc.setFontSize(9.5);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(17, 34, 56);
+    doc.text(title.toUpperCase(), margin, yPos);
+    doc.setDrawColor(201, 154, 59);
+    doc.setLineWidth(0.5);
+    doc.line(margin, yPos + 1.4, pageWidth - margin, yPos + 1.4);
+    return yPos + 5.5;
+  };
+
+  let y = 49;
+
+  // 1. Personal Summary
+  y = drawSectionHeading('Tentang Saya', y);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.8);
+  doc.setTextColor(51, 65, 85);
+  const summaryText =
+    student.personalSummary?.trim() ||
+    'Siswa SMK Negeri 1 Kubutambahan Program HITS Jurusan Perhotelan yang berdedikasi dalam pelayanan prima, disiplin, serta siap berkarier di industri perhotelan dan pariwisata.';
+  const summaryLines = doc.splitTextToSize(summaryText, contentWidth);
+  doc.text(summaryLines, margin, y);
+  y += summaryLines.length * 4.2 + 5;
+
+  // 2. Complete Biodata
+  y = drawSectionHeading('Data Pribadi Lengkap', y);
+  const ttlText = [student.birthPlace?.trim(), student.birthDate?.trim()]
+    .filter(Boolean)
+    .join(', ') || '-';
+  const bodySize = [
+    student.heightCm ? `${student.heightCm} cm` : null,
+    student.weightKg ? `${student.weightKg} kg` : null,
+  ]
+    .filter(Boolean)
+    .join(' / ') || '-';
+  autoTable(doc, {
+    startY: y,
+    margin: { left: margin, right: margin },
+    theme: 'grid',
+    styles: { fontSize: 8.2, cellPadding: 2.1, textColor: [30, 41, 59] },
+    columnStyles: {
+      0: { fontStyle: 'bold', fillColor: [248, 250, 252], cellWidth: 38 },
+      1: { cellWidth: 55 },
+      2: { fontStyle: 'bold', fillColor: [248, 250, 252], cellWidth: 36 },
+      3: { cellWidth: 'auto' },
+    },
+    body: [
+      ['Tempat, Tgl Lahir', ttlText, 'Jenis Kelamin', student.gender || '-'],
+      ['Agama', student.religion || '-', 'Tinggi / Berat', bodySize],
+      ['No. HP / WhatsApp', user?.phone || '-', 'Email Aktif', user?.email || '-'],
+      [
+        'Alamat Domisili',
+        { content: student.address || '-', colSpan: 3 },
+      ],
+      [
+        'Orang Tua / Wali',
+        student.parentName || '-',
+        'Kontak Ortu/Wali',
+        student.parentPhone || '-',
+      ],
+    ],
+  });
+  y = (doc as any).lastAutoTable.finalY + 6;
+
+  // 3. Education
+  y = drawSectionHeading('Pendidikan', y);
+  autoTable(doc, {
+    startY: y,
+    margin: { left: margin, right: margin },
+    theme: 'plain',
+    styles: { fontSize: 8.3, cellPadding: 1.5, textColor: [30, 41, 59] },
+    body: [
+      [
+        { content: 'SMK Negeri 1 Kubutambahan (Buleleng, Bali)', styles: { fontStyle: 'bold', cellWidth: 95 } },
+        `Kelas ${student.className} · ${student.major}`,
+      ],
+      [
+        'Program Unggulan',
+        'Hospitality Integrated Triangle System (HITS) — Jurusan Perhotelan',
+      ],
+    ],
+  });
+  y = (doc as any).lastAutoTable.finalY + 6;
+
+  // 4. Internship / PKL Experience
+  y = drawSectionHeading('Pengalaman Praktik Kerja Industri (PKL / HITS)', y);
+  const locMap = new Map(locations.map((l) => [l.id, l]));
+  const teacherMap = new Map(teachers.map((t) => [t.id, t]));
+  const sortedPlacements = [...placements].sort((a, b) => b.startDate.localeCompare(a.startDate));
+  if (sortedPlacements.length === 0) {
+    doc.setFontSize(8.3);
+    doc.setFont('helvetica', 'italic');
+    doc.setTextColor(100, 116, 139);
+    doc.text('Belum ada riwayat penempatan praktik industri tercatat.', margin, y);
+    y += 7;
+  } else {
+    autoTable(doc, {
+      startY: y,
+      margin: { left: margin, right: margin },
+      theme: 'striped',
+      headStyles: { fillColor: [17, 34, 56], textColor: [255, 255, 255], fontSize: 8 },
+      styles: { fontSize: 8, cellPadding: 2, textColor: [30, 41, 59] },
+      head: [['Industri / Hotel Mitra', 'Divisi / Bagian', 'Periode', 'Status', 'Guru Pembimbing']],
+      body: sortedPlacements.map((p) => {
+        const loc = locMap.get(p.locationId);
+        const tch = teacherMap.get(p.teacherId);
+        return [
+          loc ? `${loc.name}${loc.industrySector ? `\n(${loc.industrySector})` : ''}` : p.locationId,
+          p.assignedDivision || p.shiftName || '-',
+          `${p.startDate}\ns.d. ${p.endDate}`,
+          p.status,
+          tch?.name || '-',
+        ];
+      }),
+    });
+    y = (doc as any).lastAutoTable.finalY + 6;
+  }
+
+  // 5. Verified Practice Performance Snapshot
+  const comp = params.competencyAverages;
+  if ((comp && comp.count > 0) || typeof params.attendancePercentage === 'number' || (params.totalStars ?? 0) > 0) {
+    if (y > pageHeight - 62) {
+      doc.addPage();
+      y = 18;
+    }
+    y = drawSectionHeading('Capaian Kinerja & Evaluasi Terverifikasi SimaPraktik', y);
+    autoTable(doc, {
+      startY: y,
+      margin: { left: margin, right: margin },
+      theme: 'grid',
+      headStyles: { fillColor: [17, 34, 56], textColor: [242, 213, 139], fontSize: 7.8 },
+      styles: { fontSize: 8.2, halign: 'center', cellPadding: 2.2 },
+      head: [['Kehadiran', 'Sikap', 'Disiplin', 'Keterampilan', 'Inisiatif', 'Rata-rata', 'Bintang Jurnal']],
+      body: [
+        [
+          typeof params.attendancePercentage === 'number' ? `${params.attendancePercentage}%` : '-',
+          comp && comp.count > 0 ? `${comp.sikap}/5` : '-',
+          comp && comp.count > 0 ? `${comp.disiplin}/5` : '-',
+          comp && comp.count > 0 ? `${comp.keterampilan}/5` : '-',
+          comp && comp.count > 0 ? `${comp.inisiatif}/5` : '-',
+          comp && comp.count > 0 ? `${comp.overall}/5` : '-',
+          `${params.totalStars ?? 0}★${typeof params.completedJournalsCount === 'number' ? ` (${params.completedJournalsCount} jurnal)` : ''}`,
+        ],
+      ],
+    });
+    y = (doc as any).lastAutoTable.finalY + 6;
+  }
+
+  // 6. Languages, Skills, Certifications, Organizations, Hobbies
+  if (y > pageHeight - 58) {
+    doc.addPage();
+    y = 18;
+  }
+  y = drawSectionHeading('Keahlian, Bahasa & Pengalaman Pendukung', y);
+  const extraRows: Array<[string, string]> = [
+    ['Penguasaan Bahasa', student.languages || '-'],
+    ['Keahlian Utama', student.skills || '-'],
+  ];
+  if (student.certifications?.trim()) {
+    extraRows.push(['Sertifikat / Prestasi', student.certifications.trim()]);
+  }
+  if (student.organizations?.trim()) {
+    extraRows.push(['Organisasi / Ekskul', student.organizations.trim()]);
+  }
+  if (student.hobbies?.trim()) {
+    extraRows.push(['Hobi & Minat Karir', student.hobbies.trim()]);
+  }
+
+  autoTable(doc, {
+    startY: y,
+    margin: { left: margin, right: margin },
+    theme: 'grid',
+    styles: { fontSize: 8.2, cellPadding: 2.2, textColor: [30, 41, 59] },
+    columnStyles: {
+      0: { fontStyle: 'bold', fillColor: [248, 250, 252], cellWidth: 42 },
+      1: { cellWidth: 'auto' },
+    },
+    body: extraRows,
+  });
+
+  const totalPages = doc.getNumberOfPages();
+  for (let p = 1; p <= totalPages; p++) {
+    doc.setPage(p);
+    doc.setFontSize(7.2);
+    doc.setTextColor(100, 116, 139);
+    doc.text(
+      `Curriculum Vitae dibuat dari data terverifikasi SimaPraktik HITS · SMKN 1 Kubutambahan · ${params.printedDate}`,
+      margin,
+      pageHeight - 7
+    );
+    doc.text(`Halaman ${p} / ${totalPages}`, pageWidth - margin, pageHeight - 7, {
+      align: 'right',
+    });
+  }
+
+  const slug = `${student.nis}-${student.name}`
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 60);
+  const filename = `cv-${slug || 'siswa-hits'}.pdf`;
+  doc.save(filename);
+  return filename;
+}
+
 
 

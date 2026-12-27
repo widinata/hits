@@ -11,6 +11,7 @@ import {
   MAX_JOURNAL_UNLOCK_COUNT,
   normalizeEditableTaskRole,
   normalizeHHmmInput,
+  sanitizeSelfieProofDataUrl,
 } from '../../domain/rules.ts';
 import type {
   AttendanceCorrection,
@@ -61,13 +62,17 @@ export async function performGpsCheckInDb(
   actor: User,
   input: {
     studentId: string;
-    lat: number;
-    lng: number;
-    accuracyMeters?: number;
+    lat?: number | null;
+    lng?: number | null;
+    accuracyMeters?: number | null;
     taskRole: string;
     qrCode?: string;
     attendanceType?: AttendanceType;
     externalTaskDetail?: string | null;
+    photoProofName?: string | null;
+    photoProofUrl?: string | null;
+    isOfflineFallback?: boolean;
+    gpsErrorFallback?: boolean;
     customTime?: string;
     isOfflineSync?: boolean;
     offlineRecordedDate?: string;
@@ -232,9 +237,24 @@ export async function performGpsCheckInDb(
       : input.customTime || nowHHmm();
     const hasShiftToday = Boolean(schedule ? !schedule.isHoliday : placement);
     const scheduledStart = schedule?.startTime ?? placement.checkInStart;
+    const hasCoords =
+      typeof input.lat === 'number' &&
+      Number.isFinite(input.lat) &&
+      typeof input.lng === 'number' &&
+      Number.isFinite(input.lng);
+    const selfieCheck = sanitizeSelfieProofDataUrl(input.photoProofUrl);
+    if (!selfieCheck.valid) {
+      return {
+        ok: false,
+        message: selfieCheck.error || 'Format foto selfie tidak valid.',
+      };
+    }
+    const cleanPhotoProofName = (input.photoProofName ?? '').trim() || (selfieCheck.normalized ? `selfie-${today}.jpg` : null);
+    const isOfflineMode = Boolean(input.isOfflineFallback) || Boolean(input.isOfflineSync);
+
     const evalRes = evaluateGpsCheckIn({
-      studentLat: input.lat,
-      studentLng: input.lng,
+      studentLat: hasCoords ? input.lat : null,
+      studentLng: hasCoords ? input.lng : null,
       locationLat: location.latitude,
       locationLng: location.longitude,
       radiusMeters: adminRadiusMeters,
@@ -250,6 +270,10 @@ export async function performGpsCheckInDb(
       expectedQrCode: location.dynamicQrCode,
       attendanceType,
       externalTaskDetail: cleanExternalDetail,
+      photoProofName: cleanPhotoProofName,
+      photoProofUrl: selfieCheck.normalized,
+      isOfflineFallback: isOfflineMode,
+      gpsErrorFallback: Boolean(input.gpsErrorFallback),
     });
 
     if (!evalRes.allowed) {
@@ -285,17 +309,23 @@ export async function performGpsCheckInDb(
       overtimeConfirmed: false,
       overtimeMinutes: null,
       overtimeNote: null,
-      checkInLat: input.lat,
-      checkInLng: input.lng,
-      checkInAccuracyMeters: input.accuracyMeters ?? 10,
-      distanceMeters: evalRes.distanceMeters,
-      deviceInfo: 'Web / Mobile Browser',
+      checkInLat: hasCoords ? input.lat : null,
+      checkInLng: hasCoords ? input.lng : null,
+      checkInAccuracyMeters: hasCoords ? (input.accuracyMeters ?? 10) : null,
+      distanceMeters: evalRes.distanceMeasured ? evalRes.distanceMeters : null,
+      deviceInfo: isOfflineMode ? 'Web / Mobile Browser (Offline)' : 'Web / Mobile Browser',
       qrVerified: isQrMatched,
-      photoProofName: null,
+      photoProofName: cleanPhotoProofName,
+      photoProofUrl: selfieCheck.normalized,
       attendanceStatus: evalRes.attendanceStatus,
       validationStatus: 'Menunggu validasi',
       incompleteWarning: false,
     });
+
+    const distanceSummary = evalRes.distanceMeasured
+      ? `${evalRes.distanceMeters}m dari titik pusat tempat praktik`
+      : 'GPS tidak tersedia (alternatif offline/GPS error)';
+    const selfieSummary = cleanPhotoProofName ? ` · Selfie: ${cleanPhotoProofName}` : '';
 
     await insertActivityLog(
       buildAuditEntry(actor, {
@@ -305,11 +335,13 @@ export async function performGpsCheckInDb(
         beforeData: null,
         afterData:
           attendanceType === 'tugas_luar'
-            ? `Status: Tugas Luar · Peran: ${cleanTaskRole} · Jam: ${nowTime} · Kegiatan: ${cleanExternalDetail}`
+            ? `Status: Tugas Luar · Peran: ${cleanTaskRole} · Jam: ${nowTime} · Jarak: ${distanceSummary} · Kegiatan: ${cleanExternalDetail}${selfieSummary}`
             : `Status: ${evalRes.attendanceStatus} · Peran Tugas: ${cleanTaskRole} · Jam: ${nowTime} · Jarak: ${evalRes.distanceMeters}m (batas ${adminRadiusMeters}m)`,
         reason:
           (attendanceType === 'tugas_luar'
-            ? 'Absensi Tugas Luar tanpa shift'
+            ? isOfflineMode || !evalRes.distanceMeasured
+              ? 'Absensi Tugas Luar (alternatif GPS error/offline dengan foto selfie)'
+              : 'Absensi Tugas Luar tanpa shift'
             : 'Absensi masuk sesuai jadwal praktik HITS') +
           (hasValidOfflineTime
             ? ` (Disinkronkan dari antrean offline, waktu perangkat ${nowTime})`
@@ -322,7 +354,7 @@ export async function performGpsCheckInDb(
       ok: true,
       message:
         attendanceType === 'tugas_luar'
-          ? `Absen Tugas Luar berhasil tercatat pukul ${nowTime} (${cleanTaskRole}). Menunggu validasi admin tempat praktik.`
+          ? `Absen Tugas Luar berhasil tercatat pukul ${nowTime} (${cleanTaskRole} · ${distanceSummary}${selfieSummary}). Menunggu validasi admin tempat praktik.`
           : `Absen masuk berhasil tercatat pukul ${nowTime} (${evalRes.attendanceStatus} · Tugas: ${cleanTaskRole}, jarak ${evalRes.distanceMeters}m/${adminRadiusMeters}m). Menunggu validasi admin tempat praktik.`,
     };
   } catch (error) {
