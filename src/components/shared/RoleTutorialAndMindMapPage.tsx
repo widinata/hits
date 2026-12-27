@@ -1,11 +1,18 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
+  ArrowDown,
   ArrowRight,
   BookOpenCheck,
   CheckCircle2,
+  ChevronDown,
   Compass,
+  Flag,
+  GitBranch,
+  HelpCircle,
   Lightbulb,
   Network,
+  Play,
   Printer,
   RotateCcw,
   Search,
@@ -14,7 +21,13 @@ import {
   Users,
   GraduationCap,
 } from 'lucide-react';
-import { ROLE_GUIDES } from '../../data/roleGuidesData';
+import {
+  COMMON_FAQS,
+  FAQ_CATEGORIES,
+  ROLE_GUIDES,
+  type FaqCategory,
+  type FlowchartNodeType,
+} from '../../data/roleGuidesData';
 import type { RoleCode } from '../../domain/types';
 import { BalineseBrandLockup, BalineseOrnamentDivider } from './BalineseBrandLockup';
 
@@ -23,6 +36,47 @@ const ROLE_ICON_MAP: Record<RoleCode, React.ComponentType<{ className?: string }
   admin_industri: UserCheck,
   guru: Users,
   super_admin: Shield,
+};
+
+const FLOW_NODE_META: Record<
+  FlowchartNodeType,
+  {
+    badge: string;
+    containerClass: string;
+    badgeClass: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }
+> = {
+  start: {
+    badge: 'Mulai',
+    containerClass: 'bg-[#112238] text-white border-[#112238]',
+    badgeClass: 'bg-[#F2D58B] text-[#112238]',
+    icon: Play,
+  },
+  action: {
+    badge: 'Proses',
+    containerClass: 'bg-white text-slate-900 border-[#D8CEBC]',
+    badgeClass: 'bg-blue-50 text-blue-800 border border-blue-200',
+    icon: ArrowRight,
+  },
+  decision: {
+    badge: 'Keputusan',
+    containerClass: 'bg-amber-50/80 text-slate-900 border-amber-300',
+    badgeClass: 'bg-amber-200/80 text-amber-950',
+    icon: GitBranch,
+  },
+  warning: {
+    badge: 'Peringatan',
+    containerClass: 'bg-rose-50/80 text-slate-900 border-rose-300',
+    badgeClass: 'bg-rose-200/80 text-rose-950',
+    icon: AlertTriangle,
+  },
+  end: {
+    badge: 'Selesai',
+    containerClass: 'bg-emerald-50 text-emerald-950 border-emerald-400',
+    badgeClass: 'bg-emerald-700 text-white',
+    icon: Flag,
+  },
 };
 
 export const RoleTutorialAndMindMapPage: React.FC<{
@@ -34,14 +88,25 @@ export const RoleTutorialAndMindMapPage: React.FC<{
   const [selectedBranchId, setSelectedBranchId] = useState<string>(
     ROLE_GUIDES[defaultRole].branches[0]?.id ?? ''
   );
+  const [selectedFlowchartId, setSelectedFlowchartId] = useState<string>(
+    ROLE_GUIDES[defaultRole].flowcharts[0]?.id ?? ''
+  );
   const [tutorialQuery, setTutorialQuery] = useState('');
   const [checkedSteps, setCheckedSteps] = useState<Record<string, boolean>>({});
+  const [faqQuery, setFaqQuery] = useState('');
+  const [faqCategory, setFaqCategory] = useState<FaqCategory | 'Semua'>('Semua');
+  const [faqOnlyRole, setFaqOnlyRole] = useState(false);
+  const [openFaqIds, setOpenFaqIds] = useState<Record<string, boolean>>({
+    'faq-lupa-password': true,
+    'faq-pindah-tempat-jurnal': true,
+  });
 
-  const checklistStorageKey = (role: RoleCode) => `simapraktik:onboarding-checklist:v1:${role}`;
+  const checklistStorageKey = (role: RoleCode) => `simapraktik:onboarding-checklist:v2:${role}`;
 
   useEffect(() => {
     setSelectedRole(defaultRole);
     setSelectedBranchId(ROLE_GUIDES[defaultRole].branches[0]?.id ?? '');
+    setSelectedFlowchartId(ROLE_GUIDES[defaultRole].flowcharts[0]?.id ?? '');
     setTutorialQuery('');
   }, [defaultRole]);
 
@@ -81,11 +146,18 @@ export const RoleTutorialAndMindMapPage: React.FC<{
     }
   };
 
+  const toggleFaq = (id: string) => {
+    setOpenFaqIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
   const guide = ROLE_GUIDES[selectedRole];
   const canNavigateInRole = Boolean(onNavigateTab && activeUserRole === selectedRole);
   const activeBranch =
     guide.branches.find((b) => b.id === selectedBranchId) ?? guide.branches[0];
+  const activeFlowchart =
+    guide.flowcharts.find((f) => f.id === selectedFlowchartId) ?? guide.flowcharts[0];
   const completedCount = guide.tutorials.filter((t) => checkedSteps[String(t.stepNumber)]).length;
+
   const tq = tutorialQuery.trim().toLowerCase();
   const filteredTutorials = tq
     ? guide.tutorials.filter((step) =>
@@ -95,10 +167,28 @@ export const RoleTutorialAndMindMapPage: React.FC<{
       )
     : guide.tutorials;
 
+  const filteredFaqs = useMemo(() => {
+    const q = faqQuery.trim().toLowerCase();
+    return COMMON_FAQS.filter((item) => {
+      if (faqCategory !== 'Semua' && item.category !== faqCategory) return false;
+      if (faqOnlyRole && !item.roles.includes(selectedRole)) return false;
+      if (!q) return true;
+      return `${item.category} ${item.question} ${item.answer.join(' ')} ${item.highlightTip ?? ''}`
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [faqCategory, faqOnlyRole, faqQuery, selectedRole]);
+
   const handleSelectRole = (role: RoleCode) => {
     setSelectedRole(role);
     setSelectedBranchId(ROLE_GUIDES[role].branches[0]?.id ?? '');
+    setSelectedFlowchartId(ROLE_GUIDES[role].flowcharts[0]?.id ?? '');
     setTutorialQuery('');
+  };
+
+  const scrollToSection = (id: string) => {
+    const el = document.getElementById(id);
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
   return (
@@ -114,31 +204,30 @@ export const RoleTutorialAndMindMapPage: React.FC<{
           <div>
             <div className="flex items-center gap-2 text-xs font-semibold text-[#9A6B16]">
               <Compass className="w-4 h-4" aria-hidden="true" />
-              <span>Pusat Dokumentasi &amp; Alur Kerja · SMK Negeri 1 Kubutambahan</span>
+              <span>Pusat Dokumentasi, Diagram Alir &amp; QnA · SMK Negeri 1 Kubutambahan</span>
             </div>
             <h1 className="text-xl sm:text-2xl font-bold text-[#112238] mt-1">
-              Tutorial &amp; Mind Map Setiap Peran
+              Tutorial, Diagram Alir &amp; QnA Setiap Peran
             </h1>
             <p className="text-xs sm:text-sm text-slate-600 mt-1 max-w-2xl">
-              Peta alur kerja visual (Mind Map) dan panduan langkah demi langkah penggunaan
-              SimaPraktik Program HITS untuk Siswa, Mentor Industri, Guru Pembimbing, dan
-              Super Admin.
+              Peta konsep (Mind Map), diagram alir proses tiap fitur, panduan langkah demi langkah,
+              serta tanya jawab (QnA) prosedur penting SimaPraktik Program HITS.
             </p>
           </div>
           <button
             type="button"
             onClick={() => window.print()}
-            className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-[#112238] hover:bg-[#1B3352] rounded-lg self-start lg:self-center shrink-0 min-h-[40px] print:hidden"
+            className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-[#112238] hover:bg-[#1B3352] rounded-lg self-start lg:self-center shrink-0 min-h-[40px] cursor-pointer print:hidden"
           >
             <Printer className="w-3.5 h-3.5 text-[#E6C77A]" aria-hidden="true" />
-            Cetak Panduan &amp; Mind Map
+            Cetak Panduan &amp; Diagram
           </button>
         </div>
 
         {/* Role Selector Tabs */}
         <div
           role="tablist"
-          aria-label="Pilih peran untuk tutorial dan mind map"
+          aria-label="Pilih peran untuk tutorial dan diagram alir"
           className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 print:hidden"
         >
           {(['siswa', 'admin_industri', 'guru', 'super_admin'] as RoleCode[]).map(
@@ -153,7 +242,7 @@ export const RoleTutorialAndMindMapPage: React.FC<{
                   role="tab"
                   aria-selected={isSelected}
                   onClick={() => handleSelectRole(roleKey)}
-                  className={`flex items-center gap-2.5 px-3.5 py-3 rounded-xl text-left border transition-colors min-h-[54px] ${
+                  className={`flex items-center gap-2.5 px-3.5 py-3 rounded-xl text-left border transition-colors min-h-[54px] cursor-pointer ${
                     isSelected
                       ? 'bg-[#112238] text-white border-[#112238] shadow-xs'
                       : 'bg-[#FAF8F4] text-[#112238] border-[#E7E0D3] hover:bg-[#F3ECE0]'
@@ -182,7 +271,7 @@ export const RoleTutorialAndMindMapPage: React.FC<{
           )}
         </div>
 
-        {/* Active Role Summary Banner */}
+        {/* Active Role Summary Banner + Quick Jump Navigation */}
         <div className="rounded-xl bg-[#FAF8F4] border border-[#E7E0D3] p-4 space-y-3">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
             <div>
@@ -210,6 +299,7 @@ export const RoleTutorialAndMindMapPage: React.FC<{
               )}
             </div>
           </div>
+
           <div className="h-1.5 bg-[#E7E0D3] rounded-full overflow-hidden">
             <div
               className="h-full bg-emerald-600 rounded-full transition-all"
@@ -222,11 +312,36 @@ export const RoleTutorialAndMindMapPage: React.FC<{
               }}
             />
           </div>
+
+          <div className="flex flex-wrap gap-2 pt-1 print:hidden">
+            {[
+              { id: 'sec-mindmap', label: 'Mind Map', icon: Network },
+              { id: 'sec-flowchart', label: `Diagram Alir (${guide.flowcharts.length})`, icon: GitBranch },
+              { id: 'sec-tutorial', label: `Tutorial (${guide.tutorials.length})`, icon: BookOpenCheck },
+              { id: 'sec-qna', label: `QnA Prosedur (${COMMON_FAQS.length})`, icon: HelpCircle },
+            ].map((item) => {
+              const Icon = item.icon;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => scrollToSection(item.id)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#112238] bg-white border border-[#D8CEBC] hover:bg-[#F3ECE0] rounded-lg cursor-pointer transition-colors"
+                >
+                  <Icon className="w-3.5 h-3.5 text-[#9A6B16]" aria-hidden="true" />
+                  {item.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
       </section>
 
       {/* SECTION 1: INTERACTIVE VISUAL MIND MAP */}
-      <section className="bg-white border border-[#E7E0D3] rounded-2xl p-5 sm:p-6 space-y-5">
+      <section
+        id="sec-mindmap"
+        className="scroll-mt-20 bg-white border border-[#E7E0D3] rounded-2xl p-5 sm:p-6 space-y-5"
+      >
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Network className="w-4 h-4 text-[#B6862C]" aria-hidden="true" />
@@ -252,7 +367,7 @@ export const RoleTutorialAndMindMapPage: React.FC<{
                     key={branch.id}
                     type="button"
                     onClick={() => setSelectedBranchId(branch.id)}
-                    className={`w-full text-left rounded-xl p-4 border transition-all bg-white ${
+                    className={`w-full text-left rounded-xl p-4 border transition-all bg-white cursor-pointer ${
                       isActive
                         ? 'border-[#112238] ring-2 ring-[#C99A3B]/45 shadow-sm'
                         : 'border-[#E7E0D3] hover:border-[#C99A3B]'
@@ -324,7 +439,7 @@ export const RoleTutorialAndMindMapPage: React.FC<{
                   <button
                     type="button"
                     onClick={() => onNavigateTab?.(activeBranch.targetTab)}
-                    className="mt-3 w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#112238] bg-[#F2D58B] hover:bg-[#E6C77A] rounded-lg transition-colors"
+                    className="mt-3 w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#112238] bg-[#F2D58B] hover:bg-[#E6C77A] rounded-lg transition-colors cursor-pointer"
                   >
                     Buka Cabang Terpilih
                     <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
@@ -358,7 +473,7 @@ export const RoleTutorialAndMindMapPage: React.FC<{
                     key={branch.id}
                     type="button"
                     onClick={() => setSelectedBranchId(branch.id)}
-                    className={`w-full text-left rounded-xl p-4 border transition-all bg-white ${
+                    className={`w-full text-left rounded-xl p-4 border transition-all bg-white cursor-pointer ${
                       isActive
                         ? 'border-[#112238] ring-2 ring-[#C99A3B]/45 shadow-sm'
                         : 'border-[#E7E0D3] hover:border-[#C99A3B]'
@@ -398,8 +513,155 @@ export const RoleTutorialAndMindMapPage: React.FC<{
         </div>
       </section>
 
-      {/* SECTION 2: STEP-BY-STEP ROLE TUTORIAL */}
-      <section className="bg-white border border-[#E7E0D3] rounded-2xl p-5 sm:p-6 space-y-5">
+      {/* SECTION 2: INTERACTIVE PROCESS FLOWCHARTS */}
+      <section
+        id="sec-flowchart"
+        className="scroll-mt-20 bg-white border border-[#E7E0D3] rounded-2xl p-5 sm:p-6 space-y-5"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <GitBranch className="w-4 h-4 text-[#B6862C]" aria-hidden="true" />
+            <h2 className="text-base font-bold text-[#112238]">
+              Diagram Alir Proses Tiap Fitur — {guide.shortTitle}
+            </h2>
+          </div>
+          <span className="text-xs text-slate-600">
+            Pilih fitur untuk melihat alur Mulai, Keputusan (Ya/Tidak), Peringatan &amp; Selesai
+          </span>
+        </div>
+
+        {/* Flowchart selector buttons */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-2.5 print:hidden">
+          {guide.flowcharts.map((fc, idx) => {
+            const isSelected = activeFlowchart?.id === fc.id;
+            return (
+              <button
+                key={fc.id}
+                type="button"
+                onClick={() => setSelectedFlowchartId(fc.id)}
+                className={`text-left p-3 rounded-xl border transition-all cursor-pointer ${
+                  isSelected
+                    ? 'bg-[#112238] text-white border-[#112238] shadow-xs'
+                    : 'bg-[#FAF8F4] text-[#112238] border-[#E7E0D3] hover:border-[#C99A3B]'
+                }`}
+              >
+                <div
+                  className={`text-[10px] font-mono font-semibold uppercase ${
+                    isSelected ? 'text-[#F2D58B]' : 'text-slate-500'
+                  }`}
+                >
+                  Alur {idx + 1} · {fc.steps.length} tahap
+                </div>
+                <div className="text-xs font-bold mt-0.5 leading-snug">{fc.title}</div>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Active Flowchart Diagram Canvas (all flowcharts render on print) */}
+        <div className="space-y-6">
+          {guide.flowcharts.map((fc) => {
+            const isShownOnScreen = activeFlowchart?.id === fc.id;
+            return (
+              <div
+                key={fc.id}
+                className={`${
+                  isShownOnScreen ? 'block' : 'hidden print:block'
+                } rounded-2xl bg-[#FAF8F4] border border-[#E7E0D3] p-4 sm:p-6 space-y-4`}
+              >
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#E7E0D3] pb-3">
+                  <div>
+                    <h3
+                      className="text-sm sm:text-base font-bold"
+                      style={{ color: fc.accentHex }}
+                    >
+                      {fc.title}
+                    </h3>
+                    <p className="text-xs text-slate-600 mt-0.5">{fc.subtitle}</p>
+                  </div>
+                  {canNavigateInRole && (
+                    <button
+                      type="button"
+                      onClick={() => onNavigateTab?.(fc.targetTab)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#112238] bg-white border border-[#D8CEBC] hover:bg-[#F2EDE2] rounded-lg self-start sm:self-center shrink-0 cursor-pointer print:hidden"
+                    >
+                      <span>{fc.targetLabel}</span>
+                      <ArrowRight className="w-3.5 h-3.5 text-[#9A6B16]" aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+
+                {/* Vertical Connected Flowchart */}
+                <div className="max-w-2xl mx-auto flex flex-col items-stretch">
+                  {fc.steps.map((node, stepIdx) => {
+                    const meta = FLOW_NODE_META[node.type];
+                    const NodeIcon = meta.icon;
+                    const isLast = stepIdx === fc.steps.length - 1;
+                    return (
+                      <div key={node.id} className="flex flex-col items-center">
+                        <div
+                          className={`w-full rounded-xl border-2 p-4 shadow-2xs transition-shadow ${meta.containerClass}`}
+                        >
+                          <div className="flex items-start gap-3">
+                            <div
+                              className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-bold uppercase tracking-wide shrink-0 ${meta.badgeClass}`}
+                            >
+                              <NodeIcon className="w-3 h-3" aria-hidden="true" />
+                              {meta.badge}
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <h4 className="text-xs sm:text-sm font-bold leading-snug">
+                                {stepIdx + 1}. {node.title}
+                              </h4>
+                              <p
+                                className={`text-xs mt-1 leading-relaxed ${
+                                  node.type === 'start' ? 'text-slate-200' : 'text-slate-700'
+                                }`}
+                              >
+                                {node.detail}
+                              </p>
+                              {node.type === 'decision' && (node.yesLabel || node.noLabel) && (
+                                <div className="mt-2.5 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                  {node.yesLabel && (
+                                    <div className="rounded-lg bg-emerald-50 border border-emerald-200 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-900">
+                                      {node.yesLabel}
+                                    </div>
+                                  )}
+                                  {node.noLabel && (
+                                    <div className="rounded-lg bg-amber-100/80 border border-amber-300 px-2.5 py-1.5 text-[11px] font-semibold text-amber-950">
+                                      {node.noLabel}
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        {!isLast && (
+                          <div
+                            className="flex flex-col items-center py-1 text-[#9A6B16]"
+                            aria-hidden="true"
+                          >
+                            <div className="w-0.5 h-3 bg-[#C99A3B]" />
+                            <ArrowDown className="w-4 h-4 -mt-1" />
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* SECTION 3: STEP-BY-STEP ROLE TUTORIAL */}
+      <section
+        id="sec-tutorial"
+        className="scroll-mt-20 bg-white border border-[#E7E0D3] rounded-2xl p-5 sm:p-6 space-y-5"
+      >
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <BookOpenCheck className="w-4 h-4 text-[#B6862C]" aria-hidden="true" />
@@ -439,93 +701,256 @@ export const RoleTutorialAndMindMapPage: React.FC<{
             filteredTutorials.map((step) => {
               const isDone = Boolean(checkedSteps[String(step.stepNumber)]);
               return (
-            <article
-              key={step.stepNumber}
-              className={`rounded-xl border p-4 sm:p-5 space-y-3 transition-colors ${
-                isDone
-                  ? 'border-emerald-300 bg-emerald-50/40'
-                  : 'border-[#E7E0D3] bg-[#FAF8F4]/70'
-              }`}
-            >
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <div className="flex items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={() => toggleStepDone(step.stepNumber)}
-                    aria-pressed={isDone}
-                    title={isDone ? 'Tandai belum dipelajari' : 'Tandai sudah dipahami'}
-                    className={`w-8 h-8 rounded-lg font-mono text-xs font-bold flex items-center justify-center shrink-0 tabular-nums cursor-pointer transition-colors ${
-                      isDone
-                        ? 'bg-emerald-700 text-white'
-                        : 'bg-[#112238] text-[#F2D58B] hover:bg-[#1B3352]'
-                    }`}
-                  >
-                    {isDone ? '✓' : String(step.stepNumber).padStart(2, '0')}
-                  </button>
-                  <div>
-                    <h3 className="text-sm sm:text-base font-bold text-[#112238]">
-                      {step.title}
-                    </h3>
-                    <p className="text-xs text-slate-600">{step.summary}</p>
+                <article
+                  key={step.stepNumber}
+                  className={`rounded-xl border p-4 sm:p-5 space-y-3 transition-colors ${
+                    isDone
+                      ? 'border-emerald-300 bg-emerald-50/40'
+                      : 'border-[#E7E0D3] bg-[#FAF8F4]/70'
+                  }`}
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="flex items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => toggleStepDone(step.stepNumber)}
+                        aria-pressed={isDone}
+                        title={isDone ? 'Tandai belum dipelajari' : 'Tandai sudah dipahami'}
+                        className={`w-8 h-8 rounded-lg font-mono text-xs font-bold flex items-center justify-center shrink-0 tabular-nums cursor-pointer transition-colors ${
+                          isDone
+                            ? 'bg-emerald-700 text-white'
+                            : 'bg-[#112238] text-[#F2D58B] hover:bg-[#1B3352]'
+                        }`}
+                      >
+                        {isDone ? '✓' : String(step.stepNumber).padStart(2, '0')}
+                      </button>
+                      <div>
+                        <h3 className="text-sm sm:text-base font-bold text-[#112238]">
+                          {step.title}
+                        </h3>
+                        <p className="text-xs text-slate-600">{step.summary}</p>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 self-start sm:self-center shrink-0 print:hidden">
+                      <button
+                        type="button"
+                        onClick={() => toggleStepDone(step.stepNumber)}
+                        className={`px-2.5 py-1.5 text-[11px] font-semibold rounded-lg border cursor-pointer ${
+                          isDone
+                            ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
+                            : 'bg-white text-slate-600 border-[#D8CEBC] hover:bg-slate-50'
+                        }`}
+                      >
+                        {isDone ? 'Sudah Dipahami' : 'Tandai Selesai'}
+                      </button>
+                      {canNavigateInRole && (
+                        <button
+                          type="button"
+                          onClick={() => onNavigateTab?.(step.targetTab)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#112238] bg-white border border-[#D8CEBC] hover:bg-[#F2EDE2] rounded-lg self-start sm:self-center shrink-0 cursor-pointer print:hidden"
+                        >
+                          <span>{step.targetLabel}</span>
+                          <ArrowRight className="w-3.5 h-3.5 text-[#9A6B16]" aria-hidden="true" />
+                        </button>
+                      )}
+                    </div>
                   </div>
-                </div>
-                <div className="flex flex-wrap items-center gap-2 self-start sm:self-center shrink-0 print:hidden">
-                  <button
-                    type="button"
-                    onClick={() => toggleStepDone(step.stepNumber)}
-                    className={`px-2.5 py-1.5 text-[11px] font-semibold rounded-lg border cursor-pointer ${
-                      isDone
-                        ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
-                        : 'bg-white text-slate-600 border-[#D8CEBC] hover:bg-slate-50'
-                    }`}
-                  >
-                    {isDone ? 'Sudah Dipahami' : 'Tandai Selesai'}
-                  </button>
-                {canNavigateInRole && (
-                  <button
-                    type="button"
-                    onClick={() => onNavigateTab?.(step.targetTab)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#112238] bg-white border border-[#D8CEBC] hover:bg-[#F2EDE2] rounded-lg self-start sm:self-center shrink-0 print:hidden"
-                  >
-                    <span>{step.targetLabel}</span>
-                    <ArrowRight className="w-3.5 h-3.5 text-[#9A6B16]" aria-hidden="true" />
-                  </button>
-                )}
-                </div>
-              </div>
 
-              <ul className="space-y-1.5 pl-1">
-                {step.details.map((line) => (
-                  <li
-                    key={line}
-                    className="flex items-start gap-2 text-xs sm:text-sm text-slate-800 leading-relaxed"
-                  >
-                    <CheckCircle2
-                      className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5"
+                  <ul className="space-y-1.5 pl-1">
+                    {step.details.map((line) => (
+                      <li
+                        key={line}
+                        className="flex items-start gap-2 text-xs sm:text-sm text-slate-800 leading-relaxed"
+                      >
+                        <CheckCircle2
+                          className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5"
+                          aria-hidden="true"
+                        />
+                        <span>{line}</span>
+                      </li>
+                    ))}
+                  </ul>
+
+                  <div className="flex items-start gap-2 rounded-lg bg-white border border-[#E7E0D3] px-3.5 py-2.5 text-xs text-slate-700">
+                    <Lightbulb
+                      className="w-4 h-4 text-[#B6862C] shrink-0 mt-0.5"
                       aria-hidden="true"
                     />
-                    <span>{line}</span>
-                  </li>
-                ))}
-              </ul>
-
-              <div className="flex items-start gap-2 rounded-lg bg-white border border-[#E7E0D3] px-3.5 py-2.5 text-xs text-slate-700">
-                <Lightbulb
-                  className="w-4 h-4 text-[#B6862C] shrink-0 mt-0.5"
-                  aria-hidden="true"
-                />
-                <span>
-                  <span className="font-semibold text-[#112238]">Tips:</span> {step.tip}
-                </span>
-              </div>
-            </article>
+                    <span>
+                      <span className="font-semibold text-[#112238]">Tips:</span> {step.tip}
+                    </span>
+                  </div>
+                </article>
               );
             })
           )}
         </div>
       </section>
 
-      {/* SECTION 3: TRIANGLE INTEGRATION OVERVIEW */}
+      {/* SECTION 4: QnA / FAQ PROSEDUR PENTING */}
+      <section
+        id="sec-qna"
+        className="scroll-mt-20 bg-white border border-[#E7E0D3] rounded-2xl p-5 sm:p-6 space-y-5"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2">
+              <HelpCircle className="w-4 h-4 text-[#B6862C]" aria-hidden="true" />
+              <h2 className="text-base font-bold text-[#112238]">
+                QnA / Tanya Jawab Prosedur Penting
+              </h2>
+            </div>
+            <p className="text-xs text-slate-600 mt-0.5">
+              Jawaban singkat untuk prosedur yang sering membingungkan: lupa password, pindah tempat,
+              jadwal shift Excel, GPS error/offline, jurnal 5 hari, validasi, dan penilaian.
+            </p>
+          </div>
+          <div className="relative w-full sm:w-64 print:hidden">
+            <Search
+              className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              value={faqQuery}
+              onChange={(e) => setFaqQuery(e.target.value)}
+              placeholder="Cari pertanyaan (cth: lupa sandi)..."
+              aria-label="Cari pertanyaan QnA"
+              className="w-full pl-8 pr-3 py-1.5 text-xs bg-[#FAF8F4] border border-[#D8CEBC] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#C99A3B]"
+            />
+          </div>
+        </div>
+
+        {/* Category Filter & Role Filter */}
+        <div className="flex flex-wrap items-center justify-between gap-2 print:hidden">
+          <div className="flex flex-wrap gap-1.5">
+            {(['Semua', ...FAQ_CATEGORIES] as Array<FaqCategory | 'Semua'>).map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setFaqCategory(cat)}
+                className={`px-2.5 py-1.5 text-xs font-semibold rounded-lg border cursor-pointer transition-colors ${
+                  faqCategory === cat
+                    ? 'bg-[#112238] text-white border-[#112238]'
+                    : 'bg-[#FAF8F4] text-slate-700 border-[#D8CEBC] hover:bg-[#F3ECE0]'
+                }`}
+              >
+                {cat}
+              </button>
+            ))}
+          </div>
+          <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={faqOnlyRole}
+              onChange={(e) => setFaqOnlyRole(e.target.checked)}
+              className="rounded border-slate-300"
+            />
+            Relevan untuk {guide.shortTitle}
+          </label>
+        </div>
+
+        {/* Accordion List */}
+        <div className="space-y-2.5">
+          {filteredFaqs.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-[#D8CEBC] p-6 text-center space-y-2">
+              <p className="text-sm font-semibold text-[#112238]">
+                Pertanyaan QnA tidak ditemukan.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setFaqQuery('');
+                  setFaqCategory('Semua');
+                  setFaqOnlyRole(false);
+                }}
+                className="px-3 py-1.5 text-xs font-semibold text-white bg-[#112238] rounded-lg cursor-pointer"
+              >
+                Reset Filter QnA
+              </button>
+            </div>
+          ) : (
+            filteredFaqs.map((faq) => {
+              const isOpen = Boolean(openFaqIds[faq.id]);
+              const targetTab = canNavigateInRole ? faq.targetTabByRole?.[selectedRole] : undefined;
+              return (
+                <div
+                  key={faq.id}
+                  className="rounded-xl border border-[#E7E0D3] bg-[#FAF8F4]/70 overflow-hidden"
+                >
+                  <button
+                    type="button"
+                    aria-expanded={isOpen}
+                    onClick={() => toggleFaq(faq.id)}
+                    className="w-full px-4 py-3.5 text-left flex items-start justify-between gap-3 hover:bg-[#F3ECE0]/60 transition-colors cursor-pointer"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <span className="inline-block text-[10px] font-bold uppercase tracking-wide text-[#9A6B16] mb-1">
+                        {faq.category}
+                      </span>
+                      <div className="text-xs sm:text-sm font-bold text-[#112238] leading-snug">
+                        {faq.question}
+                      </div>
+                    </div>
+                    <ChevronDown
+                      className={`w-4 h-4 text-slate-500 shrink-0 mt-1 transition-transform ${
+                        isOpen ? 'rotate-180' : ''
+                      }`}
+                      aria-hidden="true"
+                    />
+                  </button>
+
+                  <div
+                    className={`${
+                      isOpen ? 'block' : 'hidden print:block'
+                    } px-4 pb-4 pt-1 border-t border-[#E7E0D3] bg-white space-y-2.5`}
+                  >
+                    <ul className="space-y-1.5 text-xs sm:text-sm text-slate-800 leading-relaxed">
+                      {faq.answer.map((line) => (
+                        <li key={line} className="flex items-start gap-2">
+                          <CheckCircle2
+                            className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5"
+                            aria-hidden="true"
+                          />
+                          <span>{line}</span>
+                        </li>
+                      ))}
+                    </ul>
+
+                    {faq.highlightTip && (
+                      <div className="flex items-start gap-2 rounded-lg bg-[#FAF8F4] border border-[#E7E0D3] px-3 py-2 text-xs text-slate-700">
+                        <Lightbulb
+                          className="w-4 h-4 text-[#B6862C] shrink-0 mt-0.5"
+                          aria-hidden="true"
+                        />
+                        <span>
+                          <span className="font-semibold text-[#112238]">Catatan:</span>{' '}
+                          {faq.highlightTip}
+                        </span>
+                      </div>
+                    )}
+
+                    {targetTab && (
+                      <div className="pt-1 print:hidden">
+                        <button
+                          type="button"
+                          onClick={() => onNavigateTab?.(targetTab)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#112238] bg-[#FAF8F4] border border-[#D8CEBC] hover:bg-[#F2EDE2] rounded-lg cursor-pointer"
+                        >
+                          <span>Buka menu terkait</span>
+                          <ArrowRight className="w-3.5 h-3.5 text-[#9A6B16]" aria-hidden="true" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      </section>
+
+      {/* SECTION 5: TRIANGLE INTEGRATION OVERVIEW */}
       <section className="bg-[#112238] text-slate-100 rounded-2xl p-5 sm:p-6 border border-[#1E3554]">
         <h2 className="text-sm font-bold text-[#F2D58B]">
           Siklus Integrasi Program HITS v1.4 (Triangle System)
@@ -534,25 +959,31 @@ export const RoleTutorialAndMindMapPage: React.FC<{
           <div className="rounded-xl bg-[#182E4B] border border-[#274368] p-3.5">
             <div className="font-bold text-white">1. Siswa Praktik</div>
             <p className="text-slate-300 mt-1 leading-relaxed">
-              Check-in/out GPS &amp; QR (06:00–24:00, maks. 250 m), jurnal periode 5 hari sejak absen pertama, dan koordinasi pembimbing.
+              Login NIS/email (wajib ganti sandi default), lengkapi CV, absen GPS/QR (atau Tugas
+              Luar + selfie bila GPS error/offline), dan isi jurnal setelah 5x praktik / hari ke-5
+              (wajib tutup jurnal bila pindah lokasi).
             </p>
           </div>
           <div className="rounded-xl bg-[#182E4B] border border-[#274368] p-3.5">
             <div className="font-bold text-white">2. Admin Tempat Praktik</div>
             <p className="text-slate-300 mt-1 leading-relaxed">
-              Kelola profil lokasi &amp; Google View, validasi absensi/jurnal tahap 1, nilai kompetensi 1–5, dan buka kunci absen (maks. 3x).
+              Susun jadwal shift Excel (termasuk Bulan Berikutnya), pantau notifikasi kuning &amp;
+              warna peringatan matriks, validasi absensi/jurnal tahap 1, nilai 1–5, dan buka kunci
+              absen (maks. 3x).
             </p>
           </div>
           <div className="rounded-xl bg-[#182E4B] border border-[#274368] p-3.5">
             <div className="font-bold text-white">3. Guru Pembimbing</div>
             <p className="text-slate-300 mt-1 leading-relaxed">
-              Tempatkan siswa bimbingan, isi jurnal kunjungan &amp; observasi 1–5, validasi pasca-industri, tangani warning, dan buka kunci 3x.
+              Tempatkan siswa, pantau sorotan nama &amp; notifikasi kuning, isi kunjungan + rubrik
+              1–5, validasi tahap 2 pasca-industri, kelola warning, dan cetak portofolio.
             </p>
           </div>
           <div className="rounded-xl bg-[#182E4B] border border-[#274368] p-3.5">
             <div className="font-bold text-white">4. Super Admin Sekolah</div>
             <p className="text-slate-300 mt-1 leading-relaxed">
-              Kelola akun, master lokasi &amp; Google View, audit seluruh perubahan data, simulasi peran uji coba, dan backup tahunan.
+              Approval &amp; reset lupa password (ke hits2026), master lokasi/penempatan/jadwal
+              Excel lintas bulan, audit setiap edit data asli, simulasi peran, dan backup tahunan.
             </p>
           </div>
         </div>

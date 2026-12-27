@@ -281,7 +281,7 @@ export const AuthGate: React.FC = () => {
             Pendaftaran baru langsung masuk antrean persetujuan Super Admin
             sekolah untuk verifikasi dan aktivasi akun resmi. Panduan lengkap{' '}
             <span className="text-[#F2D58B] font-medium">
-              Tutorial &amp; Mind Map
+              Tutorial, Diagram Alir &amp; QnA
             </span>{' '}
             tersedia di dalam masing-masing akun setelah masuk.
           </div>
@@ -379,6 +379,9 @@ export const AuthGate: React.FC = () => {
                     placeholder="Masukkan kata sandi"
                     className="w-full px-3.5 py-2.5 text-sm border border-[#D8CEBC] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#B6862C]"
                   />
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    Lupa kata sandi? Hubungi Super Admin sekolah untuk reset ke sandi sementara, lalu ganti saat masuk.
+                  </p>
                 </div>
                 <button
                   type="submit"
