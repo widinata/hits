@@ -99,7 +99,10 @@ test('COMMON_FAQS covers every category, uses valid target tabs, and removes out
 
   // Ensure outdated rule phrase and hardcoded hours/radius are gone across guides and FAQs
   const serialized = JSON.stringify({ ROLE_GUIDES, COMMON_FAQS }).toLowerCase();
-  assert.ok(!serialized.includes('sejak absen pertama'), 'Must not mention outdated "sejak absen pertama" rule');
+  assert.ok(!serialized.includes('wajib diisi setelah absensi pertama'), 'Must not mention old 1st-day journal requirement');
+  assert.ok(serialized.includes('5 hari setelah absensi pertama'), 'Should explain 5 days after first attendance rule');
+  assert.ok(serialized.includes('tidak dihitung'), 'Should state that scheduled holidays are excluded');
+  assert.ok(serialized.includes('sekaligus'), 'Should document combined journal + 5-day attendance validation');
   assert.ok(!serialized.includes('06:00–24:00') && !serialized.includes('06:00-24:00'), 'Must use shift start/end wording instead of fixed 06:00–24:00');
   assert.ok(!/\b250\s*(?:m|meter)\b/.test(serialized), 'Must reference admin-configured radius with max limit instead of hardcoded 250 m');
   assert.ok(serialized.includes('jam mulai/berakhir shift'), 'Should reference jam mulai/berakhir shift');

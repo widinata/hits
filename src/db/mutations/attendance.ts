@@ -149,7 +149,7 @@ export async function performGpsCheckInDb(
     }
 
     // Check 5-day journal completion + mandatory closing journal on location transfer + max 3x unlock bypass
-    const [stuAttRows, stuJournalRows, stuLeaveRows, allLocRows] = await Promise.all([
+    const [stuAttRows, stuJournalRows, stuLeaveRows, allLocRows, stuScheduleRows, stuPlacementRows] = await Promise.all([
       db
         .select()
         .from(attendanceRecords)
@@ -165,6 +165,14 @@ export async function performGpsCheckInDb(
       db
         .select({ id: practiceLocations.id, name: practiceLocations.name })
         .from(practiceLocations),
+      db
+        .select()
+        .from(schedules)
+        .where(eq(schedules.studentId, input.studentId)),
+      db
+        .select({ id: placements.id, locationId: placements.locationId })
+        .from(placements)
+        .where(eq(placements.studentId, input.studentId)),
     ]);
     const stuJournalIds = stuJournalRows.map((j) => j.id);
     const stuReviewRows =
@@ -204,6 +212,13 @@ export async function performGpsCheckInDb(
         letterType: l.letterType as LeaveOrSickRequest['letterType'],
         status: l.status as LeaveOrSickRequest['status'],
       })),
+      practiceSchedules: stuScheduleRows.map((s) => ({
+        studentId: s.studentId,
+        date: s.date,
+        isHoliday: s.isHoliday,
+        placementId: s.placementId,
+      })),
+      placements: stuPlacementRows,
       student: {
         journalUnlockCount: stuCheck.journalUnlockCount ?? 0,
         journalLockBypassDate: stuCheck.journalLockBypassDate ?? null,

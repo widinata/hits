@@ -2464,6 +2464,8 @@ export function buildRoleNotificationItems(params: {
         dailyJournals: data.dailyJournals,
         journalReviews: data.journalReviews,
         leaveRequests: data.leaveRequests,
+        practiceSchedules: data.schedules,
+        placements: data.placements,
         student: s,
         currentLocationId: activePlc?.locationId ?? null,
         practiceLocations: data.practiceLocations,
@@ -2676,6 +2678,48 @@ export function buildRoleNotificationItems(params: {
       (p) => p.locationId === locId && p.status === 'Menunggu Validasi Admin'
     );
 
+    if (pendingCorr.length > 0) {
+      items.push({
+        id: 'notif-ind-corr',
+        severity: 'high',
+        title: `${pendingCorr.length} Permintaan Koreksi Menunggu Persetujuan`,
+        detail: 'Segera verifikasi alasan lupa check-out atau kendala GPS/absensi yang diajukan siswa.',
+        targetTab: 'validasi',
+        dueBadge: 'Perlu Persetujuan',
+        highlightedStudents: uniqueHighlightedStudents(
+          pendingCorr
+            .map((c) => studentById.get(c.studentId))
+            .filter((s): s is Student => Boolean(s))
+            .map((s) => ({
+              studentId: s.id,
+              name: s.name,
+              className: s.className,
+              status: 'pending_validation' as const,
+            }))
+        ),
+      });
+    }
+    if (pendingLeave.length > 0) {
+      items.push({
+        id: 'notif-ind-leave',
+        severity: 'high',
+        title: `${pendingLeave.length} Pengajuan Izin / Sakit Menunggu Verifikasi`,
+        detail: 'Segera tinjau lampiran surat keterangan dan setujui atau tolak pengajuan izin/sakit siswa.',
+        targetTab: 'izin',
+        dueBadge: 'Perlu Verifikasi',
+        highlightedStudents: uniqueHighlightedStudents(
+          pendingLeave
+            .map((r) => studentById.get(r.studentId))
+            .filter((s): s is Student => Boolean(s))
+            .map((s) => ({
+              studentId: s.id,
+              name: s.name,
+              className: s.className,
+              status: 'pending_validation' as const,
+            }))
+        ),
+      });
+    }
     if (pendingPlacements.length > 0) {
       items.push({
         id: 'notif-ind-plc',
@@ -2791,25 +2835,6 @@ export function buildRoleNotificationItems(params: {
         highlightedStudents: noScheduleStudents,
       });
     }
-    if (pendingCorr.length > 0) {
-      items.push({
-        id: 'notif-ind-corr',
-        severity: 'medium',
-        title: `${pendingCorr.length} Pengajuan Koreksi Absensi`,
-        detail: 'Verifikasi alasan lupa check-out atau kendala GPS siswa.',
-        targetTab: 'validasi',
-        dueBadge: 'Verifikasi Koreksi',
-      });
-    }
-    if (pendingLeave.length > 0) {
-      items.push({
-        id: 'notif-ind-leave',
-        severity: 'info',
-        title: `${pendingLeave.length} Pengajuan Izin/Sakit Baru`,
-        detail: 'Tinjau lampiran surat keterangan dan setujui/tolak pengajuan.',
-        targetTab: 'izin',
-      });
-    }
     return finalize(items);
   }
 
@@ -2890,6 +2915,57 @@ export function buildRoleNotificationItems(params: {
       (l) => l.isFlagged && l.timestamp.startsWith(today)
     ).length;
 
+    const pendingCorrGuru = data.attendanceCorrections.filter(
+      (c) => myIds.has(c.studentId) && c.status === 'Waiting Verification'
+    );
+    const pendingLeaveGuru = data.leaveRequests.filter(
+      (r) =>
+        myIds.has(r.studentId) &&
+        (r.status === 'Waiting Verification' || r.status === 'Late Submission')
+    );
+
+    if (pendingCorrGuru.length > 0) {
+      items.push({
+        id: 'notif-guru-corr',
+        severity: 'high',
+        title: `${pendingCorrGuru.length} Permintaan Koreksi Menunggu Persetujuan`,
+        detail: 'Segera tinjau dan setujui/tolak permintaan koreksi absensi siswa bimbingan Anda.',
+        targetTab: 'rekap',
+        dueBadge: 'Perlu Persetujuan',
+        highlightedStudents: uniqueHighlightedStudents(
+          pendingCorrGuru
+            .map((c) => studentById.get(c.studentId))
+            .filter((s): s is Student => Boolean(s))
+            .map((s) => ({
+              studentId: s.id,
+              name: s.name,
+              className: s.className,
+              status: 'pending_validation' as const,
+            }))
+        ),
+      });
+    }
+    if (pendingLeaveGuru.length > 0) {
+      items.push({
+        id: 'notif-guru-leave',
+        severity: 'high',
+        title: `${pendingLeaveGuru.length} Pengajuan Izin / Sakit Menunggu Verifikasi`,
+        detail: 'Segera periksa lampiran surat izin/sakit dan selesaikan verifikasi pengajuan siswa bimbingan.',
+        targetTab: 'rekap',
+        dueBadge: 'Perlu Verifikasi',
+        highlightedStudents: uniqueHighlightedStudents(
+          pendingLeaveGuru
+            .map((r) => studentById.get(r.studentId))
+            .filter((s): s is Student => Boolean(s))
+            .map((s) => ({
+              studentId: s.id,
+              name: s.name,
+              className: s.className,
+              status: 'pending_validation' as const,
+            }))
+        ),
+      });
+    }
     if (unassignedStudents.length > 0) {
       items.push({
         id: 'notif-guru-unassigned',
@@ -3190,6 +3266,20 @@ export function buildRoleNotificationItems(params: {
   }
 
   return finalize(items);
+}
+
+/**
+ * Generates a stable signature from urgent (severity === 'high') notification items
+ * so dashboard alert pop-ups re-open automatically whenever a new urgent item arrives.
+ */
+export function buildUrgentNotificationSignature(
+  items: Pick<RoleNotificationItem, 'id' | 'severity' | 'title'>[]
+): string {
+  const urgent = items
+    .filter((i) => i.severity === 'high')
+    .map((i) => `${i.id}:${i.title}`)
+    .sort();
+  return urgent.join('|');
 }
 
 export interface PublicMonthlyTopStudent {
@@ -4185,6 +4275,8 @@ export function hasTeacherValidatedJournal(
 
 export interface StudentJournalCycleAndLockoutState {
   practiceDaysCount: number;
+  firstAttendanceDate?: string | null;
+  countedPracticeDates?: string[];
   unlockedCycles: number;
   submittedJournalCount: number;
   nextCycleTargetDays: number;
@@ -4221,6 +4313,8 @@ export function evaluateStudentJournalAndLockoutState(params: {
   dailyJournals: DailyJournal[];
   journalReviews: JournalReview[];
   leaveRequests?: LeaveOrSickRequest[];
+  practiceSchedules?: Array<Pick<PracticeSchedule, 'studentId' | 'date' | 'isHoliday' | 'placementId'>>;
+  placements?: Array<Pick<StudentPlacement, 'id' | 'locationId'>>;
   student?: Pick<
     Student,
     'journalUnlockCount' | 'journalLockBypassDate' | 'lastJournalUnlockBy'
@@ -4235,6 +4329,8 @@ export function evaluateStudentJournalAndLockoutState(params: {
     dailyJournals,
     journalReviews,
     leaveRequests = [],
+    practiceSchedules = [],
+    placements = [],
     student,
     currentLocationId = null,
     practiceLocations = [],
@@ -4245,39 +4341,105 @@ export function evaluateStudentJournalAndLockoutState(params: {
     locNameMap.set(loc.id, loc.name);
   }
 
-  // Track qualifying practice dates per location so transfers require closing journal at previous location
-  const qualifyingByLoc = new Map<string, Set<string>>();
-  const allQualifyingDates = new Set<string>();
-  const addQualifyingDate = (locId: string | null | undefined, date: string) => {
-    if (!date) return;
-    allQualifyingDates.add(date);
-    const key = locId || currentLocationId || '__unknown__';
-    let set = qualifyingByLoc.get(key);
+  const placementLocMap = new Map<string, string>();
+  for (const plc of placements) {
+    placementLocMap.set(plc.id, plc.locationId);
+  }
+
+  // Track explicitly scheduled holidays (jadwal libur / Off Duty) so they are EXCLUDED from 5-day count
+  const globalHolidayDates = new Set<string>();
+  const holidayDatesByLoc = new Map<string, Set<string>>();
+  for (const sch of practiceSchedules) {
+    if (sch.studentId !== studentId || !sch.isHoliday || !sch.date) continue;
+    const locId = placementLocMap.get(sch.placementId) ?? currentLocationId ?? '__unknown__';
+    globalHolidayDates.add(sch.date);
+    let set = holidayDatesByLoc.get(locId);
     if (!set) {
       set = new Set<string>();
-      qualifyingByLoc.set(key, set);
+      holidayDatesByLoc.set(locId, set);
+    }
+    set.add(sch.date);
+  }
+
+  const isHolidayDateForLoc = (locId: string | null | undefined, date: string): boolean => {
+    if (locId && holidayDatesByLoc.has(locId)) {
+      return holidayDatesByLoc.get(locId)!.has(date);
+    }
+    return globalHolidayDates.has(date);
+  };
+
+  // Track recorded dates per location (Hadir, Terlambat, Tugas Luar, Izin, Sakit, Alpa, or unclosed check-in)
+  const recordedByLoc = new Map<string, Set<string>>();
+  const allRecordedDates = new Set<string>();
+  const addRecordedDate = (locId: string | null | undefined, date: string) => {
+    if (!date) return;
+    allRecordedDates.add(date);
+    const key = locId || currentLocationId || '__unknown__';
+    let set = recordedByLoc.get(key);
+    if (!set) {
+      set = new Set<string>();
+      recordedByLoc.set(key, set);
     }
     set.add(date);
   };
 
   for (const a of attendanceRecords) {
-    if (a.studentId !== studentId) continue;
-    const effective = getEffectiveAttendanceStatus(a, today);
-    const hasCompletedCheckOut =
-      (effective === 'Hadir' || effective === 'Terlambat') && Boolean(a.checkOutTime);
-    const isTugasLuar = effective === 'Tugas Luar';
-    const isExcused = effective === 'Izin' || effective === 'Sakit';
-    if (hasCompletedCheckOut || isTugasLuar || isExcused) {
-      addQualifyingDate(a.locationId, a.date);
-    }
+    if (a.studentId !== studentId || !a.date) continue;
+    // Any attendance record counts to start/continue the 5-day cycle (Hadir, Terlambat, Tugas Luar, Izin, Sakit, Alpa)
+    addRecordedDate(a.locationId, a.date);
   }
   for (const req of leaveRequests) {
     if (req.studentId !== studentId) continue;
     if (req.status !== 'Rejected' && req.status !== 'Draft' && req.targetDate) {
-      if (!allQualifyingDates.has(req.targetDate)) {
-        addQualifyingDate(currentLocationId, req.targetDate);
+      if (!allRecordedDates.has(req.targetDate)) {
+        addRecordedDate(currentLocationId, req.targetDate);
       }
     }
+  }
+
+  // Helper: expand consecutive calendar days from startDate through endDate inclusive,
+  // excluding explicit holiday schedules (jadwal libur / Off Duty).
+  const expandNonHolidayPracticeDays = (
+    locId: string | null | undefined,
+    startDate: string,
+    endDate: string
+  ): string[] => {
+    if (!startDate || !endDate || startDate > endDate) return [];
+    const result: string[] = [];
+    let cursor = startDate;
+    let safety = 0;
+    while (cursor <= endDate && safety < 730) {
+      if (!isHolidayDateForLoc(locId, cursor)) {
+        result.push(cursor);
+      }
+      cursor = addDaysIso(cursor, 1);
+      safety += 1;
+    }
+    return result;
+  };
+
+  // Build counted non-holiday practice dates per location
+  const qualifyingByLoc = new Map<string, string[]>();
+  for (const [locId, dateSet] of recordedByLoc.entries()) {
+    const sorted = Array.from(dateSet).sort((a, b) => a.localeCompare(b));
+    if (sorted.length === 0) continue;
+    const firstDate = sorted[0];
+    const lastRecorded = sorted[sorted.length - 1];
+    // For the active/current location, count forward from first attendance through today (excluding holidays).
+    // For previous locations, cap at the last recorded date at that location so post-transfer days don't inflate it.
+    const isActiveLoc = !currentLocationId || locId === currentLocationId;
+    const endDate = isActiveLoc
+      ? today >= firstDate
+        ? today
+        : lastRecorded
+      : lastRecorded;
+    const effectiveEnd = endDate > lastRecorded && isActiveLoc ? endDate : lastRecorded;
+    const counted = expandNonHolidayPracticeDays(
+      locId === '__unknown__' ? null : locId,
+      firstDate,
+      effectiveEnd
+    );
+    qualifyingByLoc.set(locId, counted);
   }
 
   const studentJournals = dailyJournals
@@ -4293,16 +4455,16 @@ export function evaluateStudentJournalAndLockoutState(params: {
 
   if (currentLocationId) {
     const prevEntries = Array.from(qualifyingByLoc.entries())
-      .filter(([locId, dates]) => locId !== currentLocationId && locId !== '__unknown__' && dates.size > 0)
+      .filter(([locId, dates]) => locId !== currentLocationId && locId !== '__unknown__' && dates.length > 0)
       .sort((a, b) => {
-        const aMax = Array.from(a[1]).sort().pop() ?? '';
-        const bMax = Array.from(b[1]).sort().pop() ?? '';
+        const aMax = a[1][a[1].length - 1] ?? '';
+        const bMax = b[1][b[1].length - 1] ?? '';
         return bMax.localeCompare(aMax);
       });
 
-    for (const [prevLocId, dateSet] of prevEntries) {
+    for (const [prevLocId, countedDates] of prevEntries) {
       const prevJournalCount = nonDraftJournals.filter((j) => j.locationId === prevLocId).length;
-      const unloggedDays = dateSet.size - prevJournalCount * 5;
+      const unloggedDays = countedDates.length - prevJournalCount * 5;
       if (unloggedDays > 0) {
         previousLocationJournalPending = true;
         previousLocationId = prevLocId;
@@ -4314,17 +4476,27 @@ export function evaluateStudentJournalAndLockoutState(params: {
   }
 
   const activePracticeDates = currentLocationId
-    ? Array.from(qualifyingByLoc.get(currentLocationId) ?? []).sort((a, b) => a.localeCompare(b))
-    : Array.from(allQualifyingDates).sort((a, b) => a.localeCompare(b));
+    ? qualifyingByLoc.get(currentLocationId) ?? []
+    : (() => {
+        const sortedAll = Array.from(allRecordedDates).sort((a, b) => a.localeCompare(b));
+        if (sortedAll.length === 0) return [];
+        const firstDate = sortedAll[0];
+        const lastDate = sortedAll[sortedAll.length - 1];
+        const endDate = today >= firstDate ? today : lastDate;
+        return expandNonHolidayPracticeDays(null, firstDate, endDate);
+      })();
+
   const activeNonDraftJournals = currentLocationId
     ? nonDraftJournals.filter((j) => j.locationId === currentLocationId)
     : nonDraftJournals;
 
+  const firstAttendanceDate = activePracticeDates[0] ?? null;
   const practiceDaysCount = activePracticeDates.length;
   const submittedJournalCount = activeNonDraftJournals.length;
 
-  // Aturan baru: jurnal dapat diisi setelah 5x praktik / pada hari ke-5 praktik,
-  // dan otomatis berlanjut ke siklus 5 hari berikutnya setelah dikirim.
+  // Prosedur jurnal: 5 hari praktik dihitung sejak absensi pertama kali
+  // (termasuk hadir, terlambat, tugas luar, izin, sakit, maupun alpa),
+  // dikecualikan jadwal libur (Off Duty). Otomatis lanjut siklus berikutnya.
   const unlockedCycles = Math.floor(practiceDaysCount / 5);
   const canCreateNewJournal =
     previousLocationJournalPending || unlockedCycles > submittedJournalCount;
@@ -4423,6 +4595,8 @@ export function evaluateStudentJournalAndLockoutState(params: {
 
   return {
     practiceDaysCount,
+    firstAttendanceDate,
+    countedPracticeDates: activePracticeDates,
     unlockedCycles,
     submittedJournalCount,
     nextCycleTargetDays,
@@ -4451,6 +4625,135 @@ export function evaluateStudentJournalAndLockoutState(params: {
     lockReasons,
     supervisorDelayWarnings,
   };
+}
+
+export interface JournalPeriodAttendanceRow {
+  date: string;
+  isHoliday: boolean;
+  shiftName: string | null;
+  attendance: AttendanceRecord | null;
+  validation: AttendanceValidation | null;
+  effectiveStatus: string;
+  canAdminValidate: boolean;
+  canTeacherValidate: boolean;
+  validationLabel: string;
+}
+
+export function buildJournalPeriodAttendanceRows(params: {
+  journal: Pick<DailyJournal, 'studentId' | 'locationId' | 'date' | 'periodStartDate' | 'periodEndDate'>;
+  today: string;
+  attendanceRecords: AttendanceRecord[];
+  attendanceValidations: AttendanceValidation[];
+  practiceSchedules?: PracticeSchedule[];
+  leaveRequests?: LeaveOrSickRequest[];
+}): JournalPeriodAttendanceRow[] {
+  const {
+    journal,
+    today,
+    attendanceRecords,
+    attendanceValidations,
+    practiceSchedules = [],
+    leaveRequests = [],
+  } = params;
+
+  const startDate = journal.periodStartDate || journal.date;
+  const rawEnd = journal.periodEndDate || addDaysIso(startDate, 4);
+  const endDate = rawEnd >= startDate ? rawEnd : startDate;
+
+  const valByAttId = new Map<string, AttendanceValidation>();
+  for (const v of attendanceValidations) {
+    valByAttId.set(v.attendanceId, v);
+  }
+
+  const attByDate = new Map<string, AttendanceRecord>();
+  for (const a of attendanceRecords) {
+    if (a.studentId !== journal.studentId) continue;
+    if (a.date >= startDate && a.date <= endDate) {
+      attByDate.set(a.date, a);
+    }
+  }
+
+  const schByDate = new Map<string, PracticeSchedule>();
+  for (const s of practiceSchedules) {
+    if (s.studentId !== journal.studentId) continue;
+    if (s.date >= startDate && s.date <= endDate) {
+      schByDate.set(s.date, s);
+    }
+  }
+
+  const leaveByDate = new Map<string, LeaveOrSickRequest>();
+  for (const l of leaveRequests) {
+    if (l.studentId !== journal.studentId) continue;
+    if (l.status === 'Rejected' || l.status === 'Draft') continue;
+    if (l.targetDate >= startDate && l.targetDate <= endDate) {
+      leaveByDate.set(l.targetDate, l);
+    }
+  }
+
+  const rows: JournalPeriodAttendanceRow[] = [];
+  let cursor = startDate;
+  let safety = 0;
+  while (cursor <= endDate && safety < 14) {
+    const sch = schByDate.get(cursor);
+    const att = attByDate.get(cursor) ?? null;
+    const val = att ? valByAttId.get(att.id) ?? null : null;
+    const leave = leaveByDate.get(cursor) ?? null;
+    const isHoliday = Boolean(sch?.isHoliday && !att);
+
+    let effectiveStatus = 'Belum Absen';
+    if (att) {
+      effectiveStatus = getEffectiveAttendanceStatus(att, today);
+    } else if (isHoliday) {
+      effectiveStatus = 'Libur';
+    } else if (leave) {
+      effectiveStatus = leave.kind;
+    } else if (cursor < today) {
+      effectiveStatus = 'Alpa';
+    } else if (cursor === today) {
+      effectiveStatus = 'Belum Absen';
+    } else {
+      effectiveStatus = 'Terjadwal';
+    }
+
+    const canAdminValidate = Boolean(att && att.validationStatus !== 'Valid');
+    const canTeacherValidate = Boolean(val && val.teacherVerdict !== 'Valid');
+
+    let validationLabel = 'Belum ada catatan';
+    if (isHoliday) {
+      validationLabel = 'Jadwal libur';
+    } else if (!att) {
+      validationLabel = effectiveStatus === 'Alpa' ? 'Tanpa absen' : effectiveStatus;
+    } else if (val && val.teacherVerdict === 'Valid') {
+      validationLabel = 'Tervalidasi Ganda';
+    } else if (val && val.teacherVerdict === 'Ditolak') {
+      validationLabel = 'Ditolak Guru';
+    } else if (val && val.teacherVerdict === 'Perlu Pembinaan') {
+      validationLabel = 'Perlu Pembinaan';
+    } else if (val || att.validationStatus === 'Valid') {
+      validationLabel = 'Tervalidasi Admin · Siap Guru';
+    } else if (att.validationStatus === 'Ditolak') {
+      validationLabel = 'Ditolak Admin';
+    } else {
+      validationLabel = 'Menunggu Admin';
+    }
+
+    rows.push({
+      date: cursor,
+      isHoliday,
+      shiftName: sch?.shiftName ?? att?.shiftName ?? null,
+      attendance: att,
+      validation: val,
+      effectiveStatus,
+      canAdminValidate,
+      canTeacherValidate,
+      validationLabel,
+    });
+
+    cursor = addDaysIso(cursor, 1);
+    safety += 1;
+  }
+
+  return rows;
 }
 
 export interface NamedSupervisorReminder {

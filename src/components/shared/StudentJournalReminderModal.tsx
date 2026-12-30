@@ -101,7 +101,7 @@ export const StudentJournalReminderModal: React.FC<StudentJournalReminderModalPr
       subtitle={
         isUrgent
           ? 'Absensi Anda dapat/sedang terkunci sampai jurnal wajib diselesaikan'
-          : 'Siklus 5 hari praktik telah tercapai'
+          : '5 hari setelah absensi pertama telah tercapai (libur tidak dihitung)'
       }
       maxWidth="max-w-lg"
     >
@@ -149,11 +149,11 @@ export const StudentJournalReminderModal: React.FC<StudentJournalReminderModalPr
               </p>
             ) : (
               <p>
-                Anda sudah menyelesaikan{' '}
+                Anda sudah melewati{' '}
                 <span className="font-bold">
-                  {lockState.practiceDaysCount} hari praktik
-                </span>
-                . Silakan isi dan ajukan{' '}
+                  {lockState.practiceDaysCount} hari
+                </span>{' '}
+                sejak absensi pertama (izin, sakit, alpa &amp; tugas luar dihitung; jadwal libur tidak dihitung). Silakan isi dan ajukan{' '}
                 <span className="font-bold">
                   Jurnal Siklus ke-{nextCycleNumber} (periode 5 hari)
                 </span>{' '}

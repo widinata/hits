@@ -23,6 +23,7 @@ import {
   leaveRequests,
   placements,
   practiceLocations,
+  schedules,
 } from '../schema.ts';
 import {
   assertCanManageStudentRecord,
@@ -131,7 +132,7 @@ export async function saveDailyJournalDb(
 
     if (!existing && actor.role === 'siswa') {
       // Jurnal dapat diisi setelah 5x praktik / hari ke-5 praktik; jika pindah lokasi, wajib isi jurnal lokasi lama dulu.
-      const [stuAttRows, stuJournalRows, stuLeaveRows, allLocRows, stuPlacements] = await Promise.all([
+      const [stuAttRows, stuJournalRows, stuLeaveRows, allLocRows, stuPlacements, stuScheduleRows] = await Promise.all([
         db
           .select()
           .from(attendanceRecords)
@@ -146,6 +147,7 @@ export async function saveDailyJournalDb(
           .where(eq(leaveRequests.studentId, input.studentId)),
         db.select({ id: practiceLocations.id, name: practiceLocations.name }).from(practiceLocations),
         db.select().from(placements).where(eq(placements.studentId, input.studentId)),
+        db.select().from(schedules).where(eq(schedules.studentId, input.studentId)),
       ]);
       const stuJournalIds = stuJournalRows.map((j) => j.id);
       const stuReviewRows =
@@ -186,6 +188,16 @@ export async function saveDailyJournalDb(
           letterType: l.letterType as LeaveOrSickRequest['letterType'],
           status: l.status as LeaveOrSickRequest['status'],
         })),
+        practiceSchedules: stuScheduleRows.map((s) => ({
+          studentId: s.studentId,
+          date: s.date,
+          isHoliday: s.isHoliday,
+          placementId: s.placementId,
+        })),
+        placements: stuPlacements.map((p) => ({
+          id: p.id,
+          locationId: p.locationId,
+        })),
         student: {
           journalUnlockCount: stuCheck.journalUnlockCount ?? 0,
           journalLockBypassDate: stuCheck.journalLockBypassDate ?? null,
@@ -199,8 +211,8 @@ export async function saveDailyJournalDb(
           ok: false,
           message:
             cycleState.practiceDaysCount === 0
-              ? 'Jurnal dapat diisi setelah melakukan 5x praktik atau pada hari ke-5 praktik di tempat praktik aktif.'
-              : `Jurnal dapat diisi setelah melakukan 5x praktik / pada hari ke-5 praktik. Saat ini tercatat ${cycleState.practiceDaysCount} hari kegiatan — dibutuhkan ${cycleState.daysUntilNextCycle} hari praktik lagi untuk membuka siklus jurnal berikutnya.`,
+              ? 'Jurnal dapat diisi 5 hari setelah absensi pertama kali (libur tidak dihitung).'
+              : `Jurnal diisi setiap 5 hari sejak absensi pertama kali (termasuk izin, sakit, alpa, tugas luar; dikecualikan jadwal libur). Saat ini tercatat ${cycleState.practiceDaysCount} hari — butuh ${cycleState.daysUntilNextCycle} hari lagi.`,
         };
       }
       if (cycleState.previousLocationJournalPending && cycleState.previousLocationId) {

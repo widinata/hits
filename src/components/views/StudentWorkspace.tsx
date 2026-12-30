@@ -257,12 +257,14 @@ export const StudentWorkspace: React.FC = () => {
             dailyJournals: studentJournals,
             journalReviews: db.journalReviews,
             leaveRequests: studentRequests,
+            practiceSchedules: db.schedules,
+            placements: db.placements,
             student,
             currentLocationId: placement?.locationId ?? null,
             practiceLocations: db.practiceLocations,
           })
         : null,
-    [student, today, studentAttendance, studentJournals, db.journalReviews, studentRequests, placement?.locationId, db.practiceLocations]
+    [student, today, studentAttendance, studentJournals, db.journalReviews, studentRequests, db.schedules, db.placements, placement?.locationId, db.practiceLocations]
   );
 
   // Real-time Digital Clock above Tanggal Aktif
@@ -2466,14 +2468,14 @@ export const StudentWorkspace: React.FC = () => {
                           </>
                         ) : (
                           <>
-                            Siklus jurnal ke-{journalLockState.submittedJournalCount + 1} sudah terbuka (5 hari praktik terpenuhi). Segera kirim jurnal dan konfirmasi ke <strong>{mentor?.name ?? 'Admin Tempat Praktik'}</strong> &amp; <strong>{teacher?.name ?? 'Guru Pembimbing'}</strong> agar divalidasi maks. 3 hari. Setelah dikirim, siklus otomatis berlanjut ke 5 hari praktik berikutnya.
+                            Siklus jurnal ke-{journalLockState.submittedJournalCount + 1} sudah terbuka (5 hari setelah absensi pertama, jadwal libur tidak dihitung). Segera kirim jurnal dan konfirmasi ke <strong>{mentor?.name ?? 'Admin Tempat Praktik'}</strong> &amp; <strong>{teacher?.name ?? 'Guru Pembimbing'}</strong> agar divalidasi maks. 3 hari (sekalian memvalidasi absen 5 hari terakhir). Setelah dikirim, siklus otomatis berlanjut.
                           </>
                         )}
                       </p>
                     ) : (
                       <p>
-                        Jurnal dapat diisi setelah melakukan <strong>5x praktik / pada hari ke-5 praktik</strong> di tempat praktik aktif. Setelah dikirim, otomatis lanjut ke siklus berikutnya. Tersisa{' '}
-                        <strong>{journalLockState.daysUntilNextCycle} hari praktik</strong> lagi untuk membuka siklus jurnal ke-{journalLockState.submittedJournalCount + 1}.
+                        Jurnal dibuka <strong>5 hari setelah absensi pertama kali</strong> di tempat praktik aktif (hadir, terlambat, tugas luar, izin, sakit, maupun alpa tetap dihitung; <strong>jadwal libur tidak dihitung</strong>). Setelah dikirim, otomatis lanjut ke siklus berikutnya. Tersisa{' '}
+                        <strong>{journalLockState.daysUntilNextCycle} hari</strong> lagi untuk membuka siklus jurnal ke-{journalLockState.submittedJournalCount + 1}.
                         {journalLockState.pendingTeacherJournalCount > 0 && (
                           <span>
                             {' '}
@@ -2491,7 +2493,7 @@ export const StudentWorkspace: React.FC = () => {
                       {editingJournal ? 'Revisi Jurnal Periode 5 Hari' : 'Tulis Jurnal Periode 5 Hari Praktik'}
                     </h2>
                     <p className="text-xs text-slate-600">
-                      Tanpa jam mulai/selesai — cukup pilih tanggal mulai dan jurnal otomatis tercatat untuk kegiatan selama 5 hari praktik.
+                      Tanpa jam mulai/selesai — cukup pilih tanggal mulai dan jurnal otomatis merekam proses pembelajaran selama 5 hari (jadwal libur tidak dihitung).
                     </p>
                   </div>
                   {editingJournal && (

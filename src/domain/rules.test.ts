@@ -4,8 +4,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildAcademicYearBackupPackage,
+  buildJournalPeriodAttendanceRows,
   buildRecordEditHistoryMap,
   buildRoleNotificationItems,
+  buildUrgentNotificationSignature,
   calculateAttendanceSummary,
   calculateHaversineDistanceMeters,
   canStudentEditJournal,
@@ -2712,5 +2714,394 @@ test('buildRoleNotificationItems emits high-contrast sorted alerts for unassigne
   assert.equal(saNotifs.find((n) => n.id === 'notif-sa-jrn')?.severity, 'medium');
   assert.ok(saNotifs.find((n) => n.id === 'notif-sa-att-val'));
 });
+
+test('evaluateStudentJournalAndLockoutState counts non-holiday days after first attendance (including Izin/Sakit/Alpa/Tugas Luar) and excludes holidays', () => {
+  const mkAtt = (
+    date: string,
+    status: AttendanceRecord['attendanceStatus'],
+    locationId = 'loc-1'
+  ): AttendanceRecord =>
+    ({
+      id: `att-h-${date}`,
+      studentId: 'stu-h1',
+      placementId: 'plc-h1',
+      locationId,
+      date,
+      shiftName: 'Pagi',
+      taskRole: 'Front Office',
+      checkInTime: status === 'Alpa' ? null : '07:00',
+      checkOutTime: status === 'Alpa' ? null : '15:00',
+      checkInLat: -8.1,
+      checkInLng: 115.1,
+      checkInAccuracyMeters: 10,
+      distanceMeters: 15,
+      deviceInfo: 'Test',
+      qrVerified: true,
+      attendanceStatus: status,
+      validationStatus: 'Menunggu validasi',
+      incompleteWarning: false,
+    } as AttendanceRecord);
+
+  // First attendance on Dec 1, Dec 2 Izin, Dec 3 Sakit, Dec 4 Alpa, Dec 5 unrecorded -> 5 days on Dec 5!
+  const mixedNoHoliday = evaluateStudentJournalAndLockoutState({
+    studentId: 'stu-h1',
+    today: '2026-12-05',
+    attendanceRecords: [
+      mkAtt('2026-12-01', 'Hadir'),
+      mkAtt('2026-12-04', 'Alpa'),
+    ],
+    leaveRequests: [
+      {
+        id: 'lv-1',
+        studentId: 'stu-h1',
+        kind: 'Izin',
+        targetDate: '2026-12-02',
+        submittedDate: '2026-12-01',
+        reason: 'Acara keluarga',
+        status: 'Waiting Verification',
+        isLateRequest: false,
+      } as any,
+      {
+        id: 'lv-2',
+        studentId: 'stu-h1',
+        kind: 'Sakit',
+        targetDate: '2026-12-03',
+        submittedDate: '2026-12-03',
+        reason: 'Demam',
+        status: 'Approved',
+        isLateRequest: false,
+      } as any,
+    ],
+    dailyJournals: [],
+    journalReviews: [],
+    currentLocationId: 'loc-1',
+    placements: [{ id: 'plc-h1', locationId: 'loc-1' }],
+    practiceSchedules: [],
+  });
+  assert.equal(mixedNoHoliday.firstAttendanceDate, '2026-12-01');
+  assert.equal(mixedNoHoliday.practiceDaysCount, 5);
+  assert.equal(mixedNoHoliday.canCreateNewJournal, true);
+
+  // With a scheduled holiday (isHoliday: true) on Dec 3:
+  // On Dec 5 -> Dec 1, 2, 4, 5 = 4 days (NOT yet unlocked)
+  const holidaySchedule: PracticeSchedule[] = [
+    {
+      id: 'sch-off',
+      studentId: 'stu-h1',
+      placementId: 'plc-h1',
+      date: '2026-12-03',
+      shiftName: 'Libur',
+      startTime: '00:00',
+      endTime: '00:00',
+      isHoliday: true,
+    },
+  ];
+  const onDec5WithHoliday = evaluateStudentJournalAndLockoutState({
+    studentId: 'stu-h1',
+    today: '2026-12-05',
+    attendanceRecords: [mkAtt('2026-12-01', 'Tugas Luar')],
+    dailyJournals: [],
+    journalReviews: [],
+    currentLocationId: 'loc-1',
+    placements: [{ id: 'plc-h1', locationId: 'loc-1' }],
+    practiceSchedules: holidaySchedule,
+  });
+  assert.equal(onDec5WithHoliday.practiceDaysCount, 4);
+  assert.equal(onDec5WithHoliday.daysUntilNextCycle, 1);
+  assert.equal(onDec5WithHoliday.canCreateNewJournal, false);
+  assert.deepEqual(onDec5WithHoliday.countedPracticeDates, [
+    '2026-12-01',
+    '2026-12-02',
+    '2026-12-04',
+    '2026-12-05',
+  ]);
+
+  // On Dec 6 -> Dec 1, 2, 4, 5, 6 = 5 non-holiday days -> unlocked!
+  const onDec6WithHoliday = evaluateStudentJournalAndLockoutState({
+    studentId: 'stu-h1',
+    today: '2026-12-06',
+    attendanceRecords: [mkAtt('2026-12-01', 'Tugas Luar')],
+    dailyJournals: [],
+    journalReviews: [],
+    currentLocationId: 'loc-1',
+    placements: [{ id: 'plc-h1', locationId: 'loc-1' }],
+    practiceSchedules: holidaySchedule,
+  });
+  assert.equal(onDec6WithHoliday.practiceDaysCount, 5);
+  assert.equal(onDec6WithHoliday.canCreateNewJournal, true);
+});
+
+test('buildJournalPeriodAttendanceRows builds per-day statuses and Admin/Teacher validation eligibility', () => {
+  const mkAtt = (
+    id: string,
+    date: string,
+    status: AttendanceRecord['attendanceStatus'],
+    validationStatus: AttendanceRecord['validationStatus']
+  ): AttendanceRecord =>
+    ({
+      id,
+      studentId: 'stu-1',
+      placementId: 'plc-1',
+      locationId: 'loc-1',
+      date,
+      shiftName: 'Pagi',
+      taskRole: 'Front Office',
+      checkInTime: '07:00',
+      checkOutTime: '15:00',
+      checkInLat: -8.1,
+      checkInLng: 115.1,
+      checkInAccuracyMeters: 10,
+      distanceMeters: 20,
+      deviceInfo: 'Test',
+      qrVerified: true,
+      attendanceStatus: status,
+      validationStatus,
+      incompleteWarning: false,
+    } as AttendanceRecord);
+
+  const rows = buildJournalPeriodAttendanceRows({
+    journal: {
+      studentId: 'stu-1',
+      locationId: 'loc-1',
+      date: '2026-12-05',
+      periodStartDate: '2026-12-01',
+      periodEndDate: '2026-12-05',
+    },
+    today: '2026-12-06',
+    attendanceRecords: [
+      mkAtt('a1', '2026-12-01', 'Hadir', 'Menunggu validasi'),
+      mkAtt('a2', '2026-12-02', 'Tugas Luar', 'Valid'),
+      mkAtt('a3', '2026-12-03', 'Terlambat', 'Valid'),
+    ],
+    attendanceValidations: [
+      {
+        id: 'v2',
+        attendanceId: 'a2',
+        validatorId: 'adm-1',
+        checkInVerdict: 'Valid',
+        checkOutVerdict: 'Valid',
+        finalAttendanceStatus: 'Tugas Luar',
+        activityAlignment: 'Sesuai',
+        scores: { sikap: 4, disiplin: 4, keterampilan: 4, inisiatif: 4 },
+        notes: 'OK',
+        followUpFlag: 'Aman',
+        validatedAt: '2026-12-02',
+        teacherVerdict: null,
+      },
+      {
+        id: 'v3',
+        attendanceId: 'a3',
+        validatorId: 'adm-1',
+        checkInVerdict: 'Valid',
+        checkOutVerdict: 'Valid',
+        finalAttendanceStatus: 'Terlambat',
+        activityAlignment: 'Sesuai',
+        scores: { sikap: 4, disiplin: 3, keterampilan: 4, inisiatif: 4 },
+        notes: 'OK',
+        followUpFlag: 'Aman',
+        validatedAt: '2026-12-03',
+        teacherVerdict: 'Valid',
+      },
+    ],
+    practiceSchedules: [
+      {
+        id: 's4',
+        studentId: 'stu-1',
+        placementId: 'plc-1',
+        date: '2026-12-04',
+        shiftName: 'Libur',
+        startTime: '00:00',
+        endTime: '00:00',
+        isHoliday: true,
+      },
+    ],
+    leaveRequests: [],
+  });
+
+  assert.equal(rows.length, 5);
+  // Dec 1: waiting admin
+  assert.equal(rows[0].effectiveStatus, 'Hadir');
+  assert.equal(rows[0].canAdminValidate, true);
+  assert.equal(rows[0].canTeacherValidate, false);
+  assert.equal(rows[0].validationLabel, 'Menunggu Admin');
+  // Dec 2: validated by admin, ready for teacher
+  assert.equal(rows[1].effectiveStatus, 'Tugas Luar');
+  assert.equal(rows[1].canAdminValidate, false);
+  assert.equal(rows[1].canTeacherValidate, true);
+  assert.equal(rows[1].validationLabel, 'Tervalidasi Admin · Siap Guru');
+  // Dec 3: double validated
+  assert.equal(rows[2].canAdminValidate, false);
+  assert.equal(rows[2].canTeacherValidate, false);
+  assert.equal(rows[2].validationLabel, 'Tervalidasi Ganda');
+  // Dec 4: scheduled holiday
+  assert.equal(rows[3].isHoliday, true);
+  assert.equal(rows[3].effectiveStatus, 'Libur');
+  assert.equal(rows[3].validationLabel, 'Jadwal libur');
+  // Dec 5: past date with no attendance & no leave -> Alpa
+  assert.equal(rows[4].effectiveStatus, 'Alpa');
+  assert.equal(rows[4].canAdminValidate, false);
+  assert.equal(rows[4].canTeacherValidate, false);
+  assert.equal(rows[4].validationLabel, 'Tanpa absen');
+});
+
+test('buildRoleNotificationItems promotes pending corrections and leave/sick requests to urgent high-severity alerts at the top for admin_industri and guru', () => {
+  const baseSettings = {
+    lateGraceMinutes: 10,
+    defaultRadiusMeters: 150,
+    maxGpsAccuracyMeters: 60,
+    lateRepeatThreshold: 3,
+    consecutiveAlpaThreshold: 2,
+    validationDelayHours: 24,
+    overdueJournalDays: 2,
+    countLateAsPresent: true,
+    excludeExcusedFromDenominator: true,
+    requireDynamicQr: true,
+    allowParentSickNote: true,
+  };
+
+  const students = [
+    { id: 'stu-1', userId: 'u-s1', nis: '201', name: 'Ayu Lestari', className: 'XII PH 1', major: 'HITS', teacherId: 'tch-1' },
+  ];
+  const placements = [
+    {
+      id: 'plc-1',
+      studentId: 'stu-1',
+      locationId: 'loc-1',
+      practiceAdminId: 'adm-1',
+      teacherId: 'tch-1',
+      startDate: '2026-12-01',
+      endDate: '2027-02-28',
+      practiceDays: [1, 2, 3, 4, 5],
+      shiftName: 'Pagi',
+      checkInStart: '07:00',
+      checkOutEnd: '15:00',
+      radiusMeters: 150,
+      status: 'Aktif' as const,
+    },
+  ];
+  const baseData = {
+    users: [],
+    students,
+    teachers: [{ id: 'tch-1', userId: 'u-tch', nip: '1980', name: 'Pak Guru', department: 'HITS', phone: '081' }],
+    practiceLocations: [],
+    locationShifts: [],
+    practiceAdmins: [{ id: 'adm-1', userId: 'u-adm', locationId: 'loc-1', name: 'Bu Admin', position: 'HRD' }],
+    placements,
+    schedules: [
+      {
+        id: 'sch-1',
+        studentId: 'stu-1',
+        placementId: 'plc-1',
+        date: '2026-12-20',
+        shiftName: 'Pagi',
+        startTime: '07:00',
+        endTime: '15:00',
+        isHoliday: false,
+      },
+    ],
+    attendanceRecords: [],
+    attendanceValidations: [],
+    attendanceCorrections: [
+      {
+        id: 'corr-1',
+        attendanceId: 'att-1',
+        studentId: 'stu-1',
+        reason: 'Lupa check-out',
+        requestedStatus: 'Hadir',
+        status: 'Waiting Verification',
+        submittedAt: '2026-12-20T09:00:00',
+      } as any,
+    ],
+    leaveRequests: [
+      {
+        id: 'lv-1',
+        studentId: 'stu-1',
+        kind: 'Sakit',
+        targetDate: '2026-12-20',
+        submittedDate: '2026-12-20',
+        reason: 'Demam tinggi',
+        status: 'Waiting Verification',
+        isLateRequest: false,
+      } as any,
+    ],
+    dailyJournals: [],
+    journalReviews: [],
+    teacherVisits: [
+      {
+        id: 'vis-1',
+        teacherId: 'tch-1',
+        teacherUserId: 'u-tch',
+        locationId: 'loc-1',
+        visitDate: '2026-12-10',
+      } as any,
+    ],
+    warnings: [],
+    activityLogs: [],
+    loginLogs: [],
+    settings: baseSettings,
+  };
+
+  const indNotifs = buildRoleNotificationItems({
+    role: 'admin_industri',
+    userId: 'u-adm',
+    today: '2026-12-20',
+    data: baseData,
+  });
+  assert.equal(indNotifs[0].id, 'notif-ind-corr');
+  assert.equal(indNotifs[0].severity, 'high');
+  assert.ok(indNotifs[0].title.includes('Permintaan Koreksi Menunggu Persetujuan'));
+  assert.equal(indNotifs[0].targetTab, 'validasi');
+  assert.equal(indNotifs[0].highlightedStudents?.[0].name, 'Ayu Lestari');
+
+  assert.equal(indNotifs[1].id, 'notif-ind-leave');
+  assert.equal(indNotifs[1].severity, 'high');
+  assert.ok(indNotifs[1].title.includes('Pengajuan Izin / Sakit Menunggu Verifikasi'));
+  assert.equal(indNotifs[1].targetTab, 'izin');
+  assert.equal(indNotifs[1].highlightedStudents?.[0].name, 'Ayu Lestari');
+
+  const guruNotifs = buildRoleNotificationItems({
+    role: 'guru',
+    userId: 'u-tch',
+    today: '2026-12-20',
+    data: baseData,
+  });
+  assert.equal(guruNotifs[0].id, 'notif-guru-corr');
+  assert.equal(guruNotifs[0].severity, 'high');
+  assert.ok(guruNotifs[0].title.includes('Permintaan Koreksi Menunggu Persetujuan'));
+  assert.equal(guruNotifs[0].targetTab, 'rekap');
+  assert.equal(guruNotifs[0].highlightedStudents?.[0].name, 'Ayu Lestari');
+
+  assert.equal(guruNotifs[1].id, 'notif-guru-leave');
+  assert.equal(guruNotifs[1].severity, 'high');
+  assert.ok(guruNotifs[1].title.includes('Pengajuan Izin / Sakit Menunggu Verifikasi'));
+  assert.equal(guruNotifs[1].targetTab, 'rekap');
+  assert.equal(guruNotifs[1].highlightedStudents?.[0].name, 'Ayu Lestari');
+
+  const sigBefore = buildUrgentNotificationSignature(indNotifs);
+  const indWithExtraLeave = buildRoleNotificationItems({
+    role: 'admin_industri',
+    userId: 'u-adm',
+    today: '2026-12-20',
+    data: {
+      ...baseData,
+      leaveRequests: [
+        ...baseData.leaveRequests,
+        {
+          id: 'lv-2',
+          studentId: 'stu-1',
+          kind: 'Izin',
+          targetDate: '2026-12-21',
+          submittedDate: '2026-12-20',
+          reason: 'Urusan keluarga',
+          status: 'Late Submission',
+          isLateRequest: true,
+        } as any,
+      ],
+    },
+  });
+  const sigAfter = buildUrgentNotificationSignature(indWithExtraLeave);
+  assert.notEqual(sigBefore, sigAfter);
+});
+
 
 

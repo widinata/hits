@@ -802,7 +802,7 @@ export const RoleTutorialAndMindMapPage: React.FC<{
             </div>
             <p className="text-xs text-slate-600 mt-0.5">
               Jawaban singkat untuk prosedur yang sering membingungkan: lupa password, pindah tempat,
-              jadwal shift Excel, GPS error/offline, jurnal 5 hari, validasi, dan penilaian.
+              jadwal shift Excel, GPS error/offline, jurnal 5 hari (libur tidak dihitung), validasi sekaligus absen, dan penilaian.
             </p>
           </div>
           <div className="relative w-full sm:w-64 print:hidden">
@@ -960,23 +960,25 @@ export const RoleTutorialAndMindMapPage: React.FC<{
             <div className="font-bold text-white">1. Siswa Praktik</div>
             <p className="text-slate-300 mt-1 leading-relaxed">
               Login NIS/email (wajib ganti sandi default), lengkapi CV, absen GPS/QR (atau Tugas
-              Luar + selfie bila GPS error/offline), dan isi jurnal setelah 5x praktik / hari ke-5
-              (wajib tutup jurnal bila pindah lokasi).
+              Luar + selfie bila GPS error/offline), dan isi jurnal 5 hari setelah absensi pertama
+              (izin, sakit, alpa, tugas luar dihitung; jadwal libur tidak dihitung; wajib tutup
+              jurnal bila pindah lokasi).
             </p>
           </div>
           <div className="rounded-xl bg-[#182E4B] border border-[#274368] p-3.5">
             <div className="font-bold text-white">2. Admin Tempat Praktik</div>
             <p className="text-slate-300 mt-1 leading-relaxed">
               Susun jadwal shift Excel (termasuk Bulan Berikutnya), pantau notifikasi kuning &amp;
-              warna peringatan matriks, validasi absensi/jurnal tahap 1, nilai 1–5, dan buka kunci
-              absen (maks. 3x).
+              warna peringatan matriks, validasi jurnal sekaligus absen 5 hari lewat tabel per hari,
+              beri nilai 1–5, dan buka kunci absen (maks. 3x).
             </p>
           </div>
           <div className="rounded-xl bg-[#182E4B] border border-[#274368] p-3.5">
             <div className="font-bold text-white">3. Guru Pembimbing</div>
             <p className="text-slate-300 mt-1 leading-relaxed">
               Tempatkan siswa, pantau sorotan nama &amp; notifikasi kuning, isi kunjungan + rubrik
-              1–5, validasi tahap 2 pasca-industri, kelola warning, dan cetak portofolio.
+              1–5, validasi tahap 2 jurnal sekaligus absen 5 hari pasca-industri, kelola warning,
+              dan cetak portofolio.
             </p>
           </div>
           <div className="rounded-xl bg-[#182E4B] border border-[#274368] p-3.5">

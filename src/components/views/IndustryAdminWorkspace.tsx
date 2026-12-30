@@ -27,6 +27,7 @@ import { useAppStore } from '../../context/AppStore';
 import { HOSPITALITY_TASK_ROLE_PRESETS } from '../../data/seedData';
 import {
   addDaysIso,
+  buildJournalPeriodAttendanceRows,
   calculateAttendanceSummary,
   computeCompetencyAverages,
   deriveCheckOutStatusForRecord,
@@ -62,6 +63,7 @@ import { ConfirmDialog, type ConfirmTone } from '../shared/ConfirmDialog';
 import { EmptyState } from '../shared/EmptyState';
 import { AttendanceRecapPanel } from '../shared/AttendanceRecapPanel';
 import { AttendanceSelfieProofBadge } from '../shared/AttendanceSelfieProofBadge';
+import { JournalFiveDayAttendanceTable } from '../shared/JournalFiveDayAttendanceTable';
 import { JournalRecapPanel } from '../shared/JournalRecapPanel';
 import {
   buildShowcaseLocations,
@@ -98,6 +100,7 @@ import {
   type SortDirection,
 } from '../shared/TableControls';
 import { ToastBanner, type FeedbackBanner } from '../shared/ToastBanner';
+import { UrgentNotificationModal } from '../shared/UrgentNotificationModal';
 import { UserAvatar } from '../shared/UserAvatar';
 import { OverallDivisionTableCard } from './industry/OverallDivisionTableCard';
 
@@ -134,11 +137,15 @@ export const IndustryAdminWorkspace: React.FC = () => {
   const [activeTab, setActiveTab] = useState<string>('dashboard');
   const [feedback, setFeedback] = useState<FeedbackBanner | null>(null);
   const [detailLocationId, setDetailLocationId] = useState<string | null>(null);
+  const [urgentModalOpen, setUrgentModalOpen] = useState(false);
   const [attTableQuery, setAttTableQuery] = useState('');
   const [attTableSort, setAttTableSort] = useState<{ key: string; dir: SortDirection }>({
     key: 'date',
     dir: 'desc',
   });
+  const [journalAttSelectMap, setJournalAttSelectMap] = useState<Record<string, string[]>>({});
+  const [journalAttScoreMap, setJournalAttScoreMap] = useState<Record<string, number>>({});
+  const [validatingJournalId, setValidatingJournalId] = useState<string | null>(null);
   const [reportTableQuery, setReportTableQuery] = useState('');
   const [reportTableSort, setReportTableSort] = useState<{ key: string; dir: SortDirection }>({
     key: 'name',
@@ -626,6 +633,12 @@ export const IndustryAdminWorkspace: React.FC = () => {
             </div>
           </div>
 
+          <NotificationAlertPanel
+            onNavigateTab={setActiveTab}
+            onFeedback={setFeedback}
+            onOpenUrgentModal={() => setUrgentModalOpen(true)}
+          />
+
           {!location && (
             <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="text-xs text-amber-900">
@@ -772,11 +785,6 @@ export const IndustryAdminWorkspace: React.FC = () => {
             onOpenJournals={() => setActiveTab('jurnal')}
           />
 
-          <NotificationAlertPanel
-            onNavigateTab={setActiveTab}
-            onFeedback={setFeedback}
-          />
-
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
             {/* Today's Assigned Students */}
             <section className="lg:col-span-8 bg-white border border-slate-200 rounded-xl p-5">
@@ -806,6 +814,8 @@ export const IndustryAdminWorkspace: React.FC = () => {
                     dailyJournals: db.dailyJournals,
                     journalReviews: db.journalReviews,
                     leaveRequests: db.leaveRequests,
+                    practiceSchedules: db.schedules,
+                    placements: db.placements,
                     student: stu,
                     currentLocationId: plc?.locationId ?? location?.id ?? null,
                     practiceLocations: db.practiceLocations,
@@ -1905,87 +1915,192 @@ export const IndustryAdminWorkspace: React.FC = () => {
                     </div>
                   )}
 
-                  <div className="pt-2 border-t border-slate-100 space-y-2.5">
-                    <div className="flex flex-col md:flex-row md:items-center gap-3">
-                      <StarRatingPicker
-                        value={currentStar}
-                        onChange={(val) =>
-                          setStarMap((prev) => ({ ...prev, [j.id]: val }))
-                        }
-                        label="Tanda Bintang Mentor"
-                      />
-                      <input
-                        type="text"
-                        aria-label={`Keterangan tanda bintang untuk ${stu?.name}`}
-                        value={currentStarNote}
-                        onChange={(e) =>
-                          setStarNoteMap((prev) => ({ ...prev, [j.id]: e.target.value }))
-                        }
-                        placeholder="Keterangan tanda bintang (mis. Pelayanan sangat cekatan)..."
-                        className="flex-1 px-3 py-1.5 text-xs border border-slate-300 rounded-lg"
-                      />
-                    </div>
-                    <div className="flex flex-col sm:flex-row gap-2">
-                      <input
-                        type="text"
-                        aria-label={`Komentar mentor untuk jurnal ${stu?.name}`}
-                        value={journalCommentMap[j.id] ?? ''}
-                        onChange={(e) =>
-                          setJournalCommentMap((prev) => ({
-                            ...prev,
-                            [j.id]: e.target.value,
-                          }))
-                        }
-                        placeholder="Tulis catatan evaluasi kesesuaian kegiatan..."
-                        className="flex-1 px-3 py-2 text-xs border border-slate-300 rounded-lg"
-                      />
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          const res = await reviewJournal({
-                            journalId: j.id,
-                            comment: journalCommentMap[j.id] ?? '',
-                            starRating: currentStar,
-                            starNote: currentStarNote.trim() || undefined,
-                            verdict: 'Reviewed',
-                          });
-                          setFeedback({ ok: res.ok, message: res.message });
-                          if (res.ok) {
-                            setJournalCommentMap((prev) => ({ ...prev, [j.id]: '' }));
-                            setStarNoteMap((prev) => ({ ...prev, [j.id]: '' }));
-                          }
-                        }}
-                        className="px-3.5 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg whitespace-nowrap"
-                      >
-                        Tandai Sesuai &amp; Simpan ★
-                      </button>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          const res = await reviewJournal({
-                            journalId: j.id,
-                            comment: journalCommentMap[j.id] ?? '',
-                            starRating: currentStar,
-                            starNote: currentStarNote.trim() || undefined,
-                            verdict: 'Revision Required',
-                          });
-                          setFeedback({ ok: res.ok, message: res.message });
-                        }}
-                        className="px-3.5 py-2 text-xs font-semibold text-amber-800 border border-amber-300 bg-amber-50 hover:bg-amber-100 rounded-lg whitespace-nowrap"
-                      >
-                        Minta Revisi
-                      </button>
-                    </div>
-                    <QuickNoteChips
-                      presets={ADMIN_JOURNAL_QUICK_NOTES}
-                      onPick={(note) =>
-                        setJournalCommentMap((prev) => ({
-                          ...prev,
-                          [j.id]: prev[j.id]?.trim() ? `${prev[j.id].trim()} ${note}` : note,
-                        }))
+                  {(() => {
+                    const periodRows = buildJournalPeriodAttendanceRows({
+                      journal: j,
+                      today,
+                      attendanceRecords: db.attendanceRecords,
+                      attendanceValidations: db.attendanceValidations,
+                      practiceSchedules: db.schedules,
+                      leaveRequests: db.leaveRequests,
+                    });
+                    const eligibleAttRows = periodRows.filter((r) => r.canAdminValidate && r.attendance);
+                    const eligibleAttIds = eligibleAttRows.map((r) => r.attendance!.id);
+                    const selectedAttIds =
+                      journalAttSelectMap[j.id] !== undefined
+                        ? journalAttSelectMap[j.id]
+                        : eligibleAttIds;
+                    const batchScore = journalAttScoreMap[j.id] ?? 4;
+                    const isBusy = validatingJournalId === j.id;
+
+                    const runBatchValidateSelected = async () => {
+                      const attMap = new Map(eligibleAttRows.map((r) => [r.attendance!.id, r.attendance!]));
+                      let okCount = 0;
+                      let failCount = 0;
+                      for (const attId of selectedAttIds) {
+                        const att = attMap.get(attId);
+                        if (!att) continue;
+                        const effStatus = getEffectiveAttendanceStatus(att, today);
+                        const valRes = await validateAttendanceAndEvaluate({
+                          attendanceId: att.id,
+                          checkInVerdict: effStatus === 'Alpa' ? 'Perlu Klarifikasi' : 'Valid',
+                          checkOutVerdict: att.checkOutTime
+                            ? 'Valid'
+                            : effStatus === 'Tugas Luar' || effStatus === 'Izin' || effStatus === 'Sakit'
+                            ? 'Valid'
+                            : 'Belum',
+                          finalAttendanceStatus: effStatus,
+                          activityAlignment: effStatus === 'Alpa' ? 'Tidak sesuai' : 'Sesuai',
+                          scores: {
+                            sikap: batchScore,
+                            disiplin: effStatus === 'Terlambat' ? Math.max(1, batchScore - 1) : batchScore,
+                            keterampilan: batchScore,
+                            inisiatif: batchScore,
+                          },
+                          notes: `Divalidasi sekaligus bersama jurnal periode ${j.periodStartDate || j.date}.`,
+                          followUpFlag: effStatus === 'Alpa' ? 'Perlu perhatian' : 'Aman',
+                        });
+                        if (valRes.ok) okCount += 1;
+                        else failCount += 1;
                       }
-                    />
-                  </div>
+                      return { okCount, failCount };
+                    };
+
+                    return (
+                      <div className="pt-2 border-t border-slate-100 space-y-3">
+                        <JournalFiveDayAttendanceTable
+                          role="admin_industri"
+                          rows={periodRows}
+                          selectedIds={selectedAttIds}
+                          defaultScore={batchScore}
+                          disabled={isReadOnlyArchive || isBusy}
+                          onDefaultScoreChange={(score) =>
+                            setJournalAttScoreMap((prev) => ({ ...prev, [j.id]: score }))
+                          }
+                          onToggleId={(id) =>
+                            setJournalAttSelectMap((prev) => {
+                              const current = prev[j.id] ?? eligibleAttIds;
+                              return {
+                                ...prev,
+                                [j.id]: current.includes(id)
+                                  ? current.filter((x) => x !== id)
+                                  : [...current, id],
+                              };
+                            })
+                          }
+                          onToggleAll={(ids, checked) =>
+                            setJournalAttSelectMap((prev) => ({
+                              ...prev,
+                              [j.id]: checked ? ids : [],
+                            }))
+                          }
+                        />
+
+                        <div className="flex flex-col md:flex-row md:items-center gap-3">
+                          <StarRatingPicker
+                            value={currentStar}
+                            onChange={(val) =>
+                              setStarMap((prev) => ({ ...prev, [j.id]: val }))
+                            }
+                            label="Tanda Bintang Mentor"
+                          />
+                          <input
+                            type="text"
+                            aria-label={`Keterangan tanda bintang untuk ${stu?.name}`}
+                            value={currentStarNote}
+                            onChange={(e) =>
+                              setStarNoteMap((prev) => ({ ...prev, [j.id]: e.target.value }))
+                            }
+                            placeholder="Keterangan tanda bintang (mis. Pelayanan sangat cekatan)..."
+                            className="flex-1 px-3 py-1.5 text-xs border border-slate-300 rounded-lg"
+                          />
+                        </div>
+                        <div className="flex flex-col sm:flex-row gap-2">
+                          <input
+                            type="text"
+                            aria-label={`Komentar mentor untuk jurnal ${stu?.name}`}
+                            value={journalCommentMap[j.id] ?? ''}
+                            onChange={(e) =>
+                              setJournalCommentMap((prev) => ({
+                                ...prev,
+                                [j.id]: e.target.value,
+                              }))
+                            }
+                            placeholder="Tulis catatan evaluasi kesesuaian kegiatan..."
+                            className="flex-1 px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                          />
+                          <button
+                            type="button"
+                            disabled={isReadOnlyArchive || isBusy}
+                            onClick={async () => {
+                              setValidatingJournalId(j.id);
+                              try {
+                                const res = await reviewJournal({
+                                  journalId: j.id,
+                                  comment: journalCommentMap[j.id] ?? '',
+                                  starRating: currentStar,
+                                  starNote: currentStarNote.trim() || undefined,
+                                  verdict: 'Reviewed',
+                                });
+                                if (!res.ok) {
+                                  setFeedback({ ok: false, message: res.message });
+                                  return;
+                                }
+                                const { okCount, failCount } = await runBatchValidateSelected();
+                                const extraMsg =
+                                  okCount > 0 || failCount > 0
+                                    ? ` · ${okCount} absensi ikut divalidasi${failCount > 0 ? ` (${failCount} gagal)` : ''}.`
+                                    : '';
+                                setFeedback({ ok: true, message: `${res.message}${extraMsg}` });
+                                setJournalCommentMap((prev) => ({ ...prev, [j.id]: '' }));
+                                setStarNoteMap((prev) => ({ ...prev, [j.id]: '' }));
+                                setJournalAttSelectMap((prev) => {
+                                  const next = { ...prev };
+                                  delete next[j.id];
+                                  return next;
+                                });
+                              } finally {
+                                setValidatingJournalId(null);
+                              }
+                            }}
+                            className="px-3.5 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg whitespace-nowrap disabled:opacity-50"
+                          >
+                            {isBusy
+                              ? 'Memvalidasi...'
+                              : selectedAttIds.length > 0
+                              ? `Simpan ★ & Validasi (${selectedAttIds.length} Absen)`
+                              : 'Tandai Sesuai & Simpan ★'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isReadOnlyArchive || isBusy}
+                            onClick={async () => {
+                              const res = await reviewJournal({
+                                journalId: j.id,
+                                comment: journalCommentMap[j.id] ?? '',
+                                starRating: currentStar,
+                                starNote: currentStarNote.trim() || undefined,
+                                verdict: 'Revision Required',
+                              });
+                              setFeedback({ ok: res.ok, message: res.message });
+                            }}
+                            className="px-3.5 py-2 text-xs font-semibold text-amber-800 border border-amber-300 bg-amber-50 hover:bg-amber-100 rounded-lg whitespace-nowrap disabled:opacity-50"
+                          >
+                            Minta Revisi
+                          </button>
+                        </div>
+                        <QuickNoteChips
+                          presets={ADMIN_JOURNAL_QUICK_NOTES}
+                          onPick={(note) =>
+                            setJournalCommentMap((prev) => ({
+                              ...prev,
+                              [j.id]: prev[j.id]?.trim() ? `${prev[j.id].trim()} ${note}` : note,
+                            }))
+                          }
+                        />
+                      </div>
+                    );
+                  })()}
                 </article>
               );
             })
@@ -3135,6 +3250,12 @@ export const IndustryAdminWorkspace: React.FC = () => {
             (detailLocation.id === location?.id || currentUser?.role === 'super_admin')
         )}
         onEdit={() => setActiveTab('lokasi')}
+      />
+      <UrgentNotificationModal
+        autoOpen={activeTab === 'dashboard'}
+        forceOpen={urgentModalOpen}
+        onCloseForce={() => setUrgentModalOpen(false)}
+        onNavigateTab={setActiveTab}
       />
     </LayoutShell>
   );

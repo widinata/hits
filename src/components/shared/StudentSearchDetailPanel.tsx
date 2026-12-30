@@ -151,6 +151,8 @@ export const StudentSearchDetailPanel: React.FC<StudentSearchDetailPanelProps> =
         dailyJournals: journals,
         journalReviews: reviews,
         leaveRequests: leaveList,
+        practiceSchedules: db.schedules,
+        placements: db.placements,
         student: stu,
         currentLocationId: activePlacement?.locationId ?? null,
         practiceLocations: db.practiceLocations,

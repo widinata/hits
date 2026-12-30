@@ -25,6 +25,7 @@ import {
 import { useAppStore } from '../../context/AppStore';
 import {
   addDaysIso,
+  buildJournalPeriodAttendanceRows,
   calculateAttendanceSummary,
   computeCompetencyAverages,
   deriveCheckOutStatusForRecord,
@@ -57,6 +58,7 @@ import { AttendanceSelfieProofBadge } from '../shared/AttendanceSelfieProofBadge
 import { JournalRecapPanel } from '../shared/JournalRecapPanel';
 import { Modal } from '../shared/Modal';
 import { MonthlyAttendanceCalendarPanel } from '../shared/MonthlyAttendanceCalendarPanel';
+import { JournalFiveDayAttendanceTable } from '../shared/JournalFiveDayAttendanceTable';
 import { NotificationAlertPanel } from '../shared/NotificationAlertPanel';
 import {
   AttendanceEditModal,
@@ -80,6 +82,7 @@ import {
   type SortDirection,
 } from '../shared/TableControls';
 import { ToastBanner, type FeedbackBanner } from '../shared/ToastBanner';
+import { UrgentNotificationModal } from '../shared/UrgentNotificationModal';
 import { UserAvatar } from '../shared/UserAvatar';
 import {
   buildShowcaseLocations,
@@ -115,10 +118,13 @@ export const TeacherWorkspace: React.FC = () => {
   const [activeTab, setActiveTab] = useState<string>('dashboard');
   const [feedback, setFeedback] = useState<FeedbackBanner | null>(null);
   const [detailLocationId, setDetailLocationId] = useState<string | null>(null);
+  const [urgentModalOpen, setUrgentModalOpen] = useState(false);
   const [placeSort, setPlaceSort] = useState<{ key: string; dir: SortDirection }>({
     key: 'name',
     dir: 'asc',
   });
+  const [journalValSelectMap, setJournalValSelectMap] = useState<Record<string, string[]>>({});
+  const [validatingTeacherJournalId, setValidatingTeacherJournalId] = useState<string | null>(null);
   const [rekapTableQuery, setRekapTableQuery] = useState('');
   const [rekapSort, setRekapSort] = useState<{ key: string; dir: SortDirection }>({
     key: 'date',
@@ -246,6 +252,8 @@ export const TeacherWorkspace: React.FC = () => {
             dailyJournals: db.dailyJournals,
             journalReviews: db.journalReviews,
             leaveRequests: db.leaveRequests,
+            practiceSchedules: db.schedules,
+            placements: db.placements,
             student: stu,
             currentLocationId:
               db.placements.find((p) => p.studentId === stu.id && p.status === 'Aktif')?.locationId ?? null,
@@ -487,6 +495,12 @@ export const TeacherWorkspace: React.FC = () => {
             </div>
           </div>
 
+          <NotificationAlertPanel
+            onNavigateTab={setActiveTab}
+            onFeedback={setFeedback}
+            onOpenUrgentModal={() => setUrgentModalOpen(true)}
+          />
+
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="bg-white border border-slate-200 rounded-xl p-4">
               <span className="text-xs text-slate-600 block">Rata-rata Kehadiran</span>
@@ -561,11 +575,6 @@ export const TeacherWorkspace: React.FC = () => {
             </div>
           )}
 
-          <NotificationAlertPanel
-            onNavigateTab={setActiveTab}
-            onFeedback={setFeedback}
-          />
-
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             {/* Real-time status list */}
             <section className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-5">
@@ -588,6 +597,8 @@ export const TeacherWorkspace: React.FC = () => {
                     dailyJournals: db.dailyJournals,
                     journalReviews: db.journalReviews,
                     leaveRequests: db.leaveRequests,
+                    practiceSchedules: db.schedules,
+                    placements: db.placements,
                     student: stu,
                     currentLocationId: plc?.locationId ?? null,
                     practiceLocations: db.practiceLocations,
@@ -841,6 +852,8 @@ export const TeacherWorkspace: React.FC = () => {
               dailyJournals: db.dailyJournals,
               journalReviews: db.journalReviews,
               leaveRequests: db.leaveRequests,
+              practiceSchedules: db.schedules,
+              placements: db.placements,
               student: stu,
               currentLocationId: plc?.locationId ?? null,
               practiceLocations: db.practiceLocations,
@@ -1689,98 +1702,174 @@ export const TeacherWorkspace: React.FC = () => {
                     </div>
                   )}
 
-                  <div className="pt-2 border-t border-slate-100 space-y-2.5">
-                    {waitingAdminFirst && (
-                      <div className="px-3 py-2 text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg">
-                        Menunggu validasi Admin Tempat Praktik (
-                        <strong>
-                          {resolveLocationAdminNames({
-                            locationId: j.locationId,
-                            practiceAdmins: db.practiceAdmins,
-                          })}
-                        </strong>
-                        ) terlebih dahulu sebelum Guru dapat memvalidasi jurnal ini.
-                      </div>
-                    )}
-                    <div className="flex flex-col md:flex-row md:items-center gap-3">
-                      <StarRatingPicker
-                        value={currentStar}
-                        onChange={(val) =>
-                          setStarMap((prev) => ({ ...prev, [j.id]: val }))
-                        }
-                        label="Tanda Bintang Guru"
-                      />
-                      <input
-                        type="text"
-                        aria-label={`Keterangan tanda bintang guru untuk ${stu?.name}`}
-                        value={currentStarNote}
-                        onChange={(e) =>
-                          setStarNoteMap((prev) => ({ ...prev, [j.id]: e.target.value }))
-                        }
-                        placeholder="Keterangan tanda bintang (mis. Refleksi sangat jelas)..."
-                        className="flex-1 px-3 py-1.5 text-xs border border-slate-300 rounded-lg"
-                      />
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
-                      <input
-                        type="text"
-                        aria-label={`Komentar guru untuk ${stu?.name}`}
-                        value={commentMap[j.id] ?? ''}
-                        onChange={(e) =>
-                          setCommentMap((prev) => ({ ...prev, [j.id]: e.target.value }))
-                        }
-                        placeholder="Komentar guru pembimbing..."
-                        className="sm:col-span-5 px-3 py-2 text-xs border border-slate-300 rounded-lg"
-                      />
-                      <input
-                        type="text"
-                        aria-label={`Instruksi tindak lanjut untuk ${stu?.name}`}
-                        value={instructionMap[j.id] ?? ''}
-                        onChange={(e) =>
-                          setInstructionMap((prev) => ({
-                            ...prev,
-                            [j.id]: e.target.value,
-                          }))
-                        }
-                        placeholder="Instruksi tindak lanjut (opsional)..."
-                        className="sm:col-span-4 px-3 py-2 text-xs border border-slate-300 rounded-lg"
-                      />
-                      <div className="sm:col-span-3 flex gap-1.5">
-                        <button
-                          type="button"
-                          disabled={waitingAdminFirst || isReadOnlyArchive}
-                          onClick={async () => {
-                            const res = await reviewJournal({
-                              journalId: j.id,
-                              comment: commentMap[j.id] ?? '',
-                              followUpInstruction: instructionMap[j.id],
-                              starRating: currentStar,
-                              starNote: currentStarNote.trim() || undefined,
-                              verdict: 'Completed',
-                            });
-                            setFeedback({ ok: res.ok, message: res.message });
-                            if (res.ok) {
-                              setCommentMap((prev) => ({ ...prev, [j.id]: '' }));
-                              setInstructionMap((prev) => ({ ...prev, [j.id]: '' }));
-                              setStarNoteMap((prev) => ({ ...prev, [j.id]: '' }));
+                  {(() => {
+                    const periodRows = buildJournalPeriodAttendanceRows({
+                      journal: j,
+                      today,
+                      attendanceRecords: db.attendanceRecords,
+                      attendanceValidations: db.attendanceValidations,
+                      practiceSchedules: db.schedules,
+                      leaveRequests: db.leaveRequests,
+                    });
+                    const eligibleValIds = periodRows
+                      .filter((r) => r.canTeacherValidate && r.validation)
+                      .map((r) => r.validation!.id);
+                    const selectedValIds =
+                      journalValSelectMap[j.id] !== undefined
+                        ? journalValSelectMap[j.id]
+                        : eligibleValIds;
+                    const isBusy = validatingTeacherJournalId === j.id;
+
+                    return (
+                      <div className="pt-2 border-t border-slate-100 space-y-3">
+                        <JournalFiveDayAttendanceTable
+                          role="guru"
+                          rows={periodRows}
+                          selectedIds={selectedValIds}
+                          disabled={waitingAdminFirst || isReadOnlyArchive || isBusy}
+                          onToggleId={(id) =>
+                            setJournalValSelectMap((prev) => {
+                              const current = prev[j.id] ?? eligibleValIds;
+                              return {
+                                ...prev,
+                                [j.id]: current.includes(id)
+                                  ? current.filter((x) => x !== id)
+                                  : [...current, id],
+                              };
+                            })
+                          }
+                          onToggleAll={(ids, checked) =>
+                            setJournalValSelectMap((prev) => ({
+                              ...prev,
+                              [j.id]: checked ? ids : [],
+                            }))
+                          }
+                        />
+
+                        {waitingAdminFirst && (
+                          <div className="px-3 py-2 text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg">
+                            Menunggu validasi Admin Tempat Praktik (
+                            <strong>
+                              {resolveLocationAdminNames({
+                                locationId: j.locationId,
+                                practiceAdmins: db.practiceAdmins,
+                              })}
+                            </strong>
+                            ) terlebih dahulu sebelum Guru dapat memvalidasi jurnal ini.
+                          </div>
+                        )}
+                        <div className="flex flex-col md:flex-row md:items-center gap-3">
+                          <StarRatingPicker
+                            value={currentStar}
+                            onChange={(val) =>
+                              setStarMap((prev) => ({ ...prev, [j.id]: val }))
                             }
-                          }}
-                          className="flex-1 px-3 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg whitespace-nowrap disabled:opacity-50"
-                        >
-                          Simpan ★ &amp; Selesai
-                        </button>
+                            label="Tanda Bintang Guru"
+                          />
+                          <input
+                            type="text"
+                            aria-label={`Keterangan tanda bintang guru untuk ${stu?.name}`}
+                            value={currentStarNote}
+                            onChange={(e) =>
+                              setStarNoteMap((prev) => ({ ...prev, [j.id]: e.target.value }))
+                            }
+                            placeholder="Keterangan tanda bintang (mis. Refleksi sangat jelas)..."
+                            className="flex-1 px-3 py-1.5 text-xs border border-slate-300 rounded-lg"
+                          />
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                          <input
+                            type="text"
+                            aria-label={`Komentar guru untuk ${stu?.name}`}
+                            value={commentMap[j.id] ?? ''}
+                            onChange={(e) =>
+                              setCommentMap((prev) => ({ ...prev, [j.id]: e.target.value }))
+                            }
+                            placeholder="Komentar guru pembimbing..."
+                            className="sm:col-span-5 px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                          />
+                          <input
+                            type="text"
+                            aria-label={`Instruksi tindak lanjut untuk ${stu?.name}`}
+                            value={instructionMap[j.id] ?? ''}
+                            onChange={(e) =>
+                              setInstructionMap((prev) => ({
+                                ...prev,
+                                [j.id]: e.target.value,
+                              }))
+                            }
+                            placeholder="Instruksi tindak lanjut (opsional)..."
+                            className="sm:col-span-3 px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                          />
+                          <div className="sm:col-span-4 flex gap-1.5">
+                            <button
+                              type="button"
+                              disabled={waitingAdminFirst || isReadOnlyArchive || isBusy}
+                              onClick={async () => {
+                                setValidatingTeacherJournalId(j.id);
+                                try {
+                                  const res = await reviewJournal({
+                                    journalId: j.id,
+                                    comment: commentMap[j.id] ?? '',
+                                    followUpInstruction: instructionMap[j.id],
+                                    starRating: currentStar,
+                                    starNote: currentStarNote.trim() || undefined,
+                                    verdict: 'Completed',
+                                  });
+                                  if (!res.ok) {
+                                    setFeedback({ ok: false, message: res.message });
+                                    return;
+                                  }
+                                  let okCount = 0;
+                                  let failCount = 0;
+                                  for (const valId of selectedValIds) {
+                                    const vr = await validateAttendanceByTeacher({
+                                      validationId: valId,
+                                      verdict: 'Valid',
+                                      notes: `Disahkan sekaligus bersama jurnal periode ${j.periodStartDate || j.date}.`,
+                                    });
+                                    if (vr.ok) okCount += 1;
+                                    else failCount += 1;
+                                  }
+                                  const extraMsg =
+                                    okCount > 0 || failCount > 0
+                                      ? ` · ${okCount} absensi ikut disahkan Guru${failCount > 0 ? ` (${failCount} gagal)` : ''}.`
+                                      : '';
+                                  setFeedback({ ok: true, message: `${res.message}${extraMsg}` });
+                                  setCommentMap((prev) => ({ ...prev, [j.id]: '' }));
+                                  setInstructionMap((prev) => ({ ...prev, [j.id]: '' }));
+                                  setStarNoteMap((prev) => ({ ...prev, [j.id]: '' }));
+                                  setJournalValSelectMap((prev) => {
+                                    const next = { ...prev };
+                                    delete next[j.id];
+                                    return next;
+                                  });
+                                } finally {
+                                  setValidatingTeacherJournalId(null);
+                                }
+                              }}
+                              className="flex-1 px-3 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg whitespace-nowrap disabled:opacity-50"
+                            >
+                              {isBusy
+                                ? 'Memvalidasi...'
+                                : selectedValIds.length > 0
+                                ? `Simpan ★ & Sah (${selectedValIds.length} Absen)`
+                                : 'Simpan ★ & Selesai'}
+                            </button>
+                          </div>
+                        </div>
+                        <QuickNoteChips
+                          presets={TEACHER_JOURNAL_QUICK_NOTES}
+                          onPick={(note) =>
+                            setCommentMap((prev) => ({
+                              ...prev,
+                              [j.id]: prev[j.id]?.trim() ? `${prev[j.id].trim()} ${note}` : note,
+                            }))
+                          }
+                        />
                       </div>
-                    </div>
-                    <QuickNoteChips
-                      presets={TEACHER_JOURNAL_QUICK_NOTES}
-                      onPick={(note) =>
-                        setCommentMap((prev) => ({
-                          ...prev,
-                          [j.id]: prev[j.id]?.trim() ? `${prev[j.id].trim()} ${note}` : note,
-                        }))
-                      }
-                    />
-                  </div>
+                    );
+                  })()}
                 </article>
               );
             })
@@ -2922,6 +3011,12 @@ export const TeacherWorkspace: React.FC = () => {
         onClose={() => setDetailLocationId(null)}
         canViewQr={false}
         canEdit={currentUser?.role === 'super_admin'}
+      />
+      <UrgentNotificationModal
+        autoOpen={activeTab === 'dashboard'}
+        forceOpen={urgentModalOpen}
+        onCloseForce={() => setUrgentModalOpen(false)}
+        onNavigateTab={setActiveTab}
       />
     </LayoutShell>
   );

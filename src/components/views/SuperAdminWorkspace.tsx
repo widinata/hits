@@ -99,6 +99,7 @@ import {
   type SortDirection,
 } from '../shared/TableControls';
 import { ToastBanner, type FeedbackBanner } from '../shared/ToastBanner';
+import { UrgentNotificationModal } from '../shared/UrgentNotificationModal';
 import { UserAvatar } from '../shared/UserAvatar';
 import {
   buildShowcaseLocations,
@@ -139,6 +140,7 @@ export const SuperAdminWorkspace: React.FC = () => {
   const [feedback, setFeedback] = useState<FeedbackBanner | null>(null);
   const [downloadingUsers, setDownloadingUsers] = useState<'full' | 'credentials' | null>(null);
   const [detailLocationId, setDetailLocationId] = useState<string | null>(null);
+  const [urgentModalOpen, setUrgentModalOpen] = useState(false);
   const [focusedSearchStudentId, setFocusedSearchStudentId] = useState<string | null>(null);
   const [userTableQuery, setUserTableQuery] = useState('');
   const [userTableSort, setUserTableSort] = useState<{ key: string; dir: SortDirection }>({
@@ -651,6 +653,12 @@ export const SuperAdminWorkspace: React.FC = () => {
             </h1>
           </div>
 
+          <NotificationAlertPanel
+            onNavigateTab={setActiveTab}
+            onFeedback={setFeedback}
+            onOpenUrgentModal={() => setUrgentModalOpen(true)}
+          />
+
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="bg-white border border-slate-200 rounded-xl p-4">
               <span className="text-xs text-slate-600 block">Total Akun Aktif</span>
@@ -692,11 +700,6 @@ export const SuperAdminWorkspace: React.FC = () => {
             today={today}
             scopeLabel="Seluruh Program HITS"
             onOpenJournals={() => setActiveTab('jurnal')}
-          />
-
-          <NotificationAlertPanel
-            onNavigateTab={setActiveTab}
-            onFeedback={setFeedback}
           />
 
           {/* Control Modules */}
@@ -1593,6 +1596,8 @@ export const SuperAdminWorkspace: React.FC = () => {
                                         dailyJournals: db.dailyJournals,
                                         journalReviews: db.journalReviews,
                                         leaveRequests: db.leaveRequests,
+                                        practiceSchedules: db.schedules,
+                                        placements: db.placements,
                                         student: stu,
                                         currentLocationId: plc?.locationId ?? null,
                                         practiceLocations: db.practiceLocations,
@@ -1791,6 +1796,8 @@ export const SuperAdminWorkspace: React.FC = () => {
                                 dailyJournals: db.dailyJournals,
                                 journalReviews: db.journalReviews,
                                 leaveRequests: db.leaveRequests,
+                                practiceSchedules: db.schedules,
+                                placements: db.placements,
                                 student: stu,
                                 currentLocationId: plc.locationId,
                                 practiceLocations: db.practiceLocations,
@@ -3801,6 +3808,12 @@ export const SuperAdminWorkspace: React.FC = () => {
           const target = db.practiceLocations.find((l) => l.id === detailLocation.id);
           if (target) openEditLocationModal(target);
         }}
+      />
+      <UrgentNotificationModal
+        autoOpen={activeTab === 'dashboard'}
+        forceOpen={urgentModalOpen}
+        onCloseForce={() => setUrgentModalOpen(false)}
+        onNavigateTab={setActiveTab}
       />
     </LayoutShell>
   );
