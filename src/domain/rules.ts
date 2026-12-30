@@ -1090,7 +1090,16 @@ export function detectAutomaticWarnings(params: {
   return newWarnings;
 }
 
-export const APP_VERSION = '1.4';
+export {
+  APP_CHANGELOG,
+  APP_INSTITUTION,
+  APP_LAST_UPDATED_ISO,
+  APP_LAST_UPDATED_LABEL,
+  APP_NAME,
+  APP_PROGRAM,
+  APP_VERSION,
+  DEVELOPER_TEAM,
+} from './appInfo.ts';
 export const DEFAULT_TEMP_PASSWORD = 'hits2026';
 
 export interface PasswordStrengthReport {

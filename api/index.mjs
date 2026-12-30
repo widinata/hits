@@ -1943,6 +1943,14 @@ var init_seedData = __esm({
   }
 });
 
+// src/domain/appInfo.ts
+var APP_VERSION;
+var init_appInfo = __esm({
+  "src/domain/appInfo.ts"() {
+    APP_VERSION = "1.5";
+  }
+});
+
 // src/domain/rules.ts
 function validatePracticeRadiusMeters(rawRadius) {
   const num = Number(rawRadius);
@@ -3625,9 +3633,10 @@ function sanitizeStudentCvProfileInput(input) {
     }
   };
 }
-var MAX_ATTENDANCE_RADIUS_METERS, DAILY_ATTENDANCE_MIN_MINUTES, DAILY_ATTENDANCE_MAX_MINUTES, MAX_JOURNAL_UNLOCK_COUNT, WARNING_TRANSITIONS, APP_VERSION, DEFAULT_TEMP_PASSWORD, STUDENT_CLASS_LEVELS, STUDENT_MAJOR_GROUPS, INDONESIAN_MONTHS, STUDENT_GENDER_OPTIONS, cleanOptionalText, countDigits, isValidIsoBirthDate;
+var MAX_ATTENDANCE_RADIUS_METERS, DAILY_ATTENDANCE_MIN_MINUTES, DAILY_ATTENDANCE_MAX_MINUTES, MAX_JOURNAL_UNLOCK_COUNT, WARNING_TRANSITIONS, DEFAULT_TEMP_PASSWORD, STUDENT_CLASS_LEVELS, STUDENT_MAJOR_GROUPS, INDONESIAN_MONTHS, STUDENT_GENDER_OPTIONS, cleanOptionalText, countDigits, isValidIsoBirthDate;
 var init_rules = __esm({
   "src/domain/rules.ts"() {
+    init_appInfo();
     MAX_ATTENDANCE_RADIUS_METERS = 250;
     DAILY_ATTENDANCE_MIN_MINUTES = 6 * 60;
     DAILY_ATTENDANCE_MAX_MINUTES = 24 * 60;
@@ -3640,7 +3649,6 @@ var init_rules = __esm({
       Resolved: ["Closed", "In Progress"],
       Closed: ["In Progress"]
     };
-    APP_VERSION = "1.4";
     DEFAULT_TEMP_PASSWORD = "hits2026";
     STUDENT_CLASS_LEVELS = ["X", "XI", "XII"];
     STUDENT_MAJOR_GROUPS = [

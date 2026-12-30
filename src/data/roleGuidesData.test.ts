@@ -110,4 +110,10 @@ test('COMMON_FAQS covers every category, uses valid target tabs, and removes out
   assert.ok(serialized.includes('hits2026'), 'Should explain default/reset password hits2026');
   assert.ok(serialized.includes('bulan (yyyy-mm)'), 'Should explain Bulan (YYYY-MM) Excel column');
   assert.ok(serialized.includes('tugas luar'), 'Should explain Tugas Luar fallback');
+  assert.ok(serialized.includes('masuk dengan google'), 'Should document Google Sign-In in v1.5 tutorials/FAQs');
+  assert.ok(serialized.includes('tentang aplikasi'), 'Should document Tentang Aplikasi in v1.5 tutorials/FAQs');
+  for (const role of Object.keys(ROLE_GUIDES) as RoleCode[]) {
+    assert.ok(ROLE_GUIDES[role].roleTitle.includes('(v1.5)'), `${role} roleTitle must reflect v1.5`);
+    assert.ok(!ROLE_GUIDES[role].roleTitle.includes('(v1.4)'), `${role} roleTitle must not retain v1.4`);
+  }
 });

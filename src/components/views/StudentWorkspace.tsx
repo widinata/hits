@@ -1282,11 +1282,11 @@ export const StudentWorkspace: React.FC = () => {
 
                 {/* Attendance Lockout Banner when 5-day journal / 3-day validation / >3 teacher delay rule triggers */}
                 {journalLockState?.attendanceLocked && (
-                  <div className="mt-4 bg-red-50 border-2 border-red-300 rounded-xl p-4 space-y-2">
+                  <div className="mt-4 bg-[#FCF7F6] border border-[#E3C9C5] border-l-4 border-l-[#9B3E44] rounded-xl p-4 space-y-2">
                     <div className="flex items-start gap-2.5">
-                      <AlertTriangle className="w-5 h-5 text-red-700 shrink-0 mt-0.5" aria-hidden="true" />
-                      <div className="space-y-1 text-xs text-red-950">
-                        <p className="font-bold text-sm">
+                      <AlertTriangle className="w-5 h-5 text-[#8C363C] shrink-0 mt-0.5" aria-hidden="true" />
+                      <div className="space-y-1 text-xs text-[#4D2629]">
+                        <p className="font-bold text-sm text-[#3F1D20]">
                           Absensi Dikunci — Akun Hanya Dapat Mengisi Jurnal
                         </p>
                         {journalLockState.lockReasons.map((reason, idx) => (
@@ -1297,7 +1297,7 @@ export const StudentWorkspace: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => setActiveTab('jurnal')}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 rounded-lg"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#7A2F35] hover:bg-[#622429] rounded-lg transition-colors"
                     >
                       <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
                       Buka Menu Jurnal Sekarang

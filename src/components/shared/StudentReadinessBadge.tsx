@@ -11,8 +11,8 @@ const STATUS_STYLE_MAP: Record<
   { chip: string; dot: string; defaultLabel: string }
 > = {
   unassigned: {
-    chip: 'bg-red-100 text-red-950 border border-red-400',
-    dot: 'bg-red-600',
+    chip: 'bg-[#F8ECEA] text-[#7A2F35] border border-[#DFBFBA]',
+    dot: 'bg-[#9E3D43]',
     defaultLabel: 'Belum Bertugas',
   },
   no_schedule: {

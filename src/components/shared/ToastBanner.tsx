@@ -37,10 +37,10 @@ export const ToastBanner: React.FC<{
         role="status"
         aria-live="polite"
         data-testid="toast-banner-inline"
-        className={`mb-5 flex flex-col gap-2.5 px-4 py-3 rounded-lg border text-sm ${
+        className={`mb-5 flex flex-col gap-2.5 px-4 py-3 rounded-lg border border-l-4 text-sm ${
           feedback.ok
-            ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
-            : 'bg-red-50 border-red-300 text-red-950'
+            ? 'bg-emerald-50 border-emerald-200 border-l-emerald-600 text-emerald-950'
+            : 'bg-[#FCF7F6] border-[#E3C9C5] border-l-[#9B3E44] text-[#4D2629]'
         }`}
       >
         <div className="flex items-start justify-between gap-3">
@@ -48,7 +48,7 @@ export const ToastBanner: React.FC<{
             {feedback.ok ? (
               <CheckCircle2 className="w-4 h-4 text-emerald-700 mt-0.5 shrink-0" aria-hidden="true" />
             ) : (
-              <AlertCircle className="w-4 h-4 text-red-700 mt-0.5 shrink-0" aria-hidden="true" />
+              <AlertCircle className="w-4 h-4 text-[#8C363C] mt-0.5 shrink-0" aria-hidden="true" />
             )}
             <span>{feedback.message}</span>
           </div>
@@ -86,17 +86,17 @@ export const ToastBanner: React.FC<{
       role="status"
       aria-live="polite"
       data-testid="toast-banner-floating"
-      className={`fixed top-4 right-4 z-[70] w-[calc(100vw-2rem)] max-w-md flex flex-col gap-2.5 px-4 py-3.5 rounded-xl border-2 shadow-xl transition-all ${
+      className={`fixed top-4 right-4 z-[70] w-[calc(100vw-2rem)] max-w-md flex flex-col gap-2.5 px-4 py-3.5 rounded-xl border border-l-4 shadow-xl transition-all ${
         feedback.ok
-          ? 'bg-emerald-50 border-emerald-400 text-emerald-950'
-          : 'bg-red-50 border-red-400 text-red-950'
+          ? 'bg-emerald-50 border-emerald-200 border-l-emerald-600 text-emerald-950'
+          : 'bg-[#FCF7F6] border-[#E3C9C5] border-l-[#9B3E44] text-[#4D2629]'
       }`}
     >
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-start gap-3">
           <div
             className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${
-              feedback.ok ? 'bg-emerald-700 text-white' : 'bg-red-700 text-white'
+              feedback.ok ? 'bg-emerald-700 text-white' : 'bg-[#7A2F35] text-white'
             }`}
           >
             {feedback.ok ? (

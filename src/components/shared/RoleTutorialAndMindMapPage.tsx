@@ -10,6 +10,7 @@ import {
   Flag,
   GitBranch,
   HelpCircle,
+  Info,
   Lightbulb,
   Network,
   Play,
@@ -28,7 +29,9 @@ import {
   type FaqCategory,
   type FlowchartNodeType,
 } from '../../data/roleGuidesData';
+import { APP_LAST_UPDATED_LABEL, APP_VERSION } from '../../domain/appInfo';
 import type { RoleCode } from '../../domain/types';
+import { AboutAppPanel } from './AboutAppPanel';
 import { BalineseBrandLockup, BalineseOrnamentDivider } from './BalineseBrandLockup';
 
 const ROLE_ICON_MAP: Record<RoleCode, React.ComponentType<{ className?: string }>> = {
@@ -202,16 +205,19 @@ export const RoleTutorialAndMindMapPage: React.FC<{
       <section className="bg-white border border-[#E7E0D3] rounded-2xl p-5 sm:p-6 space-y-5">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div>
-            <div className="flex items-center gap-2 text-xs font-semibold text-[#9A6B16]">
+            <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-[#9A6B16]">
               <Compass className="w-4 h-4" aria-hidden="true" />
               <span>Pusat Dokumentasi, Diagram Alir &amp; QnA · SMK Negeri 1 Kubutambahan</span>
+              <span className="font-mono text-[11px] font-bold px-2 py-0.5 rounded bg-[#FBF5E8] text-[#7A5416] border border-[#E5D0A1]">
+                v{APP_VERSION} · Update {APP_LAST_UPDATED_LABEL}
+              </span>
             </div>
             <h1 className="text-xl sm:text-2xl font-bold text-[#112238] mt-1">
               Tutorial, Diagram Alir &amp; QnA Setiap Peran
             </h1>
             <p className="text-xs sm:text-sm text-slate-600 mt-1 max-w-2xl">
               Peta konsep (Mind Map), diagram alir proses tiap fitur, panduan langkah demi langkah,
-              serta tanya jawab (QnA) prosedur penting SimaPraktik Program HITS.
+              tanya jawab (QnA), serta informasi versi &amp; profil tim pengembang SimaPraktik HITS.
             </p>
           </div>
           <button
@@ -319,6 +325,7 @@ export const RoleTutorialAndMindMapPage: React.FC<{
               { id: 'sec-flowchart', label: `Diagram Alir (${guide.flowcharts.length})`, icon: GitBranch },
               { id: 'sec-tutorial', label: `Tutorial (${guide.tutorials.length})`, icon: BookOpenCheck },
               { id: 'sec-qna', label: `QnA Prosedur (${COMMON_FAQS.length})`, icon: HelpCircle },
+              { id: 'tentang-aplikasi', label: `Tentang & Pengembang (v${APP_VERSION})`, icon: Info },
             ].map((item) => {
               const Icon = item.icon;
               return (
@@ -952,14 +959,19 @@ export const RoleTutorialAndMindMapPage: React.FC<{
 
       {/* SECTION 5: TRIANGLE INTEGRATION OVERVIEW */}
       <section className="bg-[#112238] text-slate-100 rounded-2xl p-5 sm:p-6 border border-[#1E3554]">
-        <h2 className="text-sm font-bold text-[#F2D58B]">
-          Siklus Integrasi Program HITS v1.4 (Triangle System)
-        </h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-bold text-[#F2D58B]">
+            Siklus Integrasi Program HITS v{APP_VERSION} (Triangle System)
+          </h2>
+          <span className="text-[11px] font-mono text-slate-300">
+            Diperbarui {APP_LAST_UPDATED_LABEL}
+          </span>
+        </div>
         <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
           <div className="rounded-xl bg-[#182E4B] border border-[#274368] p-3.5">
             <div className="font-bold text-white">1. Siswa Praktik</div>
             <p className="text-slate-300 mt-1 leading-relaxed">
-              Login NIS/email (wajib ganti sandi default), lengkapi CV, absen GPS/QR (atau Tugas
+              Login NIS/email atau Masuk dengan Google, lengkapi CV, absen GPS/QR (atau Tugas
               Luar + selfie bila GPS error/offline), dan isi jurnal 5 hari setelah absensi pertama
               (izin, sakit, alpa, tugas luar dihitung; jadwal libur tidak dihitung; wajib tutup
               jurnal bila pindah lokasi).
@@ -968,28 +980,32 @@ export const RoleTutorialAndMindMapPage: React.FC<{
           <div className="rounded-xl bg-[#182E4B] border border-[#274368] p-3.5">
             <div className="font-bold text-white">2. Admin Tempat Praktik</div>
             <p className="text-slate-300 mt-1 leading-relaxed">
-              Susun jadwal shift Excel (termasuk Bulan Berikutnya), pantau notifikasi kuning &amp;
-              warna peringatan matriks, validasi jurnal sekaligus absen 5 hari lewat tabel per hari,
-              beri nilai 1–5, dan buka kunci absen (maks. 3x).
+              Susun jadwal shift Excel (termasuk Bulan Berikutnya), pantau pop-up &amp; panel
+              notifikasi urgen (palet burgundy elegan) di paling atas dasbor, validasi jurnal
+              sekaligus absen 5 hari lewat tabel per hari, beri nilai 1–5, dan buka kunci absen.
             </p>
           </div>
           <div className="rounded-xl bg-[#182E4B] border border-[#274368] p-3.5">
             <div className="font-bold text-white">3. Guru Pembimbing</div>
             <p className="text-slate-300 mt-1 leading-relaxed">
-              Tempatkan siswa, pantau sorotan nama &amp; notifikasi kuning, isi kunjungan + rubrik
-              1–5, validasi tahap 2 jurnal sekaligus absen 5 hari pasca-industri, kelola warning,
-              dan cetak portofolio.
+              Tempatkan siswa, pantau pop-up peringatan koreksi/izin/sakit &amp; sorotan nama,
+              isi kunjungan + rubrik 1–5, validasi tahap 2 jurnal sekaligus absen 5 hari
+              pasca-industri, kelola warning, dan cetak portofolio.
             </p>
           </div>
           <div className="rounded-xl bg-[#182E4B] border border-[#274368] p-3.5">
             <div className="font-bold text-white">4. Super Admin Sekolah</div>
             <p className="text-slate-300 mt-1 leading-relaxed">
-              Approval &amp; reset lupa password (ke hits2026), master lokasi/penempatan/jadwal
-              Excel lintas bulan, audit setiap edit data asli, simulasi peran, dan backup tahunan.
+              Approval &amp; reset lupa password (ke hits2026), login Google terverifikasi, master
+              lokasi/penempatan/jadwal Excel lintas bulan, audit setiap edit data asli, simulasi
+              peran, dan backup tahunan.
             </p>
           </div>
         </div>
       </section>
+
+      {/* SECTION 6: ABOUT APP, DEVELOPER TEAM & VERSIONED CHANGELOG */}
+      <AboutAppPanel id="tentang-aplikasi" />
     </div>
   );
 };

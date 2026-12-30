@@ -15,8 +15,9 @@ import {
   X,
 } from 'lucide-react';
 import { useAppStore } from '../context/AppStore';
-import { APP_VERSION } from '../domain/rules';
+import { APP_LAST_UPDATED_LABEL, APP_VERSION } from '../domain/appInfo';
 import type { RoleCode } from '../domain/types';
+import { AboutAppModal } from './shared/AboutAppPanel';
 import {
   BalineseBrandLockup,
   BalineseOrnamentDivider,
@@ -75,6 +76,7 @@ export const LayoutShell: React.FC<{
     logout,
   } = useAppStore();
   const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [aboutModalOpen, setAboutModalOpen] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(readInitialSidebarCollapsed);
   const [showBackToTop, setShowBackToTop] = useState(false);
@@ -312,9 +314,17 @@ export const LayoutShell: React.FC<{
           <LogOut className="w-3.5 h-3.5 text-[#E6C77A]" aria-hidden="true" />
           Keluar Akun
         </button>
-        <div className="text-center text-[10px] font-mono text-slate-400">
-          SimaPraktik HITS · Versi {APP_VERSION}
-        </div>
+        <button
+          type="button"
+          onClick={() => {
+            setMobileDrawerOpen(false);
+            setAboutModalOpen(true);
+          }}
+          className="w-full text-center text-[10px] font-mono text-slate-300 hover:text-[#F2D58B] transition-colors cursor-pointer py-1"
+          title="Lihat Tentang Aplikasi, Tim Pengembang & Riwayat Update"
+        >
+          SimaPraktik HITS · v{APP_VERSION} · Tentang Aplikasi
+        </button>
       </div>
     </>
   );
@@ -634,9 +644,14 @@ export const LayoutShell: React.FC<{
                 <LogOut className="w-3.5 h-3.5 text-[#E6C77A]" aria-hidden="true" />
                 Keluar Akun
               </button>
-              <div className="text-center text-[10px] font-mono text-slate-400">
-                SimaPraktik HITS · Versi {APP_VERSION}
-              </div>
+              <button
+                type="button"
+                onClick={() => setAboutModalOpen(true)}
+                className="w-full text-center text-[10px] font-mono text-slate-300 hover:text-[#F2D58B] transition-colors cursor-pointer py-0.5"
+                title={`Update ${APP_LAST_UPDATED_LABEL} — Klik untuk Tentang Aplikasi & Tim Pengembang`}
+              >
+                SimaPraktik HITS · v{APP_VERSION} · Tentang Aplikasi
+              </button>
             </>
           ) : (
             <div className="flex flex-col items-center gap-2">
@@ -690,7 +705,22 @@ export const LayoutShell: React.FC<{
               >
                 <LogOut className="w-4 h-4 text-[#E6C77A]" aria-hidden="true" />
               </button>
-              <div className="text-[9px] font-mono text-slate-400">v{APP_VERSION}</div>
+              <button
+                type="button"
+                onClick={() => setAboutModalOpen(true)}
+                onMouseEnter={(e) => {
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  setRailTooltip({
+                    label: `Tentang Aplikasi · v${APP_VERSION} (${APP_LAST_UPDATED_LABEL})`,
+                    top: rect.top + rect.height / 2,
+                  });
+                }}
+                onMouseLeave={() => setRailTooltip(null)}
+                aria-label="Tentang Aplikasi"
+                className="text-[9px] font-mono text-slate-300 hover:text-[#F2D58B] transition-colors cursor-pointer px-1 py-0.5 rounded"
+              >
+                v{APP_VERSION}
+              </button>
             </div>
           )}
         </div>
@@ -932,6 +962,10 @@ export const LayoutShell: React.FC<{
       <ProfilePhotoModal
         open={profileModalOpen}
         onClose={() => setProfileModalOpen(false)}
+      />
+      <AboutAppModal
+        open={aboutModalOpen}
+        onClose={() => setAboutModalOpen(false)}
       />
     </div>
   );

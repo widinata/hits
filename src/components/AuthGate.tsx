@@ -8,14 +8,15 @@ import {
   Users,
 } from 'lucide-react';
 import { useAppStore } from '../context/AppStore';
+import { APP_LAST_UPDATED_LABEL, APP_VERSION } from '../domain/appInfo';
 import {
-  APP_VERSION,
   STUDENT_CLASS_LEVELS,
   STUDENT_MAJOR_GROUPS,
   type PublicHighlightsData,
   type StudentClassLevel,
   type StudentMajorGroup,
 } from '../domain/rules';
+import { AboutAppModal } from './shared/AboutAppPanel';
 import {
   BalineseBrandLockup,
   BalineseOrnamentDivider,
@@ -44,6 +45,7 @@ export const AuthGate: React.FC = () => {
   const [highlightsLoading, setHighlightsLoading] = useState(true);
   const [selectedMonthKey, setSelectedMonthKey] = useState<string>('');
   const [detailLocationId, setDetailLocationId] = useState<string | null>(null);
+  const [aboutOpen, setAboutOpen] = useState(false);
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [feedback, setFeedback] = useState<FeedbackBanner | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -636,8 +638,14 @@ export const AuthGate: React.FC = () => {
               </button>
               </form>
           )}
-          <div className="mt-6 pt-3 border-t border-[#E7E0D3] text-center text-[11px] font-mono text-slate-500">
-            SimaPraktik HITS · Versi {APP_VERSION}
+          <div className="mt-6 pt-3 border-t border-[#E7E0D3] text-center">
+            <button
+              type="button"
+              onClick={() => setAboutOpen(true)}
+              className="text-[11px] font-mono text-slate-600 hover:text-[#112238] hover:underline transition-colors cursor-pointer"
+            >
+              SimaPraktik HITS · Versi {APP_VERSION} · Update {APP_LAST_UPDATED_LABEL} · Tentang Aplikasi
+            </button>
           </div>
         </section>
         </div>
@@ -658,6 +666,7 @@ export const AuthGate: React.FC = () => {
         canViewQr={false}
         canEdit={false}
       />
+      <AboutAppModal open={aboutOpen} onClose={() => setAboutOpen(false)} />
     </div>
   );
 };

@@ -85,7 +85,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
 export const ROLE_GUIDES: Record<RoleCode, RoleGuideSpec> = {
   siswa: {
     role: 'siswa',
-    roleTitle: 'Siswa Praktik Program HITS (v1.4)',
+    roleTitle: 'Siswa Praktik Program HITS (v1.5)',
     shortTitle: 'Siswa Praktik',
     tagline:
       'Login NIS/email, absen GPS/QR (alternatif Tugas Luar bila GPS error/offline), jurnal 5 hari setelah absensi pertama, nilai, portofolio & CV.',
@@ -362,12 +362,13 @@ export const ROLE_GUIDES: Record<RoleCode, RoleGuideSpec> = {
         stepNumber: 1,
         title: 'Masuk dengan NIS/Email, Ganti Sandi Default & Lengkapi CV',
         summary:
-          'Siswa dapat login menggunakan NIS atau email terdaftar dan wajib mengganti kata sandi default agar akun aman.',
+          'Siswa dapat login menggunakan NIS, email terdaftar, atau tombol Masuk dengan Google, dan wajib mengganti kata sandi default agar akun aman.',
         details: [
           'Jika masih memakai kata sandi default (hits2026) atau baru direset Super Admin, sistem langsung meminta Anda membuat kata sandi baru (minimal 8 karakter, ada huruf besar, huruf kecil, dan angka).',
+          'Pengguna dengan email Google terdaftar dapat langsung memilih tombol Masuk dengan Google; akun Google baru otomatis masuk antrean persetujuan Super Admin.',
           'Buka menu Identitas & CV untuk melengkapi seluruh biodata, kontak, pendidikan, dan pengalaman agar data siap dijadikan Curriculum Vitae (CV) resmi.',
         ],
-        tip: 'Jika lupa kata sandi, hubungi Super Admin sekolah untuk reset ke kata sandi sementara (hits2026), lalu ganti segera saat login.',
+        tip: 'Jika lupa kata sandi, hubungi Super Admin sekolah untuk reset ke hits2026 (atau gunakan akun Google yang sudah terhubung). Info versi & pembaruan tersedia di menu Tentang Aplikasi.',
         targetTab: 'cv',
         targetLabel: 'Buka Identitas & CV',
       },
@@ -442,7 +443,7 @@ export const ROLE_GUIDES: Record<RoleCode, RoleGuideSpec> = {
   },
   admin_industri: {
     role: 'admin_industri',
-    roleTitle: 'Admin Tempat Praktik / Mentor Industri (v1.4)',
+    roleTitle: 'Admin Tempat Praktik / Mentor Industri (v1.5)',
     shortTitle: 'Admin Industri',
     tagline:
       'Notifikasi kuning prioritas, jadwal shift Excel lintas bulan, validasi tahap 1, penilaian kompetensi, buka kunci 3x & portofolio.',
@@ -732,7 +733,7 @@ export const ROLE_GUIDES: Record<RoleCode, RoleGuideSpec> = {
   },
   guru: {
     role: 'guru',
-    roleTitle: 'Guru Pembimbing Program HITS (v1.4)',
+    roleTitle: 'Guru Pembimbing Program HITS (v1.5)',
     shortTitle: 'Guru Pembimbing',
     tagline:
       'Monitoring prioritas, penempatan & jadwal lintas bulan, kunjungan + rubrik 1–5, validasi tahap 2, warning & portofolio.',
@@ -1017,7 +1018,7 @@ export const ROLE_GUIDES: Record<RoleCode, RoleGuideSpec> = {
   },
   super_admin: {
     role: 'super_admin',
-    roleTitle: 'Super Admin Sekolah (v1.4)',
+    roleTitle: 'Super Admin Sekolah (v1.5)',
     shortTitle: 'Super Admin',
     tagline:
       'Kontrol akun & reset sandi, master lokasi/penempatan/jadwal Excel lintas bulan, pengawasan data, audit edit & backup tahunan.',
@@ -1235,14 +1236,15 @@ export const ROLE_GUIDES: Record<RoleCode, RoleGuideSpec> = {
       },
       {
         stepNumber: 2,
-        title: 'Pantau Notifikasi Kuning & Sorotan Siswa di Control Center',
+        title: 'Pantau Pop-Up Urgen, Notifikasi & Sorotan Siswa di Control Center',
         summary:
-          'Lihat seluruh peringatan mendesak sekolah pada satu tampilan terpusat.',
+          'Lihat seluruh peringatan mendesak sekolah pada posisi paling atas dasbor dengan tampilan elegan dan jelas.',
         details: [
-          'Control Center menampilkan notifikasi kuning untuk jurnal belum dibuat, validasi tertunda, dan penilaian tertunda lintas lokasi.',
+          'Control Center menampilkan pop-up peringatan urgen dan menempatkan panel notifikasi di bagian paling atas untuk permintaan koreksi, izin/sakit, jurnal belum dibuat, serta validasi/penilaian tertunda.',
+          'Warna peringatan urgen kini memakai palet burgundy lembut dengan denyut halus agar tetap menonjol namun nyaman dilihat pada mode terang maupun gelap.',
           'Gunakan menu Cari Siswa untuk melacak identitas, jadwal, kehadiran, jurnal, serta status peringatan satu siswa.',
         ],
-        tip: 'Nama siswa yang belum bertugas atau belum punya jadwal langsung disorot warna agar segera ditindaklanjuti.',
+        tip: 'Klik tautan versi di bagian bawah bilah samping untuk membuka Tentang Aplikasi, profil tim pengembang, dan riwayat tanggal pembaruan.',
         targetTab: 'dashboard',
         targetLabel: 'Buka Control Center',
       },
@@ -1313,6 +1315,19 @@ export const COMMON_FAQS: FaqItem[] = [
       'Ya, siswa dapat login menggunakan NIS maupun alamat email yang sudah terdaftar di sistem.',
       'Pengecekan otomatis akan mendeteksi bila akun masih memakai password default (hits2026). Demi keamanan data pribadi dan absensi, siswa wajib menggantinya satu kali saat masuk pertama kali.',
     ],
+  },
+  {
+    id: 'faq-login-google',
+    category: 'Akun & Password',
+    question: 'Bagaimana cara menggunakan fitur Masuk dengan Google (terutama saat diakses lewat domain Vercel)?',
+    roles: ['siswa', 'guru', 'admin_industri', 'super_admin'],
+    answer: [
+      'Pada halaman login, klik tombol Masuk dengan Google lalu pilih akun Google yang ingin digunakan.',
+      'Jika email Google sudah terdaftar dan berstatus aktif (misalnya akun yang sudah disetujui atau ditautkan sebelumnya), Anda langsung masuk ke dasbor peran masing-masing.',
+      'Jika email Google baru pertama kali digunakan, akun otomatis tercatat sebagai pendaftar baru yang menunggu persetujuan Super Admin.',
+      'Untuk pengelola hosting Vercel: pastikan domain Vercel sudah ditambahkan pada Firebase Console → Authentication → Settings → Authorized domains agar jendela login Google diizinkan.',
+    ],
+    highlightTip: 'Jika jendela popup diblokir browser pada HP, izinkan popup untuk situs ini atau gunakan login email/NIS dan kata sandi.',
   },
   {
     id: 'faq-cv-lengkap',
@@ -1466,12 +1481,13 @@ export const COMMON_FAQS: FaqItem[] = [
   {
     id: 'faq-notif-kuning-sorotan',
     category: 'Notifikasi & Warning',
-    question: 'Apa arti pop-up jurnal di siswa, notifikasi kuning, dan sorotan warna nama siswa?',
+    question: 'Apa arti pop-up peringatan urgen, notifikasi burgundy/kuning, dan sorotan nama siswa?',
     roles: ['siswa', 'admin_industri', 'guru', 'super_admin'],
     answer: [
-      'Di sisi siswa, pop-up muncul untuk mengingatkan jurnal yang sudah jatuh tempo atau wajib ditutup karena pindah tempat.',
-      'Di sisi Guru, Admin Industri, dan Super Admin, notifikasi berwarna kuning mengelompokkan peringatan mendesak seperti siswa belum membuat jurnal, validasi jurnal belum dilakukan, dan penilaian belum dilakukan.',
-      'Nama siswa juga disorot warna kontras bila termasuk kondisi paling urgen, yaitu belum bertugas atau belum mendapatkan jadwal aktif.',
+      'Pada v1.5, permintaan koreksi absensi dan pengajuan izin/sakit yang menunggu persetujuan tampil sebagai pop-up peringatan urgen dan berada di bagian paling atas dasbor Admin Industri, Guru Pembimbing, serta Super Admin.',
+      'Peringatan urgen memakai palet burgundy lembut dengan denyut halus agar mudah dikenali tanpa menyilaukan mata, sementara notifikasi kuning menandai antrean penting seperti jurnal belum dibuat atau validasi tertunda.',
+      'Di sisi siswa, pop-up muncul untuk mengingatkan jurnal 5 hari yang sudah jatuh tempo atau wajib ditutup karena pindah tempat praktik.',
+      'Nama siswa disorot warna kontras bila termasuk kondisi paling urgen, yaitu belum bertugas atau belum mendapatkan jadwal aktif.',
     ],
     targetTabByRole: { siswa: 'jurnal', admin_industri: 'dashboard', guru: 'dashboard', super_admin: 'dashboard' },
   },
@@ -1485,5 +1501,17 @@ export const COMMON_FAQS: FaqItem[] = [
       'Siswa membaca dan mengirim klarifikasi langsung di menu Nilai & Warning. Guru kemudian memverifikasi hingga status berubah menjadi Resolved atau Closed.',
     ],
     targetTabByRole: { siswa: 'perkembangan', guru: 'warning' },
+  },
+  {
+    id: 'faq-tentang-aplikasi',
+    category: 'Notifikasi & Warning',
+    question: 'Di mana saya dapat melihat versi aplikasi, tanggal update, tim pengembang, dan riwayat pembaruan?',
+    roles: ['siswa', 'admin_industri', 'guru', 'super_admin'],
+    answer: [
+      'Klik tulisan versi (misalnya SimaPraktik HITS · v1.5 · Tentang Aplikasi) di bagian bawah bilah samping, menu HP, atau halaman login.',
+      'Informasi lengkap juga terpasang di bagian bawah halaman Panduan, Diagram Alir & QnA pada bagian Tentang Aplikasi, Tim Pengembang & Catatan Versi.',
+      'Setiap rilis pembaruan mencantumkan nomor versi dan tanggal rilis secara resmi pada profil pengembang.',
+    ],
+    targetTabByRole: { siswa: 'panduan', admin_industri: 'panduan', guru: 'panduan', super_admin: 'panduan' },
   },
 ];

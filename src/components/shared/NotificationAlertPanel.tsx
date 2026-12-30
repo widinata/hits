@@ -135,9 +135,9 @@ export const NotificationAlertPanel: React.FC<NotificationAlertPanelProps> = ({
 
   const panelBorderClass =
     highCount > 0
-      ? 'border-2 border-red-500 animate-urgent-blink'
+      ? 'border border-[#C9A09D] animate-urgent-blink'
       : mediumCount > 0
-      ? 'border-amber-300 ring-1 ring-amber-100'
+      ? 'border-[#DFC896] ring-1 ring-[#F4EBD6]'
       : 'border-slate-200';
 
   const topUrgentItem = items.find((i) => i.severity === 'high') ?? null;
@@ -148,14 +148,17 @@ export const NotificationAlertPanel: React.FC<NotificationAlertPanelProps> = ({
       className={`bg-white border ${panelBorderClass} rounded-xl p-5 space-y-4`}
     >
       {highCount > 0 && topUrgentItem && (
-        <div className="rounded-lg bg-red-700 text-white px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 border border-red-800">
+        <div className="rounded-lg bg-[#5E2A30] text-[#FBF6F4] px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 border border-[#7A3B42]">
           <div className="flex items-center gap-2.5 min-w-0 text-xs">
-            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-amber-300 text-red-950 font-extrabold uppercase tracking-wider shrink-0 animate-urgent-badge-blink">
-              <span className="w-2 h-2 rounded-full bg-red-700" aria-hidden="true" />
+            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-[#F2E2BE] text-[#4E2025] font-bold uppercase tracking-wider shrink-0">
+              <span
+                className="w-2 h-2 rounded-full bg-[#9E3D43] animate-urgent-badge-blink"
+                aria-hidden="true"
+              />
               Perlu Segera
             </span>
-            <span className="font-bold truncate">
-              {highCount} hal sangat urgen — {topUrgentItem.title}
+            <span className="font-semibold truncate text-[#FFF9F7]">
+              {highCount} hal perlu penanganan segera — {topUrgentItem.title}
             </span>
           </div>
           <div className="flex items-center gap-2 shrink-0">
@@ -163,15 +166,15 @@ export const NotificationAlertPanel: React.FC<NotificationAlertPanelProps> = ({
               <button
                 type="button"
                 onClick={onOpenUrgentModal}
-                className="px-2.5 py-1 rounded-md text-xs font-bold bg-amber-300 hover:bg-amber-200 text-red-950 whitespace-nowrap cursor-pointer"
+                className="px-2.5 py-1 rounded-md text-xs font-semibold bg-white/12 hover:bg-white/20 text-[#F6E8C8] border border-white/20 whitespace-nowrap cursor-pointer transition-colors"
               >
-                Buka Pop-Up Urgen
+                Lihat Ringkasan
               </button>
             )}
             <button
               type="button"
               onClick={() => onNavigateTab(topUrgentItem.targetTab)}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-bold bg-white hover:bg-red-50 text-red-800 whitespace-nowrap cursor-pointer"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold bg-[#F2E2BE] hover:bg-[#E8D2A2] text-[#4E2025] whitespace-nowrap cursor-pointer transition-colors"
             >
               Tangani
               <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
@@ -185,9 +188,9 @@ export const NotificationAlertPanel: React.FC<NotificationAlertPanelProps> = ({
             <Bell
               className={`w-4 h-4 ${
                 highCount > 0
-                  ? 'text-red-600'
+                  ? 'text-[#8C363C]'
                   : mediumCount > 0
-                  ? 'text-amber-600'
+                  ? 'text-[#A07224]'
                   : 'text-blue-700'
               }`}
               aria-hidden="true"
@@ -236,19 +239,23 @@ export const NotificationAlertPanel: React.FC<NotificationAlertPanelProps> = ({
       {items.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 text-xs">
           {highCount > 0 && (
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md font-bold bg-red-700 text-white animate-urgent-badge-blink">
-              <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md font-semibold bg-[#F8ECEA] text-[#7A2F35] border border-[#DFBFBA]">
+              <span
+                className="w-1.5 h-1.5 rounded-full bg-[#9E3D43] animate-urgent-badge-blink"
+                aria-hidden="true"
+              />
+              <AlertTriangle className="w-3.5 h-3.5 text-[#8C363C]" aria-hidden="true" />
               {highCount} Sangat Urgen
             </span>
           )}
           {mediumCount > 0 && (
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md font-bold bg-amber-400 text-amber-950 border border-amber-500">
-              <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md font-semibold bg-[#FBF4E4] text-[#7A5416] border border-[#E5D0A1]">
+              <AlertTriangle className="w-3.5 h-3.5 text-[#A07224]" aria-hidden="true" />
               {mediumCount} Peringatan Kuning
             </span>
           )}
           {infoCount > 0 && (
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md font-semibold bg-sky-100 text-sky-900 border border-sky-200">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md font-semibold bg-sky-50 text-sky-900 border border-sky-200">
               <Info className="w-3.5 h-3.5" aria-hidden="true" />
               {infoCount} Informasi
             </span>
@@ -268,28 +275,28 @@ export const NotificationAlertPanel: React.FC<NotificationAlertPanelProps> = ({
             const isMedium = item.severity === 'medium';
 
             const cardClass = isHigh
-              ? 'bg-red-50 border-2 border-red-400 border-l-4 border-l-red-600 animate-urgent-blink'
+              ? 'bg-[#FCF7F6] border border-[#E3C9C5] border-l-4 border-l-[#9B3E44]'
               : isMedium
-              ? 'bg-amber-50 border border-amber-400 border-l-4 border-l-amber-500'
+              ? 'bg-[#FCF8EE] border border-[#E6D4AA] border-l-4 border-l-[#C4963A]'
               : 'bg-sky-50/70 border border-sky-200 border-l-4 border-l-sky-500';
 
             const badgeClass = isHigh
-              ? 'bg-red-700 text-white animate-urgent-badge-blink'
+              ? 'bg-[#7A2F35] text-[#FFF8F6]'
               : isMedium
-              ? 'bg-amber-400 text-amber-950'
+              ? 'bg-[#F5E6C4] text-[#6E4D14] border border-[#E0C892]'
               : 'bg-sky-100 text-sky-900 border border-sky-200';
 
             const dueBadgeClass = isHigh
-              ? 'bg-white text-red-800 border-red-300'
+              ? 'bg-white text-[#7A2F35] border-[#DFBFBA]'
               : isMedium
-              ? 'bg-white text-amber-950 border-amber-400'
+              ? 'bg-white text-[#7A5416] border-[#E0C892]'
               : 'bg-white text-sky-800 border-sky-200';
 
             const ctaClass = isHigh
-              ? 'bg-red-700 hover:bg-red-800 text-white'
+              ? 'bg-[#7A2F35] hover:bg-[#622429] text-white transition-colors'
               : isMedium
-              ? 'bg-amber-500 hover:bg-amber-600 text-amber-950'
-              : 'bg-white hover:bg-sky-100 text-sky-800 border border-sky-300';
+              ? 'bg-[#F5E6C4] hover:bg-[#EBD5A5] text-[#5E4110] border border-[#DEC48B] transition-colors'
+              : 'bg-white hover:bg-sky-100 text-sky-800 border border-sky-300 transition-colors';
 
             const students = item.highlightedStudents ?? [];
             const visibleStudents = students.slice(0, MAX_VISIBLE_STUDENTS);
@@ -303,11 +310,11 @@ export const NotificationAlertPanel: React.FC<NotificationAlertPanelProps> = ({
                 <div className="min-w-0 space-y-1.5">
                   <div className="flex flex-wrap items-center gap-2 text-xs">
                     <span
-                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-bold uppercase tracking-wide ${badgeClass}`}
+                      className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-semibold uppercase tracking-wide ${badgeClass}`}
                     >
                       {isHigh && (
                         <span
-                          className="w-1.5 h-1.5 rounded-full bg-amber-300 shrink-0"
+                          className="w-1.5 h-1.5 rounded-full bg-[#F2D58B] shrink-0 animate-urgent-badge-blink"
                           aria-hidden="true"
                         />
                       )}
@@ -329,9 +336,9 @@ export const NotificationAlertPanel: React.FC<NotificationAlertPanelProps> = ({
                   <p
                     className={`text-xs leading-relaxed ${
                       isHigh
-                        ? 'text-red-950'
+                        ? 'text-[#4D2629]'
                         : isMedium
-                        ? 'text-amber-950'
+                        ? 'text-[#5C441A]'
                         : 'text-slate-700'
                     }`}
                   >
