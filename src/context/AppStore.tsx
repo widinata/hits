@@ -7,7 +7,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { onAuthStateChanged, signOut } from 'firebase/auth';
+import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
 import {
   getTodayIsoDate,
   type AppDatabaseState,
@@ -35,7 +35,8 @@ import type {
   WarningStatus,
 } from '../domain/types';
 import { apiUrl } from '../lib/api';
-import { auth } from '../lib/firebase';
+import { auth, googleAuthProvider } from '../lib/firebase';
+import { mapFirebaseClientAuthError } from '../lib/firebaseAuthErrors';
 import { useOnlineStatus } from '../hooks/usePWAInstall';
 import {
   buildQueuedPayloadWithRecordedTimestamp,
@@ -127,6 +128,7 @@ interface AppContextValue {
   loginAsUserId: (userId: string) => Promise<ActionResult>;
   exitSimulationMode: () => Promise<ActionResult>;
   loginWithCredentials: (identifier: string, password: string) => Promise<ActionResult>;
+  loginWithGoogle: () => Promise<ActionResult>;
   logout: () => Promise<void>;
   registerAccount: (input: {
     name: string;
@@ -536,6 +538,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
   const SESSION_STORAGE_KEY = 'simapraktik_session_token';
   const tokenRef = useRef<string | null>(null);
   const isFirebaseSessionRef = useRef<boolean>(false);
+  const googleSignInInFlightRef = useRef<boolean>(false);
   const currentUserRef = useRef<User | null>(null);
   const syncInFlightRef = useRef<boolean>(false);
   const inFlightMutationsRef = useRef<number>(0);
@@ -650,15 +653,94 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
     await fetchAuthenticatedState(activeToken);
   }, [fetchAuthenticatedState]);
 
-  // Listen to Firebase Google Auth state & restore credential session token on reload
+  const exchangeFirebaseIdToken = useCallback(
+    async (idToken: string): Promise<ActionResult & { networkError?: boolean }> => {
+      try {
+        const res = await fetch(apiUrl('/api/auth/firebase'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ idToken }),
+        });
+        const data = await res.json().catch(() => null);
+        if (!res.ok || !data?.ok || !data.token || !data.user || !data.state) {
+          return {
+            ok: false,
+            message:
+              String(data?.message || data?.error || '').trim() ||
+              'Gagal memverifikasi akun Google di server.',
+          };
+        }
+        isFirebaseSessionRef.current = false;
+        persistSessionToken(data.token);
+        setDb(data.state);
+        setCurrentUser(data.user);
+        setIsUsingOfflineCache(false);
+        saveOfflineDatabaseCache(data.user, data.state);
+        setOfflineQueue(readOfflineQueue(data.user.id));
+        setSimOriginSuperAdminId(null);
+        if (data.user.role === 'super_admin') {
+          void loadDemoDirectory(data.token);
+        } else {
+          setDemoDirectory([]);
+        }
+        return {
+          ok: true,
+          message: String(data.message || `Selamat datang, ${data.user.name}.`),
+        };
+      } catch {
+        return {
+          ok: false,
+          networkError: true,
+          message:
+            'Tidak dapat menghubungi server autentikasi. Periksa koneksi internet Anda.',
+        };
+      }
+    },
+    [loadDemoDirectory, persistSessionToken]
+  );
+
+  // Listen to Firebase Google Auth state & restore server session token on reload
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (fbUser) => {
+      if (googleSignInInFlightRef.current) {
+        return;
+      }
+
+      let savedToken: string | null = null;
+      try {
+        savedToken = window.sessionStorage.getItem(SESSION_STORAGE_KEY);
+      } catch {
+        savedToken = null;
+      }
+
+      if (savedToken) {
+        tokenRef.current = savedToken;
+        isFirebaseSessionRef.current = false;
+        const restored = await fetchAuthenticatedState(savedToken);
+        if (restored) {
+          setAuthLoading(false);
+          return;
+        }
+      }
+
       if (fbUser) {
         try {
           const idToken = await fbUser.getIdToken();
-          tokenRef.current = idToken;
-          isFirebaseSessionRef.current = true;
-          await fetchAuthenticatedState(idToken);
+          const exchanged = await exchangeFirebaseIdToken(idToken);
+          if (!exchanged.ok) {
+            if (exchanged.networkError) {
+              const cached = readOfflineDatabaseCache(currentUserRef.current?.id ?? null);
+              if (cached) {
+                setDb(cached.state);
+                setCurrentUser(cached.user);
+                setIsUsingOfflineCache(true);
+                setOfflineQueue(readOfflineQueue(cached.user.id));
+              }
+            } else {
+              await signOut(auth).catch(() => undefined);
+              isFirebaseSessionRef.current = false;
+            }
+          }
         } catch {
           const cached = readOfflineDatabaseCache(currentUserRef.current?.id ?? null);
           if (cached) {
@@ -668,30 +750,20 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
             setOfflineQueue(readOfflineQueue(cached.user.id));
           }
         }
-      } else {
-        try {
-          const savedToken = window.sessionStorage.getItem(SESSION_STORAGE_KEY);
-          if (savedToken) {
-            tokenRef.current = savedToken;
-            isFirebaseSessionRef.current = false;
-            await fetchAuthenticatedState(savedToken);
-          } else if (typeof navigator !== 'undefined' && !navigator.onLine) {
-            const cached = readOfflineDatabaseCache();
-            if (cached) {
-              setDb(cached.state);
-              setCurrentUser(cached.user);
-              setIsUsingOfflineCache(true);
-              setOfflineQueue(readOfflineQueue(cached.user.id));
-            }
-          }
-        } catch {
-          // Ignore storage access errors
+      } else if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        const cached = readOfflineDatabaseCache();
+        if (cached) {
+          setDb(cached.state);
+          setCurrentUser(cached.user);
+          setIsUsingOfflineCache(true);
+          setOfflineQueue(readOfflineQueue(cached.user.id));
         }
       }
+
       setAuthLoading(false);
     });
     return () => unsub();
-  }, [fetchAuthenticatedState]);
+  }, [exchangeFirebaseIdToken, fetchAuthenticatedState]);
 
   // Background polling every 15s for near-realtime multi-device sync.
   // Paused automatically while a modal/dialog is open, a user is typing/selecting in a form field,
@@ -984,8 +1056,8 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
           message: data?.message || 'Gagal masuk ke sistem.',
         };
       }
-      if (isFirebaseSessionRef.current) {
-        await signOut(auth);
+      if (isFirebaseSessionRef.current || auth.currentUser) {
+        await signOut(auth).catch(() => undefined);
         isFirebaseSessionRef.current = false;
       }
       persistSessionToken(data.token);
@@ -1006,6 +1078,30 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
         ok: false,
         message: 'Tidak dapat menghubungi server autentikasi.',
       };
+    }
+  };
+
+  const loginWithGoogle = async (): Promise<ActionResult> => {
+    googleSignInInFlightRef.current = true;
+    try {
+      const credential = await signInWithPopup(auth, googleAuthProvider);
+      const idToken = await credential.user.getIdToken(true);
+      const exchanged = await exchangeFirebaseIdToken(idToken);
+      if (!exchanged.ok) {
+        await signOut(auth).catch(() => undefined);
+        isFirebaseSessionRef.current = false;
+        return { ok: false, message: exchanged.message };
+      }
+      return { ok: true, message: exchanged.message };
+    } catch (error) {
+      const host =
+        typeof window !== 'undefined' ? window.location.hostname : undefined;
+      return {
+        ok: false,
+        message: mapFirebaseClientAuthError(error, host),
+      };
+    } finally {
+      googleSignInInFlightRef.current = false;
     }
   };
 
@@ -1066,7 +1162,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
         // Ignore network errors during logout
       }
     }
-    if (isFirebaseSessionRef.current) {
+    if (isFirebaseSessionRef.current || auth.currentUser) {
       try {
         await signOut(auth);
       } catch {
@@ -1520,6 +1616,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
         loginAsUserId,
         exitSimulationMode,
         loginWithCredentials,
+        loginWithGoogle,
         logout,
         registerAccount,
         performGpsCheckIn,

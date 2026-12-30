@@ -68,6 +68,7 @@ import {
   findUserRecordByEmail,
   findUserRecordByEmailOrNis,
   findUserRecordById,
+  getOrCreateFirebaseUser,
   getPublicDemoDirectory,
   getPublicHighlights,
   insertActivityLog,
@@ -104,6 +105,8 @@ import {
   parseGoogleMapsUrlMetadata,
   validateGoogleMapsUrl,
 } from './lib/googleMapsUrl.ts';
+import { verifyFirebaseIdToken } from './lib/firebase-admin.ts';
+import { mapFirebaseAdminVerifyError } from './lib/firebaseAuthErrors.ts';
 import {
   hashPassword,
   signSessionToken,
@@ -505,6 +508,169 @@ export function createApiApp(): express.Express {
       return res.status(500).json({
         ok: false,
         message: error?.message || 'Gagal melakukan autentikasi.',
+      });
+    }
+  });
+
+  app.post('/api/auth/firebase', async (req, res) => {
+    try {
+      const clientIp = extractClientIp(req);
+      const ipBurst = loginIpBurstLimiter.consume(`ip:${clientIp}`);
+      if (!ipBurst.allowed) {
+        res.setHeader('Retry-After', String(ipBurst.retryAfterSeconds));
+        return res.status(429).json({
+          ok: false,
+          message: `Terlalu banyak percobaan login dari jaringan ini. Silakan tunggu ${formatRetryWaitIndonesian(
+            ipBurst.retryAfterSeconds
+          )} sebelum mencoba lagi.`,
+        });
+      }
+
+      const authHeader = req.headers.authorization;
+      const bearerToken =
+        typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
+          ? authHeader.slice('Bearer '.length).trim()
+          : '';
+      const rawIdToken = String(req.body?.idToken ?? bearerToken ?? '').trim();
+      if (!rawIdToken) {
+        return res.status(400).json({
+          ok: false,
+          message: 'Token login Google tidak ditemukan. Silakan ulangi proses Masuk dengan Google.',
+        });
+      }
+
+      let decodedToken: Awaited<ReturnType<typeof verifyFirebaseIdToken>>;
+      try {
+        decodedToken = await verifyFirebaseIdToken(rawIdToken);
+      } catch (verifyErr) {
+        console.error('Firebase ID token verification failed:', verifyErr);
+        return res.status(401).json({
+          ok: false,
+          message: mapFirebaseAdminVerifyError(verifyErr),
+        });
+      }
+
+      if (!decodedToken.email) {
+        return res.status(401).json({
+          ok: false,
+          message: 'Akun Google tidak menyertakan alamat email yang valid.',
+        });
+      }
+      if (decodedToken.email_verified === false) {
+        return res.status(401).json({
+          ok: false,
+          message: 'Email akun Google belum terverifikasi. Gunakan akun Google terverifikasi.',
+        });
+      }
+
+      await ensureSeededIfEmpty();
+      const userRow = await getOrCreateFirebaseUser({
+        uid: decodedToken.uid,
+        email: decodedToken.email,
+        name: decodedToken.name,
+      });
+
+      const ts = new Date().toISOString().slice(0, 19);
+      if (userRow.status === 'locked') {
+        await insertLoginLog({
+          id: `lin-${Date.now()}`,
+          timestamp: ts,
+          email: userRow.email,
+          userName: userRow.name,
+          role: userRow.role as RoleCode,
+          status: 'Failed',
+          ipAddress: clientIp,
+          device: 'Web Browser',
+          note: 'Login Google ditolak: akun dibekukan',
+        });
+        return res.status(403).json({
+          ok: false,
+          message:
+            'Akun sedang dibekukan oleh Super Admin. Hubungi administrator sekolah.',
+        });
+      }
+      if (userRow.status === 'pending_approval' || userRow.status === 'pending_otp') {
+        await insertLoginLog({
+          id: `lin-${Date.now()}`,
+          timestamp: ts,
+          email: userRow.email,
+          userName: userRow.name,
+          role: userRow.role as RoleCode,
+          status: 'Failed',
+          ipAddress: clientIp,
+          device: 'Web Browser',
+          note: 'Login Google tercatat: menunggu persetujuan Super Admin',
+        });
+        return res.status(403).json({
+          ok: false,
+          message:
+            'Akun Google Anda sudah tercatat dan menunggu persetujuan Super Admin sebelum dapat digunakan.',
+        });
+      }
+
+      const cleanUser: User = {
+        id: userRow.id,
+        name: userRow.name,
+        email: userRow.email,
+        phone: userRow.phone,
+        passwordHash: '',
+        role: userRow.role as RoleCode,
+        status: userRow.status as User['status'],
+        identityNumber: userRow.identityNumber,
+        otpVerified: userRow.otpVerified,
+        mustChangePassword: Boolean(userRow.mustChangePassword),
+        avatarUrl: userRow.avatarUrl ?? null,
+        createdAt: userRow.createdAt,
+      };
+
+      const token = signSessionToken({
+        userId: cleanUser.id,
+        role: cleanUser.role,
+        email: cleanUser.email,
+      });
+
+      await insertLoginLog({
+        id: `lin-${Date.now()}`,
+        timestamp: ts,
+        email: cleanUser.email,
+        userName: cleanUser.name,
+        role: cleanUser.role,
+        status: 'Success',
+        ipAddress: clientIp,
+        device: 'Web Browser',
+        note: 'Login Google berhasil (via Firebase)',
+      });
+
+      await insertActivityLog({
+        id: `log-${Date.now()}`,
+        timestamp: ts,
+        userId: cleanUser.id,
+        userName: cleanUser.name,
+        userRole: cleanUser.role,
+        action: 'Login Pengguna (Google)',
+        module: 'Akun',
+        recordId: cleanUser.id,
+        beforeData: null,
+        afterData: `Role: ${cleanUser.role} (Google)`,
+        reason: 'Autentikasi akun Google terverifikasi ke database',
+        ipAddress: clientIp,
+        device: 'Web Browser',
+        result: 'Berhasil',
+      });
+
+      const state = await loadScopedDatabaseState(cleanUser);
+      return res.json({
+        ok: true,
+        message: `Selamat datang, ${cleanUser.name}.`,
+        token,
+        user: cleanUser,
+        state,
+      });
+    } catch (error: any) {
+      console.error('Firebase Google login error:', error);
+      return res.status(500).json({
+        ok: false,
+        message: error?.message || 'Gagal menyelesaikan login Google di server.',
       });
     }
   });

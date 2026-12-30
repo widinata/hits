@@ -39,6 +39,9 @@ export const requireAuth = async (
     if (!decodedToken.email) {
       return res.status(401).json({ error: 'Unauthorized: Email required in token' });
     }
+    if (decodedToken.email_verified === false) {
+      return res.status(401).json({ error: 'Unauthorized: Email Google belum terverifikasi' });
+    }
     try {
       const dbUser = await getOrCreateFirebaseUser({
         uid: decodedToken.uid,

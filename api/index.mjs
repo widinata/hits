@@ -3232,6 +3232,8 @@ function evaluateStudentJournalAndLockoutState(params) {
     dailyJournals: dailyJournals2,
     journalReviews: journalReviews2,
     leaveRequests: leaveRequests2 = [],
+    practiceSchedules = [],
+    placements: placements2 = [],
     student,
     currentLocationId = null,
     practiceLocations: practiceLocations2 = []
@@ -3240,36 +3242,83 @@ function evaluateStudentJournalAndLockoutState(params) {
   for (const loc of practiceLocations2) {
     locNameMap.set(loc.id, loc.name);
   }
-  const qualifyingByLoc = /* @__PURE__ */ new Map();
-  const allQualifyingDates = /* @__PURE__ */ new Set();
-  const addQualifyingDate = (locId, date) => {
-    if (!date) return;
-    allQualifyingDates.add(date);
-    const key = locId || currentLocationId || "__unknown__";
-    let set = qualifyingByLoc.get(key);
+  const placementLocMap = /* @__PURE__ */ new Map();
+  for (const plc of placements2) {
+    placementLocMap.set(plc.id, plc.locationId);
+  }
+  const globalHolidayDates = /* @__PURE__ */ new Set();
+  const holidayDatesByLoc = /* @__PURE__ */ new Map();
+  for (const sch of practiceSchedules) {
+    if (sch.studentId !== studentId || !sch.isHoliday || !sch.date) continue;
+    const locId = placementLocMap.get(sch.placementId) ?? currentLocationId ?? "__unknown__";
+    globalHolidayDates.add(sch.date);
+    let set = holidayDatesByLoc.get(locId);
     if (!set) {
       set = /* @__PURE__ */ new Set();
-      qualifyingByLoc.set(key, set);
+      holidayDatesByLoc.set(locId, set);
+    }
+    set.add(sch.date);
+  }
+  const isHolidayDateForLoc = (locId, date) => {
+    if (locId && holidayDatesByLoc.has(locId)) {
+      return holidayDatesByLoc.get(locId).has(date);
+    }
+    return globalHolidayDates.has(date);
+  };
+  const recordedByLoc = /* @__PURE__ */ new Map();
+  const allRecordedDates = /* @__PURE__ */ new Set();
+  const addRecordedDate = (locId, date) => {
+    if (!date) return;
+    allRecordedDates.add(date);
+    const key = locId || currentLocationId || "__unknown__";
+    let set = recordedByLoc.get(key);
+    if (!set) {
+      set = /* @__PURE__ */ new Set();
+      recordedByLoc.set(key, set);
     }
     set.add(date);
   };
   for (const a of attendanceRecords2) {
-    if (a.studentId !== studentId) continue;
-    const effective = getEffectiveAttendanceStatus(a, today);
-    const hasCompletedCheckOut = (effective === "Hadir" || effective === "Terlambat") && Boolean(a.checkOutTime);
-    const isTugasLuar = effective === "Tugas Luar";
-    const isExcused = effective === "Izin" || effective === "Sakit";
-    if (hasCompletedCheckOut || isTugasLuar || isExcused) {
-      addQualifyingDate(a.locationId, a.date);
-    }
+    if (a.studentId !== studentId || !a.date) continue;
+    addRecordedDate(a.locationId, a.date);
   }
   for (const req of leaveRequests2) {
     if (req.studentId !== studentId) continue;
     if (req.status !== "Rejected" && req.status !== "Draft" && req.targetDate) {
-      if (!allQualifyingDates.has(req.targetDate)) {
-        addQualifyingDate(currentLocationId, req.targetDate);
+      if (!allRecordedDates.has(req.targetDate)) {
+        addRecordedDate(currentLocationId, req.targetDate);
       }
     }
+  }
+  const expandNonHolidayPracticeDays = (locId, startDate, endDate) => {
+    if (!startDate || !endDate || startDate > endDate) return [];
+    const result = [];
+    let cursor = startDate;
+    let safety = 0;
+    while (cursor <= endDate && safety < 730) {
+      if (!isHolidayDateForLoc(locId, cursor)) {
+        result.push(cursor);
+      }
+      cursor = addDaysIso2(cursor, 1);
+      safety += 1;
+    }
+    return result;
+  };
+  const qualifyingByLoc = /* @__PURE__ */ new Map();
+  for (const [locId, dateSet] of recordedByLoc.entries()) {
+    const sorted = Array.from(dateSet).sort((a, b) => a.localeCompare(b));
+    if (sorted.length === 0) continue;
+    const firstDate = sorted[0];
+    const lastRecorded = sorted[sorted.length - 1];
+    const isActiveLoc = !currentLocationId || locId === currentLocationId;
+    const endDate = isActiveLoc ? today >= firstDate ? today : lastRecorded : lastRecorded;
+    const effectiveEnd = endDate > lastRecorded && isActiveLoc ? endDate : lastRecorded;
+    const counted = expandNonHolidayPracticeDays(
+      locId === "__unknown__" ? null : locId,
+      firstDate,
+      effectiveEnd
+    );
+    qualifyingByLoc.set(locId, counted);
   }
   const studentJournals = dailyJournals2.filter((j) => j.studentId === studentId).sort((a, b) => a.date.localeCompare(b.date));
   const nonDraftJournals = studentJournals.filter((j) => j.status !== "Draft");
@@ -3278,14 +3327,14 @@ function evaluateStudentJournalAndLockoutState(params) {
   let previousLocationName = null;
   let previousLocationUnloggedDays = 0;
   if (currentLocationId) {
-    const prevEntries = Array.from(qualifyingByLoc.entries()).filter(([locId, dates]) => locId !== currentLocationId && locId !== "__unknown__" && dates.size > 0).sort((a, b) => {
-      const aMax = Array.from(a[1]).sort().pop() ?? "";
-      const bMax = Array.from(b[1]).sort().pop() ?? "";
+    const prevEntries = Array.from(qualifyingByLoc.entries()).filter(([locId, dates]) => locId !== currentLocationId && locId !== "__unknown__" && dates.length > 0).sort((a, b) => {
+      const aMax = a[1][a[1].length - 1] ?? "";
+      const bMax = b[1][b[1].length - 1] ?? "";
       return bMax.localeCompare(aMax);
     });
-    for (const [prevLocId, dateSet] of prevEntries) {
+    for (const [prevLocId, countedDates] of prevEntries) {
       const prevJournalCount = nonDraftJournals.filter((j) => j.locationId === prevLocId).length;
-      const unloggedDays = dateSet.size - prevJournalCount * 5;
+      const unloggedDays = countedDates.length - prevJournalCount * 5;
       if (unloggedDays > 0) {
         previousLocationJournalPending = true;
         previousLocationId = prevLocId;
@@ -3295,8 +3344,16 @@ function evaluateStudentJournalAndLockoutState(params) {
       }
     }
   }
-  const activePracticeDates = currentLocationId ? Array.from(qualifyingByLoc.get(currentLocationId) ?? []).sort((a, b) => a.localeCompare(b)) : Array.from(allQualifyingDates).sort((a, b) => a.localeCompare(b));
+  const activePracticeDates = currentLocationId ? qualifyingByLoc.get(currentLocationId) ?? [] : (() => {
+    const sortedAll = Array.from(allRecordedDates).sort((a, b) => a.localeCompare(b));
+    if (sortedAll.length === 0) return [];
+    const firstDate = sortedAll[0];
+    const lastDate = sortedAll[sortedAll.length - 1];
+    const endDate = today >= firstDate ? today : lastDate;
+    return expandNonHolidayPracticeDays(null, firstDate, endDate);
+  })();
   const activeNonDraftJournals = currentLocationId ? nonDraftJournals.filter((j) => j.locationId === currentLocationId) : nonDraftJournals;
+  const firstAttendanceDate = activePracticeDates[0] ?? null;
   const practiceDaysCount = activePracticeDates.length;
   const submittedJournalCount = activeNonDraftJournals.length;
   const unlockedCycles = Math.floor(practiceDaysCount / 5);
@@ -3374,6 +3431,8 @@ function evaluateStudentJournalAndLockoutState(params) {
   const attendanceLocked = rawAttendanceLocked && !isUnlockedToday;
   return {
     practiceDaysCount,
+    firstAttendanceDate,
+    countedPracticeDates: activePracticeDates,
     unlockedCycles,
     submittedJournalCount,
     nextCycleTargetDays,
@@ -5778,11 +5837,13 @@ async function performGpsCheckInDb(actor, input) {
     if (existingToday && existingToday.checkInTime) {
       return { ok: false, message: "Check-in hari ini sudah tercatat." };
     }
-    const [stuAttRows, stuJournalRows, stuLeaveRows, allLocRows] = await Promise.all([
+    const [stuAttRows, stuJournalRows, stuLeaveRows, allLocRows, stuScheduleRows, stuPlacementRows] = await Promise.all([
       db.select().from(attendanceRecords).where(eq3(attendanceRecords.studentId, input.studentId)),
       db.select().from(dailyJournals).where(eq3(dailyJournals.studentId, input.studentId)),
       db.select().from(leaveRequests).where(eq3(leaveRequests.studentId, input.studentId)),
-      db.select({ id: practiceLocations.id, name: practiceLocations.name }).from(practiceLocations)
+      db.select({ id: practiceLocations.id, name: practiceLocations.name }).from(practiceLocations),
+      db.select().from(schedules).where(eq3(schedules.studentId, input.studentId)),
+      db.select({ id: placements.id, locationId: placements.locationId }).from(placements).where(eq3(placements.studentId, input.studentId))
     ]);
     const stuJournalIds = stuJournalRows.map((j) => j.id);
     const stuReviewRows = stuJournalIds.length > 0 ? await db.select().from(journalReviews).where(inArray2(journalReviews.journalId, stuJournalIds)) : [];
@@ -5816,6 +5877,13 @@ async function performGpsCheckInDb(actor, input) {
         letterType: l.letterType,
         status: l.status
       })),
+      practiceSchedules: stuScheduleRows.map((s) => ({
+        studentId: s.studentId,
+        date: s.date,
+        isHoliday: s.isHoliday,
+        placementId: s.placementId
+      })),
+      placements: stuPlacementRows,
       student: {
         journalUnlockCount: stuCheck.journalUnlockCount ?? 0,
         journalLockBypassDate: stuCheck.journalLockBypassDate ?? null,
@@ -6883,12 +6951,13 @@ async function saveDailyJournalDb(actor, input) {
     let targetLocationId = existing?.locationId ?? placement.locationId;
     let targetShiftName = existing?.shiftName ?? placement.shiftName;
     if (!existing && actor.role === "siswa") {
-      const [stuAttRows, stuJournalRows, stuLeaveRows, allLocRows, stuPlacements] = await Promise.all([
+      const [stuAttRows, stuJournalRows, stuLeaveRows, allLocRows, stuPlacements, stuScheduleRows] = await Promise.all([
         db.select().from(attendanceRecords).where(eq4(attendanceRecords.studentId, input.studentId)),
         db.select().from(dailyJournals).where(eq4(dailyJournals.studentId, input.studentId)),
         db.select().from(leaveRequests).where(eq4(leaveRequests.studentId, input.studentId)),
         db.select({ id: practiceLocations.id, name: practiceLocations.name }).from(practiceLocations),
-        db.select().from(placements).where(eq4(placements.studentId, input.studentId))
+        db.select().from(placements).where(eq4(placements.studentId, input.studentId)),
+        db.select().from(schedules).where(eq4(schedules.studentId, input.studentId))
       ]);
       const stuJournalIds = stuJournalRows.map((j) => j.id);
       const stuReviewRows = stuJournalIds.length > 0 ? await db.select().from(journalReviews).where(inArray3(journalReviews.journalId, stuJournalIds)) : [];
@@ -6922,6 +6991,16 @@ async function saveDailyJournalDb(actor, input) {
           letterType: l.letterType,
           status: l.status
         })),
+        practiceSchedules: stuScheduleRows.map((s) => ({
+          studentId: s.studentId,
+          date: s.date,
+          isHoliday: s.isHoliday,
+          placementId: s.placementId
+        })),
+        placements: stuPlacements.map((p) => ({
+          id: p.id,
+          locationId: p.locationId
+        })),
         student: {
           journalUnlockCount: stuCheck.journalUnlockCount ?? 0,
           journalLockBypassDate: stuCheck.journalLockBypassDate ?? null,
@@ -6933,7 +7012,7 @@ async function saveDailyJournalDb(actor, input) {
       if (!cycleState.canCreateNewJournal) {
         return {
           ok: false,
-          message: cycleState.practiceDaysCount === 0 ? "Jurnal dapat diisi setelah melakukan 5x praktik atau pada hari ke-5 praktik di tempat praktik aktif." : `Jurnal dapat diisi setelah melakukan 5x praktik / pada hari ke-5 praktik. Saat ini tercatat ${cycleState.practiceDaysCount} hari kegiatan \u2014 dibutuhkan ${cycleState.daysUntilNextCycle} hari praktik lagi untuk membuka siklus jurnal berikutnya.`
+          message: cycleState.practiceDaysCount === 0 ? "Jurnal dapat diisi 5 hari setelah absensi pertama kali (libur tidak dihitung)." : `Jurnal diisi setiap 5 hari sejak absensi pertama kali (termasuk izin, sakit, alpa, tugas luar; dikecualikan jadwal libur). Saat ini tercatat ${cycleState.practiceDaysCount} hari \u2014 butuh ${cycleState.daysUntilNextCycle} hari lagi.`
         };
       }
       if (cycleState.previousLocationJournalPending && cycleState.previousLocationId) {
@@ -10390,20 +10469,40 @@ var init_rateLimit = __esm({
 
 // src/lib/firebase-admin.ts
 async function verifyFirebaseIdToken(token) {
-  const [{ getApps, initializeApp }, { getAuth }] = await Promise.all([
+  const [{ getApp, getApps, initializeApp }, { getAuth }] = await Promise.all([
     import("firebase-admin/app"),
     import("firebase-admin/auth")
   ]);
-  if (!getApps().length) {
-    initializeApp({
-      projectId: firebase_applet_config_default.projectId
-    });
-  }
-  return getAuth().verifyIdToken(token);
+  const projectId = process.env.FIREBASE_PROJECT_ID?.trim() || firebase_applet_config_default.projectId;
+  const app = getApps().length ? getApp() : initializeApp({
+    projectId
+  });
+  return getAuth(app).verifyIdToken(token);
 }
 var init_firebase_admin = __esm({
   "src/lib/firebase-admin.ts"() {
     init_firebase_applet_config();
+  }
+});
+
+// src/lib/firebaseAuthErrors.ts
+function mapFirebaseAdminVerifyError(error) {
+  const err = error ?? {};
+  const code = typeof err.code === "string" ? err.code : "";
+  const msg = typeof err.message === "string" ? err.message : "";
+  if (code === "auth/id-token-expired" || /expired/i.test(msg)) {
+    return "Token login Google sudah kedaluwarsa. Silakan klik Masuk dengan Google kembali.";
+  }
+  if (code === "auth/argument-error" || /incorrect "aud"/i.test(msg) || /audience/i.test(msg) || /issuer/i.test(msg)) {
+    return "Token login Google tidak cocok dengan konfigurasi proyek Firebase server. Pastikan konfigurasi Firebase client dan server sama.";
+  }
+  if (/ENOTFOUND|ECONNREFUSED|ETIMEDOUT|fetch failed|certificate/i.test(msg)) {
+    return "Server tidak dapat menghubungi layanan verifikasi sertifikat Google saat ini. Silakan coba lagi sebentar lagi.";
+  }
+  return "Verifikasi token login Google gagal di server. Silakan coba lagi.";
+}
+var init_firebaseAuthErrors = __esm({
+  "src/lib/firebaseAuthErrors.ts"() {
   }
 });
 
@@ -10431,6 +10530,9 @@ var init_auth = __esm({
       if (decodedToken) {
         if (!decodedToken.email) {
           return res.status(401).json({ error: "Unauthorized: Email required in token" });
+        }
+        if (decodedToken.email_verified === false) {
+          return res.status(401).json({ error: "Unauthorized: Email Google belum terverifikasi" });
         }
         try {
           const dbUser = await getOrCreateFirebaseUser({
@@ -10837,6 +10939,153 @@ function createApiApp() {
       return res.status(500).json({
         ok: false,
         message: error?.message || "Gagal melakukan autentikasi."
+      });
+    }
+  });
+  app.post("/api/auth/firebase", async (req, res) => {
+    try {
+      const clientIp = extractClientIp(req);
+      const ipBurst = loginIpBurstLimiter.consume(`ip:${clientIp}`);
+      if (!ipBurst.allowed) {
+        res.setHeader("Retry-After", String(ipBurst.retryAfterSeconds));
+        return res.status(429).json({
+          ok: false,
+          message: `Terlalu banyak percobaan login dari jaringan ini. Silakan tunggu ${formatRetryWaitIndonesian(
+            ipBurst.retryAfterSeconds
+          )} sebelum mencoba lagi.`
+        });
+      }
+      const authHeader = req.headers.authorization;
+      const bearerToken = typeof authHeader === "string" && authHeader.startsWith("Bearer ") ? authHeader.slice("Bearer ".length).trim() : "";
+      const rawIdToken = String(req.body?.idToken ?? bearerToken ?? "").trim();
+      if (!rawIdToken) {
+        return res.status(400).json({
+          ok: false,
+          message: "Token login Google tidak ditemukan. Silakan ulangi proses Masuk dengan Google."
+        });
+      }
+      let decodedToken;
+      try {
+        decodedToken = await verifyFirebaseIdToken(rawIdToken);
+      } catch (verifyErr) {
+        console.error("Firebase ID token verification failed:", verifyErr);
+        return res.status(401).json({
+          ok: false,
+          message: mapFirebaseAdminVerifyError(verifyErr)
+        });
+      }
+      if (!decodedToken.email) {
+        return res.status(401).json({
+          ok: false,
+          message: "Akun Google tidak menyertakan alamat email yang valid."
+        });
+      }
+      if (decodedToken.email_verified === false) {
+        return res.status(401).json({
+          ok: false,
+          message: "Email akun Google belum terverifikasi. Gunakan akun Google terverifikasi."
+        });
+      }
+      await ensureSeededIfEmpty();
+      const userRow = await getOrCreateFirebaseUser({
+        uid: decodedToken.uid,
+        email: decodedToken.email,
+        name: decodedToken.name
+      });
+      const ts = (/* @__PURE__ */ new Date()).toISOString().slice(0, 19);
+      if (userRow.status === "locked") {
+        await insertLoginLog({
+          id: `lin-${Date.now()}`,
+          timestamp: ts,
+          email: userRow.email,
+          userName: userRow.name,
+          role: userRow.role,
+          status: "Failed",
+          ipAddress: clientIp,
+          device: "Web Browser",
+          note: "Login Google ditolak: akun dibekukan"
+        });
+        return res.status(403).json({
+          ok: false,
+          message: "Akun sedang dibekukan oleh Super Admin. Hubungi administrator sekolah."
+        });
+      }
+      if (userRow.status === "pending_approval" || userRow.status === "pending_otp") {
+        await insertLoginLog({
+          id: `lin-${Date.now()}`,
+          timestamp: ts,
+          email: userRow.email,
+          userName: userRow.name,
+          role: userRow.role,
+          status: "Failed",
+          ipAddress: clientIp,
+          device: "Web Browser",
+          note: "Login Google tercatat: menunggu persetujuan Super Admin"
+        });
+        return res.status(403).json({
+          ok: false,
+          message: "Akun Google Anda sudah tercatat dan menunggu persetujuan Super Admin sebelum dapat digunakan."
+        });
+      }
+      const cleanUser = {
+        id: userRow.id,
+        name: userRow.name,
+        email: userRow.email,
+        phone: userRow.phone,
+        passwordHash: "",
+        role: userRow.role,
+        status: userRow.status,
+        identityNumber: userRow.identityNumber,
+        otpVerified: userRow.otpVerified,
+        mustChangePassword: Boolean(userRow.mustChangePassword),
+        avatarUrl: userRow.avatarUrl ?? null,
+        createdAt: userRow.createdAt
+      };
+      const token = signSessionToken({
+        userId: cleanUser.id,
+        role: cleanUser.role,
+        email: cleanUser.email
+      });
+      await insertLoginLog({
+        id: `lin-${Date.now()}`,
+        timestamp: ts,
+        email: cleanUser.email,
+        userName: cleanUser.name,
+        role: cleanUser.role,
+        status: "Success",
+        ipAddress: clientIp,
+        device: "Web Browser",
+        note: "Login Google berhasil (via Firebase)"
+      });
+      await insertActivityLog({
+        id: `log-${Date.now()}`,
+        timestamp: ts,
+        userId: cleanUser.id,
+        userName: cleanUser.name,
+        userRole: cleanUser.role,
+        action: "Login Pengguna (Google)",
+        module: "Akun",
+        recordId: cleanUser.id,
+        beforeData: null,
+        afterData: `Role: ${cleanUser.role} (Google)`,
+        reason: "Autentikasi akun Google terverifikasi ke database",
+        ipAddress: clientIp,
+        device: "Web Browser",
+        result: "Berhasil"
+      });
+      const state = await loadScopedDatabaseState(cleanUser);
+      return res.json({
+        ok: true,
+        message: `Selamat datang, ${cleanUser.name}.`,
+        token,
+        user: cleanUser,
+        state
+      });
+    } catch (error) {
+      console.error("Firebase Google login error:", error);
+      return res.status(500).json({
+        ok: false,
+        message: error?.message || "Gagal menyelesaikan login Google di server."
       });
     }
   });
@@ -12351,6 +12600,8 @@ var init_apiApp = __esm({
     init_cronScheduler();
     init_rateLimit();
     init_googleMapsUrl();
+    init_firebase_admin();
+    init_firebaseAuthErrors();
     init_security();
     init_auth();
   }
