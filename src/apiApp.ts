@@ -70,6 +70,7 @@ import {
   findUserRecordById,
   getOrCreateFirebaseUser,
   getPublicDemoDirectory,
+  getPublicDeveloperTeam,
   getPublicHighlights,
   insertActivityLog,
   insertLoginLog,
@@ -286,6 +287,18 @@ export function createApiApp(): express.Express {
       return res.status(500).json({
         ok: false,
         message: error?.message || 'Gagal memuat ringkasan dasbor praktik.',
+      });
+    }
+  });
+
+  app.get('/api/public/developer-team', async (_req, res) => {
+    try {
+      const developers = await getPublicDeveloperTeam();
+      return res.json({ ok: true, developers });
+    } catch (error: any) {
+      return res.status(500).json({
+        ok: false,
+        message: error?.message || 'Gagal memuat profil tim pengembang.',
       });
     }
   });

@@ -16,6 +16,7 @@ import {
   type StudentClassLevel,
   type StudentMajorGroup,
 } from '../domain/rules';
+import type { ResolvedDeveloperProfile } from '../domain/appInfo';
 import { AboutAppModal } from './shared/AboutAppPanel';
 import {
   BalineseBrandLockup,
@@ -46,6 +47,7 @@ export const AuthGate: React.FC = () => {
   const [selectedMonthKey, setSelectedMonthKey] = useState<string>('');
   const [detailLocationId, setDetailLocationId] = useState<string | null>(null);
   const [aboutOpen, setAboutOpen] = useState(false);
+  const [developerProfiles, setDeveloperProfiles] = useState<ResolvedDeveloperProfile[] | undefined>(undefined);
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [feedback, setFeedback] = useState<FeedbackBanner | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -83,6 +85,18 @@ export const AuthGate: React.FC = () => {
         // Ignore transient network errors for public summary
       } finally {
         if (active) setHighlightsLoading(false);
+      }
+    })();
+    (async () => {
+      try {
+        const res = await fetch(apiUrl('/api/public/developer-team'));
+        if (!res.ok) return;
+        const data = await res.json();
+        if (active && data?.ok && Array.isArray(data.developers)) {
+          setDeveloperProfiles(data.developers as ResolvedDeveloperProfile[]);
+        }
+      } catch {
+        // Ignore transient network errors for public developer profile directory
       }
     })();
     return () => {
@@ -670,6 +684,7 @@ export const AuthGate: React.FC = () => {
         open={aboutOpen}
         onClose={() => setAboutOpen(false)}
         showChangelog={false}
+        developers={developerProfiles}
       />
     </div>
   );

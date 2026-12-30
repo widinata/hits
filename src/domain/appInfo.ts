@@ -5,15 +5,6 @@ export const APP_PROGRAM = 'Program HITS · Jurusan Perhotelan';
 export const APP_LAST_UPDATED_ISO = '2026-12-29';
 export const APP_LAST_UPDATED_LABEL = '29 Desember 2026';
 
-export interface DeveloperTeamMember {
-  id: string;
-  name: string;
-  role: string;
-  organization: string;
-  responsibility: string;
-  contact?: string;
-}
-
 export interface AppChangelogEntry {
   version: string;
   date: string;
@@ -23,33 +14,172 @@ export interface AppChangelogEntry {
   highlights: string[];
 }
 
+export interface DeveloperTeacherMatcher {
+  teacherId?: string;
+  userId?: string;
+  nip?: string;
+  email?: string;
+  nameKeywords: string[];
+}
+
+export interface DeveloperTeamMember {
+  id: string;
+  name: string;
+  role: string;
+  organization: string;
+  responsibility: string;
+  contact?: string;
+  teacherMatch: DeveloperTeacherMatcher;
+}
+
+export interface ResolvedDeveloperProfile {
+  id: string;
+  name: string;
+  role: string;
+  organization: string;
+  responsibility: string;
+  teacherId: string | null;
+  nip: string | null;
+  department: string | null;
+  email: string | null;
+  phone: string | null;
+  avatarUrl: string | null;
+  teacherMatched: boolean;
+}
+
+export interface TeacherLookupRow {
+  id: string;
+  userId: string;
+  nip: string;
+  name: string;
+  department: string;
+}
+
+export interface UserLookupRow {
+  id: string;
+  name?: string;
+  email?: string | null;
+  phone?: string | null;
+  avatarUrl?: string | null;
+}
+
 export const DEVELOPER_TEAM: DeveloperTeamMember[] = [
   {
-    id: 'dev-lead',
-    name: 'I Kadek Wihendradinata',
+    id: 'dev-wihendra',
+    name: 'I Kadek Wihendradinata, S.Pd., M.Pd.',
     role: 'Inisiator, Arsitek Sistem & Koordinator Pengembang',
     organization: 'SMK Negeri 1 Kubutambahan · Program HITS',
     responsibility:
       'Merancang arsitektur sistem, alur validasi berjenjang, keamanan akun, integrasi Google Auth & Cloud SQL, serta mengelola rilis pembaruan aplikasi.',
-    contact: 'dinata.wihendra@gmail.com',
+    teacherMatch: {
+      teacherId: 'tch-3',
+      userId: 'usr-guru-3',
+      nip: '198911032014021005',
+      email: 'kadek.wihendra@smkhits.sch.id',
+      nameKeywords: ['wihendradinata'],
+    },
   },
   {
-    id: 'dev-team-hits',
-    name: 'Tim Pengembang Program HITS',
-    role: 'Pengembangan Alur PKL, Dokumentasi & Tutorial',
-    organization: 'Jurusan Perhotelan · SMK Negeri 1 Kubutambahan',
+    id: 'dev-sumarta',
+    name: 'I Gusti Bagus Sumarta, S.Pd, M.Pd.',
+    role: 'Tim Pengembang Program HITS',
+    organization: 'SMK Negeri 1 Kubutambahan · Program HITS',
     responsibility:
-      'Menyusun aturan jurnal 5 hari, format Excel jadwal shift lintas bulan, rubrik penilaian kompetensi, panduan penggunaan, diagram alir, dan QnA.',
+      'Mengembangkan alur PKL perhotelan, standar validasi jurnal & absensi 5 hari, rubrik penilaian kompetensi, serta penjaminan mutu bersama mitra industri.',
+    teacherMatch: {
+      teacherId: 'tch-1',
+      userId: 'usr-guru-1',
+      nip: '198105142006041009',
+      email: 'gusti.sumarta@smkhits.sch.id',
+      nameKeywords: ['bagus', 'sumarta'],
+    },
   },
   {
-    id: 'dev-qa-partners',
-    name: 'Guru Pembimbing & Mitra Industri',
-    role: 'Penjaminan Mutu (UAT) & Validasi Lapangan',
-    organization: 'Jejaring DUDI Perhotelan Bali Utara',
+    id: 'dev-eka-kusuma',
+    name: 'I Gede Eka Kusuma Abdi',
+    role: 'Tim Pengembang Program HITS',
+    organization: 'SMK Negeri 1 Kubutambahan · Program HITS',
     responsibility:
-      'Menguji alur presensi GPS/QR, Tugas Luar saat minim sinyal, sinkronisasi validasi absen dan jurnal, serta evaluasi usability pada perangkat siswa.',
+      'Mendukung pengembangan fitur monitoring praktik, dokumentasi panduan pengguna, diagram alir, QnA, serta uji coba lapangan pada perangkat siswa.',
+    teacherMatch: {
+      teacherId: 'tch-2',
+      userId: 'usr-guru-2',
+      nip: '198608222010011012',
+      email: 'gede.eka@smkhits.sch.id',
+      nameKeywords: ['eka', 'kusuma'],
+    },
   },
 ];
+
+function normalizeLookupText(value?: string | null): string {
+  return (value ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+export function resolveDeveloperTeamProfiles(
+  teachers: TeacherLookupRow[],
+  users: UserLookupRow[],
+  options?: { includePhone?: boolean; members?: DeveloperTeamMember[] }
+): ResolvedDeveloperProfile[] {
+  const members = options?.members ?? DEVELOPER_TEAM;
+  const includePhone = options?.includePhone ?? true;
+  const userById = new Map<string, UserLookupRow>();
+  for (const user of users) {
+    userById.set(user.id, user);
+  }
+
+  return members.map((member) => {
+    const matcher = member.teacherMatch;
+    const matchedTeacher =
+      (matcher.teacherId
+        ? teachers.find((t) => t.id === matcher.teacherId)
+        : undefined) ??
+      (matcher.userId
+        ? teachers.find((t) => t.userId === matcher.userId)
+        : undefined) ??
+      (matcher.nip
+        ? teachers.find((t) => t.nip.trim() === matcher.nip?.trim())
+        : undefined) ??
+      (matcher.email
+        ? teachers.find((t) => {
+            const u = userById.get(t.userId);
+            return normalizeLookupText(u?.email) === normalizeLookupText(matcher.email);
+          })
+        : undefined) ??
+      teachers.find((t) => {
+        const normName = normalizeLookupText(t.name);
+        return (
+          matcher.nameKeywords.length > 0 &&
+          matcher.nameKeywords.every((kw) => normName.includes(normalizeLookupText(kw)))
+        );
+      });
+
+    const matchedUser = matchedTeacher
+      ? userById.get(matchedTeacher.userId)
+      : matcher.userId
+      ? userById.get(matcher.userId)
+      : undefined;
+
+    const cleanEmail = matchedUser?.email?.trim() || member.contact?.trim() || null;
+    const cleanPhone =
+      includePhone && matchedUser?.phone?.trim() ? matchedUser.phone.trim() : null;
+    const cleanAvatar = matchedUser?.avatarUrl?.trim() || null;
+
+    return {
+      id: member.id,
+      name: member.name,
+      role: member.role,
+      organization: member.organization,
+      responsibility: member.responsibility,
+      teacherId: matchedTeacher?.id ?? null,
+      nip: matchedTeacher?.nip?.trim() || null,
+      department: matchedTeacher?.department?.trim() || null,
+      email: cleanEmail,
+      phone: cleanPhone,
+      avatarUrl: cleanAvatar,
+      teacherMatched: Boolean(matchedTeacher),
+    };
+  });
+}
 
 export const APP_CHANGELOG: AppChangelogEntry[] = [
   {

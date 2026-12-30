@@ -28,6 +28,10 @@ import type {
   WarningItem,
 } from '../domain/types.ts';
 import {
+  resolveDeveloperTeamProfiles,
+  type ResolvedDeveloperProfile,
+} from '../domain/appInfo.ts';
+import {
   computePublicMonthlyHighlights,
   DEFAULT_TEMP_PASSWORD,
   formatCsvExport,
@@ -945,6 +949,41 @@ export async function getPublicHighlights(): Promise<PublicHighlightsData> {
   } catch (error) {
     console.error('Database query failed (getPublicHighlights):', error);
     throw new Error(diagnoseDatabaseError(error), { cause: error });
+  }
+}
+
+export async function getPublicDeveloperTeam(): Promise<ResolvedDeveloperProfile[]> {
+  try {
+    return await withDbRetry(async () => {
+      await ensureSeededIfEmpty();
+      const [allTeachers, teacherUsers] = await Promise.all([
+        db
+          .select({
+            id: teachers.id,
+            userId: teachers.userId,
+            nip: teachers.nip,
+            name: teachers.name,
+            department: teachers.department,
+          })
+          .from(teachers),
+        db
+          .select({
+            id: users.id,
+            name: users.name,
+            email: users.email,
+            avatarUrl: users.avatarUrl,
+          })
+          .from(users)
+          .where(eq(users.role, 'guru')),
+      ]);
+
+      return resolveDeveloperTeamProfiles(allTeachers, teacherUsers, {
+        includePhone: false,
+      });
+    });
+  } catch (error) {
+    console.error('Database query failed (getPublicDeveloperTeam):', error);
+    return resolveDeveloperTeamProfiles([], [], { includePhone: false });
   }
 }
 

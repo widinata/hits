@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Archive,
   ArrowUp,
@@ -15,7 +15,11 @@ import {
   X,
 } from 'lucide-react';
 import { useAppStore } from '../context/AppStore';
-import { APP_LAST_UPDATED_LABEL, APP_VERSION } from '../domain/appInfo';
+import {
+  APP_LAST_UPDATED_LABEL,
+  APP_VERSION,
+  resolveDeveloperTeamProfiles,
+} from '../domain/appInfo';
 import type { RoleCode } from '../domain/types';
 import { AboutAppModal } from './shared/AboutAppPanel';
 import {
@@ -85,6 +89,14 @@ export const LayoutShell: React.FC<{
     badgeCount?: number;
     top: number;
   } | null>(null);
+
+  const developerProfiles = useMemo(
+    () =>
+      resolveDeveloperTeamProfiles(db.teachers, db.users, {
+        includePhone: currentUser?.role === 'super_admin',
+      }),
+    [db.teachers, db.users, currentUser?.role]
+  );
 
   useEffect(() => {
     const onScroll = () => {
@@ -968,6 +980,7 @@ export const LayoutShell: React.FC<{
         open={aboutModalOpen}
         onClose={() => setAboutModalOpen(false)}
         showChangelog={currentUser.role === 'super_admin'}
+        developers={developerProfiles}
       />
     </div>
   );

@@ -1,7 +1,8 @@
 import React from 'react';
 
 function extractInitials(name: string): string {
-  const parts = name
+  const withoutTitles = name.split(',')[0] ?? name;
+  const parts = withoutTitles
     .trim()
     .split(/\s+/)
     .filter(Boolean);

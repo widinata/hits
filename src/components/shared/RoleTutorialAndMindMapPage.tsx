@@ -29,7 +29,12 @@ import {
   type FaqCategory,
   type FlowchartNodeType,
 } from '../../data/roleGuidesData';
-import { APP_LAST_UPDATED_LABEL, APP_VERSION } from '../../domain/appInfo';
+import { useAppStore } from '../../context/AppStore';
+import {
+  APP_LAST_UPDATED_LABEL,
+  APP_VERSION,
+  resolveDeveloperTeamProfiles,
+} from '../../domain/appInfo';
 import type { RoleCode } from '../../domain/types';
 import { AboutAppPanel } from './AboutAppPanel';
 import { BalineseBrandLockup, BalineseOrnamentDivider } from './BalineseBrandLockup';
@@ -87,6 +92,14 @@ export const RoleTutorialAndMindMapPage: React.FC<{
   activeUserRole?: RoleCode;
   onNavigateTab?: (tabId: string) => void;
 }> = ({ defaultRole = 'siswa', activeUserRole, onNavigateTab }) => {
+  const { db } = useAppStore();
+  const developerProfiles = useMemo(
+    () =>
+      resolveDeveloperTeamProfiles(db.teachers, db.users, {
+        includePhone: activeUserRole === 'super_admin',
+      }),
+    [db.teachers, db.users, activeUserRole]
+  );
   const [selectedRole, setSelectedRole] = useState<RoleCode>(defaultRole);
   const [selectedBranchId, setSelectedBranchId] = useState<string>(
     ROLE_GUIDES[defaultRole].branches[0]?.id ?? ''
@@ -1008,6 +1021,7 @@ export const RoleTutorialAndMindMapPage: React.FC<{
       <AboutAppPanel
         id="tentang-aplikasi"
         showChangelog={activeUserRole === 'super_admin'}
+        developers={developerProfiles}
       />
     </div>
   );

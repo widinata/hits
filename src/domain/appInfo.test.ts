@@ -8,6 +8,7 @@ import {
   APP_LAST_UPDATED_LABEL,
   APP_VERSION,
   DEVELOPER_TEAM,
+  resolveDeveloperTeamProfiles,
 } from './appInfo.ts';
 
 test('APP_VERSION and APP_LAST_UPDATED stay synchronized with package.json and newest changelog entry', () => {
@@ -47,13 +48,85 @@ test('every changelog entry has valid ISO date, version, dateLabel, highlights, 
   }
 });
 
-test('DEVELOPER_TEAM lists non-empty institutional developer profile entries', () => {
-  assert.ok(DEVELOPER_TEAM.length >= 2);
+test('DEVELOPER_TEAM lists exact HITS developer names with academic titles', () => {
+  assert.deepEqual(
+    DEVELOPER_TEAM.map((m) => m.name),
+    [
+      'I Kadek Wihendradinata, S.Pd., M.Pd.',
+      'I Gusti Bagus Sumarta, S.Pd, M.Pd.',
+      'I Gede Eka Kusuma Abdi',
+    ]
+  );
   for (const member of DEVELOPER_TEAM) {
     assert.ok(member.id.trim().length > 0);
-    assert.ok(member.name.trim().length > 0);
     assert.ok(member.role.trim().length > 0);
     assert.ok(member.organization.trim().length > 0);
     assert.ok(member.responsibility.trim().length > 0);
+    assert.ok(member.teacherMatch.nameKeywords.length > 0);
   }
+});
+
+test('resolveDeveloperTeamProfiles enriches avatars and details from teacher/user records and respects includePhone', () => {
+  const teachers = [
+    {
+      id: 'tch-1',
+      userId: 'usr-guru-1',
+      nip: '198105142006041009',
+      name: 'I Gusti Bagus Sumarta',
+      department: 'Guru Perhotelan',
+    },
+    {
+      id: 'custom-eka',
+      userId: 'custom-usr-eka',
+      nip: '999999',
+      name: 'I Gede Eka Kusuma Abdi',
+      department: 'Guru Bahasa Inggris',
+    },
+    {
+      id: 'tch-3',
+      userId: 'usr-guru-3',
+      nip: '198911032014021005',
+      name: 'I Kadek Wihendradinata',
+      department: 'Guru Informatika',
+    },
+  ];
+  const users = [
+    {
+      id: 'usr-guru-3',
+      email: 'kadek.wihendra@smkhits.sch.id',
+      phone: '081234567803',
+      avatarUrl: 'https://example.com/wihendra.jpg',
+    },
+    {
+      id: 'usr-guru-1',
+      email: 'gusti.sumarta@smkhits.sch.id',
+      phone: '081234567801',
+      avatarUrl: null,
+    },
+    {
+      id: 'custom-usr-eka',
+      email: 'eka.abdi@smkhits.sch.id',
+      phone: '081234567802',
+      avatarUrl: 'data:image/png;base64,AAAA',
+    },
+  ];
+
+  const publicResolved = resolveDeveloperTeamProfiles(teachers, users, { includePhone: false });
+  assert.equal(publicResolved[0].teacherMatched, true);
+  assert.equal(publicResolved[0].avatarUrl, 'https://example.com/wihendra.jpg');
+  assert.equal(publicResolved[0].department, 'Guru Informatika');
+  assert.equal(publicResolved[0].nip, '198911032014021005');
+  assert.equal(publicResolved[0].email, 'kadek.wihendra@smkhits.sch.id');
+  assert.equal(publicResolved[0].phone, null);
+
+  assert.equal(publicResolved[1].teacherMatched, true);
+  assert.equal(publicResolved[1].avatarUrl, null);
+  assert.equal(publicResolved[1].department, 'Guru Perhotelan');
+
+  assert.equal(publicResolved[2].teacherMatched, true);
+  assert.equal(publicResolved[2].teacherId, 'custom-eka');
+  assert.equal(publicResolved[2].avatarUrl, 'data:image/png;base64,AAAA');
+
+  const fullResolved = resolveDeveloperTeamProfiles(teachers, users, { includePhone: true });
+  assert.equal(fullResolved[0].phone, '081234567803');
 });

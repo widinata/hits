@@ -1,11 +1,14 @@
 import React from 'react';
 import {
+  Briefcase,
   CalendarClock,
   CheckCircle2,
   Code2,
   History,
+  IdCard,
   Info,
   Mail,
+  Phone,
   School,
   Tag,
   Users,
@@ -17,14 +20,21 @@ import {
   APP_NAME,
   APP_PROGRAM,
   APP_VERSION,
-  DEVELOPER_TEAM,
+  resolveDeveloperTeamProfiles,
+  type ResolvedDeveloperProfile,
 } from '../../domain/appInfo';
 import { Modal } from './Modal';
+import { UserAvatar } from './UserAvatar';
 
-const AboutAppBody: React.FC<{ compact?: boolean; showChangelog?: boolean }> = ({
-  compact = false,
-  showChangelog = false,
-}) => {
+const AboutAppBody: React.FC<{
+  compact?: boolean;
+  showChangelog?: boolean;
+  developers?: ResolvedDeveloperProfile[];
+}> = ({ compact = false, showChangelog = false, developers }) => {
+  const developerList =
+    developers && developers.length > 0
+      ? developers
+      : resolveDeveloperTeamProfiles([], [], { includePhone: false });
   return (
     <div className="space-y-5">
       {/* Summary Strip */}
@@ -103,26 +113,56 @@ const AboutAppBody: React.FC<{ compact?: boolean; showChangelog?: boolean }> = (
             compact ? 'md:grid-cols-1' : 'md:grid-cols-3'
           } gap-3`}
         >
-          {DEVELOPER_TEAM.map((member) => (
+          {developerList.map((member) => (
             <div
               key={member.id}
               className="rounded-xl bg-[#FAF8F4] border border-[#E7E0D3] p-4 flex flex-col justify-between gap-3"
             >
-              <div className="space-y-1.5">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="text-sm font-bold text-[#112238]">
+              <div className="space-y-2.5">
+                <div className="flex items-start gap-3">
+                  <UserAvatar
+                    name={member.name}
+                    avatarUrl={member.avatarUrl}
+                    size="lg"
+                    className="ring-[#C99A3B]/60"
+                  />
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="text-sm font-bold text-[#112238] leading-snug">
                       {member.name}
                     </div>
                     <div className="text-[11px] font-semibold text-[#9A6B16]">
                       {member.role}
                     </div>
+                    {member.department && (
+                      <div className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-700 pt-0.5">
+                        <Briefcase className="w-3 h-3 text-[#9A6B16] shrink-0" aria-hidden="true" />
+                        <span className="truncate">{member.department}</span>
+                      </div>
+                    )}
                   </div>
                 </div>
+
+                {(member.nip || member.phone) && (
+                  <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-slate-600 bg-white border border-[#E7E0D3] rounded-lg px-2.5 py-1.5">
+                    {member.nip && (
+                      <span className="inline-flex items-center gap-1 font-mono">
+                        <IdCard className="w-3 h-3 text-[#9A6B16] shrink-0" aria-hidden="true" />
+                        NIP {member.nip}
+                      </span>
+                    )}
+                    {member.phone && (
+                      <span className="inline-flex items-center gap-1 font-mono">
+                        <Phone className="w-3 h-3 text-[#9A6B16] shrink-0" aria-hidden="true" />
+                        {member.phone}
+                      </span>
+                    )}
+                  </div>
+                )}
+
                 <div className="text-[11px] font-medium text-slate-600">
                   {member.organization}
                 </div>
-                <p className="text-xs text-slate-700 leading-relaxed pt-0.5">
+                <p className="text-xs text-slate-700 leading-relaxed">
                   {member.responsibility}
                 </p>
               </div>
@@ -131,13 +171,13 @@ const AboutAppBody: React.FC<{ compact?: boolean; showChangelog?: boolean }> = (
                 <span className="font-mono font-semibold text-slate-600">
                   v{APP_VERSION} · {APP_LAST_UPDATED_LABEL}
                 </span>
-                {member.contact && (
+                {member.email && (
                   <a
-                    href={`mailto:${member.contact}`}
-                    className="inline-flex items-center gap-1 font-semibold text-[#112238] hover:text-[#9A6B16] transition-colors"
+                    href={`mailto:${member.email}`}
+                    className="inline-flex items-center gap-1 font-semibold text-[#112238] hover:text-[#9A6B16] transition-colors min-w-0"
                   >
-                    <Mail className="w-3 h-3" aria-hidden="true" />
-                    <span className="truncate">{member.contact}</span>
+                    <Mail className="w-3 h-3 shrink-0" aria-hidden="true" />
+                    <span className="truncate">{member.email}</span>
                   </a>
                 )}
               </div>
@@ -228,10 +268,11 @@ const AboutAppBody: React.FC<{ compact?: boolean; showChangelog?: boolean }> = (
   );
 };
 
-export const AboutAppPanel: React.FC<{ id?: string; showChangelog?: boolean }> = ({
-  id = 'tentang-aplikasi',
-  showChangelog = false,
-}) => (
+export const AboutAppPanel: React.FC<{
+  id?: string;
+  showChangelog?: boolean;
+  developers?: ResolvedDeveloperProfile[];
+}> = ({ id = 'tentang-aplikasi', showChangelog = false, developers }) => (
   <section
     id={id}
     aria-label="Tentang Aplikasi dan Profil Tim Pengembang"
@@ -253,12 +294,12 @@ export const AboutAppPanel: React.FC<{ id?: string; showChangelog?: boolean }> =
       </h2>
       <p className="text-xs text-slate-600 mt-0.5">
         {showChangelog
-          ? 'Setiap pembaruan aplikasi mencantumkan nomor versi dan tanggal rilis secara resmi pada profil pengembang. Riwayat pembaruan lengkap hanya ditampilkan untuk Super Admin.'
-          : 'Menampilkan versi aplikasi terkini, tanggal pembaruan terakhir, serta profil tim pengembang. Riwayat pembaruan lengkap hanya dapat diakses oleh Super Admin.'}
+          ? 'Setiap pembaruan aplikasi mencantumkan nomor versi dan tanggal rilis secara resmi pada profil pengembang. Foto dan detail tim pengembang disinkronkan langsung dari data guru. Riwayat pembaruan lengkap hanya ditampilkan untuk Super Admin.'
+          : 'Menampilkan versi aplikasi terkini, tanggal pembaruan terakhir, serta profil tim pengembang yang disinkronkan langsung dari data guru. Riwayat pembaruan lengkap hanya dapat diakses oleh Super Admin.'}
       </p>
     </div>
 
-    <AboutAppBody showChangelog={showChangelog} />
+    <AboutAppBody showChangelog={showChangelog} developers={developers} />
   </section>
 );
 
@@ -266,7 +307,8 @@ export const AboutAppModal: React.FC<{
   open: boolean;
   onClose: () => void;
   showChangelog?: boolean;
-}> = ({ open, onClose, showChangelog = false }) => (
+  developers?: ResolvedDeveloperProfile[];
+}> = ({ open, onClose, showChangelog = false, developers }) => (
   <Modal
     open={open}
     onClose={onClose}
@@ -274,6 +316,6 @@ export const AboutAppModal: React.FC<{
     subtitle={`Versi ${APP_VERSION} · Diperbarui ${APP_LAST_UPDATED_LABEL} · ${APP_INSTITUTION}`}
     maxWidth="max-w-3xl"
   >
-    <AboutAppBody compact showChangelog={showChangelog} />
+    <AboutAppBody compact showChangelog={showChangelog} developers={developers} />
   </Modal>
 );

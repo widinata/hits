@@ -1944,10 +1944,93 @@ var init_seedData = __esm({
 });
 
 // src/domain/appInfo.ts
-var APP_VERSION;
+function normalizeLookupText(value) {
+  return (value ?? "").trim().toLowerCase().replace(/\s+/g, " ");
+}
+function resolveDeveloperTeamProfiles(teachers2, users2, options) {
+  const members = options?.members ?? DEVELOPER_TEAM;
+  const includePhone = options?.includePhone ?? true;
+  const userById = /* @__PURE__ */ new Map();
+  for (const user of users2) {
+    userById.set(user.id, user);
+  }
+  return members.map((member) => {
+    const matcher = member.teacherMatch;
+    const matchedTeacher = (matcher.teacherId ? teachers2.find((t) => t.id === matcher.teacherId) : void 0) ?? (matcher.userId ? teachers2.find((t) => t.userId === matcher.userId) : void 0) ?? (matcher.nip ? teachers2.find((t) => t.nip.trim() === matcher.nip?.trim()) : void 0) ?? (matcher.email ? teachers2.find((t) => {
+      const u = userById.get(t.userId);
+      return normalizeLookupText(u?.email) === normalizeLookupText(matcher.email);
+    }) : void 0) ?? teachers2.find((t) => {
+      const normName = normalizeLookupText(t.name);
+      return matcher.nameKeywords.length > 0 && matcher.nameKeywords.every((kw) => normName.includes(normalizeLookupText(kw)));
+    });
+    const matchedUser = matchedTeacher ? userById.get(matchedTeacher.userId) : matcher.userId ? userById.get(matcher.userId) : void 0;
+    const cleanEmail = matchedUser?.email?.trim() || member.contact?.trim() || null;
+    const cleanPhone = includePhone && matchedUser?.phone?.trim() ? matchedUser.phone.trim() : null;
+    const cleanAvatar = matchedUser?.avatarUrl?.trim() || null;
+    return {
+      id: member.id,
+      name: member.name,
+      role: member.role,
+      organization: member.organization,
+      responsibility: member.responsibility,
+      teacherId: matchedTeacher?.id ?? null,
+      nip: matchedTeacher?.nip?.trim() || null,
+      department: matchedTeacher?.department?.trim() || null,
+      email: cleanEmail,
+      phone: cleanPhone,
+      avatarUrl: cleanAvatar,
+      teacherMatched: Boolean(matchedTeacher)
+    };
+  });
+}
+var APP_VERSION, DEVELOPER_TEAM;
 var init_appInfo = __esm({
   "src/domain/appInfo.ts"() {
     APP_VERSION = "1.5";
+    DEVELOPER_TEAM = [
+      {
+        id: "dev-wihendra",
+        name: "I Kadek Wihendradinata, S.Pd., M.Pd.",
+        role: "Inisiator, Arsitek Sistem & Koordinator Pengembang",
+        organization: "SMK Negeri 1 Kubutambahan \xB7 Program HITS",
+        responsibility: "Merancang arsitektur sistem, alur validasi berjenjang, keamanan akun, integrasi Google Auth & Cloud SQL, serta mengelola rilis pembaruan aplikasi.",
+        teacherMatch: {
+          teacherId: "tch-3",
+          userId: "usr-guru-3",
+          nip: "198911032014021005",
+          email: "kadek.wihendra@smkhits.sch.id",
+          nameKeywords: ["wihendradinata"]
+        }
+      },
+      {
+        id: "dev-sumarta",
+        name: "I Gusti Bagus Sumarta, S.Pd, M.Pd.",
+        role: "Tim Pengembang Program HITS",
+        organization: "SMK Negeri 1 Kubutambahan \xB7 Program HITS",
+        responsibility: "Mengembangkan alur PKL perhotelan, standar validasi jurnal & absensi 5 hari, rubrik penilaian kompetensi, serta penjaminan mutu bersama mitra industri.",
+        teacherMatch: {
+          teacherId: "tch-1",
+          userId: "usr-guru-1",
+          nip: "198105142006041009",
+          email: "gusti.sumarta@smkhits.sch.id",
+          nameKeywords: ["bagus", "sumarta"]
+        }
+      },
+      {
+        id: "dev-eka-kusuma",
+        name: "I Gede Eka Kusuma Abdi",
+        role: "Tim Pengembang Program HITS",
+        organization: "SMK Negeri 1 Kubutambahan \xB7 Program HITS",
+        responsibility: "Mendukung pengembangan fitur monitoring praktik, dokumentasi panduan pengguna, diagram alir, QnA, serta uji coba lapangan pada perangkat siswa.",
+        teacherMatch: {
+          teacherId: "tch-2",
+          userId: "usr-guru-2",
+          nip: "198608222010011012",
+          email: "gede.eka@smkhits.sch.id",
+          nameKeywords: ["eka", "kusuma"]
+        }
+      }
+    ];
   }
 });
 
@@ -5262,6 +5345,34 @@ async function getPublicHighlights() {
     throw new Error(diagnoseDatabaseError(error), { cause: error });
   }
 }
+async function getPublicDeveloperTeam() {
+  try {
+    return await withDbRetry(async () => {
+      await ensureSeededIfEmpty();
+      const [allTeachers, teacherUsers] = await Promise.all([
+        db.select({
+          id: teachers.id,
+          userId: teachers.userId,
+          nip: teachers.nip,
+          name: teachers.name,
+          department: teachers.department
+        }).from(teachers),
+        db.select({
+          id: users.id,
+          name: users.name,
+          email: users.email,
+          avatarUrl: users.avatarUrl
+        }).from(users).where(eq(users.role, "guru"))
+      ]);
+      return resolveDeveloperTeamProfiles(allTeachers, teacherUsers, {
+        includePhone: false
+      });
+    });
+  } catch (error) {
+    console.error("Database query failed (getPublicDeveloperTeam):", error);
+    return resolveDeveloperTeamProfiles([], [], { includePhone: false });
+  }
+}
 function scopeStateForActor(actor, fullState, sessionArchiveList, activeArchive) {
   const cleanUsers = fullState.users.map(sanitizeUser);
   const {
@@ -5639,6 +5750,7 @@ var seedPromise, ROLE_EXPORT_LABEL, STATUS_EXPORT_LABEL;
 var init_repository = __esm({
   "src/db/repository.ts"() {
     init_seedData();
+    init_appInfo();
     init_rules();
     init_security();
     init_db();
@@ -10755,6 +10867,17 @@ function createApiApp() {
       return res.status(500).json({
         ok: false,
         message: error?.message || "Gagal memuat ringkasan dasbor praktik."
+      });
+    }
+  });
+  app.get("/api/public/developer-team", async (_req, res) => {
+    try {
+      const developers = await getPublicDeveloperTeam();
+      return res.json({ ok: true, developers });
+    } catch (error) {
+      return res.status(500).json({
+        ok: false,
+        message: error?.message || "Gagal memuat profil tim pengembang."
       });
     }
   });
