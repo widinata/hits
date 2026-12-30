@@ -1004,8 +1004,11 @@ export const RoleTutorialAndMindMapPage: React.FC<{
         </div>
       </section>
 
-      {/* SECTION 6: ABOUT APP, DEVELOPER TEAM & VERSIONED CHANGELOG */}
-      <AboutAppPanel id="tentang-aplikasi" />
+      {/* SECTION 6: ABOUT APP, DEVELOPER TEAM & SUPER ADMIN CHANGELOG */}
+      <AboutAppPanel
+        id="tentang-aplikasi"
+        showChangelog={activeUserRole === 'super_admin'}
+      />
     </div>
   );
 };

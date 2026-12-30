@@ -666,7 +666,11 @@ export const AuthGate: React.FC = () => {
         canViewQr={false}
         canEdit={false}
       />
-      <AboutAppModal open={aboutOpen} onClose={() => setAboutOpen(false)} />
+      <AboutAppModal
+        open={aboutOpen}
+        onClose={() => setAboutOpen(false)}
+        showChangelog={false}
+      />
     </div>
   );
 };

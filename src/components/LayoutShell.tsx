@@ -673,6 +673,7 @@ export const LayoutShell: React.FC<{
                   <RotateCcw className="w-4 h-4" aria-hidden="true" />
                 </button>
               )}
+              <PWAInstallButton variant="icon" />
               <button
                 type="button"
                 onClick={toggleSidebarCollapsed}
@@ -966,6 +967,7 @@ export const LayoutShell: React.FC<{
       <AboutAppModal
         open={aboutModalOpen}
         onClose={() => setAboutModalOpen(false)}
+        showChangelog={currentUser.role === 'super_admin'}
       />
     </div>
   );

@@ -1509,8 +1509,8 @@ export const COMMON_FAQS: FaqItem[] = [
     roles: ['siswa', 'admin_industri', 'guru', 'super_admin'],
     answer: [
       'Klik tulisan versi (misalnya SimaPraktik HITS · v1.5 · Tentang Aplikasi) di bagian bawah bilah samping, menu HP, atau halaman login.',
-      'Informasi lengkap juga terpasang di bagian bawah halaman Panduan, Diagram Alir & QnA pada bagian Tentang Aplikasi, Tim Pengembang & Catatan Versi.',
-      'Setiap rilis pembaruan mencantumkan nomor versi dan tanggal rilis secara resmi pada profil pengembang.',
+      'Informasi versi aplikasi, tanggal update terakhir, dan profil tim pengembang dapat dilihat oleh semua pengguna di bagian bawah halaman Panduan, Diagram Alir & QnA.',
+      'Riwayat pembaruan lengkap (daftar versi & tanggal rilis) hanya dapat dilihat oleh Super Admin. Setiap rilis pembaruan mencantumkan nomor versi dan tanggal rilis secara resmi pada profil pengembang.',
     ],
     targetTabByRole: { siswa: 'panduan', admin_industri: 'panduan', guru: 'panduan', super_admin: 'panduan' },
   },
