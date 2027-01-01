@@ -2347,6 +2347,45 @@ export interface StudentReadinessResult {
   detail: string;
 }
 
+export interface RatioCounter {
+  /** Total entries created (jurnal dibuat / absen tercatat) */
+  created: number;
+  /** Total entries validated by Admin Tempat Praktik */
+  adminValidated: number;
+  /** Total entries validated by Guru Pembimbing */
+  teacherValidated: number;
+  /** Total expected entries (seharusnya) */
+  expected: number;
+}
+
+export interface ProgressBreakdownRow {
+  key: string;
+  label: string;
+  subLabel?: string;
+  studentCount: number;
+  journal: RatioCounter;
+  attendance: RatioCounter;
+}
+
+export interface ProgressCountingSummary {
+  totals: {
+    journal: RatioCounter;
+    attendance: RatioCounter;
+  };
+  byStudent: ProgressBreakdownRow[];
+  byTeacher: ProgressBreakdownRow[];
+  byAdmin: ProgressBreakdownRow[];
+  byLocation: ProgressBreakdownRow[];
+}
+
+export interface NotificationRatioSummary {
+  label: string;
+  /** Compact ratio notation: dibuat/val.admin/val.guru/seharusnya, e.g. "4/3/2/6" */
+  value: string;
+  caption: string;
+  counter: RatioCounter;
+}
+
 export interface RoleNotificationItem {
   id: string;
   severity: 'high' | 'medium' | 'info';
@@ -2355,6 +2394,269 @@ export interface RoleNotificationItem {
   targetTab: string;
   dueBadge?: string;
   highlightedStudents?: HighlightedStudentItem[];
+  ratioSummary?: NotificationRatioSummary;
+}
+
+export function formatRatioCounter(counter: RatioCounter): string {
+  return `${counter.created}/${counter.adminValidated}/${counter.teacherValidated}/${counter.expected}`;
+}
+
+export function getRatioGapBreakdown(counter: RatioCounter): {
+  missingCreate: number;
+  pendingAdmin: number;
+  pendingTeacher: number;
+  hasGap: boolean;
+} {
+  const missingCreate = Math.max(0, counter.expected - counter.created);
+  const pendingAdmin = Math.max(0, counter.created - counter.adminValidated);
+  const pendingTeacher = Math.max(0, counter.adminValidated - counter.teacherValidated);
+  return {
+    missingCreate,
+    pendingAdmin,
+    pendingTeacher,
+    hasGap: missingCreate > 0 || pendingAdmin > 0 || pendingTeacher > 0,
+  };
+}
+
+function createEmptyRatioCounter(): RatioCounter {
+  return { created: 0, adminValidated: 0, teacherValidated: 0, expected: 0 };
+}
+
+function addRatioCounter(target: RatioCounter, source: RatioCounter): void {
+  target.created += source.created;
+  target.adminValidated += source.adminValidated;
+  target.teacherValidated += source.teacherValidated;
+  target.expected += source.expected;
+}
+
+function compareBreakdownRows(a: ProgressBreakdownRow, b: ProgressBreakdownRow): number {
+  const gapA = getRatioGapBreakdown(a.journal);
+  const gapB = getRatioGapBreakdown(b.journal);
+  const attGapA = getRatioGapBreakdown(a.attendance);
+  const attGapB = getRatioGapBreakdown(b.attendance);
+  const scoreA =
+    (gapA.missingCreate + attGapA.missingCreate) * 10 +
+    (gapA.pendingAdmin + gapA.pendingTeacher + attGapA.pendingAdmin + attGapA.pendingTeacher);
+  const scoreB =
+    (gapB.missingCreate + attGapB.missingCreate) * 10 +
+    (gapB.pendingAdmin + gapB.pendingTeacher + attGapB.pendingAdmin + attGapB.pendingTeacher);
+  if (scoreB !== scoreA) return scoreB - scoreA;
+  return a.label.localeCompare(b.label, 'id');
+}
+
+/**
+ * Computes informative journal & attendance counting ratios in the format:
+ *   created / adminValidated / teacherValidated / expected (e.g. "4/3/2/6")
+ * grouped per student, per teacher, per practice admin, and per practice location.
+ */
+export function computeProgressCountingSummary(params: {
+  role: RoleCode;
+  userId: string;
+  today: string;
+  data: AcademicBackupSourceData;
+}): ProgressCountingSummary {
+  const { role, userId, today, data } = params;
+
+  const teacherById = new Map(data.teachers.map((t) => [t.id, t]));
+  const adminById = new Map(data.practiceAdmins.map((a) => [a.id, a]));
+  const locationById = new Map(data.practiceLocations.map((l) => [l.id, l]));
+  const validationByAttId = new Map(
+    data.attendanceValidations.map((v) => [v.attendanceId, v])
+  );
+
+  // Scope students by active role
+  let scopedStudents: Student[] = [];
+  if (role === 'siswa') {
+    const own = data.students.find((s) => s.userId === userId);
+    scopedStudents = own ? [own] : [];
+  } else if (role === 'admin_industri') {
+    const padm = data.practiceAdmins.find((a) => a.userId === userId);
+    const locId = padm?.locationId;
+    const locPlcStuIds = new Set(
+      data.placements
+        .filter((p) => p.locationId === locId && p.status === 'Aktif')
+        .map((p) => p.studentId)
+    );
+    scopedStudents = data.students.filter((s) => locPlcStuIds.has(s.id));
+  } else if (role === 'guru') {
+    const teacher = data.teachers.find((t) => t.userId === userId);
+    scopedStudents = data.students.filter((s) => !teacher || s.teacherId === teacher.id);
+  } else {
+    scopedStudents = [...data.students];
+  }
+
+  const totals = {
+    journal: createEmptyRatioCounter(),
+    attendance: createEmptyRatioCounter(),
+  };
+
+  const byStudent: ProgressBreakdownRow[] = [];
+  const teacherMap = new Map<string, ProgressBreakdownRow>();
+  const adminMap = new Map<string, ProgressBreakdownRow>();
+  const locationMap = new Map<string, ProgressBreakdownRow>();
+
+  const ensureGroup = (
+    map: Map<string, ProgressBreakdownRow>,
+    key: string,
+    label: string,
+    subLabel?: string
+  ): ProgressBreakdownRow => {
+    let row = map.get(key);
+    if (!row) {
+      row = {
+        key,
+        label,
+        subLabel,
+        studentCount: 0,
+        journal: createEmptyRatioCounter(),
+        attendance: createEmptyRatioCounter(),
+      };
+      map.set(key, row);
+    }
+    return row;
+  };
+
+  for (const stu of scopedStudents) {
+    const activePlc = data.placements.find(
+      (p) => p.studentId === stu.id && p.status === 'Aktif'
+    );
+    const fallbackPlc =
+      activePlc ?? data.placements.find((p) => p.studentId === stu.id);
+    const activeLocId = activePlc?.locationId ?? null;
+
+    const lockState = evaluateStudentJournalAndLockoutState({
+      studentId: stu.id,
+      today,
+      attendanceRecords: data.attendanceRecords,
+      dailyJournals: data.dailyJournals,
+      journalReviews: data.journalReviews,
+      leaveRequests: data.leaveRequests,
+      practiceSchedules: data.schedules,
+      placements: data.placements,
+      student: stu,
+      currentLocationId: activeLocId,
+      practiceLocations: data.practiceLocations,
+    });
+
+    const nonDraftJournals = data.dailyJournals.filter(
+      (j) => j.studentId === stu.id && j.status !== 'Draft'
+    );
+    const jCreated = nonDraftJournals.length;
+    const jAdminVal = nonDraftJournals.filter((j) =>
+      hasAdminValidatedJournal(j, data.journalReviews)
+    ).length;
+    const jTeacherVal = nonDraftJournals.filter((j) =>
+      hasTeacherValidatedJournal(j, data.journalReviews)
+    ).length;
+
+    const unlockedCycles = Math.floor(lockState.practiceDaysCount / 5);
+    const activeCreated = activeLocId
+      ? nonDraftJournals.filter((j) => j.locationId === activeLocId).length
+      : jCreated;
+    const prevCreated = activeLocId ? jCreated - activeCreated : 0;
+    const expectedFromCycles =
+      prevCreated +
+      Math.max(activeCreated, unlockedCycles) +
+      (lockState.previousLocationJournalPending ? 1 : 0);
+    const jExpected = Math.max(jCreated, expectedFromCycles);
+
+    const studentJournal: RatioCounter = {
+      created: jCreated,
+      adminValidated: jAdminVal,
+      teacherValidated: jTeacherVal,
+      expected: jExpected,
+    };
+
+    const studentAtts = data.attendanceRecords.filter(
+      (a) => a.studentId === stu.id && a.date <= today
+    );
+    const aCreated = studentAtts.length;
+    const aAdminVal = studentAtts.filter(
+      (a) => a.validationStatus === 'Valid' || validationByAttId.has(a.id)
+    ).length;
+    const aTeacherVal = studentAtts.filter((a) =>
+      Boolean(validationByAttId.get(a.id)?.teacherValidatedAt)
+    ).length;
+    const scheduledWorkDays = data.schedules.filter(
+      (sc) => sc.studentId === stu.id && !sc.isHoliday && sc.date <= today
+    ).length;
+    const aExpected = Math.max(aCreated, scheduledWorkDays);
+
+    const studentAttendance: RatioCounter = {
+      created: aCreated,
+      adminValidated: aAdminVal,
+      teacherValidated: aTeacherVal,
+      expected: aExpected,
+    };
+
+    addRatioCounter(totals.journal, studentJournal);
+    addRatioCounter(totals.attendance, studentAttendance);
+
+    const locId = fallbackPlc?.locationId ?? studentAtts[0]?.locationId ?? '';
+    const locObj = locId ? locationById.get(locId) : undefined;
+    const locLabel = locObj?.name ?? (locId || 'Belum Ditempatkan');
+
+    byStudent.push({
+      key: stu.id,
+      label: stu.name,
+      subLabel: `${stu.className} · ${locLabel}`,
+      studentCount: 1,
+      journal: studentJournal,
+      attendance: studentAttendance,
+    });
+
+    // Group by Teacher
+    const tchId = stu.teacherId || '__unassigned__';
+    const tchObj = teacherById.get(tchId);
+    const tchRow = ensureGroup(
+      teacherMap,
+      tchId,
+      tchObj?.name ?? 'Belum Ada Guru Pembimbing',
+      tchObj?.department ?? (tchId === '__unassigned__' ? 'Perlu penetapan guru' : undefined)
+    );
+    tchRow.studentCount += 1;
+    addRatioCounter(tchRow.journal, studentJournal);
+    addRatioCounter(tchRow.attendance, studentAttendance);
+
+    // Group by Practice Admin
+    const admId =
+      fallbackPlc?.practiceAdminId ||
+      data.practiceAdmins.find((a) => a.locationId === locId)?.id ||
+      '__unassigned__';
+    const admObj = adminById.get(admId);
+    const admLocName = admObj?.locationId
+      ? locationById.get(admObj.locationId)?.name
+      : undefined;
+    const admRow = ensureGroup(
+      adminMap,
+      admId,
+      admObj?.name ?? 'Belum Ada Admin Lokasi',
+      admObj ? [admObj.position, admLocName].filter(Boolean).join(' · ') : 'Perlu penetapan admin'
+    );
+    admRow.studentCount += 1;
+    addRatioCounter(admRow.journal, studentJournal);
+    addRatioCounter(admRow.attendance, studentAttendance);
+
+    // Group by Practice Location
+    const locKey = locId || '__unassigned__';
+    const locRow = ensureGroup(
+      locationMap,
+      locKey,
+      locObj?.name ?? 'Belum Ditempatkan',
+      locObj?.industrySector ?? 'Siswa belum memiliki lokasi aktif'
+    );
+    locRow.studentCount += 1;
+    addRatioCounter(locRow.journal, studentJournal);
+    addRatioCounter(locRow.attendance, studentAttendance);
+  }
+
+  return {
+    totals,
+    byStudent: byStudent.sort(compareBreakdownRows),
+    byTeacher: Array.from(teacherMap.values()).sort(compareBreakdownRows),
+    byAdmin: Array.from(adminMap.values()).sort(compareBreakdownRows),
+    byLocation: Array.from(locationMap.values()).sort(compareBreakdownRows),
+  };
 }
 
 export function evaluateStudentReadinessStatus(params: {
@@ -2460,6 +2762,21 @@ export function buildRoleNotificationItems(params: {
 
   const studentById = new Map(data.students.map((s) => [s.id, s]));
   const validationByAttId = new Map(data.attendanceValidations.map((v) => [v.attendanceId, v]));
+  const progressSummary = computeProgressCountingSummary({ role, userId, today, data });
+  const journalRatio: NotificationRatioSummary = {
+    label: 'Jurnal',
+    value: formatRatioCounter(progressSummary.totals.journal),
+    caption: 'dibuat/val.admin/val.guru/seharusnya',
+    counter: progressSummary.totals.journal,
+  };
+  const attRatio: NotificationRatioSummary = {
+    label: 'Absen',
+    value: formatRatioCounter(progressSummary.totals.attendance),
+    caption: 'tercatat/val.admin/val.guru/seharusnya',
+    counter: progressSummary.totals.attendance,
+  };
+  const jrnRatioText = `Rasio jurnal (dibuat/val.admin/val.guru/seharusnya): ${journalRatio.value}.`;
+  const attRatioText = `Rasio absen (tercatat/val.admin/val.guru/seharusnya): ${attRatio.value}.`;
 
   const collectMissingJournalStudents = (students: Student[]) => {
     const urgent: HighlightedStudentItem[] = [];
@@ -2636,27 +2953,30 @@ export function buildRoleNotificationItems(params: {
         id: 'notif-stu-journal-transfer',
         severity: 'high',
         title: `Wajib Isi Jurnal Tempat Praktik Sebelumnya (${lockState.previousLocationName ?? 'Lokasi Lama'})`,
-        detail: `Terdapat ${lockState.previousLocationUnloggedDays} hari praktik di ${lockState.previousLocationName ?? 'tempat praktik sebelumnya'} yang belum dijurnalkan. Selesaikan terlebih dahulu agar bisa absen di tempat praktik baru.`,
+        detail: `Terdapat ${lockState.previousLocationUnloggedDays} hari praktik di ${lockState.previousLocationName ?? 'tempat praktik sebelumnya'} yang belum dijurnalkan. Selesaikan terlebih dahulu agar bisa absen di tempat praktik baru. ${jrnRatioText}`,
         targetTab: 'jurnal',
         dueBadge: 'Syarat Pindah',
+        ratioSummary: journalRatio,
       });
     } else if (lockState.canCreateNewJournal) {
       items.push({
         id: 'notif-stu-journal-cycle',
         severity: lockState.overdueMissingJournal ? 'high' : 'medium',
         title: `Jurnal Siklus ke-${lockState.submittedJournalCount + 1} (5 Hari Praktik) Siap Diisi`,
-        detail: `Anda telah mencapai ${lockState.practiceDaysCount} hari kegiatan praktik. Segera isi dan ajukan jurnal periode 5 hari dalam batas 3 hari agar absensi tidak terkunci.`,
+        detail: `Anda telah mencapai ${lockState.practiceDaysCount} hari kegiatan praktik. Segera isi dan ajukan jurnal periode 5 hari dalam batas 3 hari agar absensi tidak terkunci. ${jrnRatioText}`,
         targetTab: 'jurnal',
         dueBadge: 'Periode 5 Hari',
+        ratioSummary: journalRatio,
       });
     } else if (lockState.daysUntilNextCycle > 0) {
       items.push({
         id: 'notif-stu-journal-next',
         severity: 'info',
         title: `Siklus Jurnal Berikutnya dalam ${lockState.daysUntilNextCycle} Hari Praktik`,
-        detail: `Jurnal dapat diisi setelah melakukan 5x praktik / pada hari ke-${lockState.nextCycleTargetDays} (${lockState.practiceDaysCount}/${lockState.nextCycleTargetDays} hari terpenuhi).`,
+        detail: `Jurnal dapat diisi setelah melakukan 5x praktik / pada hari ke-${lockState.nextCycleTargetDays} (${lockState.practiceDaysCount}/${lockState.nextCycleTargetDays} hari terpenuhi). ${jrnRatioText}`,
         targetTab: 'jurnal',
         dueBadge: `${lockState.practiceDaysCount}/${lockState.nextCycleTargetDays} Hari`,
+        ratioSummary: journalRatio,
       });
     }
     if (revJournals.length > 0) {
@@ -2832,11 +3152,12 @@ export function buildRoleNotificationItems(params: {
         severity: 'high',
         title: `${pendingVal.length} Absensi Menunggu Validasi & Penilaian`,
         detail:
-          overdueValCount > 0
+          (overdueValCount > 0
             ? `${overdueValCount} absensi telah tertunda ≥ 2 hari. Periksa GPS/QR dan beri nilai kompetensi 1–5.`
-            : 'Periksa bukti GPS/QR dan beri nilai kompetensi siswa skala 1–5.',
+            : 'Periksa bukti GPS/QR dan beri nilai kompetensi siswa skala 1–5.') + ` ${attRatioText}`,
         targetTab: 'validasi',
         dueBadge: overdueValCount > 0 ? `Terlewat ${overdueValCount} Entri` : 'Validasi Harian',
+        ratioSummary: attRatio,
         highlightedStudents: uniqueHighlightedStudents(
           pendingVal
             .map((a) => studentById.get(a.studentId))
@@ -2877,11 +3198,13 @@ export function buildRoleNotificationItems(params: {
         id: 'notif-ind-missing-jrn',
         severity: hasUrgent ? 'high' : 'medium',
         title: `${missingJournals.all.length} Siswa Belum Membuat Jurnal Praktik`,
-        detail: hasUrgent
-          ? `${missingJournals.urgent.length} siswa melewati tenggat/jurnal pindah lokasi dan ${missingJournals.reminder.length} siswa sudah mencapai siklus 5 hari praktik.`
-          : 'Ingatkan siswa yang telah mencapai 5 hari praktik agar segera mengisi dan mengajukan jurnal.',
+        detail:
+          (hasUrgent
+            ? `${missingJournals.urgent.length} siswa melewati tenggat/jurnal pindah lokasi dan ${missingJournals.reminder.length} siswa sudah mencapai siklus 5 hari praktik.`
+            : 'Ingatkan siswa yang telah mencapai 5 hari praktik agar segera mengisi dan mengajukan jurnal.') + ` ${jrnRatioText}`,
         targetTab: 'jurnal',
         dueBadge: hasUrgent ? 'Mendesak!' : 'Belum Buat Jurnal',
+        ratioSummary: journalRatio,
         highlightedStudents: missingJournals.all,
       });
     }
@@ -2891,11 +3214,12 @@ export function buildRoleNotificationItems(params: {
         severity: overdueJrnCount > 0 ? 'high' : 'medium',
         title: `${pendingJrn.length} Jurnal Siswa Menunggu Validasi Industri`,
         detail:
-          overdueJrnCount > 0
+          (overdueJrnCount > 0
             ? `${overdueJrnCount} jurnal menunggu ≥ 3 hari (berisiko mengunci absensi siswa). Segera validasi.`
-            : 'Validasi wajib dilakukan maksimal 3 hari setelah pengisian jurnal siswa.',
+            : 'Validasi wajib dilakukan maksimal 3 hari setelah pengisian jurnal siswa.') + ` ${jrnRatioText}`,
         targetTab: 'jurnal',
         dueBadge: overdueJrnCount > 0 ? 'Tenggat > 3 Hari!' : 'Antrean Validasi',
+        ratioSummary: journalRatio,
         highlightedStudents: uniqueHighlightedStudents(
           pendingJrn
             .map((j) => studentById.get(j.studentId))
@@ -3139,11 +3463,13 @@ export function buildRoleNotificationItems(params: {
         id: 'notif-guru-missing-jrn',
         severity: hasUrgent ? 'high' : 'medium',
         title: `${missingJournals.all.length} Siswa Belum Membuat Jurnal Praktik`,
-        detail: hasUrgent
-          ? `${missingJournals.urgent.length} siswa melewati tenggat/wajib jurnal pindah lokasi, ${missingJournals.reminder.length} siswa siap mengisi siklus 5 hari.`
-          : 'Pantau dan ingatkan siswa bimbingan yang sudah mencapai 5 hari praktik agar segera mengisi jurnal.',
+        detail:
+          (hasUrgent
+            ? `${missingJournals.urgent.length} siswa melewati tenggat/wajib jurnal pindah lokasi, ${missingJournals.reminder.length} siswa siap mengisi siklus 5 hari.`
+            : 'Pantau dan ingatkan siswa bimbingan yang sudah mencapai 5 hari praktik agar segera mengisi jurnal.') + ` ${jrnRatioText}`,
         targetTab: 'jurnal',
         dueBadge: hasUrgent ? 'Mendesak!' : 'Belum Buat Jurnal',
+        ratioSummary: journalRatio,
         highlightedStudents: missingJournals.all,
       });
     }
@@ -3164,11 +3490,12 @@ export function buildRoleNotificationItems(params: {
         severity: delayedStudentsCount > 0 ? 'high' : 'medium',
         title: `${pendingJrn.length} Jurnal Tervalidasi Industri Menunggu Validasi Guru`,
         detail:
-          delayedStudentsCount > 0
+          (delayedStudentsCount > 0
             ? `${delayedStudentsCount} siswa sudah menumpuk ≥ 3 jurnal belum divalidasi guru (melebihi 3x membuat siswa tidak bisa absen).`
-            : 'Validasi guru maksimal tertunda 3 kali jurnal agar siswa tetap bisa absen.',
+            : 'Validasi guru maksimal tertunda 3 kali jurnal agar siswa tetap bisa absen.') + ` ${jrnRatioText}`,
         targetTab: 'jurnal',
         dueBadge: delayedStudentsCount > 0 ? 'Batas Tertunda ≥ 3!' : 'Tahap Guru',
+        ratioSummary: journalRatio,
         highlightedStudents: uniqueHighlightedStudents(
           pendingJrn
             .map((j) => studentById.get(j.studentId))
@@ -3187,9 +3514,10 @@ export function buildRoleNotificationItems(params: {
         id: 'notif-guru-att-val',
         severity: 'medium',
         title: `${pendingGuruAtt.length} Validasi & Penilaian Absen Siap Ditinjau Guru`,
-        detail: 'Absensi telah divalidasi industri dan menunggu pengesahan Guru Pembimbing.',
+        detail: `Absensi telah divalidasi industri dan menunggu pengesahan Guru Pembimbing. ${attRatioText}`,
         targetTab: 'rekap',
         dueBadge: 'Tahap Guru',
+        ratioSummary: attRatio,
       });
     }
     if (unscoredMyAtt.length > 0 && pendingGuruAtt.length === 0) {
@@ -3197,9 +3525,10 @@ export function buildRoleNotificationItems(params: {
         id: 'notif-guru-unscored',
         severity: 'medium',
         title: `${unscoredMyAtt.length} Absensi Siswa Belum Selesai Divalidasi / Dinilai`,
-        detail: 'Koordinasikan dengan admin tempat praktik agar validasi dan nilai kompetensi segera diselesaikan.',
+        detail: `Koordinasikan dengan admin tempat praktik agar validasi dan nilai kompetensi segera diselesaikan. ${attRatioText}`,
         targetTab: 'rekap',
         dueBadge: 'Belum Dinilai',
+        ratioSummary: attRatio,
         highlightedStudents: uniqueHighlightedStudents(
           unscoredMyAtt
             .map((a) => studentById.get(a.studentId))
@@ -3367,11 +3696,13 @@ export function buildRoleNotificationItems(params: {
       id: 'notif-sa-missing-jrn',
       severity: hasUrgent ? 'high' : 'medium',
       title: `${missingJournalsAll.all.length} Siswa Belum Membuat Jurnal Praktik`,
-      detail: hasUrgent
-        ? `${missingJournalsAll.urgent.length} siswa melewati tenggat/wajib jurnal pindah lokasi, ${missingJournalsAll.reminder.length} siswa siap mengisi siklus 5 hari.`
-        : 'Pantau siswa yang telah mencapai siklus 5 hari praktik namun belum mengisi jurnal.',
+      detail:
+        (hasUrgent
+          ? `${missingJournalsAll.urgent.length} siswa melewati tenggat/wajib jurnal pindah lokasi, ${missingJournalsAll.reminder.length} siswa siap mengisi siklus 5 hari.`
+          : 'Pantau siswa yang telah mencapai siklus 5 hari praktik namun belum mengisi jurnal.') + ` ${jrnRatioText}`,
       targetTab: 'jurnal',
       dueBadge: hasUrgent ? 'Mendesak!' : 'Belum Buat Jurnal',
+      ratioSummary: journalRatio,
       highlightedStudents: missingJournalsAll.all,
     });
   }
@@ -3392,11 +3723,12 @@ export function buildRoleNotificationItems(params: {
       severity: overdueJrnAllCount > 0 ? 'high' : 'medium',
       title: `${pendingJrnAllList.length} Jurnal Menunggu Validasi Admin/Guru`,
       detail:
-        overdueJrnAllCount > 0
+        (overdueJrnAllCount > 0
           ? `${overdueJrnAllCount} jurnal tertunda ≥ 3 hari (berisiko mengunci absensi siswa).`
-          : 'Pantau rekap dan dorong percepatan validasi jurnal pada menu Jurnal, Absensi & Nilai.',
+          : 'Pantau rekap dan dorong percepatan validasi jurnal pada menu Jurnal, Absensi & Nilai.') + ` ${jrnRatioText}`,
       targetTab: 'jurnal',
       dueBadge: overdueJrnAllCount > 0 ? `Tertunda ≥ 3 Hari` : 'Antrean Validasi',
+      ratioSummary: journalRatio,
       highlightedStudents: uniqueHighlightedStudents(
         pendingJrnAllList
           .map((j) => studentById.get(j.studentId))
@@ -3416,11 +3748,12 @@ export function buildRoleNotificationItems(params: {
       severity: overdueAttAllCount > 0 ? 'high' : 'medium',
       title: `${pendingAttAllList.length} Absensi Belum Divalidasi / Belum Dinilai`,
       detail:
-        overdueAttAllCount > 0
+        (overdueAttAllCount > 0
           ? `${overdueAttAllCount} absensi tertunda ≥ 2 hari. Segera tindak lanjuti penilaian kompetensi.`
-          : 'Cek antrean validasi dan nilai kompetensi siswa pada menu Jurnal, Absensi & Nilai.',
+          : 'Cek antrean validasi dan nilai kompetensi siswa pada menu Jurnal, Absensi & Nilai.') + ` ${attRatioText}`,
       targetTab: 'jurnal',
       dueBadge: overdueAttAllCount > 0 ? `Tertunda ≥ 2 Hari` : 'Belum Dinilai',
+      ratioSummary: attRatio,
       highlightedStudents: uniqueHighlightedStudents(
         pendingAttAllList
           .map((a) => studentById.get(a.studentId))

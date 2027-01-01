@@ -118,7 +118,7 @@ export const ROLE_GUIDES: Record<RoleCode, RoleGuideSpec> = {
           'Dihitung 5 hari setelah absensi pertama kali (hadir, terlambat, tugas luar, izin, sakit & alpa tetap dihitung)',
           'Jadwal libur (Off Duty) tidak dihitung dalam 5 hari; setelah dikirim otomatis lanjut ke siklus berikutnya',
           'Jika pindah tempat praktik: wajib isi jurnal penutup lokasi lama terlebih dahulu',
-          'Pop-up pengingat muncul otomatis bila ada jurnal belum dibuat',
+          'Pop-up & notifikasi menampilkan rasio progres jurnal/absen (mis. 4/3/2/6 = dibuat/val.admin/val.guru/seharusnya)',
           'Batas tunda isi 3 hari agar tidak terkunci (buka kunci darurat maks. 3x)',
         ],
       },
@@ -408,6 +408,7 @@ export const ROLE_GUIDES: Record<RoleCode, RoleGuideSpec> = {
         details: [
           'Setelah melakukan absensi pertama kali di lokasi aktif, hitungan 5 hari berjalan termasuk hari Hadir, Terlambat, Tugas Luar, Izin, Sakit, maupun Alpa. Jadwal libur (Off Duty) dikecualikan dan tidak dihitung.',
           'Setiap kelipatan 5 hari non-libur, menu Jurnal Praktik terbuka dan pop-up pengingat tampil sampai jurnal dikirim. Setelah dikirim, siklus otomatis berlanjut ke 5 hari berikutnya.',
+          'Di panel notifikasi, pantau rasio dibuat/val.admin/val.guru/seharusnya (contoh 4/3/2/6 artinya 4 jurnal dibuat, 3 divalidasi admin, 2 divalidasi guru, dari 6 yang seharusnya).',
           'Jika Anda pindah tempat praktik sebelum siklus selesai, wajib isi jurnal penutup lokasi lama terlebih dahulu baru bisa absen di tempat baru. Batas tunda isi jurnal 3 hari (buka kunci darurat maks. 3x).',
         ],
         tip: 'Gunakan draf otomatis di halaman jurnal jika ingin menulis bertahap sebelum mengirim di hari ke-5.',
@@ -460,7 +461,7 @@ export const ROLE_GUIDES: Record<RoleCode, RoleGuideSpec> = {
         accentHex: '#B6862C',
         targetTab: 'dashboard',
         nodes: [
-          'Notifikasi kuning menyorot siswa belum jurnal, validasi & penilaian tertunda',
+          'Notifikasi menampilkan counting rasio Jurnal & Absen (dibuat/val.admin/val.guru/seharusnya, mis. 4/3/2/6) dengan rincian Per Siswa, Per Guru, Per Admin & Per Tempat Praktik',
           'Nama siswa disorot warna jika belum bertugas atau belum punya jadwal',
           'Menu Cari Siswa untuk menelusuri profil siswa lokasi sendiri',
           'Verifikasi Izin, Sakit & Koreksi Absensi (setiap edit tercatat di rekap)',
@@ -669,7 +670,8 @@ export const ROLE_GUIDES: Record<RoleCode, RoleGuideSpec> = {
         summary:
           'Beranda Lokasi memprioritaskan peringatan paling mendesak agar tidak ada siswa terlewat.',
         details: [
-          'Notifikasi berwarna kuning menampilkan daftar jurnal belum divalidasi, penilaian absensi tertunda, serta siswa yang belum membuat jurnal.',
+          'Notifikasi berwarna kuning menampilkan daftar jurnal belum divalidasi, penilaian absensi tertunda, serta siswa yang belum membuat jurnal lengkap dengan rasio dibuat/val.admin/val.guru/seharusnya (contoh 4/3/2/6).',
+          'Klik panel rincian counting di bawah notifikasi untuk memantau perbandingan jumlah belum dibuat/belum divalidasi secara Per Siswa, Per Guru, Per Admin, dan Per Tempat Praktik.',
           'Nama siswa disorot warna peringatan apabila belum bertugas atau belum memiliki jadwal aktif sehingga bisa segera ditindaklanjuti.',
         ],
         tip: 'Gunakan menu Cari Siswa untuk menemukan profil, kontak, dan rekap satu siswa secara instan.',
@@ -752,7 +754,7 @@ export const ROLE_GUIDES: Record<RoleCode, RoleGuideSpec> = {
         accentHex: '#B91C1C',
         targetTab: 'warning',
         nodes: [
-          'Notifikasi kuning & menu Absen Terblokir untuk jurnal belum dibuat/validasi >3x',
+          'Notifikasi kuning & counting rasio (mis. 4/3/2/6) dengan tab Per Siswa, Per Guru, Per Admin & Per Tempat Praktik, plus menu Absen Terblokir (>3x)',
           'Sorotan warna nama siswa yang belum bertugas / belum punya jadwal',
           'Pindai Warning Otomatis & tindak lanjuti klarifikasi siswa',
           'Cari Siswa cepat untuk melihat status lengkap & link media sosial siswa',
@@ -957,7 +959,7 @@ export const ROLE_GUIDES: Record<RoleCode, RoleGuideSpec> = {
         summary:
           'Beranda Monitoring langsung menyorot kondisi paling mendesak dari seluruh siswa bimbingan dan mengingatkan kelengkapan profil guru.',
         details: [
-          'Notifikasi kuning mengelompokkan siswa yang belum membuat jurnal, validasi jurnal tertunda, serta penilaian yang belum dilakukan. Gunakan menu Absen Terblokir untuk menangani siswa yang terkunci karena jurnal >3x.',
+          'Notifikasi kuning menampilkan counting rasio Jurnal & Absen (dibuat/val.admin/val.guru/seharusnya, contoh 4/3/2/6) serta rincian Per Siswa, Per Guru, Per Admin, dan Per Tempat Praktik. Gunakan menu Absen Terblokir untuk menangani siswa yang terkunci karena jurnal >3x.',
           'Nama siswa diberi sorotan warna khusus jika belum bertugas atau belum memiliki jadwal aktif; absensi yang diubah oleh Admin ditandai warna ungu lembut beserta keterangan perubahan.',
           'Klik Profil & Kata Sandi untuk mengunggah Foto Profil dan sangat disarankan mengisi link media sosial (Instagram, TikTok, LinkedIn, atau lainnya).',
         ],
@@ -1245,6 +1247,7 @@ export const ROLE_GUIDES: Record<RoleCode, RoleGuideSpec> = {
           'Lihat seluruh peringatan mendesak sekolah pada posisi paling atas dasbor dan pantau siswa yang absensinya terblokir.',
         details: [
           'Control Center menampilkan pop-up peringatan urgen dan menempatkan panel notifikasi di bagian paling atas untuk permintaan koreksi, izin/sakit, jurnal belum dibuat, serta validasi/penilaian tertunda.',
+          'Panel counting rasio menampilkan perbandingan dibuat/val.admin/val.guru/seharusnya (contoh 4/3/2/6) untuk Jurnal dan Absen beserta tab rincian Per Siswa, Per Guru, Per Admin, dan Per Tempat Praktik.',
           'Gunakan menu Absen Terblokir untuk memantau seluruh siswa yang terkunci karena belum membuat atau belum divalidasi jurnal lebih dari 3x. Absensi yang diubah oleh Admin tampil dengan warna ungu lembut dan keterangan riwayat perubahan.',
           'Pastikan Foto Profil selalu terisi dan sangat disarankan melengkapi link media sosial (Instagram, TikTok, LinkedIn, lainnya) melalui Profil & Kata Sandi. Gunakan Cari Siswa untuk melacak identitas dan tautan media sosial siswa.',
         ],
@@ -1505,10 +1508,24 @@ export const COMMON_FAQS: FaqItem[] = [
     roles: ['siswa', 'admin_industri', 'guru', 'super_admin'],
     answer: [
       'Pada v1.5, permintaan koreksi absensi dan pengajuan izin/sakit yang menunggu persetujuan tampil sebagai pop-up peringatan urgen dan berada di bagian paling atas dasbor Admin Industri, Guru Pembimbing, serta Super Admin.',
-      'Peringatan urgen memakai palet burgundy lembut dengan denyut halus agar mudah dikenali tanpa menyilaukan mata, sementara notifikasi kuning menandai antrean penting seperti jurnal belum dibuat atau validasi tertunda.',
+      'Peringatan urgen memakai palet burgundy lembut dengan denyut halus agar mudah dikenali tanpa menyilaukan mata, sementara notifikasi kuning menandai antrean penting lengkap dengan lencana rasio progres (contoh: Jurnal 4/3/2/6).',
       'Di sisi siswa, pop-up muncul untuk mengingatkan jurnal 5 hari yang sudah jatuh tempo atau wajib ditutup karena pindah tempat praktik.',
       'Nama siswa disorot warna kontras bila termasuk kondisi paling urgen, yaitu belum bertugas atau belum mendapatkan jadwal aktif.',
     ],
+    targetTabByRole: { siswa: 'jurnal', admin_industri: 'dashboard', guru: 'dashboard', super_admin: 'dashboard' },
+  },
+  {
+    id: 'faq-counting-rasio',
+    category: 'Notifikasi & Warning',
+    question: 'Apa arti angka counting seperti 4/3/2/6 pada notifikasi Jurnal dan Absen?',
+    roles: ['siswa', 'admin_industri', 'guru', 'super_admin'],
+    answer: [
+      'Format rasio menggunakan 4 angka berurutan: dibuat / val. admin / val. guru / seharusnya.',
+      'Contoh Jurnal 4/3/2/6 artinya: 4 jurnal sudah dibuat, 3 sudah divalidasi Admin Industri, 2 sudah divalidasi Guru Pembimbing, dari seharusnya 6 jurnal (berarti 2 belum dibuat, 1 menunggu Admin, dan 1 menunggu Guru).',
+      'Format yang sama berlaku untuk Absen: tercatat / val. admin / val. guru / seharusnya.',
+      'Untuk Admin Industri, Guru Pembimbing, dan Super Admin, panel counting di bawah notifikasi menyediakan rincian lengkap dalam 4 tab: Per Siswa, Per Guru, Per Admin, dan Per Tempat Praktik lengkap dengan kolom pencarian.',
+    ],
+    highlightTip: 'Gunakan rincian Per Tempat Praktik atau Per Guru untuk segera menemukan kelompok yang rasio validasinya paling tertinggal.',
     targetTabByRole: { siswa: 'jurnal', admin_industri: 'dashboard', guru: 'dashboard', super_admin: 'dashboard' },
   },
   {

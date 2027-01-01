@@ -8,7 +8,11 @@ import {
   Mail,
 } from 'lucide-react';
 import { useAppStore } from '../../context/AppStore';
-import { buildRoleNotificationItems } from '../../domain/rules';
+import {
+  buildRoleNotificationItems,
+  computeProgressCountingSummary,
+} from '../../domain/rules';
+import { ProgressCountingStrip } from './ProgressCountingStrip';
 import { StudentReadinessName } from './StudentReadinessBadge';
 import type { FeedbackBanner } from './ToastBanner';
 
@@ -38,6 +42,16 @@ export const NotificationAlertPanel: React.FC<NotificationAlertPanelProps> = ({
   const items = useMemo(() => {
     if (!currentUser) return [];
     return buildRoleNotificationItems({
+      role: currentUser.role,
+      userId: currentUser.id,
+      today,
+      data: db,
+    });
+  }, [currentUser, db, today]);
+
+  const progressSummary = useMemo(() => {
+    if (!currentUser) return null;
+    return computeProgressCountingSummary({
       role: currentUser.role,
       userId: currentUser.id,
       today,
@@ -263,6 +277,10 @@ export const NotificationAlertPanel: React.FC<NotificationAlertPanelProps> = ({
         </div>
       )}
 
+      {progressSummary && (
+        <ProgressCountingStrip summary={progressSummary} role={currentUser.role} />
+      )}
+
       {items.length === 0 ? (
         <div className="flex items-center gap-2 text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3.5 py-2.5">
           <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -330,6 +348,15 @@ export const NotificationAlertPanel: React.FC<NotificationAlertPanelProps> = ({
                         className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold border ${dueBadgeClass}`}
                       >
                         {item.dueBadge}
+                      </span>
+                    )}
+                    {item.ratioSummary && (
+                      <span
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono font-bold bg-[#112238] text-[#F2D58B] tabular-nums"
+                        title={`${item.ratioSummary.label}: ${item.ratioSummary.value} (${item.ratioSummary.caption})`}
+                      >
+                        <span>{item.ratioSummary.label}</span>
+                        <span>{item.ratioSummary.value}</span>
                       </span>
                     )}
                   </div>

@@ -164,6 +164,15 @@ export const UrgentNotificationModal: React.FC<UrgentNotificationModalProps> = (
                         {item.dueBadge}
                       </span>
                     )}
+                    {item.ratioSummary && (
+                      <span
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono font-bold bg-[#112238] text-[#F2D58B] tabular-nums"
+                        title={`${item.ratioSummary.label}: ${item.ratioSummary.value} (${item.ratioSummary.caption})`}
+                      >
+                        <span>{item.ratioSummary.label}</span>
+                        <span>{item.ratioSummary.value}</span>
+                      </span>
+                    )}
                   </div>
                   <p className="text-xs text-slate-700 leading-relaxed">{item.detail}</p>
                   {visibleStudents.length > 0 && (

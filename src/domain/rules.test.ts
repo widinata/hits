@@ -16,7 +16,10 @@ import {
   classifyShiftCategory,
   computeCompetencyAverages,
   computeJournalStarSummary,
+  computeProgressCountingSummary,
   computePublicMonthlyHighlights,
+  formatRatioCounter,
+  getRatioGapBreakdown,
   detectAutomaticWarnings,
   detectPlacementAndShiftConflict,
   doShiftTimesOverlap,
@@ -3329,4 +3332,158 @@ test('sanitizeSocialLinksInput, hasAnySocialLink, and avatar/social reminders wo
   const indFilledNotifs = buildRoleNotificationItems({ role: 'admin_industri', userId: 'u-adm', today: '2026-12-21', data: filledData });
   assert.ok(!indFilledNotifs.some((n) => n.id === 'notif-ind-avatar-missing'));
   assert.ok(!indFilledNotifs.some((n) => n.id === 'notif-ind-social-links'));
+});
+
+test('formatRatioCounter, getRatioGapBreakdown, and computeProgressCountingSummary aggregate per siswa, guru, admin, and lokasi', () => {
+  const sampleCounter = { created: 4, adminValidated: 3, teacherValidated: 2, expected: 6 };
+  assert.equal(formatRatioCounter(sampleCounter), '4/3/2/6');
+  assert.deepEqual(getRatioGapBreakdown(sampleCounter), {
+    missingCreate: 2,
+    pendingAdmin: 1,
+    pendingTeacher: 1,
+    hasGap: true,
+  });
+  assert.deepEqual(
+    getRatioGapBreakdown({ created: 5, adminValidated: 5, teacherValidated: 5, expected: 5 }),
+    { missingCreate: 0, pendingAdmin: 0, pendingTeacher: 0, hasGap: false }
+  );
+
+  // stu-1 has attendance starting 2026-12-01 through 2026-12-10 (10 days) => expected 2 journals; 1 created, admin validated, teacher NOT validated
+  // stu-2 has attendance starting 2026-12-06 through 2026-12-10 (5 days) => expected 1 journal; 0 created
+  const makeAtts = (
+    studentId: string,
+    placementId: string,
+    locationId: string,
+    startDay: number,
+    days: number
+  ) =>
+    Array.from({ length: days }, (_, idx) => ({
+      id: `att-${studentId}-${idx + 1}`,
+      studentId,
+      placementId,
+      locationId,
+      date: `2026-12-${String(startDay + idx).padStart(2, '0')}`,
+      attendanceStatus: 'Hadir',
+      validationStatus: idx === 0 && studentId === 'stu-1' ? 'Valid' : 'Menunggu validasi',
+    })) as AttendanceRecord[];
+
+  const attStu1 = makeAtts('stu-1', 'plc-1', 'loc-1', 1, 10);
+  const attStu2 = makeAtts('stu-2', 'plc-2', 'loc-2', 6, 5);
+
+  const data = {
+    users: [],
+    students: [
+      { id: 'stu-1', userId: 'u-s1', nis: '101', name: 'Raka', className: 'XII PH 1', major: 'Perhotelan', teacherId: 'tch-1' },
+      { id: 'stu-2', userId: 'u-s2', nis: '102', name: 'Nadia', className: 'XII PH 2', major: 'Perhotelan', teacherId: 'tch-2' },
+    ],
+    teachers: [
+      { id: 'tch-1', userId: 'u-t1', nip: '11', name: 'Guru A', department: 'PH' },
+      { id: 'tch-2', userId: 'u-t2', nip: '22', name: 'Guru B', department: 'PH' },
+    ],
+    practiceAdmins: [
+      { id: 'adm-1', userId: 'u-a1', locationId: 'loc-1', name: 'Admin Satu', position: 'HRD' },
+      { id: 'adm-2', userId: 'u-a2', locationId: 'loc-2', name: 'Admin Dua', position: 'Supervisor' },
+    ],
+    practiceLocations: [
+      { id: 'loc-1', name: 'Hotel A' } as PracticeLocation,
+      { id: 'loc-2', name: 'Hotel B' } as PracticeLocation,
+    ],
+    locationShifts: [],
+    placements: [
+      { id: 'plc-1', studentId: 'stu-1', locationId: 'loc-1', practiceAdminId: 'adm-1', teacherId: 'tch-1', startDate: '2026-12-01', endDate: '2027-01-31', practiceDays: [1, 2, 3, 4, 5], shiftName: 'Pagi', checkInStart: '07:00', checkOutEnd: '15:00', radiusMeters: 150, status: 'Aktif' as const },
+      { id: 'plc-2', studentId: 'stu-2', locationId: 'loc-2', practiceAdminId: 'adm-2', teacherId: 'tch-2', startDate: '2026-12-01', endDate: '2027-01-31', practiceDays: [1, 2, 3, 4, 5], shiftName: 'Pagi', checkInStart: '07:00', checkOutEnd: '15:00', radiusMeters: 150, status: 'Aktif' as const },
+    ],
+    schedules: [],
+    attendanceRecords: [...attStu1, ...attStu2],
+    attendanceValidations: [
+      {
+        id: 'val-1',
+        attendanceId: 'att-stu-1-1',
+        validatorId: 'adm-1',
+        checkInVerdict: 'Valid',
+        checkOutVerdict: 'Valid',
+        finalAttendanceStatus: 'Hadir',
+        activityAlignment: 'Sesuai',
+        scores: { sikap: 4, disiplin: 4, keterampilan: 4, inisiatif: 4 },
+        notes: 'OK',
+        followUpFlag: 'Aman',
+        validatedAt: '2026-12-02',
+        teacherValidatedAt: '2026-12-03',
+      } as AttendanceValidation,
+    ],
+    attendanceCorrections: [],
+    leaveRequests: [],
+    dailyJournals: [
+      {
+        id: 'jrn-1',
+        studentId: 'stu-1',
+        placementId: 'plc-1',
+        locationId: 'loc-1',
+        date: '2026-12-05',
+        status: 'Reviewed by Admin',
+      } as DailyJournal,
+    ],
+    journalReviews: [
+      {
+        id: 'rev-1',
+        journalId: 'jrn-1',
+        reviewerUserId: 'u-a1',
+        reviewerRole: 'admin_industri' as const,
+        reviewerName: 'Admin Satu',
+        comment: 'Bagus',
+        starRating: 4,
+        verdict: 'Reviewed' as const,
+        createdAt: '2026-12-06',
+      },
+    ],
+    teacherVisits: [],
+    warnings: [],
+    activityLogs: [],
+    loginLogs: [],
+    settings: {
+      lateGraceMinutes: 10,
+      defaultRadiusMeters: 150,
+      maxGpsAccuracyMeters: 60,
+      lateRepeatThreshold: 3,
+      consecutiveAlpaThreshold: 2,
+      validationDelayHours: 24,
+      overdueJournalDays: 2,
+      countLateAsPresent: true,
+      excludeExcusedFromDenominator: true,
+      requireDynamicQr: false,
+      allowParentSickNote: true,
+    },
+  };
+
+  const superSummary = computeProgressCountingSummary({ role: 'super_admin', userId: 'u-sa', today: '2026-12-10', data });
+  assert.equal(formatRatioCounter(superSummary.totals.journal), '1/1/0/3');
+  assert.equal(superSummary.byStudent.length, 2);
+  assert.equal(superSummary.byTeacher.length, 2);
+  assert.equal(superSummary.byAdmin.length, 2);
+  assert.equal(superSummary.byLocation.length, 2);
+
+  const guruSummary = computeProgressCountingSummary({ role: 'guru', userId: 'u-t1', today: '2026-12-10', data });
+  assert.equal(formatRatioCounter(guruSummary.totals.journal), '1/1/0/2');
+  assert.equal(guruSummary.byStudent.length, 1);
+  assert.equal(guruSummary.byStudent[0].label, 'Raka');
+
+  const adminSummary = computeProgressCountingSummary({ role: 'admin_industri', userId: 'u-a2', today: '2026-12-10', data });
+  assert.equal(formatRatioCounter(adminSummary.totals.journal), '0/0/0/1');
+  assert.equal(adminSummary.byLocation[0].label, 'Hotel B');
+
+  const stuSummary = computeProgressCountingSummary({ role: 'siswa', userId: 'u-s1', today: '2026-12-10', data });
+  assert.equal(formatRatioCounter(stuSummary.totals.journal), '1/1/0/2');
+  assert.equal(stuSummary.totals.attendance.adminValidated, 1);
+  assert.equal(stuSummary.totals.attendance.teacherValidated, 1);
+
+  const saNotifs = buildRoleNotificationItems({ role: 'super_admin', userId: 'u-sa', today: '2026-12-10', data });
+  const missingJrn = saNotifs.find((n) => n.id === 'notif-sa-missing-jrn');
+  assert.ok(missingJrn?.ratioSummary);
+  assert.equal(missingJrn.ratioSummary.value, '1/1/0/3');
+  assert.ok(missingJrn.detail.includes('1/1/0/3'));
+
+  const guruNotifs = buildRoleNotificationItems({ role: 'guru', userId: 'u-t1', today: '2026-12-10', data });
+  const guruJrn = guruNotifs.find((n) => n.id === 'notif-guru-jrn');
+  assert.ok(guruJrn?.ratioSummary);
+  assert.equal(guruJrn.ratioSummary.value, '1/1/0/2');
 });

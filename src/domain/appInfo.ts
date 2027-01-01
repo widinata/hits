@@ -2,8 +2,8 @@ export const APP_VERSION = '1.5';
 export const APP_NAME = 'SimaPraktik HITS';
 export const APP_INSTITUTION = 'SMK Negeri 1 Kubutambahan';
 export const APP_PROGRAM = 'Program HITS · Jurusan Perhotelan';
-export const APP_LAST_UPDATED_ISO = '2026-12-29';
-export const APP_LAST_UPDATED_LABEL = '29 Desember 2026';
+export const APP_LAST_UPDATED_ISO = '2027-01-01';
+export const APP_LAST_UPDATED_LABEL = '1 Januari 2027';
 
 export interface AppChangelogEntry {
   version: string;
@@ -184,17 +184,17 @@ export function resolveDeveloperTeamProfiles(
 export const APP_CHANGELOG: AppChangelogEntry[] = [
   {
     version: '1.5',
-    date: '2026-12-29',
-    dateLabel: '29 Desember 2026',
-    title: 'Tentang Aplikasi, Profil Pengembang, Login Google & Notifikasi Elegan',
+    date: '2027-01-01',
+    dateLabel: '1 Januari 2027',
+    title: 'Counting Rasio 4/3/2/6, Absen Terblokir, Media Sosial & Login Google RS256',
     summary:
-      'Menambahkan halaman informasi versi & tim pengembang, memulihkan login Google untuk hosting Vercel, memperhalus warna peringatan urgen, serta menyelaraskan tutorial v1.5.',
+      'Menambahkan counting rasio informatif Jurnal & Absen (dibuat/val.admin/val.guru/seharusnya) dengan rincian per siswa, per guru, per admin, dan per tempat praktik; melengkapi menu Absen Terblokir, rekomendasi media sosial & blokir Jurnal/CV sebelum profil lengkap; serta memperbaiki sinkronisasi kolom otomatis (42703) dan verifikasi Google di Vercel.',
     highlights: [
-      'Menambahkan panel dan modal Tentang Aplikasi berisi versi aplikasi, tanggal update, profil tim pengembang, serta riwayat pembaruan lengkap dengan versi dan tanggal di setiap rilis.',
-      'Memulihkan tombol Masuk dengan Google beserta verifikasi token server (POST /api/auth/firebase), pemilih akun otomatis, header popup Vercel, dan pesan error berbahasa Indonesia.',
-      'Menyesuaikan warna notifikasi & pop-up urgen menjadi palet burgundy lembut, krem-blush hangat, dan emas sampanye dengan denyut halus yang nyaman dilihat (termasuk mode gelap).',
-      'Menampilkan pop-up peringatan urgen dan menempatkan panel notifikasi di paling atas dasbor Admin Industri, Guru Pembimbing, dan Super Admin untuk permintaan koreksi serta izin/sakit.',
-      'Memperbarui seluruh Tutorial, Diagram Alir, dan QnA ke versi 1.5.',
+      'Menambahkan counting rasio Jurnal & Absen berformat dibuat/val.admin/val.guru/seharusnya (contoh: 4/3/2/6 = 4 dibuat, 3 validasi admin, 2 validasi guru, dari 6 seharusnya) di panel notifikasi & pop-up urgen lengkap dengan rincian Per Siswa, Per Guru, Per Admin, dan Per Tempat Praktik.',
+      'Menambahkan rekomendasi tautan media sosial (Instagram, TikTok, LinkedIn, lainnya) bagi semua peran, pengingat Foto Profil, serta pemblokiran menu Lihat Jurnal & Pratinjau/Unduh CV bagi siswa yang belum melengkapi identitas wajib.',
+      'Menambahkan menu khusus Absen Terblokir (jurnal belum dibuat/divalidasi >3x) dan penanda warna ungu lembut beserta keterangan perubahan pada baris absensi yang diubah oleh Admin.',
+      'Memperbaiki error kolom database (42703) lewat sinkronisasi skema otomatis serta memulihkan verifikasi token Masuk dengan Google berbasis kriptografi bawaan Node.js (RS256) agar stabil di Vercel.',
+      'Menyempurnakan Tentang Aplikasi (versi, tanggal update, profil tim pengembang HITS dari data guru, riwayat khusus Super Admin), warna notifikasi burgundy lembut, serta seluruh Tutorial, Diagram Alir & QnA v1.5.',
     ],
   },
   {
