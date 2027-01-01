@@ -19,6 +19,7 @@ import {
   Printer,
   RefreshCw,
   Search,
+  ShieldAlert,
   Trash2,
   Users,
 } from 'lucide-react';
@@ -26,6 +27,7 @@ import { useAppStore } from '../../context/AppStore';
 import {
   addDaysIso,
   buildJournalPeriodAttendanceRows,
+  buildRecordEditHistoryMap,
   calculateAttendanceSummary,
   computeCompetencyAverages,
   deriveCheckOutStatusForRecord,
@@ -53,8 +55,13 @@ import { AttendanceJournalChartsPanel } from '../shared/AttendanceJournalChartsP
 import { BulkPlacementModal } from '../shared/BulkPlacementModal';
 import { ConfirmDialog, type ConfirmTone } from '../shared/ConfirmDialog';
 import { EmptyState } from '../shared/EmptyState';
+import { AttendanceEditBadge, EDITED_ATTENDANCE_ROW_CLASS } from '../shared/AttendanceEditBadge';
 import { AttendanceRecapPanel } from '../shared/AttendanceRecapPanel';
 import { AttendanceSelfieProofBadge } from '../shared/AttendanceSelfieProofBadge';
+import {
+  BlockedAttendancePanel,
+  countBlockedAndDelayedStudents,
+} from '../shared/BlockedAttendancePanel';
 import { JournalRecapPanel } from '../shared/JournalRecapPanel';
 import { Modal } from '../shared/Modal';
 import { MonthlyAttendanceCalendarPanel } from '../shared/MonthlyAttendanceCalendarPanel';
@@ -202,6 +209,37 @@ export const TeacherWorkspace: React.FC = () => {
     const attIds = new Set(myAttendance.map((a) => a.id));
     return db.attendanceValidations.filter((v) => attIds.has(v.attendanceId));
   }, [db.attendanceValidations, myAttendance]);
+
+  const attEditHistoryMap = useMemo(
+    () => buildRecordEditHistoryMap(db.activityLogs, ['Absensi', 'Validasi']),
+    [db.activityLogs]
+  );
+
+  const terblokirBadgeCount = useMemo(
+    () =>
+      countBlockedAndDelayedStudents({
+        students: myStudents,
+        placements: db.placements,
+        practiceLocations: db.practiceLocations,
+        attendanceRecords: db.attendanceRecords,
+        dailyJournals: db.dailyJournals,
+        journalReviews: db.journalReviews,
+        leaveRequests: db.leaveRequests,
+        schedules: db.schedules,
+        today,
+      }),
+    [
+      db.attendanceRecords,
+      db.dailyJournals,
+      db.journalReviews,
+      db.leaveRequests,
+      db.placements,
+      db.practiceLocations,
+      db.schedules,
+      myStudents,
+      today,
+    ]
+  );
 
   const aggregateSummary = useMemo(
     () =>
@@ -439,6 +477,14 @@ export const TeacherWorkspace: React.FC = () => {
       shortLabel: 'Warning',
       icon: AlertTriangle,
       badgeCount: openWarnings.length,
+      group: 'Monitoring Harian',
+    },
+    {
+      id: 'terblokir',
+      label: 'Absen Terblokir',
+      shortLabel: 'Blokir',
+      icon: ShieldAlert,
+      badgeCount: terblokirBadgeCount,
       group: 'Monitoring Harian',
     },
     { id: 'jadwal', label: 'Penempatan & Jadwal', shortLabel: 'Jadwal', icon: Calendar, group: 'Penempatan & Jadwal' },
@@ -1356,6 +1402,27 @@ export const TeacherWorkspace: React.FC = () => {
           isReadOnlyArchive={isReadOnlyArchive}
           onSaveVisit={saveTeacherVisit}
           onDeleteVisit={deleteTeacherVisit}
+          onFeedback={setFeedback}
+        />
+      )}
+
+      {/* 2D. ABSEN TERBLOKIR & TUNDA JURNAL */}
+      {activeTab === 'terblokir' && (
+        <BlockedAttendancePanel
+          students={myStudents}
+          placements={db.placements}
+          practiceLocations={db.practiceLocations}
+          teachers={db.teachers}
+          attendanceRecords={db.attendanceRecords}
+          dailyJournals={db.dailyJournals}
+          journalReviews={db.journalReviews}
+          leaveRequests={db.leaveRequests}
+          schedules={db.schedules}
+          today={today}
+          isReadOnlyArchive={isReadOnlyArchive}
+          roleLabel="Guru Pembimbing"
+          onUnlock={(studentId, reason) => unlockStudentJournalLock(studentId, reason)}
+          onNavigateToJournal={() => setActiveTab('jurnal')}
           onFeedback={setFeedback}
         />
       )}
@@ -2335,8 +2402,13 @@ export const TeacherWorkspace: React.FC = () => {
                           );
                           const outStatus = deriveCheckOutStatusForRecord(att);
                           const effectiveStatus = getEffectiveAttendanceStatus(att, today);
+                          const editLogs = attEditHistoryMap.get(att.id) ?? [];
+                          const isEdited = editLogs.length > 0;
                           return (
-                            <tr key={att.id} className="hover:bg-slate-50">
+                            <tr
+                              key={att.id}
+                              className={isEdited ? EDITED_ATTENDANCE_ROW_CLASS : 'hover:bg-slate-50'}
+                            >
                               <td className="py-3 px-3 text-center font-mono tabular-nums text-xs text-slate-500">
                                 {idx + 1}
                               </td>
@@ -2385,6 +2457,7 @@ export const TeacherWorkspace: React.FC = () => {
                               <td className="py-3 px-4">
                                 <div className="space-y-1">
                                   <StatusLabel value={att.validationStatus} />
+                                  <AttendanceEditBadge logs={editLogs} compact />
                                   {existingVal ? (
                                     <span
                                       className={`block text-[11px] font-semibold ${

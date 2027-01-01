@@ -1,8 +1,18 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Camera, KeyRound, Link2, Trash2, Upload } from 'lucide-react';
+import {
+  AlertTriangle,
+  Camera,
+  KeyRound,
+  Link2,
+  Save,
+  Share2,
+  Trash2,
+  Upload,
+} from 'lucide-react';
 import { useAppStore } from '../../context/AppStore';
 import {
   evaluatePasswordStrength,
+  hasAnySocialLink,
   validateAvatarImageUrl,
 } from '../../domain/rules';
 import type { RoleCode } from '../../domain/types';
@@ -17,6 +27,8 @@ const ROLE_LABELS: Record<RoleCode, string> = {
   guru: 'Guru Pembimbing',
   super_admin: 'Super Admin',
 };
+
+export type ProfileModalTab = 'avatar' | 'social' | 'password';
 
 async function cropAndCompressImage(file: File): Promise<string> {
   if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
@@ -63,14 +75,24 @@ async function cropAndCompressImage(file: File): Promise<string> {
 export const ProfilePhotoModal: React.FC<{
   open: boolean;
   onClose: () => void;
-}> = ({ open, onClose }) => {
-  const { currentUser, isSimulatingRole, updateProfileAvatar, changeOwnPassword } =
-    useAppStore();
+  initialTab?: ProfileModalTab;
+}> = ({ open, onClose, initialTab = 'avatar' }) => {
+  const {
+    currentUser,
+    isSimulatingRole,
+    updateProfileAvatar,
+    updateUserSocialLinks,
+    changeOwnPassword,
+  } = useAppStore();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [tab, setTab] = useState<'avatar' | 'password'>('avatar');
+  const [tab, setTab] = useState<ProfileModalTab>(initialTab);
   const [draftAvatar, setDraftAvatar] = useState<string>('');
   const [urlInput, setUrlInput] = useState<string>('');
+  const [instagramUrl, setInstagramUrl] = useState('');
+  const [tiktokUrl, setTiktokUrl] = useState('');
+  const [linkedinUrl, setLinkedinUrl] = useState('');
+  const [otherSocialUrl, setOtherSocialUrl] = useState('');
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -82,15 +104,22 @@ export const ProfilePhotoModal: React.FC<{
       const current = currentUser.avatarUrl ?? '';
       setDraftAvatar(current);
       setUrlInput(current.startsWith('https://') ? current : '');
+      setInstagramUrl(currentUser.instagramUrl ?? '');
+      setTiktokUrl(currentUser.tiktokUrl ?? '');
+      setLinkedinUrl(currentUser.linkedinUrl ?? '');
+      setOtherSocialUrl(currentUser.otherSocialUrl ?? '');
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
       setFeedback(null);
-      setTab('avatar');
+      setTab(initialTab);
     }
-  }, [open, currentUser]);
+  }, [open, currentUser, initialTab]);
 
   if (!currentUser) return null;
+
+  const missingAvatar = !currentUser.avatarUrl?.trim();
+  const missingSocial = !hasAnySocialLink(currentUser);
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -135,7 +164,7 @@ export const ProfilePhotoModal: React.FC<{
     setDraftAvatar(check.normalized ?? '');
   };
 
-  const handleSave = async () => {
+  const handleSaveAvatar = async () => {
     setSaving(true);
     setFeedback(null);
     const res = await updateProfileAvatar(draftAvatar.trim() || null);
@@ -158,6 +187,25 @@ export const ProfilePhotoModal: React.FC<{
       setUrlInput('');
     }
     setFeedback({ ok: res.ok, message: res.message });
+  };
+
+  const handleSaveSocial = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    setFeedback(null);
+    const res = await updateUserSocialLinks({
+      instagramUrl: instagramUrl.trim() || null,
+      tiktokUrl: tiktokUrl.trim() || null,
+      linkedinUrl: linkedinUrl.trim() || null,
+      otherSocialUrl: otherSocialUrl.trim() || null,
+    });
+    setSaving(false);
+    setFeedback({ ok: res.ok, message: res.message });
+    if (res.ok) {
+      window.setTimeout(() => {
+        onClose();
+      }, 450);
+    }
   };
 
   const handleChangePassword = async (e: React.FormEvent) => {
@@ -200,8 +248,8 @@ export const ProfilePhotoModal: React.FC<{
     <Modal
       open={open}
       onClose={onClose}
-      title="Pengaturan Profil & Kata Sandi"
-      subtitle="Kelola foto profil dan keamanan kata sandi akun SimaPraktik HITS Anda."
+      title="Pengaturan Profil, Media Sosial & Kata Sandi"
+      subtitle="Kelola foto profil, tautan media sosial (Instagram, TikTok, LinkedIn, lainnya), dan kata sandi akun SimaPraktik HITS Anda."
       maxWidth="max-w-lg"
     >
       <div className="space-y-5">
@@ -212,14 +260,43 @@ export const ProfilePhotoModal: React.FC<{
               setTab('avatar');
               setFeedback(null);
             }}
-            className={`flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-3 text-xs font-semibold rounded-lg transition-colors ${
+            className={`relative flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-2 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
               tab === 'avatar'
                 ? 'bg-white text-[#112238] shadow-xs'
                 : 'text-slate-600 hover:text-[#112238]'
             }`}
           >
             <Camera className="w-3.5 h-3.5 text-[#9A6B16]" aria-hidden="true" />
-            Foto Profil
+            <span>Foto Profil</span>
+            {missingAvatar && (
+              <span
+                title="Foto profil belum diisi"
+                className="w-2 h-2 rounded-full bg-amber-500 shrink-0"
+                aria-hidden="true"
+              />
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setTab('social');
+              setFeedback(null);
+            }}
+            className={`relative flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-2 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
+              tab === 'social'
+                ? 'bg-white text-[#112238] shadow-xs'
+                : 'text-slate-600 hover:text-[#112238]'
+            }`}
+          >
+            <Share2 className="w-3.5 h-3.5 text-[#9A6B16]" aria-hidden="true" />
+            <span>Media Sosial</span>
+            {missingSocial && (
+              <span
+                title="Disarankan mengisi tautan media sosial"
+                className="w-2 h-2 rounded-full bg-sky-500 shrink-0"
+                aria-hidden="true"
+              />
+            )}
           </button>
           <button
             type="button"
@@ -227,14 +304,14 @@ export const ProfilePhotoModal: React.FC<{
               setTab('password');
               setFeedback(null);
             }}
-            className={`flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-3 text-xs font-semibold rounded-lg transition-colors ${
+            className={`flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-2 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
               tab === 'password'
                 ? 'bg-white text-[#112238] shadow-xs'
                 : 'text-slate-600 hover:text-[#112238]'
             }`}
           >
             <KeyRound className="w-3.5 h-3.5 text-[#9A6B16]" aria-hidden="true" />
-            Ubah Kata Sandi
+            <span>Kata Sandi</span>
           </button>
         </div>
 
@@ -261,6 +338,18 @@ export const ProfilePhotoModal: React.FC<{
 
         {tab === 'avatar' ? (
           <>
+            {missingAvatar && (
+              <div className="flex items-start gap-2.5 p-3 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-950">
+                <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+                <div>
+                  <span className="font-bold">Foto profil wajib dilengkapi.</span>{' '}
+                  {currentUser.role === 'siswa'
+                    ? 'Akses Lihat Jurnal serta Pratinjau/Unduh CV akan diblokir hingga foto profil dan seluruh identitas wajib terisi.'
+                    : 'Unggah foto profil agar identitas Guru / Admin tampil profesional dan mudah dikenali.'}
+                </div>
+              </div>
+            )}
+
             <div className="space-y-3">
               <div className="flex flex-wrap gap-2">
                 <input
@@ -275,7 +364,7 @@ export const ProfilePhotoModal: React.FC<{
                   type="button"
                   disabled={saving}
                   onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-[#112238] hover:bg-[#1B3352] rounded-lg transition-colors min-h-[40px]"
+                  className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-[#112238] hover:bg-[#1B3352] rounded-lg transition-colors min-h-[40px] cursor-pointer"
                 >
                   <Upload className="w-3.5 h-3.5" aria-hidden="true" />
                   Unggah Foto (JPG / PNG / WebP)
@@ -285,7 +374,7 @@ export const ProfilePhotoModal: React.FC<{
                     type="button"
                     disabled={saving}
                     onClick={() => void handleRemove()}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-semibold text-red-700 border border-red-200 bg-white hover:bg-red-50 rounded-lg transition-colors min-h-[40px]"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-semibold text-red-700 border border-red-200 bg-white hover:bg-red-50 rounded-lg transition-colors min-h-[40px] cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                     Hapus Foto
@@ -317,7 +406,7 @@ export const ProfilePhotoModal: React.FC<{
                 <button
                   type="button"
                   onClick={handleApplyUrl}
-                  className="px-3 py-2 text-xs font-semibold text-[#112238] border border-[#D8CEBC] bg-[#FAF8F4] hover:bg-[#F2EDE2] rounded-lg shrink-0"
+                  className="px-3 py-2 text-xs font-semibold text-[#112238] border border-[#D8CEBC] bg-[#FAF8F4] hover:bg-[#F2EDE2] rounded-lg shrink-0 cursor-pointer"
                 >
                   Pratinjau
                 </button>
@@ -328,21 +417,123 @@ export const ProfilePhotoModal: React.FC<{
               <button
                 type="button"
                 onClick={onClose}
-                className="px-4 py-2 text-xs font-semibold text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-50 min-h-[40px]"
+                className="px-4 py-2 text-xs font-semibold text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-50 min-h-[40px] cursor-pointer"
               >
                 Batal
               </button>
               <button
                 type="button"
                 disabled={saving}
-                onClick={() => void handleSave()}
-                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#112238] hover:bg-[#1B3352] rounded-lg min-h-[40px] disabled:opacity-60"
+                onClick={() => void handleSaveAvatar()}
+                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#112238] hover:bg-[#1B3352] rounded-lg min-h-[40px] disabled:opacity-60 cursor-pointer"
               >
                 <Camera className="w-3.5 h-3.5" aria-hidden="true" />
                 {saving ? 'Menyimpan...' : 'Simpan Foto Profil'}
               </button>
             </div>
           </>
+        ) : tab === 'social' ? (
+          <form onSubmit={handleSaveSocial} className="space-y-4">
+            <div className="p-3 rounded-xl bg-sky-50 border border-sky-200 text-xs text-sky-950">
+              <strong className="font-bold">Disarankan (Opsional):</strong> Lengkapi tautan media
+              sosial profesional Anda (Instagram, TikTok, LinkedIn, atau portofolio lainnya) untuk
+              memperkuat personal branding dan memudahkan komunikasi antara Siswa, Guru, dan Mitra
+              Industri.
+            </div>
+
+            <div>
+              <label
+                htmlFor="profile-social-ig"
+                className="block text-xs font-semibold text-slate-700 mb-1"
+              >
+                Link Instagram
+              </label>
+              <input
+                id="profile-social-ig"
+                type="url"
+                disabled={saving}
+                value={instagramUrl}
+                onChange={(e) => setInstagramUrl(e.target.value)}
+                placeholder="https://instagram.com/username"
+                className="w-full px-3 py-2 text-xs border border-[#D8CEBC] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#B6862C] disabled:bg-slate-100"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="profile-social-tiktok"
+                className="block text-xs font-semibold text-slate-700 mb-1"
+              >
+                Link TikTok
+              </label>
+              <input
+                id="profile-social-tiktok"
+                type="url"
+                disabled={saving}
+                value={tiktokUrl}
+                onChange={(e) => setTiktokUrl(e.target.value)}
+                placeholder="https://tiktok.com/@username"
+                className="w-full px-3 py-2 text-xs border border-[#D8CEBC] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#B6862C] disabled:bg-slate-100"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="profile-social-linkedin"
+                className="block text-xs font-semibold text-slate-700 mb-1"
+              >
+                Link LinkedIn
+              </label>
+              <input
+                id="profile-social-linkedin"
+                type="url"
+                disabled={saving}
+                value={linkedinUrl}
+                onChange={(e) => setLinkedinUrl(e.target.value)}
+                placeholder="https://linkedin.com/in/username"
+                className="w-full px-3 py-2 text-xs border border-[#D8CEBC] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#B6862C] disabled:bg-slate-100"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="profile-social-other"
+                className="block text-xs font-semibold text-slate-700 mb-1"
+              >
+                Link Media Sosial / Portofolio Lainnya
+              </label>
+              <input
+                id="profile-social-other"
+                type="url"
+                disabled={saving}
+                value={otherSocialUrl}
+                onChange={(e) => setOtherSocialUrl(e.target.value)}
+                placeholder="https://contoh.com/profil-atau-portofolio"
+                className="w-full px-3 py-2 text-xs border border-[#D8CEBC] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#B6862C] disabled:bg-slate-100"
+              />
+              <p className="text-[11px] text-slate-500 mt-1">
+                Gunakan tautan lengkap diawali <span className="font-mono">https://</span> (kosongkan jika belum ingin mengisi).
+              </p>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-3 border-t border-[#E7E0D3]">
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-4 py-2 text-xs font-semibold text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-50 min-h-[40px] cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={saving}
+                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#112238] hover:bg-[#1B3352] rounded-lg min-h-[40px] disabled:opacity-60 cursor-pointer"
+              >
+                <Save className="w-3.5 h-3.5" aria-hidden="true" />
+                {saving ? 'Menyimpan...' : 'Simpan Link Media Sosial'}
+              </button>
+            </div>
+          </form>
         ) : (
           <form onSubmit={handleChangePassword} className="space-y-4">
             {isSimulatingRole && (
@@ -411,14 +602,14 @@ export const ProfilePhotoModal: React.FC<{
               <button
                 type="button"
                 onClick={onClose}
-                className="px-4 py-2 text-xs font-semibold text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-50 min-h-[40px]"
+                className="px-4 py-2 text-xs font-semibold text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-50 min-h-[40px] cursor-pointer"
               >
                 Batal
               </button>
               <button
                 type="submit"
                 disabled={saving || isSimulatingRole}
-                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#112238] hover:bg-[#1B3352] rounded-lg min-h-[40px] disabled:opacity-60"
+                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#112238] hover:bg-[#1B3352] rounded-lg min-h-[40px] disabled:opacity-60 cursor-pointer"
               >
                 <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
                 {saving ? 'Menyimpan...' : 'Simpan Kata Sandi Baru'}

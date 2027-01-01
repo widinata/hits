@@ -54,6 +54,7 @@ import {
   updateUserAccountStatusDb,
   updateUserAvatarDb,
   updateUserBySuperAdminDb,
+  updateUserSocialLinksDb,
   updateValidationScoreDb,
   updateWarningStatusDb,
   validateAttendanceAndEvaluateDb,
@@ -467,6 +468,10 @@ export function createApiApp(): express.Express {
         otpVerified: userRow.otpVerified,
         mustChangePassword,
         avatarUrl: userRow.avatarUrl ?? null,
+        instagramUrl: userRow.instagramUrl ?? null,
+        tiktokUrl: userRow.tiktokUrl ?? null,
+        linkedinUrl: userRow.linkedinUrl ?? null,
+        otherSocialUrl: userRow.otherSocialUrl ?? null,
         createdAt: userRow.createdAt,
       };
 
@@ -633,6 +638,10 @@ export function createApiApp(): express.Express {
         otpVerified: userRow.otpVerified,
         mustChangePassword: Boolean(userRow.mustChangePassword),
         avatarUrl: userRow.avatarUrl ?? null,
+        instagramUrl: userRow.instagramUrl ?? null,
+        tiktokUrl: userRow.tiktokUrl ?? null,
+        linkedinUrl: userRow.linkedinUrl ?? null,
+        otherSocialUrl: userRow.otherSocialUrl ?? null,
         createdAt: userRow.createdAt,
       };
 
@@ -901,6 +910,10 @@ export function createApiApp(): express.Express {
         identityNumber: targetRow.identityNumber,
         otpVerified: targetRow.otpVerified,
         avatarUrl: targetRow.avatarUrl ?? null,
+        instagramUrl: targetRow.instagramUrl ?? null,
+        tiktokUrl: targetRow.tiktokUrl ?? null,
+        linkedinUrl: targetRow.linkedinUrl ?? null,
+        otherSocialUrl: targetRow.otherSocialUrl ?? null,
         createdAt: targetRow.createdAt,
       };
 
@@ -2328,6 +2341,32 @@ export function createApiApp(): express.Express {
     }
   });
 
+  app.patch('/api/actions/profile/social-links', requireAuth, async (req: AuthRequest, res) => {
+    const actor = requireRole(req, res, ['siswa', 'admin_industri', 'guru', 'super_admin']);
+    if (!actor) return;
+    try {
+      const result = await updateUserSocialLinksDb(actor, {
+        instagramUrl: typeof req.body?.instagramUrl === 'string' ? req.body.instagramUrl : null,
+        tiktokUrl: typeof req.body?.tiktokUrl === 'string' ? req.body.tiktokUrl : null,
+        linkedinUrl: typeof req.body?.linkedinUrl === 'string' ? req.body.linkedinUrl : null,
+        otherSocialUrl: typeof req.body?.otherSocialUrl === 'string' ? req.body.otherSocialUrl : null,
+      });
+      if (!result.ok) {
+        return res.status(400).json(result);
+      }
+      const updatedActor: User = {
+        ...actor,
+        instagramUrl: result.socialLinks?.instagramUrl ?? null,
+        tiktokUrl: result.socialLinks?.tiktokUrl ?? null,
+        linkedinUrl: result.socialLinks?.linkedinUrl ?? null,
+        otherSocialUrl: result.socialLinks?.otherSocialUrl ?? null,
+      };
+      return await sendMutationWithState(updatedActor, res, result);
+    } catch (error: any) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
+
   app.patch('/api/actions/profile/password', requireAuth, async (req: AuthRequest, res) => {
     const actor = requireRole(req, res, ['siswa', 'admin_industri', 'guru', 'super_admin']);
     if (!actor) return;
@@ -2390,6 +2429,10 @@ export function createApiApp(): express.Express {
         hobbies: typeof req.body?.hobbies === 'string' ? req.body.hobbies : null,
         heightCm: req.body?.heightCm ?? null,
         weightKg: req.body?.weightKg ?? null,
+        instagramUrl: typeof req.body?.instagramUrl === 'string' ? req.body.instagramUrl : null,
+        tiktokUrl: typeof req.body?.tiktokUrl === 'string' ? req.body.tiktokUrl : null,
+        linkedinUrl: typeof req.body?.linkedinUrl === 'string' ? req.body.linkedinUrl : null,
+        otherSocialUrl: typeof req.body?.otherSocialUrl === 'string' ? req.body.otherSocialUrl : null,
       });
       if (!result.ok) {
         return res.status(400).json(result);
@@ -2397,6 +2440,10 @@ export function createApiApp(): express.Express {
       const updatedActor: User = {
         ...actor,
         phone: String(req.body?.phone ?? actor.phone).trim(),
+        instagramUrl: typeof req.body?.instagramUrl === 'string' ? (req.body.instagramUrl.trim() || null) : actor.instagramUrl ?? null,
+        tiktokUrl: typeof req.body?.tiktokUrl === 'string' ? (req.body.tiktokUrl.trim() || null) : actor.tiktokUrl ?? null,
+        linkedinUrl: typeof req.body?.linkedinUrl === 'string' ? (req.body.linkedinUrl.trim() || null) : actor.linkedinUrl ?? null,
+        otherSocialUrl: typeof req.body?.otherSocialUrl === 'string' ? (req.body.otherSocialUrl.trim() || null) : actor.otherSocialUrl ?? null,
       };
       return await sendMutationWithState(updatedActor, res, result);
     } catch (error: any) {

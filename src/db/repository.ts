@@ -110,6 +110,10 @@ function sanitizeUser(u: {
   otpVerified: boolean;
   mustChangePassword?: boolean;
   avatarUrl?: string | null;
+  instagramUrl?: string | null;
+  tiktokUrl?: string | null;
+  linkedinUrl?: string | null;
+  otherSocialUrl?: string | null;
   createdAt: string;
 }): User {
   const safeStatus: User['status'] =
@@ -129,6 +133,10 @@ function sanitizeUser(u: {
     otpVerified: u.otpVerified,
     mustChangePassword: Boolean(u.mustChangePassword),
     avatarUrl: u.avatarUrl ?? null,
+    instagramUrl: u.instagramUrl ?? null,
+    tiktokUrl: u.tiktokUrl ?? null,
+    linkedinUrl: u.linkedinUrl ?? null,
+    otherSocialUrl: u.otherSocialUrl ?? null,
     createdAt: u.createdAt,
   };
 }
@@ -1120,7 +1128,11 @@ function scopeStateForActor(
       activityLogs: allActivityLogs.filter(
         (l) =>
           l.userId === actor.id ||
-          (l.isFlagged && (l.module === 'Penempatan' || l.module === 'Jadwal'))
+          (l.isFlagged && (l.module === 'Penempatan' || l.module === 'Jadwal')) ||
+          ((l.module === 'Absensi' || l.module === 'Validasi') &&
+            l.recordId &&
+            attIds.has(l.recordId) &&
+            (l.isFlagged || Boolean(l.beforeData && l.beforeData.trim().length > 0)))
       ),
       loginLogs: [],
       settings: settingsObj,
@@ -1156,7 +1168,14 @@ function scopeStateForActor(
     journalReviews: allReviews.filter((r) => jrnIds.has(r.journalId)),
     teacherVisits: [],
     warnings: allWarnings.filter((w) => w.studentId === stuId),
-    activityLogs: allActivityLogs.filter((l) => l.userId === actor.id),
+    activityLogs: allActivityLogs.filter(
+      (l) =>
+        l.userId === actor.id ||
+        ((l.module === 'Absensi' || l.module === 'Validasi') &&
+          l.recordId &&
+          attIds.has(l.recordId) &&
+          (l.isFlagged || Boolean(l.beforeData && l.beforeData.trim().length > 0)))
+    ),
     loginLogs: [],
     settings: settingsObj,
     sessionArchives: [],

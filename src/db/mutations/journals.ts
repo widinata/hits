@@ -3,6 +3,7 @@ import { addDaysIso, getTodayIsoDate } from '../../data/seedData.ts';
 import {
   buildNamedSupervisorReminder,
   canStudentEditJournal,
+  evaluateStudentCvCompleteness,
   evaluateStudentJournalAndLockoutState,
   hasAdminValidatedJournal,
   sanitizeExternalHttpUrl,
@@ -78,6 +79,16 @@ export async function saveDailyJournalDb(
     }
     if (!stuCheck) {
       return { ok: false, message: 'Data siswa tidak ditemukan.' };
+    }
+    if (actor.role === 'siswa') {
+      const cvStatus = evaluateStudentCvCompleteness(stuCheck, actor);
+      if (!cvStatus.complete) {
+        const missingLabels = cvStatus.missingFields.map((f) => f.label).join(', ');
+        return {
+          ok: false,
+          message: `Akses jurnal diblokir hingga Foto Profil dan seluruh identitas wajib dilengkapi (${cvStatus.filledCount}/${cvStatus.totalRequired}). Belum diisi: ${missingLabels}.`,
+        };
+      }
     }
 
     const [placement] = await db

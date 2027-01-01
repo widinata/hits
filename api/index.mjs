@@ -71,6 +71,10 @@ var init_schema = __esm({
         otpVerified: boolean("otp_verified").notNull().default(false),
         mustChangePassword: boolean("must_change_password").notNull().default(false),
         avatarUrl: text("avatar_url"),
+        instagramUrl: text("instagram_url"),
+        tiktokUrl: text("tiktok_url"),
+        linkedinUrl: text("linkedin_url"),
+        otherSocialUrl: text("other_social_url"),
         createdAt: text("created_at").notNull()
       },
       (table) => [uniqueIndex("users_nik_unique").on(table.nik)]
@@ -3627,6 +3631,77 @@ function addDaysIso2(baseIso, offsetDays) {
   date.setUTCDate(date.getUTCDate() + offsetDays);
   return date.toISOString().slice(0, 10);
 }
+function sanitizeSocialLinksInput(input) {
+  const fields = [
+    { key: "instagramUrl", label: "Instagram", value: input.instagramUrl },
+    { key: "tiktokUrl", label: "TikTok", value: input.tiktokUrl },
+    { key: "linkedinUrl", label: "LinkedIn", value: input.linkedinUrl },
+    { key: "otherSocialUrl", label: "Media Sosial / Tautan Lainnya", value: input.otherSocialUrl }
+  ];
+  const out = {
+    instagramUrl: null,
+    tiktokUrl: null,
+    linkedinUrl: null,
+    otherSocialUrl: null
+  };
+  for (const field of fields) {
+    const raw = typeof field.value === "string" ? field.value.trim() : "";
+    if (!raw) {
+      out[field.key] = null;
+      continue;
+    }
+    if (raw.length > 300) {
+      return {
+        ok: false,
+        message: `Tautan ${field.label} terlalu panjang (maksimal 300 karakter).`
+      };
+    }
+    const urlCheck = sanitizeExternalHttpUrl(raw);
+    if (!urlCheck.valid || !urlCheck.normalized) {
+      return {
+        ok: false,
+        message: urlCheck.error || `Tautan ${field.label} tidak valid. Gunakan format URL lengkap yang diawali https:// (contoh: https://instagram.com/namaanda).`
+      };
+    }
+    out[field.key] = urlCheck.normalized;
+  }
+  return { ok: true, data: out };
+}
+function evaluateStudentCvCompleteness(student, user) {
+  const checks = [
+    { key: "avatarUrl", label: "Foto Profil Formal", ok: Boolean(user?.avatarUrl?.trim()) },
+    { key: "phone", label: "No. HP / WhatsApp Siswa", ok: countDigits(user?.phone) >= 8 },
+    { key: "birthPlace", label: "Tempat Lahir", ok: Boolean(student?.birthPlace?.trim()) },
+    { key: "birthDate", label: "Tanggal Lahir", ok: isValidIsoBirthDate(student?.birthDate) },
+    {
+      key: "gender",
+      label: "Jenis Kelamin",
+      ok: STUDENT_GENDER_OPTIONS.includes((student?.gender ?? "").trim())
+    },
+    { key: "religion", label: "Agama", ok: Boolean(student?.religion?.trim()) },
+    { key: "address", label: "Alamat Lengkap Domisili", ok: (student?.address?.trim().length ?? 0) >= 10 },
+    { key: "parentName", label: "Nama Orang Tua / Wali", ok: (student?.parentName?.trim().length ?? 0) >= 2 },
+    { key: "parentPhone", label: "No. HP Orang Tua / Wali", ok: countDigits(student?.parentPhone) >= 8 },
+    {
+      key: "personalSummary",
+      label: "Tentang Saya / Ringkasan Profil",
+      ok: (student?.personalSummary?.trim().length ?? 0) >= 20
+    },
+    { key: "languages", label: "Penguasaan Bahasa", ok: Boolean(student?.languages?.trim()) },
+    { key: "skills", label: "Keahlian / Keterampilan", ok: Boolean(student?.skills?.trim()) }
+  ];
+  const missingFields = checks.filter((c) => !c.ok).map(({ key, label }) => ({ key, label }));
+  const filledCount = checks.length - missingFields.length;
+  const totalRequired = checks.length;
+  const percentage = Math.round(filledCount / totalRequired * 100);
+  return {
+    complete: missingFields.length === 0,
+    percentage,
+    filledCount,
+    totalRequired,
+    missingFields
+  };
+}
 function sanitizeStudentCvProfileInput(input) {
   const phone = String(input.phone ?? "").trim().slice(0, 30);
   const birthPlace = String(input.birthPlace ?? "").trim().slice(0, 80);
@@ -3694,6 +3769,13 @@ function sanitizeStudentCvProfileInput(input) {
     }
     weightKg = Math.round(parsedW);
   }
+  const socialSanitized = sanitizeSocialLinksInput(input);
+  if (!socialSanitized.ok || !socialSanitized.data) {
+    return {
+      ok: false,
+      message: socialSanitized.message || "Tautan media sosial tidak valid."
+    };
+  }
   return {
     ok: true,
     data: {
@@ -3712,7 +3794,8 @@ function sanitizeStudentCvProfileInput(input) {
       organizations,
       hobbies,
       heightCm,
-      weightKg
+      weightKg,
+      ...socialSanitized.data
     }
   };
 }
@@ -4699,6 +4782,10 @@ function sanitizeUser(u) {
     otpVerified: u.otpVerified,
     mustChangePassword: Boolean(u.mustChangePassword),
     avatarUrl: u.avatarUrl ?? null,
+    instagramUrl: u.instagramUrl ?? null,
+    tiktokUrl: u.tiktokUrl ?? null,
+    linkedinUrl: u.linkedinUrl ?? null,
+    otherSocialUrl: u.otherSocialUrl ?? null,
     createdAt: u.createdAt
   };
 }
@@ -5482,7 +5569,7 @@ function scopeStateForActor(actor, fullState, sessionArchiveList, activeArchive)
       teacherVisits: locId ? allTeacherVisits.filter((v) => v.locationId === locId) : [],
       warnings: allWarnings.filter((w) => stuIds.has(w.studentId) && (!locId || w.locationId === locId)),
       activityLogs: allActivityLogs.filter(
-        (l) => l.userId === actor.id || l.isFlagged && (l.module === "Penempatan" || l.module === "Jadwal")
+        (l) => l.userId === actor.id || l.isFlagged && (l.module === "Penempatan" || l.module === "Jadwal") || (l.module === "Absensi" || l.module === "Validasi") && l.recordId && attIds2.has(l.recordId) && (l.isFlagged || Boolean(l.beforeData && l.beforeData.trim().length > 0))
       ),
       loginLogs: [],
       settings: settingsObj,
@@ -5513,7 +5600,9 @@ function scopeStateForActor(actor, fullState, sessionArchiveList, activeArchive)
     journalReviews: allReviews.filter((r) => jrnIds.has(r.journalId)),
     teacherVisits: [],
     warnings: allWarnings.filter((w) => w.studentId === stuId),
-    activityLogs: allActivityLogs.filter((l) => l.userId === actor.id),
+    activityLogs: allActivityLogs.filter(
+      (l) => l.userId === actor.id || (l.module === "Absensi" || l.module === "Validasi") && l.recordId && attIds.has(l.recordId) && (l.isFlagged || Boolean(l.beforeData && l.beforeData.trim().length > 0))
+    ),
     loginLogs: [],
     settings: settingsObj,
     sessionArchives: [],
@@ -7042,6 +7131,16 @@ async function saveDailyJournalDb(actor, input) {
     }
     if (!stuCheck) {
       return { ok: false, message: "Data siswa tidak ditemukan." };
+    }
+    if (actor.role === "siswa") {
+      const cvStatus = evaluateStudentCvCompleteness(stuCheck, actor);
+      if (!cvStatus.complete) {
+        const missingLabels = cvStatus.missingFields.map((f) => f.label).join(", ");
+        return {
+          ok: false,
+          message: `Akses jurnal diblokir hingga Foto Profil dan seluruh identitas wajib dilengkapi (${cvStatus.filledCount}/${cvStatus.totalRequired}). Belum diisi: ${missingLabels}.`
+        };
+      }
     }
     const [placement] = await db.select().from(placements).where(and3(eq4(placements.studentId, input.studentId), eq4(placements.status, "Aktif"))).limit(1);
     if (!placement) return { ok: false, message: "Penempatan aktif tidak ditemukan." };
@@ -9495,6 +9594,52 @@ async function updateUserAvatarDb(actor, avatarUrl) {
     throw new Error("Gagal menyimpan foto profil ke Cloud SQL.", { cause: error });
   }
 }
+async function updateUserSocialLinksDb(actor, input) {
+  try {
+    const check = sanitizeSocialLinksInput(input);
+    if (!check.ok || !check.data) {
+      return {
+        ok: false,
+        message: check.message || "Tautan media sosial tidak valid."
+      };
+    }
+    await db.update(users).set({
+      instagramUrl: check.data.instagramUrl,
+      tiktokUrl: check.data.tiktokUrl,
+      linkedinUrl: check.data.linkedinUrl,
+      otherSocialUrl: check.data.otherSocialUrl
+    }).where(eq6(users.id, actor.id));
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: "Perbarui Link Media Sosial",
+        module: "Akun",
+        recordId: actor.id,
+        beforeData: [
+          actor.instagramUrl ? "IG" : null,
+          actor.tiktokUrl ? "TikTok" : null,
+          actor.linkedinUrl ? "LinkedIn" : null,
+          actor.otherSocialUrl ? "Lainnya" : null
+        ].filter(Boolean).join(", ") || "Belum ada tautan",
+        afterData: [
+          check.data.instagramUrl ? "IG" : null,
+          check.data.tiktokUrl ? "TikTok" : null,
+          check.data.linkedinUrl ? "LinkedIn" : null,
+          check.data.otherSocialUrl ? "Lainnya" : null
+        ].filter(Boolean).join(", ") || "Dikosongkan",
+        reason: "Pembaruan tautan media sosial profil pengguna",
+        result: "Berhasil"
+      })
+    );
+    return {
+      ok: true,
+      socialLinks: check.data,
+      message: "Tautan media sosial profil Anda berhasil disimpan."
+    };
+  } catch (error) {
+    console.error("updateUserSocialLinksDb failed:", error);
+    throw new Error("Gagal menyimpan tautan media sosial ke Cloud SQL.", { cause: error });
+  }
+}
 async function changeOwnPasswordDb(actor, input) {
   try {
     const currentPassword = String(input.currentPassword ?? "");
@@ -10241,7 +10386,13 @@ async function updateStudentCvProfileDb(actor, input) {
       `JK: ${data.gender}`,
       `Alamat: ${data.address.slice(0, 60)}`
     ].join(" | ");
-    await db.update(users).set({ phone: data.phone }).where(eq6(users.id, actor.id));
+    await db.update(users).set({
+      phone: data.phone,
+      instagramUrl: data.instagramUrl,
+      tiktokUrl: data.tiktokUrl,
+      linkedinUrl: data.linkedinUrl,
+      otherSocialUrl: data.otherSocialUrl
+    }).where(eq6(users.id, actor.id));
     await db.update(students).set({
       birthPlace: data.birthPlace,
       birthDate: data.birthDate,
@@ -11022,6 +11173,10 @@ function createApiApp() {
         otpVerified: userRow.otpVerified,
         mustChangePassword,
         avatarUrl: userRow.avatarUrl ?? null,
+        instagramUrl: userRow.instagramUrl ?? null,
+        tiktokUrl: userRow.tiktokUrl ?? null,
+        linkedinUrl: userRow.linkedinUrl ?? null,
+        otherSocialUrl: userRow.otherSocialUrl ?? null,
         createdAt: userRow.createdAt
       };
       const token = signSessionToken({
@@ -11170,6 +11325,10 @@ function createApiApp() {
         otpVerified: userRow.otpVerified,
         mustChangePassword: Boolean(userRow.mustChangePassword),
         avatarUrl: userRow.avatarUrl ?? null,
+        instagramUrl: userRow.instagramUrl ?? null,
+        tiktokUrl: userRow.tiktokUrl ?? null,
+        linkedinUrl: userRow.linkedinUrl ?? null,
+        otherSocialUrl: userRow.otherSocialUrl ?? null,
         createdAt: userRow.createdAt
       };
       const token = signSessionToken({
@@ -11397,6 +11556,10 @@ function createApiApp() {
         identityNumber: targetRow.identityNumber,
         otpVerified: targetRow.otpVerified,
         avatarUrl: targetRow.avatarUrl ?? null,
+        instagramUrl: targetRow.instagramUrl ?? null,
+        tiktokUrl: targetRow.tiktokUrl ?? null,
+        linkedinUrl: targetRow.linkedinUrl ?? null,
+        otherSocialUrl: targetRow.otherSocialUrl ?? null,
         createdAt: targetRow.createdAt
       };
       const returningToOrigin = cleanTarget.id === originAdminId;
@@ -12615,6 +12778,31 @@ function createApiApp() {
       return res.status(500).json({ ok: false, message: error.message });
     }
   });
+  app.patch("/api/actions/profile/social-links", requireAuth, async (req, res) => {
+    const actor = requireRole(req, res, ["siswa", "admin_industri", "guru", "super_admin"]);
+    if (!actor) return;
+    try {
+      const result = await updateUserSocialLinksDb(actor, {
+        instagramUrl: typeof req.body?.instagramUrl === "string" ? req.body.instagramUrl : null,
+        tiktokUrl: typeof req.body?.tiktokUrl === "string" ? req.body.tiktokUrl : null,
+        linkedinUrl: typeof req.body?.linkedinUrl === "string" ? req.body.linkedinUrl : null,
+        otherSocialUrl: typeof req.body?.otherSocialUrl === "string" ? req.body.otherSocialUrl : null
+      });
+      if (!result.ok) {
+        return res.status(400).json(result);
+      }
+      const updatedActor = {
+        ...actor,
+        instagramUrl: result.socialLinks?.instagramUrl ?? null,
+        tiktokUrl: result.socialLinks?.tiktokUrl ?? null,
+        linkedinUrl: result.socialLinks?.linkedinUrl ?? null,
+        otherSocialUrl: result.socialLinks?.otherSocialUrl ?? null
+      };
+      return await sendMutationWithState(updatedActor, res, result);
+    } catch (error) {
+      return res.status(500).json({ ok: false, message: error.message });
+    }
+  });
   app.patch("/api/actions/profile/password", requireAuth, async (req, res) => {
     const actor = requireRole(req, res, ["siswa", "admin_industri", "guru", "super_admin"]);
     if (!actor) return;
@@ -12675,14 +12863,22 @@ function createApiApp() {
         organizations: typeof req.body?.organizations === "string" ? req.body.organizations : null,
         hobbies: typeof req.body?.hobbies === "string" ? req.body.hobbies : null,
         heightCm: req.body?.heightCm ?? null,
-        weightKg: req.body?.weightKg ?? null
+        weightKg: req.body?.weightKg ?? null,
+        instagramUrl: typeof req.body?.instagramUrl === "string" ? req.body.instagramUrl : null,
+        tiktokUrl: typeof req.body?.tiktokUrl === "string" ? req.body.tiktokUrl : null,
+        linkedinUrl: typeof req.body?.linkedinUrl === "string" ? req.body.linkedinUrl : null,
+        otherSocialUrl: typeof req.body?.otherSocialUrl === "string" ? req.body.otherSocialUrl : null
       });
       if (!result.ok) {
         return res.status(400).json(result);
       }
       const updatedActor = {
         ...actor,
-        phone: String(req.body?.phone ?? actor.phone).trim()
+        phone: String(req.body?.phone ?? actor.phone).trim(),
+        instagramUrl: typeof req.body?.instagramUrl === "string" ? req.body.instagramUrl.trim() || null : actor.instagramUrl ?? null,
+        tiktokUrl: typeof req.body?.tiktokUrl === "string" ? req.body.tiktokUrl.trim() || null : actor.tiktokUrl ?? null,
+        linkedinUrl: typeof req.body?.linkedinUrl === "string" ? req.body.linkedinUrl.trim() || null : actor.linkedinUrl ?? null,
+        otherSocialUrl: typeof req.body?.otherSocialUrl === "string" ? req.body.otherSocialUrl.trim() || null : actor.otherSocialUrl ?? null
       };
       return await sendMutationWithState(updatedActor, res, result);
     } catch (error) {

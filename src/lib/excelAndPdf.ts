@@ -1502,7 +1502,15 @@ export function downloadJournalRecapPdf(params: JournalRecapExportParams): strin
 
 export interface StudentCvPdfParams {
   student: Student;
-  user?: { email?: string | null; phone?: string | null; avatarUrl?: string | null } | null;
+  user?: {
+    email?: string | null;
+    phone?: string | null;
+    avatarUrl?: string | null;
+    instagramUrl?: string | null;
+    tiktokUrl?: string | null;
+    linkedinUrl?: string | null;
+    otherSocialUrl?: string | null;
+  } | null;
   placements: StudentPlacement[];
   locations: PracticeLocation[];
   teachers: Teacher[];
@@ -1647,6 +1655,29 @@ export function downloadStudentCvPdf(params: StudentCvPdfParams): string {
         'Kontak Ortu/Wali',
         student.parentPhone || '-',
       ],
+      ...([
+        user?.instagramUrl?.trim() ? `IG: ${user.instagramUrl.trim()}` : null,
+        user?.tiktokUrl?.trim() ? `TikTok: ${user.tiktokUrl.trim()}` : null,
+        user?.linkedinUrl?.trim() ? `LinkedIn: ${user.linkedinUrl.trim()}` : null,
+        user?.otherSocialUrl?.trim() ? `Lainnya: ${user.otherSocialUrl.trim()}` : null,
+      ].filter(Boolean).length > 0
+        ? [
+            [
+              'Media Sosial',
+              {
+                content: [
+                  user?.instagramUrl?.trim() ? `IG: ${user.instagramUrl.trim()}` : null,
+                  user?.tiktokUrl?.trim() ? `TikTok: ${user.tiktokUrl.trim()}` : null,
+                  user?.linkedinUrl?.trim() ? `LinkedIn: ${user.linkedinUrl.trim()}` : null,
+                  user?.otherSocialUrl?.trim() ? `Lainnya: ${user.otherSocialUrl.trim()}` : null,
+                ]
+                  .filter(Boolean)
+                  .join('\n'),
+                colSpan: 3,
+              },
+            ] as any,
+          ]
+        : []),
     ],
   });
   y = (doc as any).lastAutoTable.finalY + 6;

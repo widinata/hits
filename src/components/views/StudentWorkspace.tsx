@@ -17,6 +17,7 @@ import {
   Home,
   IdCard,
   Lightbulb,
+  Lock,
   LockOpen,
   MapPin,
   Navigation,
@@ -30,6 +31,7 @@ import { useAppStore } from '../../context/AppStore';
 import { HOSPITALITY_TASK_ROLE_PRESETS } from '../../data/seedData';
 import {
   addDaysIso,
+  buildRecordEditHistoryMap,
   calculateAttendanceSummary,
   calculateHaversineDistanceMeters,
   canStudentEditJournal,
@@ -57,6 +59,7 @@ import type {
 import { LayoutShell, type NavDestination } from '../LayoutShell';
 import { AttendanceRadiusMap } from '../shared/AttendanceRadiusMap';
 import { EmptyState } from '../shared/EmptyState';
+import { AttendanceEditBadge, EDITED_ATTENDANCE_ROW_CLASS } from '../shared/AttendanceEditBadge';
 import { AttendanceRecapPanel } from '../shared/AttendanceRecapPanel';
 import { ExternalLinkGuide } from '../shared/ExternalLinkGuide';
 import {
@@ -81,6 +84,7 @@ import { RoleTutorialAndMindMapPage } from '../shared/RoleTutorialAndMindMapPage
 import { JournalStarSummaryStrip } from '../shared/StarRatingControl';
 import { PriorityLabel, StatusLabel } from '../shared/StatusLabel';
 import { ForcedPasswordChangeModal } from '../shared/ForcedPasswordChangeModal';
+import { ProfilePhotoModal } from '../shared/ProfilePhotoModal';
 import { StudentCvProfilePanel } from '../shared/StudentCvProfilePanel';
 import { StudentJournalReminderModal } from '../shared/StudentJournalReminderModal';
 import { StudentPortfolioRecapPanel } from '../shared/StudentPortfolioRecapPanel';
@@ -110,6 +114,11 @@ export const StudentWorkspace: React.FC = () => {
 
   const [activeTab, setActiveTab] = useState<string>('dashboard');
   const [feedback, setFeedback] = useState<FeedbackBanner | null>(null);
+  const [profilePhotoModalOpen, setProfilePhotoModalOpen] = useState(false);
+  const attEditHistoryMap = useMemo(
+    () => buildRecordEditHistoryMap(db.activityLogs, ['Absensi', 'Validasi']),
+    [db.activityLogs]
+  );
   const [attTableQuery, setAttTableQuery] = useState('');
   const [attTableSort, setAttTableSort] = useState<{ key: string; dir: SortDirection }>({
     key: 'date',
@@ -934,7 +943,14 @@ export const StudentWorkspace: React.FC = () => {
     { id: 'jadwal', label: 'Jadwal & Lokasi', shortLabel: 'Jadwal', icon: MapPin, group: 'Jadwal & Absensi' },
     { id: 'kalender', label: 'Kalender Bulanan', shortLabel: 'Kalender', icon: Calendar, group: 'Jadwal & Absensi' },
     { id: 'absensi', label: 'Riwayat & Rekap Absen', shortLabel: 'Absensi', icon: ClipboardCheck, group: 'Jadwal & Absensi' },
-    { id: 'jurnal', label: 'Jurnal Praktik', shortLabel: 'Jurnal', icon: BookOpen, group: 'Laporan & Nilai' },
+    {
+      id: 'jurnal',
+      label: 'Jurnal Praktik',
+      shortLabel: 'Jurnal',
+      icon: BookOpen,
+      locked: !cvCompleteness.complete,
+      group: 'Laporan & Nilai',
+    },
     {
       id: 'perkembangan',
       label: 'Nilai & Warning',
@@ -2197,8 +2213,13 @@ export const StudentWorkspace: React.FC = () => {
                           const valObj = db.attendanceValidations.find(
                             (v) => v.attendanceId === att.id
                           );
+                          const editLogs = attEditHistoryMap.get(att.id) ?? [];
+                          const isEdited = editLogs.length > 0;
                           return (
-                            <tr key={att.id} className="hover:bg-slate-50">
+                            <tr
+                              key={att.id}
+                              className={isEdited ? EDITED_ATTENDANCE_ROW_CLASS : 'hover:bg-slate-50'}
+                            >
                               <td className="py-3 px-3 text-center font-mono tabular-nums text-xs text-slate-500">
                                 {idx + 1}
                               </td>
@@ -2252,6 +2273,7 @@ export const StudentWorkspace: React.FC = () => {
                               <td className="py-3 px-4">
                                 <div className="space-y-1">
                                   <StatusLabel value={att.validationStatus} />
+                                  <AttendanceEditBadge logs={editLogs} compact />
                                   {valObj?.teacherVerdict ? (
                                     <span className="block text-[11px] text-blue-800 font-medium">
                                       Guru: {valObj.teacherVerdict}
@@ -2324,7 +2346,87 @@ export const StudentWorkspace: React.FC = () => {
       )}
 
       {/* 3. JURNAL HARIAN */}
-      {activeTab === 'jurnal' && (
+      {activeTab === 'jurnal' && !cvCompleteness.complete && (
+        <div className="space-y-5">
+          <div>
+            <h1 className="text-xl font-bold text-slate-900">Jurnal Harian &amp; Rekap Praktik</h1>
+            <p className="text-xs text-slate-600 mt-0.5">
+              Akses lihat jurnal, rekap, dan pengisian jurnal terkunci sementara hingga identitas &amp; foto profil lengkap.
+            </p>
+          </div>
+          <div className="rounded-2xl bg-[#FCF7F6] border border-[#E3C9C5] border-l-4 border-l-[#9B3E44] p-6 sm:p-8 space-y-5">
+            <div className="flex items-start gap-3">
+              <div className="w-11 h-11 rounded-xl bg-[#7A2F35] text-white flex items-center justify-center shrink-0">
+                <Lock className="w-5 h-5" aria-hidden="true" />
+              </div>
+              <div className="space-y-1">
+                <h2 className="text-lg font-bold text-[#5B272E]">
+                  Akses Lihat Jurnal Diblokir Sementara
+                </h2>
+                <p className="text-xs text-[#6B3B40] max-w-2xl">
+                  Sesuai ketentuan SimaPraktik HITS, Anda wajib mengunggah{' '}
+                  <strong>Foto Profil Formal</strong> serta melengkapi seluruh data identitas wajib
+                  sebelum dapat melihat, mengisi, atau mencetak Jurnal dan CV.
+                </p>
+              </div>
+            </div>
+
+            <div className="max-w-md space-y-1.5">
+              <div className="flex items-center justify-between text-xs font-semibold text-[#5B272E]">
+                <span>Kelengkapan Identitas &amp; Foto Profil</span>
+                <span className="font-mono tabular-nums">
+                  {cvCompleteness.filledCount}/{cvCompleteness.totalRequired} ({cvCompleteness.percentage}%)
+                </span>
+              </div>
+              <div className="h-2.5 bg-white rounded-full overflow-hidden border border-[#E3C9C5]">
+                <div
+                  className="h-full rounded-full bg-[#9B3E44] transition-all"
+                  style={{ width: `${cvCompleteness.percentage}%` }}
+                />
+              </div>
+            </div>
+
+            <div className="bg-white/90 border border-[#E3C9C5] rounded-xl p-4 space-y-2 text-xs">
+              <div className="font-bold text-[#5B272E]">
+                Data wajib yang masih harus dilengkapi ({cvCompleteness.missingFields.length} item):
+              </div>
+              <ul className="list-disc pl-5 text-[#6B3B40] grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1">
+                {cvCompleteness.missingFields.map((f) => (
+                  <li key={f.key}>{f.label}</li>
+                ))}
+              </ul>
+            </div>
+
+            <div className="flex flex-wrap gap-2.5">
+              <button
+                type="button"
+                onClick={() => setActiveTab('cv')}
+                className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-[#112238] hover:bg-[#1B3352] rounded-lg cursor-pointer"
+              >
+                <IdCard className="w-4 h-4 text-[#F2D58B]" aria-hidden="true" />
+                Lengkapi Identitas &amp; CV Sekarang
+              </button>
+              {!currentUser?.avatarUrl?.trim() && (
+                <button
+                  type="button"
+                  onClick={() => setProfilePhotoModalOpen(true)}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-[#7A2F35] hover:bg-[#622429] rounded-lg cursor-pointer"
+                >
+                  <Camera className="w-4 h-4" aria-hidden="true" />
+                  Unggah Foto Profil
+                </button>
+              )}
+            </div>
+          </div>
+          <ProfilePhotoModal
+            open={profilePhotoModalOpen}
+            initialTab="avatar"
+            onClose={() => setProfilePhotoModalOpen(false)}
+          />
+        </div>
+      )}
+
+      {activeTab === 'jurnal' && cvCompleteness.complete && (
         <div className="space-y-5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 print:hidden">
             <div>

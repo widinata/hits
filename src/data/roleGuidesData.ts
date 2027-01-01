@@ -181,16 +181,16 @@ export const ROLE_GUIDES: Record<RoleCode, RoleGuideSpec> = {
           {
             id: 'sl4',
             type: 'decision',
-            title: 'Data Identitas & CV sudah lengkap?',
-            detail: 'Lencana notifikasi muncul di menu Identitas & CV selama masih ada data wajib kosong.',
-            yesLabel: 'Sudah → Siap cetak CV',
-            noLabel: 'Belum → Lengkapi biodata, kontak & keahlian',
+            title: 'Foto Profil & 12 Identitas Wajib sudah lengkap?',
+            detail: 'Selama Foto Profil Formal atau identitas wajib kosong, menu Lihat Jurnal dan Pratinjau/Unduh CV diblokir otomatis (absensi harian tetap dibuka).',
+            yesLabel: 'Sudah → Jurnal, Pratinjau & Unduh CV terbuka',
+            noLabel: 'Belum → Lengkapi foto, biodata & disarankan isi link media sosial',
           },
           {
             id: 'sl5',
             type: 'end',
             title: 'Akun Aktif & Siap Praktik',
-            detail: 'Identitas lengkap tersimpan dan dapat digunakan sebagai data Curriculum Vitae.',
+            detail: 'Identitas lengkap dan tautan media sosial opsional (Instagram, TikTok, LinkedIn, lainnya) tersimpan untuk Curriculum Vitae resmi.',
           },
         ],
       },
@@ -360,13 +360,14 @@ export const ROLE_GUIDES: Record<RoleCode, RoleGuideSpec> = {
     tutorials: [
       {
         stepNumber: 1,
-        title: 'Masuk dengan NIS/Email, Ganti Sandi Default & Lengkapi CV',
+        title: 'Masuk, Ganti Sandi, Unggah Foto Profil & Lengkapi CV + Media Sosial',
         summary:
-          'Siswa dapat login menggunakan NIS, email terdaftar, atau tombol Masuk dengan Google, dan wajib mengganti kata sandi default agar akun aman.',
+          'Siswa wajib mengunggah Foto Profil Formal dan melengkapi seluruh 12 identitas wajib agar menu Lihat Jurnal serta Pratinjau/Unduh CV terbuka.',
         details: [
           'Jika masih memakai kata sandi default (hits2026) atau baru direset Super Admin, sistem langsung meminta Anda membuat kata sandi baru (minimal 8 karakter, ada huruf besar, huruf kecil, dan angka).',
           'Pengguna dengan email Google terdaftar dapat langsung memilih tombol Masuk dengan Google; akun Google baru otomatis masuk antrean persetujuan Super Admin.',
-          'Buka menu Identitas & CV untuk melengkapi seluruh biodata, kontak, pendidikan, dan pengalaman agar data siap dijadikan Curriculum Vitae (CV) resmi.',
+          'Buka menu Identitas & CV untuk mengunggah Foto Profil Formal dan melengkapi biodata, kontak, pendidikan, dan keahlian. Selama belum lengkap, akses Lihat Jurnal dan Pratinjau/Unduh CV diblokir otomatis (tetapi absensi harian tetap berjalan).',
+          'Sangat disarankan mengisi tautan media sosial profesional Anda (Instagram, TikTok, LinkedIn, atau lainnya) di Bagian 4 Identitas & CV atau melalui tombol Profil & Kata Sandi → tab Media Sosial.',
         ],
         tip: 'Jika lupa kata sandi, hubungi Super Admin sekolah untuk reset ke hits2026 (atau gunakan akun Google yang sudah terhubung). Info versi & pembaruan tersedia di menu Tentang Aplikasi.',
         targetTab: 'cv',
@@ -499,9 +500,9 @@ export const ROLE_GUIDES: Record<RoleCode, RoleGuideSpec> = {
         targetTab: 'lokasi',
         nodes: [
           'Menu Portofolio Siswa untuk meninjau & mencetak rekap praktik siswa lokasi',
+          'Menu Absen Terblokir untuk memantau siswa terkunci (jurnal belum dibuat/validasi >3x)',
           'Atur detail lokasi, titik GPS, radius sesuai kebutuhan lokasi (dalam batas maksimal) & QR dinamis',
-          'Lengkapi tautan Google View, foto, rating & ringkasan ulasan',
-          'Ekspor rekap CSV untuk dokumentasi HRD / mitra industri',
+          'Lengkapi Foto Profil & disarankan isi link media sosial (IG, TikTok, LinkedIn, lainnya) via Profil & Kata Sandi',
         ],
       },
     ],
@@ -718,11 +719,13 @@ export const ROLE_GUIDES: Record<RoleCode, RoleGuideSpec> = {
       },
       {
         stepNumber: 5,
-        title: 'Verifikasi Izin/Sakit, Portofolio Siswa & Profil/QR Lokasi',
+        title: 'Verifikasi Izin, Absen Terblokir, Profil Pribadi & QR Lokasi',
         summary:
-          'Kelola kehadiran tidak masuk secara resmi, cetak portofolio, dan jaga akurasi titik GPS & Google View.',
+          'Kelola kehadiran tidak masuk, pantau blokir absen, lengkapi foto profil/media sosial, dan jaga akurasi titik GPS & Google View.',
         details: [
-          'Buka menu Izin & Sakit untuk memproses permohonan siswa beserta catatan.',
+          'Buka menu Izin & Sakit untuk memproses permohonan siswa, serta menu Absen Terblokir untuk memantau & membuka kunci absen siswa yang terkunci karena jurnal belum dibuat/belum divalidasi lebih dari 3x.',
+          'Baris absensi yang diubah oleh Admin ditandai warna ungu lembut beserta lencana keterangan perubahan agar mudah dibedakan secara visual.',
+          'Klik Profil & Kata Sandi di sudut bilah samping untuk mengunggah Foto Profil dan sangat disarankan menambahkan tautan media sosial (Instagram, TikTok, LinkedIn, atau lainnya).',
           'Buka menu Portofolio Siswa untuk mencetak rangkuman praktik siswa, dan menu Profil, QR & Rekap Lokasi untuk memperbarui GPS & radius lokasi (sesuai setingan admin dalam batas maksimal), Google View, QR dinamis, serta ekspor CSV.',
         ],
         tip: 'Foto & rating Google View yang valid langsung muncul di slideshow dashboard dan halaman login.',
@@ -749,10 +752,10 @@ export const ROLE_GUIDES: Record<RoleCode, RoleGuideSpec> = {
         accentHex: '#B91C1C',
         targetTab: 'warning',
         nodes: [
-          'Notifikasi kuning untuk jurnal belum dibuat, validasi & penilaian tertunda',
+          'Notifikasi kuning & menu Absen Terblokir untuk jurnal belum dibuat/validasi >3x',
           'Sorotan warna nama siswa yang belum bertugas / belum punya jadwal',
           'Pindai Warning Otomatis & tindak lanjuti klarifikasi siswa',
-          'Cari Siswa cepat untuk melihat status lengkap tiap bimbingan',
+          'Cari Siswa cepat untuk melihat status lengkap & link media sosial siswa',
         ],
       },
       {
@@ -950,14 +953,15 @@ export const ROLE_GUIDES: Record<RoleCode, RoleGuideSpec> = {
     tutorials: [
       {
         stepNumber: 1,
-        title: 'Tindak Lanjuti Notifikasi Kuning & Sorotan Nama Siswa',
+        title: 'Tindak Lanjuti Notifikasi Kuning, Absen Terblokir & Profil Guru',
         summary:
-          'Beranda Monitoring langsung menyorot kondisi paling mendesak dari seluruh siswa bimbingan.',
+          'Beranda Monitoring langsung menyorot kondisi paling mendesak dari seluruh siswa bimbingan dan mengingatkan kelengkapan profil guru.',
         details: [
-          'Notifikasi kuning mengelompokkan siswa yang belum membuat jurnal, validasi jurnal tertunda, serta penilaian yang belum dilakukan.',
-          'Nama siswa diberi sorotan warna khusus jika belum bertugas atau belum memiliki jadwal aktif.',
+          'Notifikasi kuning mengelompokkan siswa yang belum membuat jurnal, validasi jurnal tertunda, serta penilaian yang belum dilakukan. Gunakan menu Absen Terblokir untuk menangani siswa yang terkunci karena jurnal >3x.',
+          'Nama siswa diberi sorotan warna khusus jika belum bertugas atau belum memiliki jadwal aktif; absensi yang diubah oleh Admin ditandai warna ungu lembut beserta keterangan perubahan.',
+          'Klik Profil & Kata Sandi untuk mengunggah Foto Profil dan sangat disarankan mengisi link media sosial (Instagram, TikTok, LinkedIn, atau lainnya).',
         ],
-        tip: 'Gunakan menu Cari Siswa untuk meninjau detail satu siswa lintas tab secara cepat.',
+        tip: 'Gunakan menu Cari Siswa untuk meninjau detail satu siswa (termasuk link media sosialnya) lintas tab secara cepat.',
         targetTab: 'dashboard',
         targetLabel: 'Buka Beranda Monitoring',
       },
@@ -1236,13 +1240,13 @@ export const ROLE_GUIDES: Record<RoleCode, RoleGuideSpec> = {
       },
       {
         stepNumber: 2,
-        title: 'Pantau Pop-Up Urgen, Notifikasi & Sorotan Siswa di Control Center',
+        title: 'Pantau Pop-Up Urgen, Absen Terblokir & Profil Admin di Control Center',
         summary:
-          'Lihat seluruh peringatan mendesak sekolah pada posisi paling atas dasbor dengan tampilan elegan dan jelas.',
+          'Lihat seluruh peringatan mendesak sekolah pada posisi paling atas dasbor dan pantau siswa yang absensinya terblokir.',
         details: [
           'Control Center menampilkan pop-up peringatan urgen dan menempatkan panel notifikasi di bagian paling atas untuk permintaan koreksi, izin/sakit, jurnal belum dibuat, serta validasi/penilaian tertunda.',
-          'Warna peringatan urgen kini memakai palet burgundy lembut dengan denyut halus agar tetap menonjol namun nyaman dilihat pada mode terang maupun gelap.',
-          'Gunakan menu Cari Siswa untuk melacak identitas, jadwal, kehadiran, jurnal, serta status peringatan satu siswa.',
+          'Gunakan menu Absen Terblokir untuk memantau seluruh siswa yang terkunci karena belum membuat atau belum divalidasi jurnal lebih dari 3x. Absensi yang diubah oleh Admin tampil dengan warna ungu lembut dan keterangan riwayat perubahan.',
+          'Pastikan Foto Profil selalu terisi dan sangat disarankan melengkapi link media sosial (Instagram, TikTok, LinkedIn, lainnya) melalui Profil & Kata Sandi. Gunakan Cari Siswa untuk melacak identitas dan tautan media sosial siswa.',
         ],
         tip: 'Klik tautan versi di bagian bawah bilah samping untuk membuka Tentang Aplikasi, profil tim pengembang, dan riwayat tanggal pembaruan.',
         targetTab: 'dashboard',
@@ -1332,12 +1336,27 @@ export const COMMON_FAQS: FaqItem[] = [
   {
     id: 'faq-cv-lengkap',
     category: 'Akun & Password',
-    question: 'Mengapa siswa wajib melengkapi menu Identitas & CV?',
+    question: 'Mengapa siswa wajib melengkapi Foto Profil & Identitas CV? Apa akibatnya jika belum lengkap?',
     roles: ['siswa', 'guru', 'super_admin'],
     answer: [
-      'Data identitas yang lengkap (biodata, kontak, pendidikan, keahlian, dan riwayat praktik) dirancang agar langsung dapat dijadikan data Curriculum Vitae (CV) resmi siswa setelah PKL.',
-      'Selama masih ada kolom wajib yang kosong, tanda pengingat angka tetap muncul pada menu Identitas & CV.',
+      'Foto Profil Formal dan seluruh 12 identitas wajib (biodata, kontak, alamat, data orang tua, ringkasan diri, bahasa, dan keahlian) menjadi dasar Curriculum Vitae (CV) resmi siswa setelah PKL.',
+      'Selama Foto Profil atau salah satu data wajib tersebut masih kosong, akses menu Lihat Jurnal serta tombol Pratinjau CV & Unduh CV (PDF) akan DIBLOKIR otomatis (baik di tampilan aplikasi maupun server).',
+      'Presensi harian (Check-in / Check-out) tetap dibuka agar kegiatan praktik tidak terganggu, sambil pengingat kuning dan lencana angka terus tampil hingga identitas lengkap disimpan.',
     ],
+    highlightTip: 'Unggah foto profil formal melalui tombol Unggah Foto Profil di banner pengingat atau di dalam menu Identitas & CV.',
+    targetTabByRole: { siswa: 'cv' },
+  },
+  {
+    id: 'faq-media-sosial-profil',
+    category: 'Akun & Password',
+    question: 'Apakah Siswa, Guru, dan Admin disarankan mengisi link media sosial dan foto profil?',
+    roles: ['siswa', 'guru', 'admin_industri', 'super_admin'],
+    answer: [
+      'Ya. Seluruh peran (Siswa, Guru Pembimbing, Admin Tempat Praktik, dan Super Admin) diingatkan untuk mengunggah Foto Profil dan sangat disarankan mengisi tautan media sosial: Instagram, TikTok, LinkedIn, atau tautan lainnya.',
+      'Tautan media sosial bersifat disarankan/opsional (tidak memblokir akses), sehingga dapat dilengkapi kapan saja melalui menu Profil & Kata Sandi → tab Media Sosial (atau Bagian 4 menu Identitas & CV khusus Siswa).',
+      'Tautan media sosial siswa otomatis tampil pada Pratinjau CV, PDF CV, serta panel detail Cari Siswa agar Guru dan mitra industri lebih mudah mengenal profil profesional siswa.',
+    ],
+    highlightTip: 'Gunakan tautan lengkap berawalan https:// (misalnya https://instagram.com/namakamu) agar tautan bisa langsung diklik.',
     targetTabByRole: { siswa: 'cv' },
   },
   {
@@ -1444,14 +1463,14 @@ export const COMMON_FAQS: FaqItem[] = [
   {
     id: 'faq-jurnal-terkunci-unlock',
     category: 'Jurnal 5 Hari',
-    question: 'Mengapa absensi siswa terkunci dan bagaimana cara membukanya?',
+    question: 'Mengapa absensi siswa terkunci dan di mana memantau daftar Absen Terblokir?',
     roles: ['siswa', 'admin_industri', 'guru', 'super_admin'],
     answer: [
       'Absensi dapat terkunci karena 3 hal: (1) siswa menunda pengisian jurnal lebih dari 3 hari sejak terbuka, (2) siswa pindah tempat tetapi belum mengisi jurnal penutup lokasi lama, atau (3) validasi jurnal oleh Guru tertunda lebih dari 3 jurnal.',
-      'Cara utama membukanya adalah menyelesaikan jurnal yang tertunda atau menyelesaikan validasi Guru.',
-      'Untuk kondisi darurat, Admin Industri, Guru Pembimbing, atau Super Admin memiliki tombol Buka Kunci Absen dengan kuota maksimal 3x per siswa.',
+      'Admin Industri, Guru Pembimbing, dan Super Admin memiliki notifikasi prioritas serta menu khusus Absen Terblokir untuk melihat seluruh siswa yang terdampak beserta alasan pemblokirannya.',
+      'Cara utama membukanya adalah menyelesaikan jurnal atau validasi Guru yang tertunda. Untuk kondisi darurat, tersedia tombol Buka Kunci Absen dengan kuota maksimal 3x per siswa.',
     ],
-    targetTabByRole: { siswa: 'jurnal', admin_industri: 'dashboard', guru: 'jadwal', super_admin: 'penempatan' },
+    targetTabByRole: { siswa: 'jurnal', admin_industri: 'terblokir', guru: 'terblokir', super_admin: 'terblokir' },
   },
   {
     id: 'faq-validasi-berjenjang',
@@ -1470,11 +1489,12 @@ export const COMMON_FAQS: FaqItem[] = [
   {
     id: 'faq-audit-edit-rekap',
     category: 'Validasi & Nilai',
-    question: 'Apakah setiap edit atau perubahan data asli oleh Admin/Guru tercatat?',
+    question: 'Apakah setiap edit absensi atau perubahan data asli oleh Admin/Guru terlihat secara visual?',
     roles: ['admin_industri', 'guru', 'super_admin', 'siswa'],
     answer: [
       'Ya. Setiap edit/perubahan data asli (absensi, status, jam shift, penempatan, nilai, atau jurnal) wajib disertai alasan dan otomatis tercatat.',
-      'Perubahan tersebut ditampilkan pada rekap agar riwayat asli tetap jelas, dan tercatat lengkap beserta perbandingan Sebelum–Sesudah di menu Audit Trail & Login milik Super Admin.',
+      'Khusus absensi yang diubah oleh Admin, baris pada tabel rekap, validasi, dan sel kalender/matriks (tanda ✎) dibedakan dengan warna ungu lembut beserta lencana keterangan perubahannya agar langsung dikenali secara visual.',
+      'Seluruh perbandingan Sebelum–Sesudah tetap tersimpan lengkap di menu Audit Trail & Login milik Super Admin.',
     ],
     targetTabByRole: { super_admin: 'audit', guru: 'rekap', admin_industri: 'validasi' },
   },

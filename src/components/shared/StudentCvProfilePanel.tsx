@@ -2,10 +2,14 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Award,
+  Camera,
   CheckCircle2,
+  ExternalLink,
   Eye,
   FileDown,
+  Lock,
   Save,
+  Share2,
   UserCheck,
 } from 'lucide-react';
 import {
@@ -29,6 +33,7 @@ import type {
   Teacher,
   User,
 } from '../../domain/types';
+import { ProfilePhotoModal, type ProfileModalTab } from './ProfilePhotoModal';
 import { UserAvatar } from './UserAvatar';
 
 export interface StudentCvProfilePanelProps {
@@ -66,6 +71,8 @@ export const StudentCvProfilePanel: React.FC<StudentCvProfilePanelProps> = ({
 }) => {
   const [subView, setSubView] = useState<'form' | 'preview'>('form');
   const [saving, setSaving] = useState(false);
+  const [photoModalOpen, setPhotoModalOpen] = useState(false);
+  const [photoModalTab, setPhotoModalTab] = useState<ProfileModalTab>('avatar');
 
   const [phone, setPhone] = useState(user.phone && user.phone !== '-' ? user.phone : '');
   const [birthPlace, setBirthPlace] = useState(student.birthPlace ?? '');
@@ -87,6 +94,10 @@ export const StudentCvProfilePanel: React.FC<StudentCvProfilePanelProps> = ({
   const [weightKg, setWeightKg] = useState(
     student.weightKg !== null && student.weightKg !== undefined ? String(student.weightKg) : ''
   );
+  const [instagramUrl, setInstagramUrl] = useState(user.instagramUrl ?? '');
+  const [tiktokUrl, setTiktokUrl] = useState(user.tiktokUrl ?? '');
+  const [linkedinUrl, setLinkedinUrl] = useState(user.linkedinUrl ?? '');
+  const [otherSocialUrl, setOtherSocialUrl] = useState(user.otherSocialUrl ?? '');
 
   useEffect(() => {
     setPhone(user.phone && user.phone !== '-' ? user.phone : '');
@@ -109,7 +120,19 @@ export const StudentCvProfilePanel: React.FC<StudentCvProfilePanelProps> = ({
     setWeightKg(
       student.weightKg !== null && student.weightKg !== undefined ? String(student.weightKg) : ''
     );
-  }, [student.id, student.profileCompletedAt, user.phone]);
+    setInstagramUrl(user.instagramUrl ?? '');
+    setTiktokUrl(user.tiktokUrl ?? '');
+    setLinkedinUrl(user.linkedinUrl ?? '');
+    setOtherSocialUrl(user.otherSocialUrl ?? '');
+  }, [
+    student.id,
+    student.profileCompletedAt,
+    user.phone,
+    user.instagramUrl,
+    user.tiktokUrl,
+    user.linkedinUrl,
+    user.otherSocialUrl,
+  ]);
 
   const draftStudentPreview = useMemo<Student>(
     () => ({
@@ -156,9 +179,11 @@ export const StudentCvProfilePanel: React.FC<StudentCvProfilePanelProps> = ({
   );
 
   const draftStatus = useMemo(
-    () => evaluateStudentCvCompleteness(draftStudentPreview, { phone }),
-    [draftStudentPreview, phone]
+    () => evaluateStudentCvCompleteness(draftStudentPreview, { phone, avatarUrl: user.avatarUrl }),
+    [draftStudentPreview, phone, user.avatarUrl]
   );
+
+  const isCvPreviewLocked = !readOnly && !savedStatus.complete;
 
   const attendanceSummary = useMemo(
     () =>
@@ -213,15 +238,35 @@ export const StudentCvProfilePanel: React.FC<StudentCvProfilePanelProps> = ({
       hobbies: hobbies.trim() || null,
       heightCm: heightCm.trim() || null,
       weightKg: weightKg.trim() || null,
+      instagramUrl: instagramUrl.trim() || null,
+      tiktokUrl: tiktokUrl.trim() || null,
+      linkedinUrl: linkedinUrl.trim() || null,
+      otherSocialUrl: otherSocialUrl.trim() || null,
     });
     setSaving(false);
     onFeedback?.(res);
   };
 
   const handleDownloadCv = () => {
+    if (isCvPreviewLocked) {
+      onFeedback?.({
+        ok: false,
+        message: 'CV masih diblokir. Lengkapi Foto Profil dan seluruh identitas wajib terlebih dahulu.',
+      });
+      return;
+    }
     const filename = downloadStudentCvPdf({
       student: readOnly ? student : savedStatus.complete ? student : draftStudentPreview,
-      user: readOnly ? user : { ...user, phone: phone || user.phone },
+      user: readOnly
+        ? user
+        : {
+            ...user,
+            phone: phone || user.phone,
+            instagramUrl: instagramUrl.trim() || user.instagramUrl || null,
+            tiktokUrl: tiktokUrl.trim() || user.tiktokUrl || null,
+            linkedinUrl: linkedinUrl.trim() || user.linkedinUrl || null,
+            otherSocialUrl: otherSocialUrl.trim() || user.otherSocialUrl || null,
+          },
       placements: sortedPlacements,
       locations,
       teachers,
@@ -291,21 +336,43 @@ export const StudentCvProfilePanel: React.FC<StudentCvProfilePanelProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => setSubView('preview')}
+              onClick={() => {
+                if (isCvPreviewLocked) {
+                  onFeedback?.({
+                    ok: false,
+                    message: 'Pratinjau CV diblokir. Lengkapi Foto Profil dan seluruh identitas wajib lalu simpan terlebih dahulu.',
+                  });
+                }
+                setSubView('preview');
+              }}
               className={`inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-md cursor-pointer ${
                 subView === 'preview' ? 'bg-white text-[#112238] shadow-xs' : 'text-slate-600'
               }`}
             >
-              <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+              {isCvPreviewLocked ? (
+                <Lock className="w-3.5 h-3.5 text-amber-700" aria-hidden="true" />
+              ) : (
+                <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+              )}
               Pratinjau CV
             </button>
           </div>
           <button
             type="button"
+            disabled={isCvPreviewLocked}
+            title={
+              isCvPreviewLocked
+                ? 'Lengkapi Foto Profil dan seluruh identitas wajib untuk membuka unduhan CV PDF'
+                : undefined
+            }
             onClick={handleDownloadCv}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#112238] hover:bg-[#1B3352] rounded-lg transition-colors min-h-[38px] cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#112238] hover:bg-[#1B3352] rounded-lg transition-colors min-h-[38px] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
           >
-            <FileDown className="w-3.5 h-3.5 text-[#F2D58B]" aria-hidden="true" />
+            {isCvPreviewLocked ? (
+              <Lock className="w-3.5 h-3.5 text-[#F2D58B]" aria-hidden="true" />
+            ) : (
+              <FileDown className="w-3.5 h-3.5 text-[#F2D58B]" aria-hidden="true" />
+            )}
             Unduh CV (PDF)
           </button>
         </div>
@@ -331,16 +398,35 @@ export const StudentCvProfilePanel: React.FC<StudentCvProfilePanelProps> = ({
               <div className="flex items-center gap-3">
                 <UserAvatar name={student.name} avatarUrl={user.avatarUrl} size="lg" />
                 <div>
-                  <h3 className="text-sm font-bold text-[#112238]">1. Data Pribadi &amp; Kontak</h3>
+                  <h3 className="text-sm font-bold text-[#112238]">1. Data Pribadi, Foto Profil &amp; Kontak</h3>
                   <p className="text-xs text-slate-600">
                     {student.name} · NIS <span className="font-mono font-semibold">{student.nis}</span> ·{' '}
                     Kelas {student.className} ({student.major})
                   </p>
+                  {!user.avatarUrl?.trim() && (
+                    <p className="text-[11px] font-semibold text-[#8C363C] mt-0.5">
+                      Foto Profil Formal wajib diunggah agar Jurnal dan CV dapat dibuka.
+                    </p>
+                  )}
                 </div>
               </div>
-              <p className="text-[11px] text-slate-500">
-                Pas foto formal untuk CV dapat diubah dari tombol <span className="font-semibold">Profil &amp; Sandi</span> di kanan atas.
-              </p>
+              {!readOnly && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPhotoModalTab('avatar');
+                    setPhotoModalOpen(true);
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg shrink-0 cursor-pointer ${
+                    !user.avatarUrl?.trim()
+                      ? 'bg-[#7A2F35] hover:bg-[#622429] text-white'
+                      : 'bg-[#FAF8F4] hover:bg-[#F2EDE2] text-[#112238] border border-[#D8CEBC]'
+                  }`}
+                >
+                  <Camera className="w-3.5 h-3.5" aria-hidden="true" />
+                  {user.avatarUrl?.trim() ? 'Ganti Foto Profil' : 'Unggah Foto Profil *'}
+                </button>
+              )}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -630,6 +716,82 @@ export const StudentCvProfilePanel: React.FC<StudentCvProfilePanelProps> = ({
             </div>
           </section>
 
+          {/* Section 4: Media Sosial & Tautan Profesional */}
+          <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+            <div className="flex items-start justify-between gap-3 pb-2 border-b border-slate-100">
+              <div>
+                <h3 className="text-sm font-bold text-[#112238] flex items-center gap-1.5">
+                  <Share2 className="w-4 h-4 text-[#9A6B16]" aria-hidden="true" />
+                  4. Media Sosial &amp; Tautan Profesional
+                  <span className="text-[11px] font-medium text-sky-800 bg-sky-50 border border-sky-200 px-2 py-0.5 rounded-full">
+                    Disarankan · Opsional
+                  </span>
+                </h3>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  Siswa disarankan mengisi link Instagram, TikTok, LinkedIn, atau portofolio lainnya untuk memperkuat CV dan profil industri.
+                </p>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label htmlFor="cv-ig" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Link Instagram
+                </label>
+                <input
+                  id="cv-ig"
+                  type="url"
+                  disabled={readOnly}
+                  value={instagramUrl}
+                  onChange={(e) => setInstagramUrl(e.target.value)}
+                  placeholder="https://instagram.com/username"
+                  className="w-full px-3 py-2 text-xs border border-[#D8CEBC] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#B6862C] disabled:bg-slate-50"
+                />
+              </div>
+              <div>
+                <label htmlFor="cv-tiktok" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Link TikTok
+                </label>
+                <input
+                  id="cv-tiktok"
+                  type="url"
+                  disabled={readOnly}
+                  value={tiktokUrl}
+                  onChange={(e) => setTiktokUrl(e.target.value)}
+                  placeholder="https://tiktok.com/@username"
+                  className="w-full px-3 py-2 text-xs border border-[#D8CEBC] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#B6862C] disabled:bg-slate-50"
+                />
+              </div>
+              <div>
+                <label htmlFor="cv-linkedin" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Link LinkedIn
+                </label>
+                <input
+                  id="cv-linkedin"
+                  type="url"
+                  disabled={readOnly}
+                  value={linkedinUrl}
+                  onChange={(e) => setLinkedinUrl(e.target.value)}
+                  placeholder="https://linkedin.com/in/username"
+                  className="w-full px-3 py-2 text-xs border border-[#D8CEBC] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#B6862C] disabled:bg-slate-50"
+                />
+              </div>
+              <div>
+                <label htmlFor="cv-other-social" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Media Sosial / Portofolio Lainnya
+                </label>
+                <input
+                  id="cv-other-social"
+                  type="url"
+                  disabled={readOnly}
+                  value={otherSocialUrl}
+                  onChange={(e) => setOtherSocialUrl(e.target.value)}
+                  placeholder="https://contoh.com/portofolio"
+                  className="w-full px-3 py-2 text-xs border border-[#D8CEBC] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#B6862C] disabled:bg-slate-50"
+                />
+              </div>
+            </div>
+          </section>
+
           {!readOnly && onSave && (
             <div className="flex flex-wrap items-center justify-end gap-3">
               <button
@@ -637,7 +799,11 @@ export const StudentCvProfilePanel: React.FC<StudentCvProfilePanelProps> = ({
                 onClick={() => setSubView('preview')}
                 className="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold text-[#112238] border border-[#D8CEBC] bg-white hover:bg-[#FAF8F4] rounded-lg min-h-[42px] cursor-pointer"
               >
-                <Eye className="w-4 h-4" aria-hidden="true" />
+                {isCvPreviewLocked ? (
+                  <Lock className="w-4 h-4 text-amber-700" aria-hidden="true" />
+                ) : (
+                  <Eye className="w-4 h-4" aria-hidden="true" />
+                )}
                 Lihat Pratinjau CV
               </button>
               <button
@@ -651,6 +817,56 @@ export const StudentCvProfilePanel: React.FC<StudentCvProfilePanelProps> = ({
             </div>
           )}
         </form>
+      ) : isCvPreviewLocked ? (
+        <div className="rounded-2xl bg-[#FCF7F6] border border-[#E3C9C5] border-l-4 border-l-[#9B3E44] p-6 sm:p-8 space-y-4">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-[#7A2F35] text-white flex items-center justify-center shrink-0">
+              <Lock className="w-5 h-5" aria-hidden="true" />
+            </div>
+            <div className="space-y-1">
+              <h3 className="text-base font-bold text-[#5B272E]">
+                Pratinjau &amp; Unduhan CV Diblokir Sementara
+              </h3>
+              <p className="text-xs text-[#6B3B40] max-w-2xl">
+                Lengkapi <strong>Foto Profil Formal</strong> serta seluruh data identitas wajib, lalu
+                tekan <strong>Simpan Identitas &amp; Data CV</strong> untuk membuka Pratinjau CV,
+                Unduhan PDF, dan menu Lihat Jurnal.
+              </p>
+            </div>
+          </div>
+          <div className="bg-white/90 border border-[#E3C9C5] rounded-xl p-4 space-y-2 text-xs">
+            <div className="font-bold text-[#5B272E]">
+              Belum lengkap ({savedStatus.filledCount}/{savedStatus.totalRequired} terpenuhi):
+            </div>
+            <ul className="list-disc pl-5 text-[#6B3B40] space-y-0.5">
+              {savedStatus.missingFields.map((f) => (
+                <li key={f.key}>{f.label}</li>
+              ))}
+            </ul>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {!user.avatarUrl?.trim() && (
+              <button
+                type="button"
+                onClick={() => {
+                  setPhotoModalTab('avatar');
+                  setPhotoModalOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#7A2F35] hover:bg-[#622429] rounded-lg cursor-pointer"
+              >
+                <Camera className="w-3.5 h-3.5" aria-hidden="true" />
+                Unggah Foto Profil
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setSubView('form')}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#112238] hover:bg-[#1B3352] rounded-lg cursor-pointer"
+            >
+              Kembali ke Form Identitas
+            </button>
+          </div>
+        </div>
       ) : (
         /* Live Curriculum Vitae Preview Card */
         <article className="bg-white border border-[#E7E0D3] rounded-2xl overflow-hidden shadow-xs">
@@ -804,10 +1020,46 @@ export const StudentCvProfilePanel: React.FC<StudentCvProfilePanelProps> = ({
                 <p><span className="font-semibold">Sertifikat/Prestasi:</span> {draftStudentPreview.certifications || '-'}</p>
                 <p className="mt-1"><span className="font-semibold">Organisasi/Ekskul:</span> {draftStudentPreview.organizations || '-'}</p>
                 <p className="mt-1"><span className="font-semibold">Hobi/Minat:</span> {draftStudentPreview.hobbies || '-'}</p>
+                {([
+                  { label: 'Instagram', url: instagramUrl.trim() || user.instagramUrl?.trim() },
+                  { label: 'TikTok', url: tiktokUrl.trim() || user.tiktokUrl?.trim() },
+                  { label: 'LinkedIn', url: linkedinUrl.trim() || user.linkedinUrl?.trim() },
+                  { label: 'Lainnya', url: otherSocialUrl.trim() || user.otherSocialUrl?.trim() },
+                ].filter((s): s is { label: string; url: string } => Boolean(s.url))).length > 0 && (
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {[
+                      { label: 'Instagram', url: instagramUrl.trim() || user.instagramUrl?.trim() },
+                      { label: 'TikTok', url: tiktokUrl.trim() || user.tiktokUrl?.trim() },
+                      { label: 'LinkedIn', url: linkedinUrl.trim() || user.linkedinUrl?.trim() },
+                      { label: 'Lainnya', url: otherSocialUrl.trim() || user.otherSocialUrl?.trim() },
+                    ]
+                      .filter((s): s is { label: string; url: string } => Boolean(s.url))
+                      .map((s) => (
+                        <a
+                          key={s.label}
+                          href={s.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-sky-50 border border-sky-200 text-sky-900 font-medium hover:underline"
+                        >
+                          {s.label}
+                          <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                        </a>
+                      ))}
+                  </div>
+                )}
               </div>
             </section>
           </div>
         </article>
+      )}
+
+      {!readOnly && (
+        <ProfilePhotoModal
+          open={photoModalOpen}
+          initialTab={photoModalTab}
+          onClose={() => setPhotoModalOpen(false)}
+        />
       )}
     </div>
   );

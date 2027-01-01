@@ -17,6 +17,10 @@ export interface User {
   otpVerified: boolean;
   mustChangePassword?: boolean;
   avatarUrl?: string | null;
+  instagramUrl?: string | null;
+  tiktokUrl?: string | null;
+  linkedinUrl?: string | null;
+  otherSocialUrl?: string | null;
   createdAt: string;
 }
 

@@ -22,6 +22,7 @@ import {
   RotateCcw,
   Search,
   Settings,
+  ShieldAlert,
   Trash2,
   Upload,
   Users,
@@ -29,6 +30,7 @@ import {
 import { useAppStore } from '../../context/AppStore';
 import {
   addDaysIso,
+  buildRecordEditHistoryMap,
   DEFAULT_TEMP_PASSWORD,
   deriveCheckOutStatusForRecord,
   evaluateStudentJournalAndLockoutState,
@@ -72,8 +74,13 @@ import { AcademicYearBackupPanel } from '../shared/AcademicYearBackupPanel';
 import { AttendanceJournalChartsPanel } from '../shared/AttendanceJournalChartsPanel';
 import { BulkPlacementModal } from '../shared/BulkPlacementModal';
 import { ConfirmDialog, type ConfirmTone } from '../shared/ConfirmDialog';
+import { AttendanceEditBadge, EDITED_ATTENDANCE_ROW_CLASS } from '../shared/AttendanceEditBadge';
 import { AttendanceRecapPanel } from '../shared/AttendanceRecapPanel';
 import { AttendanceSelfieProofBadge } from '../shared/AttendanceSelfieProofBadge';
+import {
+  BlockedAttendancePanel,
+  countBlockedAndDelayedStudents,
+} from '../shared/BlockedAttendancePanel';
 import { JournalRecapPanel } from '../shared/JournalRecapPanel';
 import { Modal } from '../shared/Modal';
 import { MonthlyAttendanceCalendarPanel } from '../shared/MonthlyAttendanceCalendarPanel';
@@ -616,6 +623,37 @@ export const SuperAdminWorkspace: React.FC = () => {
     });
   };
 
+  const attEditHistoryMap = useMemo(
+    () => buildRecordEditHistoryMap(db.activityLogs, ['Absensi', 'Validasi']),
+    [db.activityLogs]
+  );
+
+  const terblokirBadgeCount = useMemo(
+    () =>
+      countBlockedAndDelayedStudents({
+        students: db.students,
+        placements: db.placements,
+        practiceLocations: db.practiceLocations,
+        attendanceRecords: db.attendanceRecords,
+        dailyJournals: db.dailyJournals,
+        journalReviews: db.journalReviews,
+        leaveRequests: db.leaveRequests,
+        schedules: db.schedules,
+        today,
+      }),
+    [
+      db.attendanceRecords,
+      db.dailyJournals,
+      db.journalReviews,
+      db.leaveRequests,
+      db.placements,
+      db.practiceLocations,
+      db.schedules,
+      db.students,
+      today,
+    ]
+  );
+
   const destinations: NavDestination[] = [
     { id: 'dashboard', label: 'Control Center', shortLabel: 'Kontrol', icon: Home, group: 'Utama' },
     { id: 'cari_siswa', label: 'Cari Siswa', shortLabel: 'Cari', icon: Search, group: 'Utama' },
@@ -628,6 +666,14 @@ export const SuperAdminWorkspace: React.FC = () => {
       group: 'Pengguna & Penempatan',
     },
     { id: 'penempatan', label: 'Lokasi, Penempatan & Jadwal', shortLabel: 'Lokasi', icon: MapPin, group: 'Pengguna & Penempatan' },
+    {
+      id: 'terblokir',
+      label: 'Absen Terblokir',
+      shortLabel: 'Blokir',
+      icon: ShieldAlert,
+      badgeCount: terblokirBadgeCount,
+      group: 'Data Praktik & Laporan',
+    },
     { id: 'jurnal', label: 'Jurnal, Absensi & Nilai', shortLabel: 'Data Praktik', icon: BookOpen, group: 'Data Praktik & Laporan' },
     { id: 'portofolio', label: 'Portofolio Siswa', shortLabel: 'Portofolio', icon: FolderKanban, group: 'Data Praktik & Laporan' },
     { id: 'audit', label: 'Audit Trail & Login', shortLabel: 'Audit', icon: History, group: 'Sistem & Bantuan' },
@@ -1926,6 +1972,27 @@ export const SuperAdminWorkspace: React.FC = () => {
         </div>
       )}
 
+      {/* 3A. ABSEN TERBLOKIR & TUNDA JURNAL */}
+      {activeTab === 'terblokir' && (
+        <BlockedAttendancePanel
+          students={db.students}
+          placements={db.placements}
+          practiceLocations={db.practiceLocations}
+          teachers={db.teachers}
+          attendanceRecords={db.attendanceRecords}
+          dailyJournals={db.dailyJournals}
+          journalReviews={db.journalReviews}
+          leaveRequests={db.leaveRequests}
+          schedules={db.schedules}
+          today={today}
+          isReadOnlyArchive={isReadOnlyArchive}
+          roleLabel="Super Admin"
+          onUnlock={(studentId, reason) => unlockStudentJournalLock(studentId, reason)}
+          onNavigateToJournal={() => setActiveTab('jurnal')}
+          onFeedback={setFeedback}
+        />
+      )}
+
       {/* 3B. JURNAL, ABSENSI & NILAI */}
       {activeTab === 'jurnal' && (
         <div className="space-y-6">
@@ -2461,8 +2528,13 @@ export const SuperAdminWorkspace: React.FC = () => {
                           );
                           const outStatus = deriveCheckOutStatusForRecord(att);
                           const effectiveStatus = getEffectiveAttendanceStatus(att, today);
+                          const editLogs = attEditHistoryMap.get(att.id) ?? [];
+                          const isEdited = editLogs.length > 0;
                           return (
-                            <tr key={att.id} className="hover:bg-slate-50">
+                            <tr
+                              key={att.id}
+                              className={isEdited ? EDITED_ATTENDANCE_ROW_CLASS : 'hover:bg-slate-50'}
+                            >
                               <td className="py-3 px-3 text-center font-mono tabular-nums text-xs text-slate-500">
                                 {idx + 1}
                               </td>
@@ -2506,7 +2578,10 @@ export const SuperAdminWorkspace: React.FC = () => {
                                 </div>
                               </td>
                               <td className="py-3 px-4">
-                                <StatusLabel value={att.validationStatus} />
+                                <div className="space-y-1">
+                                  <StatusLabel value={att.validationStatus} />
+                                  <AttendanceEditBadge logs={editLogs} compact />
+                                </div>
                               </td>
                               <td className="py-3 px-4 text-right whitespace-nowrap">
                                 <div className="inline-flex flex-wrap items-center justify-end gap-1.5">

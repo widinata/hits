@@ -22,6 +22,10 @@ import type {
   StudentPlacement,
   Teacher,
 } from '../../domain/types';
+import {
+  AttendanceEditBadge,
+  EDITED_ATTENDANCE_ROW_CLASS,
+} from './AttendanceEditBadge';
 import { BalineseBrandLockup } from './BalineseBrandLockup';
 import { StatusLabel } from './StatusLabel';
 import {
@@ -84,6 +88,7 @@ export const AttendanceRecapPanel: React.FC<{
   const [locationFilter, setLocationFilter] = useState<string>(defaultLocationId);
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [validationFilter, setValidationFilter] = useState<string>('all');
+  const [onlyEdited, setOnlyEdited] = useState(false);
   const [tableSearch, setTableSearch] = useState('');
   const [sortKey, setSortKey] = useState('date');
   const [sortDir, setSortDir] = useState<SortDirection>('desc');
@@ -266,8 +271,9 @@ export const AttendanceRecapPanel: React.FC<{
           }
         };
         return compareTableValues(getVal(a), getVal(b), sortDir);
-      });
-  }, [items, tableSearch, sortKey, sortDir, students, locations, placements, teachers, practiceAdmins, today]);
+      })
+      .filter((rec) => !onlyEdited || (editHistoryMap.get(rec.id)?.length ?? 0) > 0);
+  }, [items, tableSearch, sortKey, sortDir, students, locations, placements, teachers, practiceAdmins, today, onlyEdited, editHistoryMap]);
 
   const displayedEditLogs = useMemo(() => {
     const out: Array<{ rec: AttendanceRecord; stuName: string; logs: ActivityLog[] }> = [];
@@ -705,6 +711,29 @@ export const AttendanceRecapPanel: React.FC<{
               </div>
             ))}
           </div>
+
+          {/* Legend & Edited Filter */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/80 text-xs">
+            <div className="flex flex-wrap items-center gap-3 text-slate-600">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-3 h-3 rounded-sm bg-white border border-slate-300 shrink-0" aria-hidden="true" />
+                Input asli siswa
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-violet-900 font-medium">
+                <span className="w-3 h-3 rounded-sm bg-violet-100 border border-violet-300 border-l-4 border-l-violet-600 shrink-0" aria-hidden="true" />
+                Diubah / dikoreksi Admin, Guru, atau Super Admin
+              </span>
+            </div>
+            <label className="print:hidden inline-flex items-center gap-2 text-xs font-medium text-violet-900 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={onlyEdited}
+                onChange={(e) => setOnlyEdited(e.target.checked)}
+                className="w-3.5 h-3.5 rounded border-violet-400 text-violet-700 focus:ring-violet-600 cursor-pointer"
+              />
+              Hanya tampilkan yang diubah admin/guru
+            </label>
+          </div>
         </div>
 
         <div className="print:hidden">
@@ -770,8 +799,15 @@ export const AttendanceRecapPanel: React.FC<{
                     practiceAdmins.find((a) => a.id === plc?.practiceAdminId) ??
                     practiceAdmins.find((a) => a.locationId === rec.locationId);
                   const eff = getEffectiveAttendanceStatus(rec, today);
+                  const editLogs = editHistoryMap.get(rec.id) ?? [];
+                  const isEdited = editLogs.length > 0;
                   return (
-                    <tr key={rec.id} className="align-top hover:bg-slate-50">
+                    <tr
+                      key={rec.id}
+                      className={`align-top ${
+                        isEdited ? EDITED_ATTENDANCE_ROW_CLASS : 'hover:bg-slate-50'
+                      }`}
+                    >
                       <td className="py-3 px-3 text-center font-mono text-slate-500">{idx + 1}</td>
                       <td className="py-3 px-4 whitespace-nowrap">
                         <div className="font-mono font-semibold text-slate-900 tabular-nums">{rec.date}</div>
@@ -817,31 +853,7 @@ export const AttendanceRecapPanel: React.FC<{
                         <StatusLabel value={rec.validationStatus} />
                       </td>
                       <td className="py-3 px-4 min-w-[190px] max-w-[260px]">
-                        {(() => {
-                          const editLogs = editHistoryMap.get(rec.id) ?? [];
-                          if (editLogs.length === 0) {
-                            return <span className="text-slate-400">Asli</span>;
-                          }
-                          const latest = editLogs[0];
-                          return (
-                            <div className="space-y-1">
-                              <span className="inline-block px-1.5 py-0.5 text-[10px] font-bold rounded bg-amber-100 text-amber-900 border border-amber-300">
-                                Diubah {editLogs.length}×
-                              </span>
-                              <div className="text-[11px] text-slate-700 leading-snug">
-                                <span className="font-medium">{latest.userName}</span> ({latest.userRole})
-                              </div>
-                              <div className="text-[11px] text-slate-600 leading-snug break-words">
-                                {latest.beforeData ? `Asli: ${latest.beforeData}` : 'Asli: -'} → Baru: {latest.afterData || '-'}
-                              </div>
-                              {latest.reason && (
-                                <div className="text-[10px] text-slate-500 italic">
-                                  Alasan: {latest.reason}
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })()}
+                        <AttendanceEditBadge logs={editLogs} />
                       </td>
                     </tr>
                   );

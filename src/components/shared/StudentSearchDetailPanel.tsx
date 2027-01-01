@@ -715,6 +715,34 @@ export const StudentSearchDetailPanel: React.FC<StudentSearchDetailPanelProps> =
                               <Phone className="w-3.5 h-3.5 text-slate-400 shrink-0" aria-hidden="true" />
                               <span className="font-mono">{selectedEntry.user?.phone ?? '—'}</span>
                             </div>
+                            {[
+                              { label: 'Instagram', url: selectedEntry.user?.instagramUrl },
+                              { label: 'TikTok', url: selectedEntry.user?.tiktokUrl },
+                              { label: 'LinkedIn', url: selectedEntry.user?.linkedinUrl },
+                              { label: 'Lainnya', url: selectedEntry.user?.otherSocialUrl },
+                            ].some((s) => s.url?.trim()) && (
+                              <div className="flex flex-wrap gap-1.5 pt-1">
+                                {[
+                                  { label: 'IG', url: selectedEntry.user?.instagramUrl },
+                                  { label: 'TikTok', url: selectedEntry.user?.tiktokUrl },
+                                  { label: 'LinkedIn', url: selectedEntry.user?.linkedinUrl },
+                                  { label: 'Lainnya', url: selectedEntry.user?.otherSocialUrl },
+                                ]
+                                  .filter((s): s is { label: string; url: string } => Boolean(s.url?.trim()))
+                                  .map((s) => (
+                                    <a
+                                      key={s.label}
+                                      href={s.url}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-sky-50 border border-sky-200 text-[11px] font-medium text-sky-900 hover:underline"
+                                    >
+                                      {s.label}
+                                      <ExternalLink className="w-2.5 h-2.5" aria-hidden="true" />
+                                    </a>
+                                  ))}
+                              </div>
+                            )}
                           </div>
                         </dl>
                       </div>

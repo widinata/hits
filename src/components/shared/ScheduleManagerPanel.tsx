@@ -22,6 +22,7 @@ import { HOSPITALITY_TASK_ROLE_PRESETS } from '../../data/seedData';
 import {
   classifyShiftCategory,
   detectYearMonthFromMatrixRows,
+  buildRecordEditHistoryMap,
   formatYearMonthLabelId,
   generateMonthlyLocationScheduleRows,
   getEffectiveAttendanceStatus,
@@ -35,6 +36,7 @@ import {
   type ParsedMonthlyScheduleRow,
   type ShiftVisualCategory,
 } from '../../domain/rules';
+import { formatEditorRoleLabel } from './AttendanceEditBadge';
 import {
   downloadMonthlyScheduleTemplateExcel,
   parseSpreadsheetFile,
@@ -235,6 +237,10 @@ export const ScheduleManagerPanel: React.FC<{
   const resolvedLeaves = leaveRequests ?? db.leaveRequests;
   const resolvedTeachers = teachers ?? db.teachers;
   const resolvedPracticeAdmins = practiceAdmins ?? db.practiceAdmins;
+  const attendanceEditMap = useMemo(
+    () => buildRecordEditHistoryMap(resolvedLogs, ['Absensi', 'Validasi']),
+    [resolvedLogs]
+  );
 
   const [monthFilter, setMonthFilter] = useState<string>(today.slice(0, 7));
   const [locationFilter, setLocationFilter] = useState<string>(lockedLocationId ?? 'all');
@@ -1569,6 +1575,12 @@ export const ScheduleManagerPanel: React.FC<{
                   </span>
                   Belum Absen Sesuai Jadwal (Warning)
                 </span>
+                <span className="inline-flex items-center gap-1 text-violet-900 font-bold mr-1.5">
+                  <span className="shift-matrix-preserve inline-flex items-center justify-center px-1.5 py-0.5 rounded text-[9px] font-bold border leading-none bg-violet-600 text-white border-violet-800">
+                    ✎ Admin
+                  </span>
+                  Diubah Admin/Guru/Super Admin
+                </span>
                 <span className="text-slate-300 mx-1">|</span>
                 <span className="text-slate-600 font-medium">
                   Validasi: <strong>✓</strong> Valid · <strong>!</strong> Klarifikasi/Pembinaan · <strong>×</strong> Ditolak · <strong>…</strong> Menunggu
@@ -1808,6 +1820,10 @@ export const ScheduleManagerPanel: React.FC<{
                                               : `Shift: ${sch.shiftName} (${sch.startTime}–${sch.endTime}) · ${sch.taskRole ?? '-'}`
                                             : 'Shift: Belum dijadwalkan'
                                         );
+                                        const attEditLogs = att
+                                          ? attendanceEditMap.get(att.id) ?? []
+                                          : [];
+                                        const isEditedByStaff = attEditLogs.length > 0;
                                         if (att) {
                                           tooltipParts.push(
                                             `Absen: ${att.attendanceStatus} (${att.checkInTime ?? '--:--'}–${att.checkOutTime ?? '--:--'})`
@@ -1815,6 +1831,20 @@ export const ScheduleManagerPanel: React.FC<{
                                           tooltipParts.push(`Validasi: ${att.validationStatus}`);
                                           if (val?.teacherVerdict) {
                                             tooltipParts.push(`Validasi Guru: ${val.teacherVerdict}`);
+                                          }
+                                          if (isEditedByStaff) {
+                                            const latest = attEditLogs[0];
+                                            tooltipParts.push(
+                                              `DIUBAH (${attEditLogs.length}×) oleh ${latest.userName} (${formatEditorRoleLabel(latest.userRole)})`
+                                            );
+                                            if (latest.beforeData || latest.afterData) {
+                                              tooltipParts.push(
+                                                `Perubahan: ${latest.beforeData ?? '-'} → ${latest.afterData ?? '-'}`
+                                              );
+                                            }
+                                            if (latest.reason) {
+                                              tooltipParts.push(`Alasan: ${latest.reason}`);
+                                            }
                                           }
                                         } else if (lv) {
                                           tooltipParts.push(
@@ -1890,8 +1920,20 @@ export const ScheduleManagerPanel: React.FC<{
                                                   ? `${tooltipParts.join('\n')}\nPERINGATAN: Status Alpa (${att?.validationStatus ?? 'Belum divalidasi'})`
                                                   : tooltipParts.join('\n')
                                               }
-                                              className={`shift-matrix-preserve w-full px-1 py-1 rounded-md border text-[10px] leading-tight font-semibold transition-colors cursor-pointer flex flex-col items-center gap-0.5 ${warningCellClass}`}
+                                              className={`shift-matrix-preserve relative w-full px-1 py-1 rounded-md border text-[10px] leading-tight font-semibold transition-colors cursor-pointer flex flex-col items-center gap-0.5 ${warningCellClass} ${
+                                                isEditedByStaff
+                                                  ? 'ring-2 ring-violet-600 ring-offset-1'
+                                                  : ''
+                                              }`}
                                             >
+                                              {isEditedByStaff && (
+                                                <span
+                                                  aria-label="Diubah oleh admin/guru"
+                                                  className="shift-matrix-preserve absolute -top-1.5 -right-1.5 px-1 py-[1px] rounded-full bg-violet-700 text-white text-[8px] font-bold leading-none shadow-xs border border-white"
+                                                >
+                                                  ✎
+                                                </span>
+                                              )}
                                               <span className="block truncate max-w-full">
                                                 {isAlpaWarning
                                                   ? '⚠ Alpa'

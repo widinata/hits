@@ -26,7 +26,7 @@ import {
   BalineseBrandLockup,
   BalineseOrnamentDivider,
 } from './shared/BalineseBrandLockup';
-import { ProfilePhotoModal } from './shared/ProfilePhotoModal';
+import { ProfilePhotoModal, type ProfileModalTab } from './shared/ProfilePhotoModal';
 import {
   OfflineConnectivityBanner,
   PWAInstallButton,
@@ -40,6 +40,7 @@ export interface NavDestination {
   shortLabel: string;
   icon: React.ComponentType<{ className?: string }>;
   badgeCount?: number;
+  locked?: boolean;
   group?: string;
 }
 
@@ -80,6 +81,7 @@ export const LayoutShell: React.FC<{
     logout,
   } = useAppStore();
   const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [profileModalTab, setProfileModalTab] = useState<ProfileModalTab>('avatar');
   const [aboutModalOpen, setAboutModalOpen] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(readInitialSidebarCollapsed);
@@ -253,11 +255,13 @@ export const LayoutShell: React.FC<{
                   />
                   <span className="truncate">{item.label}</span>
                 </span>
-                {typeof item.badgeCount === 'number' && item.badgeCount > 0 && (
+                {item.locked ? (
+                  <Lock className="w-3.5 h-3.5 text-[#E6C77A] shrink-0" aria-label="Terkunci" />
+                ) : typeof item.badgeCount === 'number' && item.badgeCount > 0 ? (
                   <span className="px-1.5 py-0.5 rounded-md bg-[#C99A3B]/20 border border-[#C99A3B]/40 text-[11px] font-mono tabular-nums font-semibold text-[#F5DC93] shrink-0">
                     {item.badgeCount}
                   </span>
-                )}
+                ) : null}
               </button>
             </React.Fragment>
           );
@@ -585,11 +589,13 @@ export const LayoutShell: React.FC<{
                         />
                         <span className="truncate">{item.label}</span>
                       </span>
-                      {hasBadge && (
+                      {item.locked ? (
+                        <Lock className="w-3.5 h-3.5 text-[#E6C77A] shrink-0" aria-label="Terkunci" />
+                      ) : hasBadge ? (
                         <span className="px-1.5 py-0.5 rounded-md bg-[#C99A3B]/20 border border-[#C99A3B]/40 text-[11px] font-mono tabular-nums font-semibold text-[#F5DC93] shrink-0">
                           {item.badgeCount}
                         </span>
-                      )}
+                      ) : null}
                     </>
                   )}
                 </button>
@@ -924,6 +930,50 @@ export const LayoutShell: React.FC<{
             </div>
           )}
 
+          {!isReadOnlyArchive && !currentUser.avatarUrl?.trim() && (
+            <div className="mb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3 rounded-xl bg-amber-50 border border-amber-300 border-l-4 border-l-amber-600 text-xs print:hidden">
+              <div className="flex items-start gap-2.5 text-amber-950">
+                <Camera className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+                <div>
+                  <span className="font-bold">Pengingat Profil: Foto profil Anda belum diisi.</span>{' '}
+                  {currentUser.role === 'siswa' ? (
+                    <span className="text-amber-900">
+                      Lengkapi foto profil dan seluruh identitas wajib agar akses{' '}
+                      <strong>Lihat Jurnal</strong> dan <strong>CV</strong> terbuka.
+                    </span>
+                  ) : (
+                    <span className="text-amber-900">
+                      Segera unggah foto profil dan disarankan melengkapi link media sosial (IG, TikTok, LinkedIn, lainnya).
+                    </span>
+                  )}
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setProfileModalTab('avatar');
+                    setProfileModalOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#112238] hover:bg-[#1B3352] rounded-lg cursor-pointer"
+                >
+                  <Camera className="w-3.5 h-3.5 text-[#F2D58B]" aria-hidden="true" />
+                  Unggah Foto
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setProfileModalTab('social');
+                    setProfileModalOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#112238] bg-white border border-amber-300 hover:bg-amber-100/60 rounded-lg cursor-pointer"
+                >
+                  Isi Media Sosial
+                </button>
+              </div>
+            </div>
+          )}
+
           {children}
         </main>
 
@@ -974,7 +1024,11 @@ export const LayoutShell: React.FC<{
 
       <ProfilePhotoModal
         open={profileModalOpen}
-        onClose={() => setProfileModalOpen(false)}
+        initialTab={profileModalTab}
+        onClose={() => {
+          setProfileModalOpen(false);
+          setProfileModalTab('avatar');
+        }}
       />
       <AboutAppModal
         open={aboutModalOpen}

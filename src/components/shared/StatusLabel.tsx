@@ -5,10 +5,11 @@ import {
   CheckCircle2,
   Clock,
   Info,
+  PenLine,
   XCircle,
 } from 'lucide-react';
 
-type Tone = 'success' | 'warning' | 'danger' | 'neutral' | 'info';
+type Tone = 'success' | 'warning' | 'danger' | 'neutral' | 'info' | 'edited';
 
 const DISPLAY_LABEL_MAP: Record<string, string> = {
   // Journal statuses
@@ -103,8 +104,8 @@ const TONE_MAP: Record<string, Tone> = {
   Submitted: 'info',
   'Reviewed by Admin': 'info',
   'Reviewed by Teacher': 'success',
-  'Absen diperbaiki': 'info',
-  'Absen dikoreksi oleh admin': 'info',
+  'Absen diperbaiki': 'edited',
+  'Absen dikoreksi oleh admin': 'edited',
 
   'Tugas Luar': 'info',
   Lembur: 'info',
@@ -128,6 +129,7 @@ const STYLE_MAP: Record<Tone, string> = {
   warning: 'text-amber-700',
   danger: 'text-red-700',
   info: 'text-blue-700',
+  edited: 'text-violet-800 font-semibold',
   neutral: 'text-slate-600',
 };
 
@@ -145,6 +147,8 @@ export const StatusLabel: React.FC<{ value: string; className?: string }> = ({
       ? XCircle
       : tone === 'warning'
       ? AlertTriangle
+      : tone === 'edited'
+      ? PenLine
       : tone === 'info'
       ? Info
       : Clock;

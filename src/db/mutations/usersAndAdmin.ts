@@ -10,11 +10,13 @@ import {
   MAX_ATTENDANCE_RADIUS_METERS,
   normalizeIdentityKey,
   parseBulkUsersCsv,
+  sanitizeSocialLinksInput,
   sanitizeStudentCvProfileInput,
   validateAvatarImageUrl,
   validateStrongPassword,
   validateStudentNik,
   type StudentCvProfileInput,
+  type UserSocialLinksInput,
 } from '../../domain/rules.ts';
 import type {
   AccountStatus,
@@ -853,6 +855,62 @@ export async function updateUserAvatarDb(
   } catch (error) {
     console.error('updateUserAvatarDb failed:', error);
     throw new Error('Gagal menyimpan foto profil ke Cloud SQL.', { cause: error });
+  }
+}
+
+export async function updateUserSocialLinksDb(
+  actor: User,
+  input: UserSocialLinksInput
+): Promise<MutationResult & { socialLinks?: { instagramUrl: string | null; tiktokUrl: string | null; linkedinUrl: string | null; otherSocialUrl: string | null } }> {
+  try {
+    const check = sanitizeSocialLinksInput(input);
+    if (!check.ok || !check.data) {
+      return {
+        ok: false,
+        message: check.message || 'Tautan media sosial tidak valid.',
+      };
+    }
+
+    await db
+      .update(users)
+      .set({
+        instagramUrl: check.data.instagramUrl,
+        tiktokUrl: check.data.tiktokUrl,
+        linkedinUrl: check.data.linkedinUrl,
+        otherSocialUrl: check.data.otherSocialUrl,
+      })
+      .where(eq(users.id, actor.id));
+
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: 'Perbarui Link Media Sosial',
+        module: 'Akun',
+        recordId: actor.id,
+        beforeData: [
+          actor.instagramUrl ? 'IG' : null,
+          actor.tiktokUrl ? 'TikTok' : null,
+          actor.linkedinUrl ? 'LinkedIn' : null,
+          actor.otherSocialUrl ? 'Lainnya' : null,
+        ].filter(Boolean).join(', ') || 'Belum ada tautan',
+        afterData: [
+          check.data.instagramUrl ? 'IG' : null,
+          check.data.tiktokUrl ? 'TikTok' : null,
+          check.data.linkedinUrl ? 'LinkedIn' : null,
+          check.data.otherSocialUrl ? 'Lainnya' : null,
+        ].filter(Boolean).join(', ') || 'Dikosongkan',
+        reason: 'Pembaruan tautan media sosial profil pengguna',
+        result: 'Berhasil',
+      })
+    );
+
+    return {
+      ok: true,
+      socialLinks: check.data,
+      message: 'Tautan media sosial profil Anda berhasil disimpan.',
+    };
+  } catch (error) {
+    console.error('updateUserSocialLinksDb failed:', error);
+    throw new Error('Gagal menyimpan tautan media sosial ke Cloud SQL.', { cause: error });
   }
 }
 
@@ -1833,7 +1891,13 @@ export async function updateStudentCvProfileDb(
 
     await db
       .update(users)
-      .set({ phone: data.phone })
+      .set({
+        phone: data.phone,
+        instagramUrl: data.instagramUrl,
+        tiktokUrl: data.tiktokUrl,
+        linkedinUrl: data.linkedinUrl,
+        otherSocialUrl: data.otherSocialUrl,
+      })
       .where(eq(users.id, actor.id));
 
     await db

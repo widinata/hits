@@ -2464,6 +2464,8 @@ export function buildRoleNotificationItems(params: {
   const collectMissingJournalStudents = (students: Student[]) => {
     const urgent: HighlightedStudentItem[] = [];
     const reminder: HighlightedStudentItem[] = [];
+    const locked: HighlightedStudentItem[] = [];
+    const supervisorDelayed: HighlightedStudentItem[] = [];
     for (const s of students) {
       const activePlc = data.placements.find((p) => p.studentId === s.id && p.status === 'Aktif');
       const lockState = evaluateStudentJournalAndLockoutState({
@@ -2479,6 +2481,33 @@ export function buildRoleNotificationItems(params: {
         currentLocationId: activePlc?.locationId ?? null,
         practiceLocations: data.practiceLocations,
       });
+      if (lockState.attendanceLocked) {
+        locked.push({
+          studentId: s.id,
+          name: s.name,
+          className: s.className,
+          status: 'missing_journal',
+          detail: lockState.previousLocationJournalPending
+            ? `Absen terblokir: jurnal pindah (${lockState.previousLocationName ?? 'lokasi lama'}) belum diisi`
+            : `Absen terblokir: jurnal 5 hari lewat batas 3 hari (${lockState.overdueMissingJournalDays} hari)`,
+        });
+      }
+      if (lockState.overdueUnvalidatedByAdmin || lockState.exceededTeacherValidationDelay) {
+        const delayParts: string[] = [];
+        if (lockState.overdueUnvalidatedByAdmin) {
+          delayParts.push(`Admin > 3 hari (${lockState.overdueUnvalidatedJournalDays} hari)`);
+        }
+        if (lockState.exceededTeacherValidationDelay) {
+          delayParts.push(`Guru tertunda ${lockState.pendingTeacherJournalCount} jurnal (> 3×)`);
+        }
+        supervisorDelayed.push({
+          studentId: s.id,
+          name: s.name,
+          className: s.className,
+          status: 'pending_validation',
+          detail: delayParts.join(' · '),
+        });
+      }
       if (lockState.previousLocationJournalPending) {
         urgent.push({
           studentId: s.id,
@@ -2505,12 +2534,37 @@ export function buildRoleNotificationItems(params: {
         });
       }
     }
-    return { urgent, reminder, all: [...urgent, ...reminder] };
+    return { urgent, reminder, locked, supervisorDelayed, all: [...urgent, ...reminder] };
   };
 
   if (role === 'siswa') {
     const stu = data.students.find((s) => s.userId === userId);
     if (!stu) return items;
+    const stuUser = data.users.find((u) => u.id === userId);
+    if (stuUser) {
+      const cvStatus = evaluateStudentCvCompleteness(stu, stuUser);
+      if (!cvStatus.complete) {
+        const missingList = cvStatus.missingFields.map((f) => f.label).join(', ');
+        items.push({
+          id: 'notif-stu-profile-incomplete',
+          severity: 'high',
+          title: `Identitas & Foto Profil Belum Lengkap (${cvStatus.filledCount}/${cvStatus.totalRequired})`,
+          detail: `Lengkapi: ${missingList}. Akses Lihat Jurnal serta Pratinjau/Unduh CV diblokir hingga seluruh identitas wajib dan foto profil terisi.`,
+          targetTab: 'cv',
+          dueBadge: 'Wajib Lengkapi',
+        });
+      }
+      if (!hasAnySocialLink(stuUser)) {
+        items.push({
+          id: 'notif-stu-social-links',
+          severity: 'info',
+          title: 'Disarankan Mengisi Link Media Sosial',
+          detail: 'Tambahkan tautan Instagram, TikTok, LinkedIn, atau portofolio lainnya pada menu Identitas & CV atau Profil & Kata Sandi untuk memperkuat profil profesional Anda.',
+          targetTab: 'cv',
+          dueBadge: 'Saran Profil',
+        });
+      }
+    }
     const todayAtt = data.attendanceRecords.find(
       (a) => a.studentId === stu.id && a.date === today
     );
@@ -2687,6 +2741,28 @@ export function buildRoleNotificationItems(params: {
       (p) => p.locationId === locId && p.status === 'Menunggu Validasi Admin'
     );
 
+    if (missingJournals.locked.length > 0) {
+      items.push({
+        id: 'notif-ind-att-locked',
+        severity: 'high',
+        title: `${missingJournals.locked.length} Siswa Absensi Terblokir (Jurnal Belum Dibuat > 3 Hari)`,
+        detail: 'Siswa tidak dapat check-in karena jurnal melewati tenggat 3 hari atau pindah lokasi belum dijurnalkan. Buka menu Absen Terblokir untuk tindak lanjut atau buka kunci darurat (maks. 3×).',
+        targetTab: 'terblokir',
+        dueBadge: 'Absen Terblokir',
+        highlightedStudents: missingJournals.locked,
+      });
+    }
+    if (missingJournals.supervisorDelayed.length > 0) {
+      items.push({
+        id: 'notif-ind-jrn-delay3',
+        severity: 'high',
+        title: `${missingJournals.supervisorDelayed.length} Siswa Jurnal Belum Divalidasi > 3 Hari / > 3×`,
+        detail: 'Segera validasi jurnal yang tertunda agar antrean tidak menumpuk di pembimbing dan tidak menghambat rekap praktik siswa.',
+        targetTab: 'terblokir',
+        dueBadge: 'Validasi > 3× / 3 Hari',
+        highlightedStudents: missingJournals.supervisorDelayed,
+      });
+    }
     if (pendingCorr.length > 0) {
       items.push({
         id: 'notif-ind-corr',
@@ -2844,6 +2920,29 @@ export function buildRoleNotificationItems(params: {
         highlightedStudents: noScheduleStudents,
       });
     }
+    const indUser = data.users.find((u) => u.id === userId);
+    if (indUser) {
+      if (!indUser.avatarUrl?.trim()) {
+        items.push({
+          id: 'notif-ind-avatar-missing',
+          severity: 'medium',
+          title: 'Foto Profil Admin Belum Diisi',
+          detail: 'Segera unggah foto profil melalui menu Profil & Kata Sandi agar identitas pembimbing industri tampil profesional.',
+          targetTab: 'dashboard',
+          dueBadge: 'Foto Profil',
+        });
+      }
+      if (!hasAnySocialLink(indUser)) {
+        items.push({
+          id: 'notif-ind-social-links',
+          severity: 'info',
+          title: 'Disarankan Mengisi Link Media Sosial',
+          detail: 'Lengkapi tautan Instagram, TikTok, LinkedIn, atau profil lainnya di menu Profil & Kata Sandi untuk memudahkan kolaborasi industri.',
+          targetTab: 'dashboard',
+          dueBadge: 'Saran Profil',
+        });
+      }
+    }
     return finalize(items);
   }
 
@@ -2898,6 +2997,7 @@ export function buildRoleNotificationItems(params: {
         j.status !== 'Revision Required'
     );
     const delayedStudentsCount = myStudents.filter((s) => {
+      const activePlc = data.placements.find((p) => p.studentId === s.id && p.status === 'Aktif');
       const st = evaluateStudentJournalAndLockoutState({
         studentId: s.id,
         today,
@@ -2905,9 +3005,13 @@ export function buildRoleNotificationItems(params: {
         dailyJournals: data.dailyJournals,
         journalReviews: data.journalReviews,
         leaveRequests: data.leaveRequests,
+        practiceSchedules: data.schedules,
+        placements: data.placements,
         student: s,
+        currentLocationId: activePlc?.locationId ?? null,
+        practiceLocations: data.practiceLocations,
       });
-      return st.pendingTeacherJournalCount >= 3;
+      return st.pendingTeacherJournalCount >= 3 || st.exceededTeacherValidationDelay;
     }).length;
     const myVisits = (data.teacherVisits ?? []).filter(
       (v) => !teacher || v.teacherId === teacher.id || v.teacherUserId === userId
@@ -2933,6 +3037,28 @@ export function buildRoleNotificationItems(params: {
         (r.status === 'Waiting Verification' || r.status === 'Late Submission')
     );
 
+    if (missingJournals.locked.length > 0) {
+      items.push({
+        id: 'notif-guru-att-locked',
+        severity: 'high',
+        title: `${missingJournals.locked.length} Siswa Absensi Terblokir (Jurnal Belum Dibuat > 3 Hari)`,
+        detail: 'Siswa bimbingan tidak dapat absen karena belum membuat jurnal > 3 hari atau pindah lokasi. Buka menu Absen Terblokir untuk membimbing atau buka kunci darurat (maks. 3×).',
+        targetTab: 'terblokir',
+        dueBadge: 'Absen Terblokir',
+        highlightedStudents: missingJournals.locked,
+      });
+    }
+    if (missingJournals.supervisorDelayed.length > 0) {
+      items.push({
+        id: 'notif-guru-jrn-delay3',
+        severity: 'high',
+        title: `${missingJournals.supervisorDelayed.length} Siswa Jurnal Belum Divalidasi > 3 Hari / > 3×`,
+        detail: 'Validasi admin melewati 3 hari atau antrean guru melebihi 3× jurnal. Segera tindak lanjuti pada menu Absen Terblokir & Tunda Jurnal.',
+        targetTab: 'terblokir',
+        dueBadge: 'Validasi > 3× / 3 Hari',
+        highlightedStudents: missingJournals.supervisorDelayed,
+      });
+    }
     if (pendingCorrGuru.length > 0) {
       items.push({
         id: 'notif-guru-corr',
@@ -3116,6 +3242,29 @@ export function buildRoleNotificationItems(params: {
         targetTab: 'jadwal',
       });
     }
+    const guruUser = data.users.find((u) => u.id === userId);
+    if (guruUser) {
+      if (!guruUser.avatarUrl?.trim()) {
+        items.push({
+          id: 'notif-guru-avatar-missing',
+          severity: 'medium',
+          title: 'Foto Profil Guru Belum Diisi',
+          detail: 'Segera unggah foto profil melalui menu Profil & Kata Sandi agar mudah dikenali siswa dan mitra industri.',
+          targetTab: 'dashboard',
+          dueBadge: 'Foto Profil',
+        });
+      }
+      if (!hasAnySocialLink(guruUser)) {
+        items.push({
+          id: 'notif-guru-social-links',
+          severity: 'info',
+          title: 'Disarankan Mengisi Link Media Sosial',
+          detail: 'Tambahkan tautan Instagram, TikTok, LinkedIn, atau media lainnya melalui menu Profil & Kata Sandi untuk jejaring profesional.',
+          targetTab: 'dashboard',
+          dueBadge: 'Saran Profil',
+        });
+      }
+    }
     return finalize(items);
   }
 
@@ -3166,6 +3315,28 @@ export function buildRoleNotificationItems(params: {
     (a) => daysBetweenIsoDates(a.date, today) >= 2
   ).length;
 
+  if (missingJournalsAll.locked.length > 0) {
+    items.push({
+      id: 'notif-sa-att-locked',
+      severity: 'high',
+      title: `${missingJournalsAll.locked.length} Siswa Absensi Terblokir (Jurnal Belum Dibuat > 3 Hari)`,
+      detail: 'Siswa lintas sekolah terkunci absensinya karena jurnal belum dibuat > 3 hari atau pindah lokasi belum dijurnalkan. Kelola dari menu Absen Terblokir (buka kunci maks. 3×).',
+      targetTab: 'terblokir',
+      dueBadge: 'Absen Terblokir',
+      highlightedStudents: missingJournalsAll.locked,
+    });
+  }
+  if (missingJournalsAll.supervisorDelayed.length > 0) {
+    items.push({
+      id: 'notif-sa-jrn-delay3',
+      severity: 'high',
+      title: `${missingJournalsAll.supervisorDelayed.length} Siswa Jurnal Belum Divalidasi > 3 Hari / > 3×`,
+      detail: 'Validasi jurnal oleh Admin/Guru melewati batas 3 hari atau > 3× jurnal. Awasi dan percepat penyelesaian melalui menu Absen Terblokir & Tunda Jurnal.',
+      targetTab: 'terblokir',
+      dueBadge: 'Validasi > 3× / 3 Hari',
+      highlightedStudents: missingJournalsAll.supervisorDelayed,
+    });
+  }
   if (pendingUsers.length > 0) {
     items.push({
       id: 'notif-sa-users',
@@ -3272,6 +3443,30 @@ export function buildRoleNotificationItems(params: {
       targetTab: 'audit',
       dueBadge: 'Audit Hari Ini',
     });
+  }
+
+  const saUser = data.users.find((u) => u.id === userId);
+  if (saUser) {
+    if (!saUser.avatarUrl?.trim()) {
+      items.push({
+        id: 'notif-sa-avatar-missing',
+        severity: 'info',
+        title: 'Foto Profil Akun Belum Diisi',
+        detail: 'Lengkapi foto profil Anda melalui tombol Profil & Kata Sandi.',
+        targetTab: 'dashboard',
+        dueBadge: 'Foto Profil',
+      });
+    }
+    if (!hasAnySocialLink(saUser)) {
+      items.push({
+        id: 'notif-sa-social-links',
+        severity: 'info',
+        title: 'Disarankan Mengisi Link Media Sosial',
+        detail: 'Tambahkan tautan Instagram, TikTok, LinkedIn, atau lainnya pada menu Profil & Kata Sandi.',
+        targetTab: 'dashboard',
+        dueBadge: 'Saran Profil',
+      });
+    }
   }
 
   return finalize(items);
@@ -5428,7 +5623,14 @@ export function isLoginIdentifierEmail(raw: string): boolean {
   return raw.trim().includes('@');
 }
 
-export interface StudentCvProfileInput {
+export interface UserSocialLinksInput {
+  instagramUrl?: string | null;
+  tiktokUrl?: string | null;
+  linkedinUrl?: string | null;
+  otherSocialUrl?: string | null;
+}
+
+export interface StudentCvProfileInput extends UserSocialLinksInput {
   phone: string;
   birthPlace: string;
   birthDate: string;
@@ -5445,6 +5647,78 @@ export interface StudentCvProfileInput {
   hobbies?: string | null;
   heightCm?: number | string | null;
   weightKg?: number | string | null;
+}
+
+export function hasAnySocialLink(
+  user: Partial<Pick<User, 'instagramUrl' | 'tiktokUrl' | 'linkedinUrl' | 'otherSocialUrl'>> | null | undefined
+): boolean {
+  if (!user) return false;
+  return Boolean(
+    user.instagramUrl?.trim() ||
+      user.tiktokUrl?.trim() ||
+      user.linkedinUrl?.trim() ||
+      user.otherSocialUrl?.trim()
+  );
+}
+
+export function sanitizeSocialLinksInput(input: UserSocialLinksInput): {
+  ok: boolean;
+  message?: string;
+  data?: {
+    instagramUrl: string | null;
+    tiktokUrl: string | null;
+    linkedinUrl: string | null;
+    otherSocialUrl: string | null;
+  };
+} {
+  const fields: Array<{
+    key: keyof UserSocialLinksInput;
+    label: string;
+    value: string | null | undefined;
+  }> = [
+    { key: 'instagramUrl', label: 'Instagram', value: input.instagramUrl },
+    { key: 'tiktokUrl', label: 'TikTok', value: input.tiktokUrl },
+    { key: 'linkedinUrl', label: 'LinkedIn', value: input.linkedinUrl },
+    { key: 'otherSocialUrl', label: 'Media Sosial / Tautan Lainnya', value: input.otherSocialUrl },
+  ];
+
+  const out: {
+    instagramUrl: string | null;
+    tiktokUrl: string | null;
+    linkedinUrl: string | null;
+    otherSocialUrl: string | null;
+  } = {
+    instagramUrl: null,
+    tiktokUrl: null,
+    linkedinUrl: null,
+    otherSocialUrl: null,
+  };
+
+  for (const field of fields) {
+    const raw = typeof field.value === 'string' ? field.value.trim() : '';
+    if (!raw) {
+      out[field.key] = null;
+      continue;
+    }
+    if (raw.length > 300) {
+      return {
+        ok: false,
+        message: `Tautan ${field.label} terlalu panjang (maksimal 300 karakter).`,
+      };
+    }
+    const urlCheck = sanitizeExternalHttpUrl(raw);
+    if (!urlCheck.valid || !urlCheck.normalized) {
+      return {
+        ok: false,
+        message:
+          urlCheck.error ||
+          `Tautan ${field.label} tidak valid. Gunakan format URL lengkap yang diawali https:// (contoh: https://instagram.com/namaanda).`,
+      };
+    }
+    out[field.key] = urlCheck.normalized;
+  }
+
+  return { ok: true, data: out };
 }
 
 export interface StudentCvCompletenessResult {
@@ -5484,9 +5758,10 @@ const isValidIsoBirthDate = (raw: string | null | undefined): boolean => {
 
 export function evaluateStudentCvCompleteness(
   student: Partial<Student> | null | undefined,
-  user?: Pick<User, 'phone'> | null
+  user?: Pick<User, 'phone'> & { avatarUrl?: string | null } | null
 ): StudentCvCompletenessResult {
   const checks: Array<{ key: string; label: string; ok: boolean }> = [
+    { key: 'avatarUrl', label: 'Foto Profil Formal', ok: Boolean(user?.avatarUrl?.trim()) },
     { key: 'phone', label: 'No. HP / WhatsApp Siswa', ok: countDigits(user?.phone) >= 8 },
     { key: 'birthPlace', label: 'Tempat Lahir', ok: Boolean(student?.birthPlace?.trim()) },
     { key: 'birthDate', label: 'Tanggal Lahir', ok: isValidIsoBirthDate(student?.birthDate) },
@@ -5542,6 +5817,10 @@ export function sanitizeStudentCvProfileInput(input: StudentCvProfileInput): {
     hobbies: string | null;
     heightCm: number | null;
     weightKg: number | null;
+    instagramUrl: string | null;
+    tiktokUrl: string | null;
+    linkedinUrl: string | null;
+    otherSocialUrl: string | null;
   };
 } {
   const phone = String(input.phone ?? '').trim().slice(0, 30);
@@ -5614,6 +5893,14 @@ export function sanitizeStudentCvProfileInput(input: StudentCvProfileInput): {
     weightKg = Math.round(parsedW);
   }
 
+  const socialSanitized = sanitizeSocialLinksInput(input);
+  if (!socialSanitized.ok || !socialSanitized.data) {
+    return {
+      ok: false,
+      message: socialSanitized.message || 'Tautan media sosial tidak valid.',
+    };
+  }
+
   return {
     ok: true,
     data: {
@@ -5633,6 +5920,7 @@ export function sanitizeStudentCvProfileInput(input: StudentCvProfileInput): {
       hobbies,
       heightCm,
       weightKg,
+      ...socialSanitized.data,
     },
   };
 }

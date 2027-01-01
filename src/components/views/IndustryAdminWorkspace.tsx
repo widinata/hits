@@ -21,6 +21,7 @@ import {
   QrCode,
   RefreshCw,
   Search,
+  ShieldAlert,
   Trash2,
 } from 'lucide-react';
 import { useAppStore } from '../../context/AppStore';
@@ -28,6 +29,7 @@ import { HOSPITALITY_TASK_ROLE_PRESETS } from '../../data/seedData';
 import {
   addDaysIso,
   buildJournalPeriodAttendanceRows,
+  buildRecordEditHistoryMap,
   calculateAttendanceSummary,
   computeCompetencyAverages,
   deriveCheckOutStatusForRecord,
@@ -61,8 +63,13 @@ import { LayoutShell, type NavDestination } from '../LayoutShell';
 import { AttendanceJournalChartsPanel } from '../shared/AttendanceJournalChartsPanel';
 import { ConfirmDialog, type ConfirmTone } from '../shared/ConfirmDialog';
 import { EmptyState } from '../shared/EmptyState';
+import { AttendanceEditBadge, EDITED_ATTENDANCE_ROW_CLASS } from '../shared/AttendanceEditBadge';
 import { AttendanceRecapPanel } from '../shared/AttendanceRecapPanel';
 import { AttendanceSelfieProofBadge } from '../shared/AttendanceSelfieProofBadge';
+import {
+  BlockedAttendancePanel,
+  countBlockedAndDelayedStudents,
+} from '../shared/BlockedAttendancePanel';
 import { JournalFiveDayAttendanceTable } from '../shared/JournalFiveDayAttendanceTable';
 import { JournalRecapPanel } from '../shared/JournalRecapPanel';
 import {
@@ -245,6 +252,37 @@ export const IndustryAdminWorkspace: React.FC = () => {
         .filter((r) => localStudentIds.has(r.studentId))
         .sort((a, b) => b.submittedAt.localeCompare(a.submittedAt)),
     [db.leaveRequests, localStudentIds]
+  );
+
+  const attEditHistoryMap = useMemo(
+    () => buildRecordEditHistoryMap(db.activityLogs, ['Absensi', 'Validasi']),
+    [db.activityLogs]
+  );
+
+  const terblokirBadgeCount = useMemo(
+    () =>
+      countBlockedAndDelayedStudents({
+        students: localStudents,
+        placements: db.placements,
+        practiceLocations: db.practiceLocations,
+        attendanceRecords: db.attendanceRecords,
+        dailyJournals: db.dailyJournals,
+        journalReviews: db.journalReviews,
+        leaveRequests: db.leaveRequests,
+        schedules: db.schedules,
+        today,
+      }),
+    [
+      db.attendanceRecords,
+      db.dailyJournals,
+      db.journalReviews,
+      db.leaveRequests,
+      db.placements,
+      db.practiceLocations,
+      db.schedules,
+      localStudents,
+      today,
+    ]
   );
 
   // Validation + 1-5 Evaluation Modal State
@@ -591,6 +629,14 @@ export const IndustryAdminWorkspace: React.FC = () => {
       badgeCount: localLeaveRequests.filter(
         (r) => r.status === 'Waiting Verification' || r.status === 'Late Submission'
       ).length,
+      group: 'Operasional Harian',
+    },
+    {
+      id: 'terblokir',
+      label: 'Absen Terblokir',
+      shortLabel: 'Blokir',
+      icon: ShieldAlert,
+      badgeCount: terblokirBadgeCount,
       group: 'Operasional Harian',
     },
     { id: 'jadwal', label: 'Jadwal & Shift', shortLabel: 'Jadwal', icon: Calendar, group: 'Jadwal & Shift' },
@@ -1325,8 +1371,13 @@ export const IndustryAdminWorkspace: React.FC = () => {
                           );
                           const outStatus = deriveCheckOutStatusForRecord(att);
                           const effectiveStatus = getEffectiveAttendanceStatus(att, today);
+                          const editLogs = attEditHistoryMap.get(att.id) ?? [];
+                          const isEdited = editLogs.length > 0;
                           return (
-                            <tr key={att.id} className="hover:bg-slate-50">
+                            <tr
+                              key={att.id}
+                              className={isEdited ? EDITED_ATTENDANCE_ROW_CLASS : 'hover:bg-slate-50'}
+                            >
                               <td className="py-3 px-3 text-center font-mono tabular-nums text-xs text-slate-500">
                                 {idx + 1}
                               </td>
@@ -1379,7 +1430,10 @@ export const IndustryAdminWorkspace: React.FC = () => {
                                 </div>
                               </td>
                               <td className="py-3 px-4">
-                                <StatusLabel value={att.validationStatus} />
+                                <div className="space-y-1">
+                                  <StatusLabel value={att.validationStatus} />
+                                  <AttendanceEditBadge logs={editLogs} compact />
+                                </div>
                               </td>
                               <td className="py-3 px-4 text-right whitespace-nowrap">
                                 <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
@@ -1596,6 +1650,27 @@ export const IndustryAdminWorkspace: React.FC = () => {
             onFeedback={setFeedback}
           />
         </div>
+      )}
+
+      {/* 2B. ABSEN TERBLOKIR & TUNDA JURNAL */}
+      {activeTab === 'terblokir' && (
+        <BlockedAttendancePanel
+          students={localStudents}
+          placements={db.placements}
+          practiceLocations={db.practiceLocations}
+          teachers={db.teachers}
+          attendanceRecords={db.attendanceRecords}
+          dailyJournals={db.dailyJournals}
+          journalReviews={db.journalReviews}
+          leaveRequests={db.leaveRequests}
+          schedules={db.schedules}
+          today={today}
+          isReadOnlyArchive={isReadOnlyArchive}
+          roleLabel="Admin Tempat Praktik"
+          onUnlock={(studentId, reason) => unlockStudentJournalLock(studentId, reason)}
+          onNavigateToJournal={() => setActiveTab('jurnal')}
+          onFeedback={setFeedback}
+        />
       )}
 
       {/* 3. JURNAL SISWA */}

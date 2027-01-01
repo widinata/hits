@@ -16,6 +16,7 @@ import type {
   NamedSupervisorReminder,
   ParsedMonthlyScheduleRow,
   StudentCvProfileInput,
+  UserSocialLinksInput,
 } from '../domain/rules';
 import type {
   AccountStatus,
@@ -396,6 +397,7 @@ interface AppContextValue {
     summaryLines: string[];
   }) => Promise<ActionResult>;
   updateProfileAvatar: (avatarUrl: string | null) => Promise<ActionResult>;
+  updateUserSocialLinks: (input: UserSocialLinksInput) => Promise<ActionResult>;
   changeOwnPassword: (input: {
     currentPassword: string;
     newPassword: string;
@@ -1440,6 +1442,9 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
   const updateProfileAvatar: AppContextValue['updateProfileAvatar'] = (avatarUrl) =>
     apiAction('/api/actions/profile/avatar', 'PATCH', { avatarUrl });
 
+  const updateUserSocialLinks: AppContextValue['updateUserSocialLinks'] = (input) =>
+    apiAction('/api/actions/profile/social-links', 'PATCH', input);
+
   const changeOwnPassword: AppContextValue['changeOwnPassword'] = (input) =>
     apiAction('/api/actions/profile/password', 'PATCH', input);
 
@@ -1655,6 +1660,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
         recordAcademicYearBackup,
         sendEmailNotificationDigest,
         updateProfileAvatar,
+        updateUserSocialLinks,
         changeOwnPassword,
         updateStudentCvProfile,
         resetDemoDatabase,

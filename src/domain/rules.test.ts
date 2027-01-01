@@ -61,6 +61,7 @@ import {
   getEffectiveAttendanceStatus,
   getNextAdminKeyCode,
   hasAdminValidatedJournal,
+  hasAnySocialLink,
   hasTeacherValidatedJournal,
   isCanonicalAdminKeyCode,
   isLoginIdentifierEmail,
@@ -68,6 +69,7 @@ import {
   isMatrixScheduleRows,
   normalizeBulkDivisionAssignments,
   normalizeEditableTaskRole,
+  sanitizeSocialLinksInput,
   sanitizeStudentCvProfileInput,
   normalizeHHmmInput,
   normalizeStudentNik,
@@ -2383,10 +2385,11 @@ test('isLoginIdentifierEmail and Student CV completeness/sanitization rules work
   assert.equal(isLoginIdentifierEmail('siswa@smkn1kubutambahan.sch.id'), true);
   assert.equal(isLoginIdentifierEmail('20241099'), false);
 
-  const emptyStatus = evaluateStudentCvCompleteness({}, { phone: '-' });
+  const emptyStatus = evaluateStudentCvCompleteness({}, { phone: '-', avatarUrl: '' });
   assert.equal(emptyStatus.complete, false);
   assert.equal(emptyStatus.percentage, 0);
-  assert.ok(emptyStatus.missingFields.length === 11);
+  assert.equal(emptyStatus.missingFields.length, 12);
+  assert.ok(emptyStatus.missingFields.some((f) => f.key === 'avatarUrl'));
 
   const badInput = sanitizeStudentCvProfileInput({
     phone: '123',
@@ -2442,11 +2445,21 @@ test('isLoginIdentifierEmail and Student CV completeness/sanitization rules work
   assert.equal(validInput.data.phone, '081234567899');
   assert.equal(validInput.data.heightCm, 170);
 
+  const withoutAvatarStatus = evaluateStudentCvCompleteness(
+    {
+      ...validInput.data,
+    },
+    { phone: validInput.data.phone, avatarUrl: null }
+  );
+  assert.equal(withoutAvatarStatus.complete, false);
+  assert.equal(withoutAvatarStatus.missingFields.length, 1);
+  assert.equal(withoutAvatarStatus.missingFields[0].key, 'avatarUrl');
+
   const fullStatus = evaluateStudentCvCompleteness(
     {
       ...validInput.data,
     },
-    { phone: validInput.data.phone }
+    { phone: validInput.data.phone, avatarUrl: 'data:image/jpeg;base64,/9j/4AAQSkZJRg==' }
   );
   assert.equal(fullStatus.complete, true);
   assert.equal(fullStatus.percentage, 100);
@@ -3103,5 +3116,217 @@ test('buildRoleNotificationItems promotes pending corrections and leave/sick req
   assert.notEqual(sigBefore, sigAfter);
 });
 
+test('buildRoleNotificationItems emits high-urgency Absen Terblokir and Tunda Validasi Jurnal > 3x notifications targeting terblokir tab', () => {
+  const mkAtt = (id: string, studentId: string, date: string): AttendanceRecord =>
+    ({
+      id,
+      studentId,
+      placementId: `plc-${studentId}`,
+      locationId: 'loc-1',
+      date,
+      shiftName: 'Pagi',
+      taskRole: 'Housekeeping',
+      attendanceType: 'normal',
+      checkInTime: '08:00',
+      checkOutTime: '16:00',
+      distanceMeters: 20,
+      checkInAccuracyMeters: 10,
+      qrVerified: true,
+      checkInStatus: 'Hadir',
+      validationStatus: 'Menunggu validasi',
+    }) as unknown as AttendanceRecord;
 
+  // stu-lock: 5 practice days ending 2026-12-05, NO journal submitted, today 2026-12-10 (>3 days overdue) -> attendanceLocked
+  const lockAtts = [1, 2, 3, 4, 5].map((d) =>
+    mkAtt(`att-l-${d}`, 'stu-lock', `2026-12-0${d}`)
+  );
+  // stu-delay: 20 practice days, 4 submitted journals reviewed by admin, NOT reviewed by guru (>3x) -> supervisorDelay
+  const delayAtts = Array.from({ length: 20 }, (_, i) =>
+    mkAtt(`att-d-${i + 1}`, 'stu-delay', `2026-12-${String(i + 1).padStart(2, '0')}`)
+  );
+  const delayJournals: DailyJournal[] = [1, 2, 3, 4].map(
+    (n) =>
+      ({
+        id: `jrn-d-${n}`,
+        studentId: 'stu-delay',
+        placementId: 'plc-stu-delay',
+        locationId: 'loc-1',
+        date: `2026-12-${String(n * 5).padStart(2, '0')}`,
+        status: 'Reviewed by Admin',
+      }) as DailyJournal
+  );
+  const delayReviews: JournalReview[] = [1, 2, 3, 4].map((n) => ({
+    id: `rev-d-${n}`,
+    journalId: `jrn-d-${n}`,
+    reviewerUserId: 'u-adm',
+    reviewerName: 'Admin Hotel',
+    reviewerRole: 'admin_industri',
+    comment: 'Bagus',
+    starRating: 5,
+    verdict: 'Reviewed',
+    createdAt: '2026-12-20T10:00:00',
+  }));
 
+  const data = {
+    students: [
+      { id: 'stu-lock', userId: 'u-sl', name: 'Made Terblokir', nis: '1001', className: 'XII PH 1', teacherId: 'tch-1' } as any,
+      { id: 'stu-delay', userId: 'u-sd', name: 'Kadek Tertunda', nis: '1002', className: 'XII PH 1', teacherId: 'tch-1' } as any,
+    ],
+    teachers: [{ id: 'tch-1', userId: 'u-tch', name: 'Guru 1', nip: '1', department: 'PH', phone: '081' }],
+    practiceAdmins: [{ id: 'adm-1', userId: 'u-adm', locationId: 'loc-1', name: 'Admin 1', position: 'HRD' }],
+    practiceLocations: [{ id: 'loc-1', name: 'Hotel Uji' } as any],
+    locationShifts: [],
+    placements: [
+      { id: 'plc-stu-lock', studentId: 'stu-lock', locationId: 'loc-1', teacherId: 'tch-1', status: 'Aktif', startDate: '2026-12-01', endDate: '2027-03-01' } as any,
+      { id: 'plc-stu-delay', studentId: 'stu-delay', locationId: 'loc-1', teacherId: 'tch-1', status: 'Aktif', startDate: '2026-12-01', endDate: '2027-03-01' } as any,
+    ],
+    schedules: [],
+    attendanceRecords: [...lockAtts, ...delayAtts],
+    attendanceValidations: [],
+    dailyJournals: delayJournals,
+    journalReviews: delayReviews,
+    attendanceCorrections: [],
+    leaveRequests: [],
+    teacherVisits: [],
+    warnings: [],
+    activityLogs: [],
+    loginLogs: [],
+    users: [],
+    settings: {
+      schoolName: 'SMKN 1 Kubutambahan',
+      academicYear: '2026/2027',
+      checkInGraceMinutes: 15,
+      defaultRadiusMeters: 150,
+      countLateAsPresent: true,
+      excludeExcusedFromDenominator: true,
+    } as any,
+  };
+
+  const cases: Array<{ role: 'admin_industri' | 'guru' | 'super_admin'; userId: string; lockedId: string; delayId: string }> = [
+    { role: 'admin_industri', userId: 'u-adm', lockedId: 'notif-ind-att-locked', delayId: 'notif-ind-jrn-delay3' },
+    { role: 'guru', userId: 'u-tch', lockedId: 'notif-guru-att-locked', delayId: 'notif-guru-jrn-delay3' },
+    { role: 'super_admin', userId: 'u-sa', lockedId: 'notif-sa-att-locked', delayId: 'notif-sa-jrn-delay3' },
+  ];
+
+  for (const c of cases) {
+    const notifs = buildRoleNotificationItems({
+      role: c.role,
+      userId: c.userId,
+      today: '2026-12-21',
+      data,
+    });
+    const locked = notifs.find((n) => n.id === c.lockedId);
+    assert.ok(locked, `Expected ${c.lockedId} for ${c.role}`);
+    assert.equal(locked.severity, 'high');
+    assert.equal(locked.targetTab, 'terblokir');
+    assert.ok(locked.highlightedStudents?.some((s) => s.name === 'Made Terblokir'));
+
+    const delayed = notifs.find((n) => n.id === c.delayId);
+    assert.ok(delayed, `Expected ${c.delayId} for ${c.role}`);
+    assert.equal(delayed.severity, 'high');
+    assert.equal(delayed.targetTab, 'terblokir');
+    assert.ok(delayed.highlightedStudents?.some((s) => s.name === 'Kadek Tertunda'));
+  }
+});
+
+test('sanitizeSocialLinksInput, hasAnySocialLink, and avatar/social reminders work for all roles', () => {
+  assert.equal(hasAnySocialLink({}), false);
+  assert.equal(hasAnySocialLink({ instagramUrl: '   ' }), false);
+  assert.equal(hasAnySocialLink({ linkedinUrl: 'https://linkedin.com/in/budi' }), true);
+
+  const emptyValid = sanitizeSocialLinksInput({
+    instagramUrl: ' ',
+    tiktokUrl: '',
+    linkedinUrl: null,
+    otherSocialUrl: undefined,
+  });
+  assert.equal(emptyValid.ok, true);
+  assert.equal(emptyValid.data?.instagramUrl, null);
+  assert.equal(emptyValid.data?.tiktokUrl, null);
+  assert.equal(emptyValid.data?.linkedinUrl, null);
+  assert.equal(emptyValid.data?.otherSocialUrl, null);
+
+  const normalizedValid = sanitizeSocialLinksInput({
+    instagramUrl: ' https://instagram.com/siswa.hits ',
+    tiktokUrl: 'https://www.tiktok.com/@siswa.hits',
+    linkedinUrl: 'https://linkedin.com/in/siswa-hits',
+    otherSocialUrl: 'https://portofolio.example.com',
+  });
+  assert.equal(normalizedValid.ok, true);
+  assert.equal(normalizedValid.data?.instagramUrl, 'https://instagram.com/siswa.hits');
+  assert.equal(normalizedValid.data?.tiktokUrl, 'https://www.tiktok.com/@siswa.hits');
+  assert.equal(normalizedValid.data?.linkedinUrl, 'https://linkedin.com/in/siswa-hits');
+  assert.equal(normalizedValid.data?.otherSocialUrl, 'https://portofolio.example.com/');
+
+  const rejected = sanitizeSocialLinksInput({
+    instagramUrl: 'javascript:alert(1)',
+  });
+  assert.equal(rejected.ok, false);
+
+  const baseSettings = {
+    schoolName: 'SMKN 1 Kubutambahan',
+    academicYear: '2026/2027',
+    checkInGraceMinutes: 15,
+    defaultRadiusMeters: 150,
+    countLateAsPresent: true,
+    excludeExcusedFromDenominator: true,
+  } as any;
+
+  const baseData = {
+    students: [
+      { id: 'stu-1', userId: 'u-stu', name: 'Putu Siswa', nis: '2024001', className: 'XII PH 1', teacherId: 'tch-1' } as any,
+    ],
+    teachers: [{ id: 'tch-1', userId: 'u-tch', name: 'Guru 1', nip: '1', department: 'PH', phone: '081' }],
+    practiceAdmins: [{ id: 'adm-1', userId: 'u-adm', locationId: 'loc-1', name: 'Admin 1', position: 'HRD' }],
+    practiceLocations: [{ id: 'loc-1', name: 'Hotel Uji' } as any],
+    locationShifts: [],
+    placements: [],
+    schedules: [],
+    attendanceRecords: [],
+    attendanceValidations: [],
+    dailyJournals: [],
+    journalReviews: [],
+    attendanceCorrections: [],
+    leaveRequests: [],
+    teacherVisits: [],
+    warnings: [],
+    activityLogs: [],
+    loginLogs: [],
+    users: [
+      { id: 'u-stu', role: 'siswa', phone: '-', avatarUrl: null, instagramUrl: null } as any,
+      { id: 'u-adm', role: 'admin_industri', phone: '081', avatarUrl: '', tiktokUrl: '' } as any,
+      { id: 'u-tch', role: 'guru', phone: '081', avatarUrl: null } as any,
+      { id: 'u-sa', role: 'super_admin', phone: '081', avatarUrl: null } as any,
+    ],
+    settings: baseSettings,
+  };
+
+  const stuNotifs = buildRoleNotificationItems({ role: 'siswa', userId: 'u-stu', today: '2026-12-21', data: baseData });
+  assert.ok(stuNotifs.some((n) => n.id === 'notif-stu-profile-incomplete' && n.severity === 'high' && n.targetTab === 'cv'));
+  assert.ok(stuNotifs.some((n) => n.id === 'notif-stu-social-links' && n.severity === 'info' && n.targetTab === 'cv'));
+
+  const indNotifs = buildRoleNotificationItems({ role: 'admin_industri', userId: 'u-adm', today: '2026-12-21', data: baseData });
+  assert.ok(indNotifs.some((n) => n.id === 'notif-ind-avatar-missing' && n.severity === 'medium'));
+  assert.ok(indNotifs.some((n) => n.id === 'notif-ind-social-links' && n.severity === 'info'));
+
+  const guruNotifs = buildRoleNotificationItems({ role: 'guru', userId: 'u-tch', today: '2026-12-21', data: baseData });
+  assert.ok(guruNotifs.some((n) => n.id === 'notif-guru-avatar-missing' && n.severity === 'medium'));
+  assert.ok(guruNotifs.some((n) => n.id === 'notif-guru-social-links' && n.severity === 'info'));
+
+  const saNotifs = buildRoleNotificationItems({ role: 'super_admin', userId: 'u-sa', today: '2026-12-21', data: baseData });
+  assert.ok(saNotifs.some((n) => n.id === 'notif-sa-avatar-missing' && n.severity === 'info'));
+  assert.ok(saNotifs.some((n) => n.id === 'notif-sa-social-links' && n.severity === 'info'));
+
+  // Filled avatar & social link should clear those reminders for admin_industri
+  const filledData = {
+    ...baseData,
+    users: baseData.users.map((u) =>
+      u.id === 'u-adm'
+        ? { ...u, avatarUrl: 'data:image/jpeg;base64,abc', instagramUrl: 'https://instagram.com/hotel' }
+        : u
+    ),
+  };
+  const indFilledNotifs = buildRoleNotificationItems({ role: 'admin_industri', userId: 'u-adm', today: '2026-12-21', data: filledData });
+  assert.ok(!indFilledNotifs.some((n) => n.id === 'notif-ind-avatar-missing'));
+  assert.ok(!indFilledNotifs.some((n) => n.id === 'notif-ind-social-links'));
+});

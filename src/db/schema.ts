@@ -27,6 +27,10 @@ export const users = pgTable(
     otpVerified: boolean('otp_verified').notNull().default(false),
     mustChangePassword: boolean('must_change_password').notNull().default(false),
     avatarUrl: text('avatar_url'),
+    instagramUrl: text('instagram_url'),
+    tiktokUrl: text('tiktok_url'),
+    linkedinUrl: text('linkedin_url'),
+    otherSocialUrl: text('other_social_url'),
     createdAt: text('created_at').notNull(),
   },
   (table) => [uniqueIndex('users_nik_unique').on(table.nik)]
