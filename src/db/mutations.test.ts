@@ -279,6 +279,10 @@ test('runtimeSchemaSync defines idempotent migrations for all v1.3 tables and co
   }
   for (const col of [
     'users.avatar_url',
+    'users.instagram_url',
+    'users.tiktok_url',
+    'users.linkedin_url',
+    'users.other_social_url',
     'placements.assigned_division',
     'system_settings.active_archive_id',
     'journal_reviews.star_rating',
@@ -310,6 +314,39 @@ test('runtimeSchemaSync defines idempotent migrations for all v1.3 tables and co
     'students.last_journal_unlock_by',
   ]) {
     assert.ok(colKeys.has(col), `Missing required column spec: ${col}`);
+  }
+
+  // Ensure EVERY table and column defined in src/db/schema.ts is covered by runtimeSchemaSync.ts
+  const schemaMod = await import('./schema.ts');
+  const { getTableConfig } = await import('drizzle-orm/pg-core');
+  const syncColsByTable = new Map<string, Set<string>>();
+  for (const t of REQUIRED_TABLES) {
+    const cols = new Set<string>();
+    for (const line of t.ddl.split('\n')) {
+      const m = line.trim().match(/^([a-z_]+)\s+(text|integer|boolean|double precision|jsonb)/);
+      if (m) cols.add(m[1]);
+    }
+    syncColsByTable.set(t.table, cols);
+  }
+  for (const c of REQUIRED_COLUMNS) {
+    if (!syncColsByTable.has(c.table)) syncColsByTable.set(c.table, new Set());
+    syncColsByTable.get(c.table)!.add(c.column);
+  }
+  for (const val of Object.values(schemaMod)) {
+    let cfg: ReturnType<typeof getTableConfig> | null = null;
+    try {
+      cfg = getTableConfig(val as any);
+    } catch {
+      cfg = null;
+    }
+    if (!cfg) continue;
+    const synced = syncColsByTable.get(cfg.name) ?? new Set<string>();
+    for (const col of cfg.columns) {
+      assert.ok(
+        synced.has(col.name),
+        `Schema column ${cfg.name}.${col.name} is missing from runtimeSchemaSync.ts`
+      );
+    }
   }
 
   const siswa = makeActor('siswa');

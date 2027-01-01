@@ -68,6 +68,10 @@ export const requireAuth = async (
         otpVerified: dbUser.otpVerified,
         mustChangePassword: Boolean(dbUser.mustChangePassword),
         avatarUrl: dbUser.avatarUrl ?? null,
+        instagramUrl: dbUser.instagramUrl ?? null,
+        tiktokUrl: dbUser.tiktokUrl ?? null,
+        linkedinUrl: dbUser.linkedinUrl ?? null,
+        otherSocialUrl: dbUser.otherSocialUrl ?? null,
         createdAt: dbUser.createdAt,
       };
       return next();
@@ -118,6 +122,10 @@ export const requireAuth = async (
       otpVerified: dbUser.otpVerified,
       mustChangePassword: Boolean(dbUser.mustChangePassword),
       avatarUrl: dbUser.avatarUrl ?? null,
+      instagramUrl: dbUser.instagramUrl ?? null,
+      tiktokUrl: dbUser.tiktokUrl ?? null,
+      linkedinUrl: dbUser.linkedinUrl ?? null,
+      otherSocialUrl: dbUser.otherSocialUrl ?? null,
       createdAt: dbUser.createdAt,
     };
     return next();

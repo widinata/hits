@@ -520,6 +520,10 @@ function isTransientConnectionError(error) {
     message
   );
 }
+function isMissingColumnError(error) {
+  const { code, message } = extractPgErrorInfo(error);
+  return code === "42703" || code === "42P01" || /column\s+"[^"]+"\s+of\s+relation/i.test(message) || /column\s+[^\s]+\s+does\s+not\s+exist/i.test(message) || /relation\s+"[^"]+"\s+does\s+not\s+exist/i.test(message);
+}
 function diagnoseDatabaseError(error) {
   const cfg = getDatabaseConfigSummary();
   if (!cfg.configured) {
@@ -4066,6 +4070,10 @@ var init_runtimeSchemaSync = __esm({
       otp_verified boolean NOT NULL DEFAULT false,
       must_change_password boolean NOT NULL DEFAULT false,
       avatar_url text,
+      instagram_url text,
+      tiktok_url text,
+      linkedin_url text,
+      other_social_url text,
       created_at text NOT NULL DEFAULT ''
     )`
       },
@@ -4476,6 +4484,26 @@ var init_runtimeSchemaSync = __esm({
         table: "users",
         column: "avatar_url",
         ddl: `ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_url text`
+      },
+      {
+        table: "users",
+        column: "instagram_url",
+        ddl: `ALTER TABLE users ADD COLUMN IF NOT EXISTS instagram_url text`
+      },
+      {
+        table: "users",
+        column: "tiktok_url",
+        ddl: `ALTER TABLE users ADD COLUMN IF NOT EXISTS tiktok_url text`
+      },
+      {
+        table: "users",
+        column: "linkedin_url",
+        ddl: `ALTER TABLE users ADD COLUMN IF NOT EXISTS linkedin_url text`
+      },
+      {
+        table: "users",
+        column: "other_social_url",
+        ddl: `ALTER TABLE users ADD COLUMN IF NOT EXISTS other_social_url text`
       },
       {
         table: "users",
@@ -4968,9 +4996,23 @@ async function resetAllToSeedData(actor) {
     throw new Error("Failed to reset database.", { cause: error });
   }
 }
+async function withSchemaRetry(operation) {
+  try {
+    return await withDbRetry(operation);
+  } catch (error) {
+    if (!isMissingColumnError(error)) {
+      throw error;
+    }
+    console.warn("[schema-sync] Skema kolom tertinggal (42703/42P01); mencoba sinkronisasi ulang otomatis.");
+    seedPromise = null;
+    resetRuntimeSchemaSyncCache();
+    await ensureRuntimeSchemaSynced();
+    return await withDbRetry(operation);
+  }
+}
 async function findUserRecordByEmail(email) {
   try {
-    return await withDbRetry(async () => {
+    return await withSchemaRetry(async () => {
       await ensureSeededIfEmpty();
       const rows = await db.select().from(users).where(eq(users.email, email.trim().toLowerCase())).limit(1);
       return rows[0] ?? null;
@@ -4982,7 +5024,7 @@ async function findUserRecordByEmail(email) {
 }
 async function findUserRecordByEmailOrNis(identifier) {
   try {
-    return await withDbRetry(async () => {
+    return await withSchemaRetry(async () => {
       await ensureSeededIfEmpty();
       const raw = identifier.trim();
       if (!raw) return null;
@@ -5013,7 +5055,7 @@ async function markUserMustChangePassword(userId, required) {
 }
 async function findUserRecordById(id) {
   try {
-    return await withDbRetry(async () => {
+    return await withSchemaRetry(async () => {
       await ensureSeededIfEmpty();
       const rows = await db.select().from(users).where(eq(users.id, id)).limit(1);
       return rows[0] ?? null;
@@ -5025,7 +5067,7 @@ async function findUserRecordById(id) {
 }
 async function getOrCreateFirebaseUser(input) {
   try {
-    return await withDbRetry(async () => {
+    return await withSchemaRetry(async () => {
       await ensureSeededIfEmpty();
       const normalizedEmail = input.email.trim().toLowerCase();
       const byUid = await db.select().from(users).where(eq(users.uid, input.uid)).limit(1);
@@ -10739,20 +10781,220 @@ var init_rateLimit = __esm({
 });
 
 // src/lib/firebase-admin.ts
-async function verifyFirebaseIdToken(token) {
-  const [{ getApp, getApps, initializeApp }, { getAuth }] = await Promise.all([
-    import("firebase-admin/app"),
-    import("firebase-admin/auth")
-  ]);
-  const projectId = process.env.FIREBASE_PROJECT_ID?.trim() || firebase_applet_config_default.projectId;
-  const app = getApps().length ? getApp() : initializeApp({
-    projectId
-  });
-  return getAuth(app).verifyIdToken(token);
+import crypto3 from "node:crypto";
+function createVerifyError(code, message) {
+  const err = new Error(message);
+  err.code = code;
+  return err;
 }
+function decodeBase64UrlJson(segment, label) {
+  try {
+    const raw = Buffer.from(segment, "base64url").toString("utf8");
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new Error("not an object");
+    }
+    return parsed;
+  } catch {
+    throw createVerifyError(
+      "auth/argument-error",
+      `Format ${label} token login Google tidak valid.`
+    );
+  }
+}
+function parseMaxAgeSeconds(cacheControl) {
+  if (!cacheControl) return 3600;
+  const match = /max-age=(\d+)/i.exec(cacheControl);
+  if (!match) return 3600;
+  const parsed = Number.parseInt(match[1], 10);
+  if (!Number.isFinite(parsed) || parsed <= 0) return 300;
+  return Math.min(parsed, 86400);
+}
+async function fetchGooglePublicCerts(forceRefresh = false) {
+  const nowMs = Date.now();
+  if (!forceRefresh && certCache && certCache.expiresAtMs > nowMs) {
+    return certCache.certs;
+  }
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), CERT_FETCH_TIMEOUT_MS);
+  try {
+    const response = await fetch(GOOGLE_SECURE_TOKEN_CERTS_URL, {
+      method: "GET",
+      signal: controller.signal,
+      headers: { Accept: "application/json" }
+    });
+    if (!response.ok) {
+      throw createVerifyError(
+        "auth/network-request-failed",
+        `Gagal mengambil sertifikat publik Google (HTTP ${response.status}).`
+      );
+    }
+    const json = await response.json();
+    if (!json || typeof json !== "object" || Array.isArray(json)) {
+      throw createVerifyError(
+        "auth/network-request-failed",
+        "Format sertifikat publik Google tidak valid."
+      );
+    }
+    const certs = {};
+    for (const [kid, pem] of Object.entries(json)) {
+      if (typeof pem === "string" && pem.includes("BEGIN CERTIFICATE")) {
+        certs[kid] = pem;
+      }
+    }
+    if (Object.keys(certs).length === 0) {
+      throw createVerifyError(
+        "auth/network-request-failed",
+        "Daftar sertifikat publik Google kosong."
+      );
+    }
+    const maxAgeSec = parseMaxAgeSeconds(response.headers.get("cache-control"));
+    certCache = {
+      certs,
+      expiresAtMs: nowMs + maxAgeSec * 1e3
+    };
+    return certs;
+  } catch (err) {
+    if (err?.code === "auth/network-request-failed") {
+      throw err;
+    }
+    throw createVerifyError(
+      "auth/network-request-failed",
+      `Tidak dapat menghubungi layanan sertifikat Google: ${err?.message || "fetch failed"}`
+    );
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+async function verifyFirebaseIdTokenWithOptions(token, options = {}) {
+  const trimmed = String(token || "").trim();
+  const parts = trimmed.split(".");
+  if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) {
+    throw createVerifyError(
+      "auth/argument-error",
+      "Decoding Firebase ID token failed: token harus berupa JWT 3 bagian."
+    );
+  }
+  const [headerB64, payloadB64, sigB64] = parts;
+  const header = decodeBase64UrlJson(
+    headerB64,
+    "header"
+  );
+  const payload = decodeBase64UrlJson(payloadB64, "payload");
+  if (header.alg !== "RS256") {
+    throw createVerifyError(
+      "auth/argument-error",
+      `Algoritma token login Google tidak didukung (${String(header.alg)}).`
+    );
+  }
+  const kid = typeof header.kid === "string" ? header.kid.trim() : "";
+  if (!kid) {
+    throw createVerifyError(
+      "auth/argument-error",
+      'Token login Google tidak memiliki claim "kid".'
+    );
+  }
+  const expectedProjectId = (options.projectId?.trim() || process.env.FIREBASE_PROJECT_ID?.trim() || firebase_applet_config_default.projectId).trim();
+  const expectedIssuer = `https://securetoken.google.com/${expectedProjectId}`;
+  if (payload.aud !== expectedProjectId) {
+    throw createVerifyError(
+      "auth/argument-error",
+      `Firebase ID token has incorrect "aud" (audience) claim. Expected "${expectedProjectId}".`
+    );
+  }
+  if (payload.iss !== expectedIssuer) {
+    throw createVerifyError(
+      "auth/argument-error",
+      `Firebase ID token has incorrect "iss" (issuer) claim. Expected "${expectedIssuer}".`
+    );
+  }
+  const sub = typeof payload.sub === "string" ? payload.sub.trim() : "";
+  if (!sub || sub.length > 128) {
+    throw createVerifyError(
+      "auth/argument-error",
+      'Firebase ID token has invalid "sub" (subject) claim.'
+    );
+  }
+  const nowSec = typeof options.nowSeconds === "number" ? options.nowSeconds : Math.floor(Date.now() / 1e3);
+  const exp = typeof payload.exp === "number" ? payload.exp : Number.NaN;
+  const iat = typeof payload.iat === "number" ? payload.iat : Number.NaN;
+  if (!Number.isFinite(exp) || exp <= nowSec - EXP_CLOCK_SKEW_SECONDS) {
+    throw createVerifyError(
+      "auth/id-token-expired",
+      "Firebase ID token has expired."
+    );
+  }
+  if (!Number.isFinite(iat) || iat > nowSec + MAX_CLOCK_SKEW_SECONDS) {
+    throw createVerifyError(
+      "auth/token-time-invalid",
+      "Waktu terbit token login Google (iat) tidak sesuai dengan jam server."
+    );
+  }
+  if (typeof payload.auth_time === "number" && payload.auth_time > nowSec + MAX_CLOCK_SKEW_SECONDS) {
+    throw createVerifyError(
+      "auth/token-time-invalid",
+      "Waktu autentikasi token login Google (auth_time) tidak sesuai dengan jam server."
+    );
+  }
+  const loadCerts = options.getCerts ?? fetchGooglePublicCerts;
+  let certs = await loadCerts(false);
+  let certPem = certs[kid];
+  if (!certPem) {
+    certs = await loadCerts(true);
+    certPem = certs[kid];
+  }
+  if (!certPem) {
+    throw createVerifyError(
+      "auth/unknown-kid",
+      'Firebase ID token has "kid" claim which does not correspond to a known public key.'
+    );
+  }
+  let sigBytes;
+  try {
+    sigBytes = Buffer.from(sigB64, "base64url");
+  } catch {
+    throw createVerifyError(
+      "auth/invalid-id-token",
+      "Format tanda tangan token login Google tidak valid."
+    );
+  }
+  const verifier = crypto3.createVerify("RSA-SHA256");
+  verifier.update(`${headerB64}.${payloadB64}`, "utf8");
+  verifier.end();
+  const isValid = verifier.verify(certPem, sigBytes);
+  if (!isValid) {
+    throw createVerifyError(
+      "auth/invalid-id-token",
+      "Tanda tangan kriptografi token login Google tidak valid."
+    );
+  }
+  return {
+    ...payload,
+    uid: sub,
+    sub,
+    aud: expectedProjectId,
+    iss: expectedIssuer,
+    iat,
+    exp,
+    auth_time: typeof payload.auth_time === "number" ? payload.auth_time : void 0,
+    email: typeof payload.email === "string" ? payload.email : void 0,
+    email_verified: typeof payload.email_verified === "boolean" ? payload.email_verified : void 0,
+    name: typeof payload.name === "string" ? payload.name : void 0,
+    picture: typeof payload.picture === "string" ? payload.picture : void 0
+  };
+}
+async function verifyFirebaseIdToken(token) {
+  return verifyFirebaseIdTokenWithOptions(token);
+}
+var GOOGLE_SECURE_TOKEN_CERTS_URL, MAX_CLOCK_SKEW_SECONDS, EXP_CLOCK_SKEW_SECONDS, CERT_FETCH_TIMEOUT_MS, certCache;
 var init_firebase_admin = __esm({
   "src/lib/firebase-admin.ts"() {
     init_firebase_applet_config();
+    GOOGLE_SECURE_TOKEN_CERTS_URL = "https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com";
+    MAX_CLOCK_SKEW_SECONDS = 300;
+    EXP_CLOCK_SKEW_SECONDS = 60;
+    CERT_FETCH_TIMEOUT_MS = 8e3;
+    certCache = null;
   }
 });
 
@@ -10764,10 +11006,19 @@ function mapFirebaseAdminVerifyError(error) {
   if (code === "auth/id-token-expired" || /expired/i.test(msg)) {
     return "Token login Google sudah kedaluwarsa. Silakan klik Masuk dengan Google kembali.";
   }
+  if (code === "auth/token-time-invalid" || /waktu terbit|auth_time/i.test(msg)) {
+    return "Waktu perangkat atau server tidak sinkron saat memverifikasi token Google. Pastikan tanggal & jam otomatis aktif lalu coba lagi.";
+  }
+  if (code === "auth/unknown-kid" || /known public key/i.test(msg)) {
+    return "Sertifikat kunci token login Google tidak cocok atau sudah kedaluwarsa. Silakan klik Masuk dengan Google kembali.";
+  }
+  if (code === "auth/invalid-id-token" || /tanda tangan kriptografi/i.test(msg)) {
+    return "Tanda tangan token login Google tidak valid. Silakan ulangi proses Masuk dengan Google.";
+  }
   if (code === "auth/argument-error" || /incorrect "aud"/i.test(msg) || /audience/i.test(msg) || /issuer/i.test(msg)) {
     return "Token login Google tidak cocok dengan konfigurasi proyek Firebase server. Pastikan konfigurasi Firebase client dan server sama.";
   }
-  if (/ENOTFOUND|ECONNREFUSED|ETIMEDOUT|fetch failed|certificate/i.test(msg)) {
+  if (code === "auth/network-request-failed" || /ENOTFOUND|ECONNREFUSED|ETIMEDOUT|fetch failed|certificate/i.test(msg)) {
     return "Server tidak dapat menghubungi layanan verifikasi sertifikat Google saat ini. Silakan coba lagi sebentar lagi.";
   }
   return "Verifikasi token login Google gagal di server. Silakan coba lagi.";
@@ -10828,6 +11079,10 @@ var init_auth = __esm({
             otpVerified: dbUser.otpVerified,
             mustChangePassword: Boolean(dbUser.mustChangePassword),
             avatarUrl: dbUser.avatarUrl ?? null,
+            instagramUrl: dbUser.instagramUrl ?? null,
+            tiktokUrl: dbUser.tiktokUrl ?? null,
+            linkedinUrl: dbUser.linkedinUrl ?? null,
+            otherSocialUrl: dbUser.otherSocialUrl ?? null,
             createdAt: dbUser.createdAt
           };
           return next();
@@ -10869,6 +11124,10 @@ var init_auth = __esm({
           otpVerified: dbUser.otpVerified,
           mustChangePassword: Boolean(dbUser.mustChangePassword),
           avatarUrl: dbUser.avatarUrl ?? null,
+          instagramUrl: dbUser.instagramUrl ?? null,
+          tiktokUrl: dbUser.tiktokUrl ?? null,
+          linkedinUrl: dbUser.linkedinUrl ?? null,
+          otherSocialUrl: dbUser.otherSocialUrl ?? null,
           createdAt: dbUser.createdAt
         };
         return next();

@@ -30,6 +30,10 @@ export const REQUIRED_TABLES: readonly TableMigrationSpec[] = [
       otp_verified boolean NOT NULL DEFAULT false,
       must_change_password boolean NOT NULL DEFAULT false,
       avatar_url text,
+      instagram_url text,
+      tiktok_url text,
+      linkedin_url text,
+      other_social_url text,
       created_at text NOT NULL DEFAULT ''
     )`,
   },
@@ -441,6 +445,26 @@ export const REQUIRED_COLUMNS: readonly ColumnMigrationSpec[] = [
     table: 'users',
     column: 'avatar_url',
     ddl: `ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_url text`,
+  },
+  {
+    table: 'users',
+    column: 'instagram_url',
+    ddl: `ALTER TABLE users ADD COLUMN IF NOT EXISTS instagram_url text`,
+  },
+  {
+    table: 'users',
+    column: 'tiktok_url',
+    ddl: `ALTER TABLE users ADD COLUMN IF NOT EXISTS tiktok_url text`,
+  },
+  {
+    table: 'users',
+    column: 'linkedin_url',
+    ddl: `ALTER TABLE users ADD COLUMN IF NOT EXISTS linkedin_url text`,
+  },
+  {
+    table: 'users',
+    column: 'other_social_url',
+    ddl: `ALTER TABLE users ADD COLUMN IF NOT EXISTS other_social_url text`,
   },
   {
     table: 'users',

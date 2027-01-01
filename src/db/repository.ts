@@ -41,6 +41,7 @@ import { hashPassword, verifyPassword } from '../lib/security.ts';
 import {
   db,
   diagnoseDatabaseError,
+  isMissingColumnError,
   resetDatabasePool,
   withDbRetry,
 } from './index.ts';
@@ -371,9 +372,24 @@ export async function resetAllToSeedData(actor?: {
   }
 }
 
+async function withSchemaRetry<T>(operation: () => Promise<T>): Promise<T> {
+  try {
+    return await withDbRetry(operation);
+  } catch (error) {
+    if (!isMissingColumnError(error)) {
+      throw error;
+    }
+    console.warn('[schema-sync] Skema kolom tertinggal (42703/42P01); mencoba sinkronisasi ulang otomatis.');
+    seedPromise = null;
+    resetRuntimeSchemaSyncCache();
+    await ensureRuntimeSchemaSynced();
+    return await withDbRetry(operation);
+  }
+}
+
 export async function findUserRecordByEmail(email: string) {
   try {
-    return await withDbRetry(async () => {
+    return await withSchemaRetry(async () => {
       await ensureSeededIfEmpty();
       const rows = await db
         .select()
@@ -390,7 +406,7 @@ export async function findUserRecordByEmail(email: string) {
 
 export async function findUserRecordByEmailOrNis(identifier: string) {
   try {
-    return await withDbRetry(async () => {
+    return await withSchemaRetry(async () => {
       await ensureSeededIfEmpty();
       const raw = identifier.trim();
       if (!raw) return null;
@@ -449,7 +465,7 @@ export async function markUserMustChangePassword(userId: string, required: boole
 
 export async function findUserRecordById(id: string) {
   try {
-    return await withDbRetry(async () => {
+    return await withSchemaRetry(async () => {
       await ensureSeededIfEmpty();
       const rows = await db.select().from(users).where(eq(users.id, id)).limit(1);
       return rows[0] ?? null;
@@ -466,7 +482,7 @@ export async function getOrCreateFirebaseUser(input: {
   name?: string | null;
 }): Promise<typeof users.$inferSelect> {
   try {
-    return await withDbRetry(async () => {
+    return await withSchemaRetry(async () => {
       await ensureSeededIfEmpty();
       const normalizedEmail = input.email.trim().toLowerCase();
 

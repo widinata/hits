@@ -92,6 +92,17 @@ export function isTransientConnectionError(error: unknown): boolean {
   );
 }
 
+export function isMissingColumnError(error: unknown): boolean {
+  const { code, message } = extractPgErrorInfo(error);
+  return (
+    code === '42703' ||
+    code === '42P01' ||
+    /column\s+"[^"]+"\s+of\s+relation/i.test(message) ||
+    /column\s+[^\s]+\s+does\s+not\s+exist/i.test(message) ||
+    /relation\s+"[^"]+"\s+does\s+not\s+exist/i.test(message)
+  );
+}
+
 export function diagnoseDatabaseError(error: unknown): string {
   const cfg = getDatabaseConfigSummary();
   if (!cfg.configured) {

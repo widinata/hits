@@ -57,6 +57,15 @@ export function mapFirebaseAdminVerifyError(error: unknown): string {
   if (code === 'auth/id-token-expired' || /expired/i.test(msg)) {
     return 'Token login Google sudah kedaluwarsa. Silakan klik Masuk dengan Google kembali.';
   }
+  if (code === 'auth/token-time-invalid' || /waktu terbit|auth_time/i.test(msg)) {
+    return 'Waktu perangkat atau server tidak sinkron saat memverifikasi token Google. Pastikan tanggal & jam otomatis aktif lalu coba lagi.';
+  }
+  if (code === 'auth/unknown-kid' || /known public key/i.test(msg)) {
+    return 'Sertifikat kunci token login Google tidak cocok atau sudah kedaluwarsa. Silakan klik Masuk dengan Google kembali.';
+  }
+  if (code === 'auth/invalid-id-token' || /tanda tangan kriptografi/i.test(msg)) {
+    return 'Tanda tangan token login Google tidak valid. Silakan ulangi proses Masuk dengan Google.';
+  }
   if (
     code === 'auth/argument-error' ||
     /incorrect "aud"/i.test(msg) ||
@@ -66,6 +75,7 @@ export function mapFirebaseAdminVerifyError(error: unknown): string {
     return 'Token login Google tidak cocok dengan konfigurasi proyek Firebase server. Pastikan konfigurasi Firebase client dan server sama.';
   }
   if (
+    code === 'auth/network-request-failed' ||
     /ENOTFOUND|ECONNREFUSED|ETIMEDOUT|fetch failed|certificate/i.test(msg)
   ) {
     return 'Server tidak dapat menghubungi layanan verifikasi sertifikat Google saat ini. Silakan coba lagi sebentar lagi.';
