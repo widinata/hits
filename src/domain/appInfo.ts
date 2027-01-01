@@ -193,6 +193,7 @@ export const APP_CHANGELOG: AppChangelogEntry[] = [
       'Menambahkan counting rasio Jurnal & Absen berformat dibuat/val.admin/val.guru/seharusnya (contoh: 4/3/2/6 = 4 dibuat, 3 validasi admin, 2 validasi guru, dari 6 seharusnya) di panel notifikasi & pop-up urgen lengkap dengan rincian Per Siswa, Per Guru, Per Admin, dan Per Tempat Praktik.',
       'Menambahkan rekomendasi tautan media sosial (Instagram, TikTok, LinkedIn, lainnya) bagi semua peran, pengingat Foto Profil, serta pemblokiran menu Lihat Jurnal & Pratinjau/Unduh CV bagi siswa yang belum melengkapi identitas wajib.',
       'Menambahkan menu khusus Absen Terblokir (jurnal belum dibuat/divalidasi >3x) dan penanda warna ungu lembut beserta keterangan perubahan pada baris absensi yang diubah oleh Admin.',
+      'Menambahkan fitur Hapus Jadwal (satuan maupun masal per bulan/rentang tanggal dengan alasan wajib & absensi tetap aman) serta hak Validasi Super Admin atas nama Admin Industri atau Guru dengan catatan kepentingan yang tampil pada tampilan jurnal, cetak/rekap, CSV, Excel, dan PDF.',
       'Memperbaiki error kolom database (42703) lewat sinkronisasi skema otomatis serta memulihkan verifikasi token Masuk dengan Google berbasis kriptografi bawaan Node.js (RS256) agar stabil di Vercel.',
       'Menyempurnakan Tentang Aplikasi (versi, tanggal update, profil tim pengembang HITS dari data guru, riwayat khusus Super Admin), warna notifikasi burgundy lembut, serta seluruh Tutorial, Diagram Alir & QnA v1.5.',
     ],

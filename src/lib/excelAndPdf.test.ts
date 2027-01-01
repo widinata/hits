@@ -672,9 +672,45 @@ test('journal recap Excel export uses Indonesian status labels and includes Admi
   });
 
   assert.equal(sheets[0].name, 'Rekap Jurnal');
-  assert.equal(sheets[0].headers[16], 'Riwayat Perubahan (Asli → Baru)');
-  assert.equal(sheets[0].rows[0][15], 'Disetujui Admin (Menunggu Guru)');
-  assert.match(String(sheets[0].rows[0][16]), /Asli \[.*Check-in Tamu.*\] → Baru \[.*Check-in Tamu VIP.*\]/);
+  assert.equal(sheets[0].headers[15], 'Validator & Catatan Kepentingan');
+  assert.equal(sheets[0].headers[17], 'Riwayat Perubahan (Asli → Baru)');
+  assert.match(String(sheets[0].rows[0][15]), /Budi Santoso \(Admin Industri\)/);
+  assert.equal(sheets[0].rows[0][16], 'Disetujui Admin (Menunggu Guru)');
+  assert.match(String(sheets[0].rows[0][17]), /Asli \[.*Check-in Tamu.*\] → Baru \[.*Check-in Tamu VIP.*\]/);
+
+  // Verify Super Admin override attribution and interest note appear in Excel export
+  const saSheets = buildJournalRecapExcelSheets({
+    title: 'Rekap Jurnal SA',
+    periodLabel: 'Bulanan (2026-12)',
+    filterSummary: 'Semua',
+    printedDate: '1 Januari 2027',
+    signPlaceDate: 'Kubutambahan, 1 Januari 2027',
+    signatories,
+    journals,
+    reviews: [
+      {
+        id: 'r-sa',
+        journalId: 'j-1',
+        reviewerUserId: 'usr-sa',
+        reviewerName: 'I Kadek Wihendradinata [Super Admin]',
+        reviewerRole: 'admin_industri',
+        comment: '[Kepentingan Super Admin: Admin hotel berhalangan] Sudah diperiksa',
+        starRating: 4,
+        verdict: 'Reviewed',
+        createdAt: '2027-01-01T08:00:00Z',
+      },
+    ],
+    students,
+    teachers,
+    practiceAdmins: admins,
+    locations,
+    placements,
+  });
+  assert.match(
+    String(saSheets[0].rows[0][15]),
+    /Super Admin a\.n\. Admin Industri.*Kepentingan: Admin hotel berhalangan/
+  );
+
   const flatFooter = (sheets[0].footerRows ?? []).flat().map(String).join(' | ');
   assert.match(flatFooter, /Admin Tempat Praktik/);
   assert.match(flatFooter, /Guru Pembimbing/);

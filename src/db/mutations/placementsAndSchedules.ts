@@ -25,6 +25,7 @@ import type {
 import { db } from '../index.ts';
 import { insertActivityLog } from '../repository.ts';
 import {
+  attendanceRecords,
   locationShifts,
   placements,
   practiceAdmins,
@@ -34,6 +35,7 @@ import {
   teachers,
 } from '../schema.ts';
 import {
+  assertCanManageStudentRecord,
   buildAuditEntry,
   nowIso,
   resolveStudentSupervisorsForReminder,
@@ -1228,6 +1230,257 @@ export async function updateDailyScheduleDb(
   } catch (error) {
     console.error('updateDailyScheduleDb failed:', error);
     throw new Error('Gagal memperbarui jadwal harian.', { cause: error });
+  }
+}
+
+export async function deleteDailyScheduleDb(
+  actor: User,
+  scheduleId: string,
+  reason: string
+): Promise<MutationResult> {
+  try {
+    if (!['admin_industri', 'guru', 'super_admin'].includes(actor.role)) {
+      return {
+        ok: false,
+        message: 'Hanya Admin Tempat Praktik, Guru, atau Super Admin yang dapat menghapus jadwal shift.',
+      };
+    }
+
+    const cleanReason = reason.trim();
+    if (cleanReason.length < 5) {
+      return {
+        ok: false,
+        message: 'Alasan penghapusan jadwal wajib diisi minimal 5 karakter.',
+      };
+    }
+
+    const [target] = await db
+      .select()
+      .from(schedules)
+      .where(eq(schedules.id, scheduleId))
+      .limit(1);
+    if (!target) {
+      return { ok: false, message: 'Jadwal harian tidak ditemukan.' };
+    }
+
+    const [plc] = await db
+      .select()
+      .from(placements)
+      .where(eq(placements.id, target.placementId))
+      .limit(1);
+
+    const authCheck = await assertCanManageStudentRecord(
+      actor,
+      target.studentId,
+      plc?.locationId
+    );
+    if (!authCheck.ok) return authCheck;
+
+    const [stu] = await db
+      .select()
+      .from(students)
+      .where(eq(students.id, target.studentId))
+      .limit(1);
+
+    const [existingAtt] = await db
+      .select({ id: attendanceRecords.id })
+      .from(attendanceRecords)
+      .where(
+        and(
+          eq(attendanceRecords.studentId, target.studentId),
+          eq(attendanceRecords.date, target.date)
+        )
+      )
+      .limit(1);
+
+    await db.delete(schedules).where(eq(schedules.id, target.id));
+
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: `Hapus Jadwal Harian (${stu?.name ?? target.studentId})`,
+        module: 'Jadwal',
+        recordId: target.id,
+        beforeData: `${stu?.name ?? target.studentId} (${target.date}): ${target.isHoliday ? 'Libur' : `${target.shiftName} ${target.startTime}-${target.endTime}`}`,
+        afterData: existingAtt ? 'Jadwal dihapus (data absensi tetap tersimpan)' : 'Jadwal dihapus permanen',
+        reason: cleanReason,
+        result: 'Berhasil',
+        isFlagged: true,
+        flagLabel: 'Hapus Jadwal',
+      })
+    );
+
+    return {
+      ok: true,
+      message: existingAtt
+        ? `Jadwal ${stu?.name ?? 'siswa'} tanggal ${target.date} berhasil dihapus. Catatan absensi yang sudah ada tetap aman tersimpan.`
+        : `Jadwal ${stu?.name ?? 'siswa'} tanggal ${target.date} berhasil dihapus.`,
+    };
+  } catch (error) {
+    console.error('deleteDailyScheduleDb failed:', error);
+    throw new Error('Gagal menghapus jadwal harian.', { cause: error });
+  }
+}
+
+export async function deleteSchedulesBulkDb(
+  actor: User,
+  input: {
+    month?: string;
+    studentId?: string;
+    locationId?: string;
+    startDate?: string;
+    endDate?: string;
+    reason: string;
+  }
+): Promise<MutationResult> {
+  try {
+    if (!['admin_industri', 'guru', 'super_admin'].includes(actor.role)) {
+      return {
+        ok: false,
+        message: 'Hanya Admin Tempat Praktik, Guru, atau Super Admin yang dapat menghapus jadwal.',
+      };
+    }
+
+    const cleanReason = (input.reason ?? '').trim();
+    if (cleanReason.length < 5) {
+      return {
+        ok: false,
+        message: 'Alasan penghapusan jadwal wajib diisi minimal 5 karakter.',
+      };
+    }
+
+    const cleanMonth = (input.month ?? '').trim();
+    const cleanStart = (input.startDate ?? '').trim();
+    const cleanEnd = (input.endDate ?? '').trim();
+    const hasMonth = /^\d{4}-\d{2}$/.test(cleanMonth);
+    const hasRange = /^\d{4}-\d{2}-\d{2}$/.test(cleanStart) && /^\d{4}-\d{2}-\d{2}$/.test(cleanEnd);
+
+    if (!hasMonth && !hasRange) {
+      return {
+        ok: false,
+        message: 'Pilih bulan (YYYY-MM) atau rentang tanggal yang valid untuk menghapus jadwal.',
+      };
+    }
+    if (hasRange && cleanStart > cleanEnd) {
+      return {
+        ok: false,
+        message: 'Tanggal mulai tidak boleh melebihi tanggal akhir.',
+      };
+    }
+
+    const [allSchedules, allStudents, allPlacements] = await Promise.all([
+      db.select().from(schedules),
+      db.select().from(students),
+      db.select().from(placements),
+    ]);
+
+    const plcById = new Map(allPlacements.map((p) => [p.id, p]));
+    const stuById = new Map(allStudents.map((s) => [s.id, s]));
+
+    let allowedLocationId: string | null = null;
+    let allowedTeacherId: string | null = null;
+
+    if (actor.role === 'admin_industri') {
+      const [padm] = await db
+        .select()
+        .from(practiceAdmins)
+        .where(eq(practiceAdmins.userId, actor.id))
+        .limit(1);
+      if (!padm) {
+        return { ok: false, message: 'Profil Admin Tempat Praktik tidak ditemukan.' };
+      }
+      allowedLocationId = padm.locationId;
+    } else if (actor.role === 'guru') {
+      const [tch] = await db
+        .select()
+        .from(teachers)
+        .where(eq(teachers.userId, actor.id))
+        .limit(1);
+      if (!tch) {
+        return { ok: false, message: 'Profil Guru Pembimbing tidak ditemukan.' };
+      }
+      allowedTeacherId = tch.id;
+    }
+
+    const cleanStudentId = input.studentId && input.studentId !== 'all' ? input.studentId.trim() : '';
+    const cleanLocationId =
+      input.locationId && input.locationId !== 'all' ? input.locationId.trim() : '';
+
+    const targets = allSchedules.filter((sch) => {
+      if (hasRange) {
+        if (sch.date < cleanStart || sch.date > cleanEnd) return false;
+      } else if (!sch.date.startsWith(`${cleanMonth}-`)) {
+        return false;
+      }
+      if (cleanStudentId && sch.studentId !== cleanStudentId) return false;
+      const plc = plcById.get(sch.placementId);
+      const stu = stuById.get(sch.studentId);
+      if (cleanLocationId && plc?.locationId !== cleanLocationId) return false;
+      if (allowedLocationId && plc?.locationId !== allowedLocationId) return false;
+      if (
+        allowedTeacherId &&
+        stu?.teacherId !== allowedTeacherId &&
+        plc?.teacherId !== allowedTeacherId
+      ) {
+        return false;
+      }
+      return true;
+    });
+
+    if (targets.length === 0) {
+      return {
+        ok: false,
+        message: 'Tidak ada jadwal yang cocok dengan filter dan cakupan akses Anda.',
+      };
+    }
+
+    const targetIds = targets.map((t) => t.id);
+    await db.transaction(async (tx) => {
+      for (let i = 0; i < targetIds.length; i += 100) {
+        await tx.delete(schedules).where(inArray(schedules.id, targetIds.slice(i, i + 100)));
+      }
+    });
+
+    const studentIds = Array.from(new Set(targets.map((t) => t.studentId)));
+    const allAtt = await db
+      .select({ studentId: attendanceRecords.studentId, date: attendanceRecords.date })
+      .from(attendanceRecords)
+      .where(inArray(attendanceRecords.studentId, studentIds));
+    const attKeys = new Set(allAtt.map((a) => `${a.studentId}::${a.date}`));
+    const withAttendanceCount = targets.filter((t) => attKeys.has(`${t.studentId}::${t.date}`)).length;
+
+    const periodDesc = hasRange ? `${cleanStart} s.d. ${cleanEnd}` : `Bulan ${cleanMonth}`;
+    const targetStuLabel = cleanStudentId
+      ? stuById.get(cleanStudentId)?.name ?? cleanStudentId
+      : `${studentIds.length} siswa`;
+
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: `Hapus Jadwal Masal (${targets.length} entri)`,
+        module: 'Jadwal',
+        recordId: hasRange ? `${cleanStart}_${cleanEnd}` : cleanMonth,
+        beforeData: `${targets.length} jadwal (${periodDesc} · ${targetStuLabel})`,
+        afterData: withAttendanceCount > 0
+          ? `Dihapus (${withAttendanceCount} hari tetap menyimpan catatan absensi)`
+          : 'Dihapus permanen',
+        reason: cleanReason,
+        result: 'Berhasil',
+        isFlagged: true,
+        flagLabel: 'Hapus Jadwal Masal',
+      })
+    );
+
+    return {
+      ok: true,
+      count: targets.length,
+      message: `Berhasil menghapus ${targets.length} jadwal (${periodDesc} · ${targetStuLabel}).${
+        withAttendanceCount > 0
+          ? ` ${withAttendanceCount} catatan absensi yang sudah ada tetap aman tersimpan.`
+          : ''
+      }`,
+    };
+  } catch (error) {
+    console.error('deleteSchedulesBulkDb failed:', error);
+    throw new Error('Gagal menghapus jadwal secara masal.', { cause: error });
   }
 }
 

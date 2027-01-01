@@ -2975,6 +2975,21 @@ function swapScheduleShifts(schedules2, scheduleIdA, scheduleIdB) {
     return item;
   });
 }
+function formatSuperAdminValidatorName(name) {
+  const clean = name.trim();
+  if (!clean) return `Super Admin ${SUPER_ADMIN_VALIDATOR_SUFFIX}`;
+  if (clean.includes(SUPER_ADMIN_VALIDATOR_SUFFIX)) return clean;
+  return `${clean} ${SUPER_ADMIN_VALIDATOR_SUFFIX}`;
+}
+function formatSuperAdminInterestNote(baseComment, interestNote) {
+  const cleanBase = baseComment.trim().replace(INTEREST_NOTE_REGEX, "").trim();
+  const cleanInterest = (interestNote ?? "").trim();
+  if (!cleanInterest) return cleanBase;
+  return `[Kepentingan Super Admin: ${cleanInterest}]${cleanBase ? ` ${cleanBase}` : ""}`;
+}
+function formatAttendanceInterestNote(baseNotes, interestNote) {
+  return formatSuperAdminInterestNote(baseNotes, interestNote);
+}
 function daysBetweenIsoDates(fromIso, toIso) {
   const fromMs = Date.parse(`${fromIso.slice(0, 10)}T00:00:00Z`);
   const toMs = Date.parse(`${toIso.slice(0, 10)}T00:00:00Z`);
@@ -3803,7 +3818,7 @@ function sanitizeStudentCvProfileInput(input) {
     }
   };
 }
-var MAX_ATTENDANCE_RADIUS_METERS, DAILY_ATTENDANCE_MIN_MINUTES, DAILY_ATTENDANCE_MAX_MINUTES, MAX_JOURNAL_UNLOCK_COUNT, WARNING_TRANSITIONS, DEFAULT_TEMP_PASSWORD, STUDENT_CLASS_LEVELS, STUDENT_MAJOR_GROUPS, INDONESIAN_MONTHS, STUDENT_GENDER_OPTIONS, cleanOptionalText, countDigits, isValidIsoBirthDate;
+var MAX_ATTENDANCE_RADIUS_METERS, DAILY_ATTENDANCE_MIN_MINUTES, DAILY_ATTENDANCE_MAX_MINUTES, MAX_JOURNAL_UNLOCK_COUNT, WARNING_TRANSITIONS, DEFAULT_TEMP_PASSWORD, STUDENT_CLASS_LEVELS, STUDENT_MAJOR_GROUPS, SUPER_ADMIN_VALIDATOR_SUFFIX, INTEREST_NOTE_REGEX, INDONESIAN_MONTHS, STUDENT_GENDER_OPTIONS, cleanOptionalText, countDigits, isValidIsoBirthDate;
 var init_rules = __esm({
   "src/domain/rules.ts"() {
     init_appInfo();
@@ -3831,6 +3846,8 @@ var init_rules = __esm({
       "P7",
       "P8"
     ];
+    SUPER_ADMIN_VALIDATOR_SUFFIX = "[Super Admin]";
+    INTEREST_NOTE_REGEX = /^\s*\[Kepentingan Super Admin:\s*([^\]]+)\]\s*/i;
     INDONESIAN_MONTHS = [
       "Januari",
       "Februari",
@@ -6391,16 +6408,19 @@ async function validateAttendanceAndEvaluateDb(actor, input) {
       await db.update(placements).set({ assignedDivision: effectiveTaskRole }).where(eq3(placements.id, att.placementId));
       syncedDivision = true;
     }
+    const isSuperAdmin = actor.role === "super_admin";
+    const cleanInterestNote = (input.interestNote ?? "").trim();
+    const storedNotes = isSuperAdmin && cleanInterestNote ? formatAttendanceInterestNote(input.notes.trim(), cleanInterestNote) : input.notes.trim();
     const valPayload = {
       id: valId,
       attendanceId: att.id,
-      validatorId: padm?.id ?? actor.id,
+      validatorId: padm?.id ?? (isSuperAdmin ? formatSuperAdminValidatorName(actor.name) : actor.id),
       checkInVerdict: input.checkInVerdict,
       checkOutVerdict: input.checkOutVerdict,
       finalAttendanceStatus: input.finalAttendanceStatus,
       activityAlignment: input.activityAlignment,
       scores: input.scores,
-      notes: input.notes.trim(),
+      notes: storedNotes,
       followUpFlag: input.followUpFlag,
       validatedAt: nowIso()
     };
@@ -6411,16 +6431,18 @@ async function validateAttendanceAndEvaluateDb(actor, input) {
     }
     await insertActivityLog(
       buildAuditEntry(actor, {
-        action: taskRoleEdited ? "Validasi & Koreksi Peran Tugas Industri" : "Validasi & Penilaian Industri",
+        action: isSuperAdmin ? "Validasi & Penilaian Industri oleh Super Admin" : taskRoleEdited ? "Validasi & Koreksi Peran Tugas Industri" : "Validasi & Penilaian Industri",
         module: "Validasi",
         recordId: att.id,
         beforeData: `Status: ${att.attendanceStatus} (${att.validationStatus}) \xB7 Peran: ${att.taskRole}`,
-        afterData: `Status: ${input.finalAttendanceStatus} (${nextValidationStatus}) \xB7 Peran: ${effectiveTaskRole}${syncedDivision ? " (Divisi penempatan diperbarui)" : ""} \xB7 Skor rata-rata ${Math.round(
+        afterData: `Status: ${input.finalAttendanceStatus} (${nextValidationStatus}) \xB7 Peran: ${effectiveTaskRole}${syncedDivision ? " (Divisi penempatan diperbarui)" : ""}${isSuperAdmin ? ` \xB7 Validator: ${formatSuperAdminValidatorName(actor.name)}` : ""}${cleanInterestNote ? ` \xB7 Kepentingan: ${cleanInterestNote}` : ""} \xB7 Skor rata-rata ${Math.round(
           (input.scores.sikap + input.scores.disiplin + input.scores.keterampilan + input.scores.inisiatif) / 4 * 10
         ) / 10}/5`,
-        reason: input.notes.trim() || "Validasi harian mentor tempat praktik",
+        reason: storedNotes || "Validasi harian mentor tempat praktik",
         result: "Berhasil",
-        approvalId: valId
+        approvalId: valId,
+        isFlagged: isSuperAdmin ? true : void 0,
+        flagLabel: isSuperAdmin ? "Validasi Super Admin" : void 0
       })
     );
     const feedbackParts = ["Validasi absensi dan evaluasi berhasil disimpan"];
@@ -6454,13 +6476,17 @@ async function validateAttendanceByTeacherDb(actor, input) {
     const authCheck = await assertCanManageStudentRecord(actor, att.studentId, att.locationId);
     if (!authCheck.ok) return authCheck;
     const [tch] = await db.select().from(teachers).where(eq3(teachers.userId, actor.id)).limit(1);
+    const isSuperAdmin = actor.role === "super_admin";
     const cleanNotes = (input.notes ?? "").trim();
+    const cleanInterestNote = (input.interestNote ?? "").trim();
+    const storedTeacherNotes = isSuperAdmin && cleanInterestNote ? formatAttendanceInterestNote(cleanNotes, cleanInterestNote) : cleanNotes;
+    const storedTeacherValidatorName = isSuperAdmin ? formatSuperAdminValidatorName(tch?.name ?? actor.name) : tch?.name ?? actor.name;
     const verdict = input.verdict === "Ditolak" ? "Ditolak" : input.verdict === "Perlu Pembinaan" ? "Perlu Pembinaan" : "Valid";
     await db.update(attendanceValidations).set({
       teacherValidatorId: tch?.id ?? actor.id,
-      teacherValidatorName: tch?.name ?? actor.name,
+      teacherValidatorName: storedTeacherValidatorName,
       teacherVerdict: verdict,
-      teacherNotes: cleanNotes || null,
+      teacherNotes: storedTeacherNotes || null,
       teacherValidatedAt: nowIso()
     }).where(eq3(attendanceValidations.id, existingVal.id));
     const nextAttValStatus = verdict === "Ditolak" ? "Ditolak" : verdict === "Perlu Pembinaan" ? "Menunggu tindak lanjut guru" : att.validationStatus === "Menunggu tindak lanjut guru" ? "Valid" : att.validationStatus;
@@ -6469,16 +6495,16 @@ async function validateAttendanceByTeacherDb(actor, input) {
     }
     await insertActivityLog(
       buildAuditEntry(actor, {
-        action: `Validasi Absensi Guru (${verdict})`,
+        action: isSuperAdmin ? `Validasi Absensi oleh Super Admin a.n. Guru (${verdict})` : `Validasi Absensi Guru (${verdict})`,
         module: "Guru",
         recordId: att.id,
         beforeData: `Validasi Industri: ${existingVal.checkInVerdict} \xB7 Guru: ${existingVal.teacherVerdict ?? "Belum"}`,
-        afterData: `Validasi Guru: ${verdict}${cleanNotes ? ` \xB7 ${cleanNotes}` : ""}`,
-        reason: cleanNotes || "Pengesahan absensi oleh Guru Pembimbing pasca validasi industri",
+        afterData: `Validasi Guru: ${verdict} \xB7 Validator: ${storedTeacherValidatorName}${storedTeacherNotes ? ` \xB7 ${storedTeacherNotes}` : ""}`,
+        reason: storedTeacherNotes || "Pengesahan absensi oleh Guru Pembimbing pasca validasi industri",
         result: "Berhasil",
         approvalId: existingVal.id,
         isFlagged: true,
-        flagLabel: "Validasi Guru"
+        flagLabel: isSuperAdmin ? "Validasi Super Admin" : "Validasi Guru"
       })
     );
     return {
@@ -7356,6 +7382,14 @@ async function reviewJournalDb(actor, input) {
     if (!input.comment.trim()) {
       return { ok: false, message: "Komentar review wajib diisi." };
     }
+    const isSuperAdmin = actor.role === "super_admin";
+    const cleanInterestNote = (input.interestNote ?? "").trim();
+    if (isSuperAdmin && cleanInterestNote.length < 5) {
+      return {
+        ok: false,
+        message: "Catatan kepentingan Super Admin wajib diisi minimal 5 karakter agar tercatat di status cetak/rekap jurnal."
+      };
+    }
     const [journal] = await db.select().from(dailyJournals).where(eq4(dailyJournals.id, input.journalId)).limit(1);
     if (!journal) return { ok: false, message: "Jurnal tidak ditemukan." };
     const authCheck = await assertCanManageStudentRecord(
@@ -7365,7 +7399,8 @@ async function reviewJournalDb(actor, input) {
     );
     if (!authCheck.ok) return authCheck;
     const existingReviews = await db.select().from(journalReviews).where(eq4(journalReviews.journalId, journal.id));
-    if (actor.role === "guru" && !hasAdminValidatedJournal(
+    const effectiveRole = isSuperAdmin ? input.validateAsRole === "admin_industri" ? "admin_industri" : "guru" : actor.role === "guru" ? "guru" : "admin_industri";
+    const alreadyAdminValidated = hasAdminValidatedJournal(
       {
         ...journal,
         status: journal.status,
@@ -7378,25 +7413,28 @@ async function reviewJournalDb(actor, input) {
         starNote: r.starNote ?? void 0,
         verdict: r.verdict
       }))
-    )) {
+    );
+    if (effectiveRole === "guru" && !alreadyAdminValidated) {
       return {
         ok: false,
-        message: "Jurnal harus divalidasi oleh Admin Tempat Praktik terlebih dahulu sebelum divalidasi oleh Guru Pembimbing."
+        message: isSuperAdmin ? 'Jurnal belum divalidasi Tahap 1 (Admin Tempat Praktik). Pilih peran validasi "Admin Tempat Praktik" terlebih dahulu atau tunggu validasi industri.' : "Jurnal harus divalidasi oleh Admin Tempat Praktik terlebih dahulu sebelum divalidasi oleh Guru Pembimbing."
       };
     }
     const rawStars = Number(input.starRating ?? 5);
     const starRating = Number.isFinite(rawStars) ? Math.min(5, Math.max(1, Math.round(rawStars))) : 5;
     const starNote = input.starNote?.trim() || null;
-    const isTeacher = actor.role === "guru" || actor.role === "super_admin";
+    const isTeacher = effectiveRole === "guru";
     const nextStatus = input.verdict === "Revision Required" ? "Revision Required" : input.verdict === "Completed" ? "Completed" : isTeacher ? "Reviewed by Teacher" : "Reviewed by Admin";
+    const storedReviewerName = isSuperAdmin ? formatSuperAdminValidatorName(actor.name) : actor.name;
+    const storedComment = isSuperAdmin ? formatSuperAdminInterestNote(input.comment.trim(), cleanInterestNote) : input.comment.trim();
     await db.update(dailyJournals).set({ status: nextStatus, updatedAt: nowIso() }).where(eq4(dailyJournals.id, journal.id));
     await db.insert(journalReviews).values({
       id: `jrev-${Date.now()}`,
       journalId: journal.id,
       reviewerUserId: actor.id,
-      reviewerRole: isTeacher ? "guru" : "admin_industri",
-      reviewerName: actor.name,
-      comment: input.comment.trim(),
+      reviewerRole: effectiveRole,
+      reviewerName: storedReviewerName,
+      comment: storedComment,
       followUpInstruction: input.followUpInstruction?.trim() || null,
       starRating,
       starNote,
@@ -7405,16 +7443,21 @@ async function reviewJournalDb(actor, input) {
     });
     await insertActivityLog(
       buildAuditEntry(actor, {
-        action: `Review Jurnal (${nextStatus} \xB7 ${starRating}\u2605)`,
+        action: isSuperAdmin ? `Validasi Jurnal oleh Super Admin a.n. ${isTeacher ? "Guru" : "Admin Industri"} (${nextStatus} \xB7 ${starRating}\u2605)` : `Review Jurnal (${nextStatus} \xB7 ${starRating}\u2605)`,
         module: isTeacher ? "Guru" : "Jurnal",
         recordId: journal.id,
         beforeData: `Status: ${journal.status}`,
-        afterData: `Status: ${nextStatus} \xB7 Bintang: ${starRating}/5${starNote ? ` (${starNote})` : ""}`,
-        reason: input.comment.trim(),
-        result: "Berhasil"
+        afterData: `Status: ${nextStatus} \xB7 Validator: ${storedReviewerName} \xB7 Bintang: ${starRating}/5${starNote ? ` (${starNote})` : ""}${isSuperAdmin ? ` \xB7 Kepentingan: ${cleanInterestNote}` : ""}`,
+        reason: isSuperAdmin ? `Kepentingan: ${cleanInterestNote} | ${input.comment.trim()}` : input.comment.trim(),
+        result: "Berhasil",
+        isFlagged: isSuperAdmin ? true : void 0,
+        flagLabel: isSuperAdmin ? "Validasi Super Admin" : void 0
       })
     );
-    return { ok: true, message: `Review & tanda bintang (${starRating}\u2605) tersimpan.` };
+    return {
+      ok: true,
+      message: isSuperAdmin ? `Validasi Super Admin a.n. ${isTeacher ? "Guru Pembimbing" : "Admin Industri"} (${starRating}\u2605) beserta catatan kepentingan berhasil disimpan.` : `Review & tanda bintang (${starRating}\u2605) tersimpan.`
+    };
   } catch (error) {
     console.error("reviewJournalDb failed:", error);
     throw new Error("Gagal menyimpan review jurnal.", { cause: error });
@@ -7831,7 +7874,7 @@ var init_googleMapsUrl = __esm({
 });
 
 // src/db/mutations/placementsAndSchedules.ts
-import { eq as eq5, inArray as inArray4 } from "drizzle-orm";
+import { and as and4, eq as eq5, inArray as inArray4 } from "drizzle-orm";
 async function syncDefaultSchedulesForPlacement(plc, options) {
   const today = getTodayIsoDate();
   const locShiftRows = await db.select().from(locationShifts).where(eq5(locationShifts.locationId, plc.locationId));
@@ -8605,6 +8648,175 @@ async function updateDailyScheduleDb(actor, input) {
   } catch (error) {
     console.error("updateDailyScheduleDb failed:", error);
     throw new Error("Gagal memperbarui jadwal harian.", { cause: error });
+  }
+}
+async function deleteDailyScheduleDb(actor, scheduleId, reason) {
+  try {
+    if (!["admin_industri", "guru", "super_admin"].includes(actor.role)) {
+      return {
+        ok: false,
+        message: "Hanya Admin Tempat Praktik, Guru, atau Super Admin yang dapat menghapus jadwal shift."
+      };
+    }
+    const cleanReason = reason.trim();
+    if (cleanReason.length < 5) {
+      return {
+        ok: false,
+        message: "Alasan penghapusan jadwal wajib diisi minimal 5 karakter."
+      };
+    }
+    const [target] = await db.select().from(schedules).where(eq5(schedules.id, scheduleId)).limit(1);
+    if (!target) {
+      return { ok: false, message: "Jadwal harian tidak ditemukan." };
+    }
+    const [plc] = await db.select().from(placements).where(eq5(placements.id, target.placementId)).limit(1);
+    const authCheck = await assertCanManageStudentRecord(
+      actor,
+      target.studentId,
+      plc?.locationId
+    );
+    if (!authCheck.ok) return authCheck;
+    const [stu] = await db.select().from(students).where(eq5(students.id, target.studentId)).limit(1);
+    const [existingAtt] = await db.select({ id: attendanceRecords.id }).from(attendanceRecords).where(
+      and4(
+        eq5(attendanceRecords.studentId, target.studentId),
+        eq5(attendanceRecords.date, target.date)
+      )
+    ).limit(1);
+    await db.delete(schedules).where(eq5(schedules.id, target.id));
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: `Hapus Jadwal Harian (${stu?.name ?? target.studentId})`,
+        module: "Jadwal",
+        recordId: target.id,
+        beforeData: `${stu?.name ?? target.studentId} (${target.date}): ${target.isHoliday ? "Libur" : `${target.shiftName} ${target.startTime}-${target.endTime}`}`,
+        afterData: existingAtt ? "Jadwal dihapus (data absensi tetap tersimpan)" : "Jadwal dihapus permanen",
+        reason: cleanReason,
+        result: "Berhasil",
+        isFlagged: true,
+        flagLabel: "Hapus Jadwal"
+      })
+    );
+    return {
+      ok: true,
+      message: existingAtt ? `Jadwal ${stu?.name ?? "siswa"} tanggal ${target.date} berhasil dihapus. Catatan absensi yang sudah ada tetap aman tersimpan.` : `Jadwal ${stu?.name ?? "siswa"} tanggal ${target.date} berhasil dihapus.`
+    };
+  } catch (error) {
+    console.error("deleteDailyScheduleDb failed:", error);
+    throw new Error("Gagal menghapus jadwal harian.", { cause: error });
+  }
+}
+async function deleteSchedulesBulkDb(actor, input) {
+  try {
+    if (!["admin_industri", "guru", "super_admin"].includes(actor.role)) {
+      return {
+        ok: false,
+        message: "Hanya Admin Tempat Praktik, Guru, atau Super Admin yang dapat menghapus jadwal."
+      };
+    }
+    const cleanReason = (input.reason ?? "").trim();
+    if (cleanReason.length < 5) {
+      return {
+        ok: false,
+        message: "Alasan penghapusan jadwal wajib diisi minimal 5 karakter."
+      };
+    }
+    const cleanMonth = (input.month ?? "").trim();
+    const cleanStart = (input.startDate ?? "").trim();
+    const cleanEnd = (input.endDate ?? "").trim();
+    const hasMonth = /^\d{4}-\d{2}$/.test(cleanMonth);
+    const hasRange = /^\d{4}-\d{2}-\d{2}$/.test(cleanStart) && /^\d{4}-\d{2}-\d{2}$/.test(cleanEnd);
+    if (!hasMonth && !hasRange) {
+      return {
+        ok: false,
+        message: "Pilih bulan (YYYY-MM) atau rentang tanggal yang valid untuk menghapus jadwal."
+      };
+    }
+    if (hasRange && cleanStart > cleanEnd) {
+      return {
+        ok: false,
+        message: "Tanggal mulai tidak boleh melebihi tanggal akhir."
+      };
+    }
+    const [allSchedules, allStudents, allPlacements] = await Promise.all([
+      db.select().from(schedules),
+      db.select().from(students),
+      db.select().from(placements)
+    ]);
+    const plcById = new Map(allPlacements.map((p) => [p.id, p]));
+    const stuById = new Map(allStudents.map((s) => [s.id, s]));
+    let allowedLocationId = null;
+    let allowedTeacherId = null;
+    if (actor.role === "admin_industri") {
+      const [padm] = await db.select().from(practiceAdmins).where(eq5(practiceAdmins.userId, actor.id)).limit(1);
+      if (!padm) {
+        return { ok: false, message: "Profil Admin Tempat Praktik tidak ditemukan." };
+      }
+      allowedLocationId = padm.locationId;
+    } else if (actor.role === "guru") {
+      const [tch] = await db.select().from(teachers).where(eq5(teachers.userId, actor.id)).limit(1);
+      if (!tch) {
+        return { ok: false, message: "Profil Guru Pembimbing tidak ditemukan." };
+      }
+      allowedTeacherId = tch.id;
+    }
+    const cleanStudentId = input.studentId && input.studentId !== "all" ? input.studentId.trim() : "";
+    const cleanLocationId = input.locationId && input.locationId !== "all" ? input.locationId.trim() : "";
+    const targets = allSchedules.filter((sch) => {
+      if (hasRange) {
+        if (sch.date < cleanStart || sch.date > cleanEnd) return false;
+      } else if (!sch.date.startsWith(`${cleanMonth}-`)) {
+        return false;
+      }
+      if (cleanStudentId && sch.studentId !== cleanStudentId) return false;
+      const plc = plcById.get(sch.placementId);
+      const stu = stuById.get(sch.studentId);
+      if (cleanLocationId && plc?.locationId !== cleanLocationId) return false;
+      if (allowedLocationId && plc?.locationId !== allowedLocationId) return false;
+      if (allowedTeacherId && stu?.teacherId !== allowedTeacherId && plc?.teacherId !== allowedTeacherId) {
+        return false;
+      }
+      return true;
+    });
+    if (targets.length === 0) {
+      return {
+        ok: false,
+        message: "Tidak ada jadwal yang cocok dengan filter dan cakupan akses Anda."
+      };
+    }
+    const targetIds = targets.map((t) => t.id);
+    await db.transaction(async (tx) => {
+      for (let i = 0; i < targetIds.length; i += 100) {
+        await tx.delete(schedules).where(inArray4(schedules.id, targetIds.slice(i, i + 100)));
+      }
+    });
+    const studentIds = Array.from(new Set(targets.map((t) => t.studentId)));
+    const allAtt = await db.select({ studentId: attendanceRecords.studentId, date: attendanceRecords.date }).from(attendanceRecords).where(inArray4(attendanceRecords.studentId, studentIds));
+    const attKeys = new Set(allAtt.map((a) => `${a.studentId}::${a.date}`));
+    const withAttendanceCount = targets.filter((t) => attKeys.has(`${t.studentId}::${t.date}`)).length;
+    const periodDesc = hasRange ? `${cleanStart} s.d. ${cleanEnd}` : `Bulan ${cleanMonth}`;
+    const targetStuLabel = cleanStudentId ? stuById.get(cleanStudentId)?.name ?? cleanStudentId : `${studentIds.length} siswa`;
+    await insertActivityLog(
+      buildAuditEntry(actor, {
+        action: `Hapus Jadwal Masal (${targets.length} entri)`,
+        module: "Jadwal",
+        recordId: hasRange ? `${cleanStart}_${cleanEnd}` : cleanMonth,
+        beforeData: `${targets.length} jadwal (${periodDesc} \xB7 ${targetStuLabel})`,
+        afterData: withAttendanceCount > 0 ? `Dihapus (${withAttendanceCount} hari tetap menyimpan catatan absensi)` : "Dihapus permanen",
+        reason: cleanReason,
+        result: "Berhasil",
+        isFlagged: true,
+        flagLabel: "Hapus Jadwal Masal"
+      })
+    );
+    return {
+      ok: true,
+      count: targets.length,
+      message: `Berhasil menghapus ${targets.length} jadwal (${periodDesc} \xB7 ${targetStuLabel}).${withAttendanceCount > 0 ? ` ${withAttendanceCount} catatan absensi yang sudah ada tetap aman tersimpan.` : ""}`
+    };
+  } catch (error) {
+    console.error("deleteSchedulesBulkDb failed:", error);
+    throw new Error("Gagal menghapus jadwal secara masal.", { cause: error });
   }
 }
 async function swapDailyShiftsDb(actor, scheduleIdA, scheduleIdB, reason) {
@@ -12002,7 +12214,8 @@ function createApiApp() {
         const result = await validateAttendanceByTeacherDb(actor, {
           validationId: String(req.params.id),
           verdict: req.body?.verdict === "Ditolak" ? "Ditolak" : req.body?.verdict === "Perlu Pembinaan" ? "Perlu Pembinaan" : "Valid",
-          notes: req.body?.notes ? String(req.body.notes) : void 0
+          notes: req.body?.notes ? String(req.body.notes) : void 0,
+          interestNote: req.body?.interestNote ? String(req.body.interestNote) : void 0
         });
         return await sendMutationWithState(actor, res, result);
       } catch (error) {
@@ -12151,6 +12364,45 @@ function createApiApp() {
         const result = await updateDailyScheduleDb(actor, {
           ...req.body,
           scheduleId: String(req.params.id)
+        });
+        return await sendMutationWithState(actor, res, result);
+      } catch (error) {
+        return res.status(500).json({ ok: false, message: error.message });
+      }
+    }
+  );
+  app.delete(
+    "/api/actions/schedules/:id",
+    requireAuth,
+    async (req, res) => {
+      const actor = requireRole(req, res, ["admin_industri", "guru", "super_admin"]);
+      if (!actor) return;
+      try {
+        const result = await deleteDailyScheduleDb(
+          actor,
+          String(req.params.id),
+          String(req.body?.reason ?? "")
+        );
+        return await sendMutationWithState(actor, res, result);
+      } catch (error) {
+        return res.status(500).json({ ok: false, message: error.message });
+      }
+    }
+  );
+  app.post(
+    "/api/actions/schedules/delete-bulk",
+    requireAuth,
+    async (req, res) => {
+      const actor = requireRole(req, res, ["admin_industri", "guru", "super_admin"]);
+      if (!actor) return;
+      try {
+        const result = await deleteSchedulesBulkDb(actor, {
+          month: req.body?.month ? String(req.body.month) : void 0,
+          studentId: req.body?.studentId ? String(req.body.studentId) : void 0,
+          locationId: req.body?.locationId ? String(req.body.locationId) : void 0,
+          startDate: req.body?.startDate ? String(req.body.startDate) : void 0,
+          endDate: req.body?.endDate ? String(req.body.endDate) : void 0,
+          reason: String(req.body?.reason ?? "")
         });
         return await sendMutationWithState(actor, res, result);
       } catch (error) {

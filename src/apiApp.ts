@@ -14,9 +14,11 @@ import {
   createUserBySuperAdminDb,
   deleteAttendanceRecordDb,
   deleteDailyJournalRecordDb,
+  deleteDailyScheduleDb,
   deleteJournalReviewDb,
   deleteLocationShiftDb,
   deletePracticeLocationDb,
+  deleteSchedulesBulkDb,
   deleteTeacherVisitDb,
   deleteUserBySuperAdminDb,
   deleteValidationScoreDb,
@@ -1123,6 +1125,7 @@ export function createApiApp(): express.Express {
               ? 'Perlu Pembinaan'
               : 'Valid',
           notes: req.body?.notes ? String(req.body.notes) : undefined,
+          interestNote: req.body?.interestNote ? String(req.body.interestNote) : undefined,
         });
         return await sendMutationWithState(actor, res, result);
       } catch (error: any) {
@@ -1281,6 +1284,47 @@ export function createApiApp(): express.Express {
         const result = await updateDailyScheduleDb(actor, {
           ...req.body,
           scheduleId: String(req.params.id),
+        });
+        return await sendMutationWithState(actor, res, result);
+      } catch (error: any) {
+        return res.status(500).json({ ok: false, message: error.message });
+      }
+    }
+  );
+
+  app.delete(
+    '/api/actions/schedules/:id',
+    requireAuth,
+    async (req: AuthRequest, res) => {
+      const actor = requireRole(req, res, ['admin_industri', 'guru', 'super_admin']);
+      if (!actor) return;
+      try {
+        const result = await deleteDailyScheduleDb(
+          actor,
+          String(req.params.id),
+          String(req.body?.reason ?? '')
+        );
+        return await sendMutationWithState(actor, res, result);
+      } catch (error: any) {
+        return res.status(500).json({ ok: false, message: error.message });
+      }
+    }
+  );
+
+  app.post(
+    '/api/actions/schedules/delete-bulk',
+    requireAuth,
+    async (req: AuthRequest, res) => {
+      const actor = requireRole(req, res, ['admin_industri', 'guru', 'super_admin']);
+      if (!actor) return;
+      try {
+        const result = await deleteSchedulesBulkDb(actor, {
+          month: req.body?.month ? String(req.body.month) : undefined,
+          studentId: req.body?.studentId ? String(req.body.studentId) : undefined,
+          locationId: req.body?.locationId ? String(req.body.locationId) : undefined,
+          startDate: req.body?.startDate ? String(req.body.startDate) : undefined,
+          endDate: req.body?.endDate ? String(req.body.endDate) : undefined,
+          reason: String(req.body?.reason ?? ''),
         });
         return await sendMutationWithState(actor, res, result);
       } catch (error: any) {

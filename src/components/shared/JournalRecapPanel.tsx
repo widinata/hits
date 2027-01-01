@@ -10,6 +10,7 @@ import {
   matchesRecapStakeholderFilters,
   resolveJournalSignatories,
   sanitizeExternalHttpUrl,
+  summarizeJournalValidators,
 } from '../../domain/rules';
 import {
   downloadJournalRecapExcel,
@@ -266,6 +267,9 @@ export const JournalRecapPanel: React.FC<{
       'Keterangan Bintang Admin',
       'Bintang Guru',
       'Keterangan Bintang Guru',
+      'Validator Admin',
+      'Validator Guru',
+      'Catatan Kepentingan Super Admin',
       'Status',
       'Riwayat Perubahan (Asli → Baru)',
     ];
@@ -274,6 +278,17 @@ export const JournalRecapPanel: React.FC<{
       const loc = locations.find((l) => l.id === j.locationId);
       const jRevs = reviews.filter((r) => r.journalId === j.id);
       const stars = computeJournalStarSummary(jRevs);
+      const validators = summarizeJournalValidators(jRevs);
+      const interestNotes = [
+        validators.admin?.interestNote
+          ? `Admin: ${validators.admin.interestNote}`
+          : null,
+        validators.teacher?.interestNote
+          ? `Guru: ${validators.teacher.interestNote}`
+          : null,
+      ]
+        .filter(Boolean)
+        .join(' | ');
       const pStart = j.periodStartDate || j.date;
       const pEnd = j.periodEndDate || addDaysIso(pStart, 4);
       const editLogs = editHistoryMap.get(j.id) ?? [];
@@ -290,6 +305,9 @@ export const JournalRecapPanel: React.FC<{
         stars.adminNote ?? '-',
         stars.teacherStar !== null ? `${stars.teacherStar}/5` : '-',
         stars.teacherNote ?? '-',
+        validators.admin?.displayLabel ?? '-',
+        validators.teacher?.displayLabel ?? '-',
+        interestNotes || '-',
         formatStatusLabelId(j.status),
         formatRecordEditHistoryText(editLogs),
       ];
@@ -626,6 +644,7 @@ export const JournalRecapPanel: React.FC<{
                   const loc = locations.find((l) => l.id === j.locationId);
                   const jRevs = reviews.filter((r) => r.journalId === j.id);
                   const stars = computeJournalStarSummary(jRevs);
+                  const validators = summarizeJournalValidators(jRevs);
                   const urlCheck = sanitizeExternalHttpUrl(j.evidenceUrl);
                   return (
                     <tr key={j.id} className="align-top hover:bg-slate-50">
@@ -668,15 +687,25 @@ export const JournalRecapPanel: React.FC<{
                           </span>
                         )}
                       </td>
-                      <td className="py-3 px-4 min-w-[190px] space-y-1">
+                      <td className="py-3 px-4 min-w-[210px] space-y-1.5">
                         {stars.adminStar !== null ? (
                           <div>
                             <div className="flex items-center gap-1.5">
                               <span className="font-semibold text-slate-700">Admin:</span>
                               <StarRatingDisplay rating={stars.adminStar} />
                             </div>
+                            {validators.admin && (
+                              <div className="text-[11px] text-slate-700 leading-snug mt-0.5">
+                                {validators.admin.displayLabel}
+                              </div>
+                            )}
+                            {validators.admin?.interestNote && (
+                              <div className="text-[10px] font-medium text-indigo-800 bg-indigo-50 border border-indigo-200 rounded px-1.5 py-0.5 mt-0.5 leading-snug">
+                                Kepentingan SA: {validators.admin.interestNote}
+                              </div>
+                            )}
                             {stars.adminNote && (
-                              <p className="text-slate-500">{stars.adminNote}</p>
+                              <p className="text-slate-500 mt-0.5">{stars.adminNote}</p>
                             )}
                           </div>
                         ) : (
@@ -688,8 +717,18 @@ export const JournalRecapPanel: React.FC<{
                               <span className="font-semibold text-slate-700">Guru:</span>
                               <StarRatingDisplay rating={stars.teacherStar} />
                             </div>
+                            {validators.teacher && (
+                              <div className="text-[11px] text-slate-700 leading-snug mt-0.5">
+                                {validators.teacher.displayLabel}
+                              </div>
+                            )}
+                            {validators.teacher?.interestNote && (
+                              <div className="text-[10px] font-medium text-indigo-800 bg-indigo-50 border border-indigo-200 rounded px-1.5 py-0.5 mt-0.5 leading-snug">
+                                Kepentingan SA: {validators.teacher.interestNote}
+                              </div>
+                            )}
                             {stars.teacherNote && (
-                              <p className="text-slate-500">{stars.teacherNote}</p>
+                              <p className="text-slate-500 mt-0.5">{stars.teacherNote}</p>
                             )}
                           </div>
                         ) : (
@@ -703,7 +742,14 @@ export const JournalRecapPanel: React.FC<{
                         )}
                       </td>
                       <td className="py-3 px-4 whitespace-nowrap">
-                        <StatusLabel value={j.status} />
+                        <div className="space-y-1">
+                          <StatusLabel value={j.status} />
+                          {validators.hasSuperAdminOverride && (
+                            <div className="inline-block px-1.5 py-0.5 text-[10px] font-bold rounded bg-indigo-100 text-indigo-900 border border-indigo-300">
+                              Validasi Super Admin
+                            </div>
+                          )}
+                        </div>
                       </td>
                       <td className="py-3 px-4 min-w-[190px] max-w-[260px]">
                         {(() => {

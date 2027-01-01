@@ -2066,6 +2066,107 @@ export function computeJournalStarSummary(reviews: JournalReview[]): {
   return { adminStar, adminNote, teacherStar, teacherNote, avgStar };
 }
 
+export const SUPER_ADMIN_VALIDATOR_SUFFIX = '[Super Admin]';
+
+const INTEREST_NOTE_REGEX = /^\s*\[Kepentingan Super Admin:\s*([^\]]+)\]\s*/i;
+
+export function formatSuperAdminValidatorName(name: string): string {
+  const clean = name.trim();
+  if (!clean) return `Super Admin ${SUPER_ADMIN_VALIDATOR_SUFFIX}`;
+  if (clean.includes(SUPER_ADMIN_VALIDATOR_SUFFIX)) return clean;
+  return `${clean} ${SUPER_ADMIN_VALIDATOR_SUFFIX}`;
+}
+
+export function formatSuperAdminInterestNote(
+  baseComment: string,
+  interestNote?: string | null
+): string {
+  const cleanBase = baseComment.trim().replace(INTEREST_NOTE_REGEX, '').trim();
+  const cleanInterest = (interestNote ?? '').trim();
+  if (!cleanInterest) return cleanBase;
+  return `[Kepentingan Super Admin: ${cleanInterest}]${cleanBase ? ` ${cleanBase}` : ''}`;
+}
+
+export interface JournalValidatorInfo {
+  isSuperAdminOverride: boolean;
+  validatorName: string;
+  stageLabel: 'Admin Industri' | 'Guru Pembimbing';
+  displayLabel: string;
+  interestNote: string | null;
+  cleanComment: string;
+  createdAt: string;
+  verdict: JournalReview['verdict'];
+  starRating?: number;
+}
+
+export function parseJournalValidatorInfo(review: JournalReview): JournalValidatorInfo {
+  const stageLabel =
+    review.reviewerRole === 'guru' ? 'Guru Pembimbing' : 'Admin Industri';
+  const rawName = (review.reviewerName || '').trim();
+  const isSuperAdminOverride = rawName.includes(SUPER_ADMIN_VALIDATOR_SUFFIX);
+  const validatorName = rawName.replace(SUPER_ADMIN_VALIDATOR_SUFFIX, '').trim() || rawName;
+  const rawComment = review.comment ?? '';
+  const match = INTEREST_NOTE_REGEX.exec(rawComment);
+  const interestNote = match?.[1]?.trim() || null;
+  const cleanComment = match ? rawComment.slice(match[0].length).trim() : rawComment.trim();
+  const displayLabel = isSuperAdminOverride
+    ? `${validatorName} (Super Admin a.n. ${stageLabel})`
+    : `${validatorName} (${stageLabel})`;
+
+  return {
+    isSuperAdminOverride,
+    validatorName,
+    stageLabel,
+    displayLabel,
+    interestNote,
+    cleanComment,
+    createdAt: review.createdAt,
+    verdict: review.verdict,
+    starRating: review.starRating,
+  };
+}
+
+export function summarizeJournalValidators(reviews: JournalReview[]): {
+  admin: JournalValidatorInfo | null;
+  teacher: JournalValidatorInfo | null;
+  hasSuperAdminOverride: boolean;
+  summaryText: string;
+} {
+  const adminRev = reviews
+    .filter((r) => r.reviewerRole === 'admin_industri')
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+  const teacherRev = reviews
+    .filter((r) => r.reviewerRole === 'guru')
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+
+  const admin = adminRev ? parseJournalValidatorInfo(adminRev) : null;
+  const teacher = teacherRev ? parseJournalValidatorInfo(teacherRev) : null;
+  const parts: string[] = [];
+  if (admin) {
+    parts.push(
+      `Admin: ${admin.displayLabel}${admin.interestNote ? ` [Kepentingan: ${admin.interestNote}]` : ''}`
+    );
+  }
+  if (teacher) {
+    parts.push(
+      `Guru: ${teacher.displayLabel}${teacher.interestNote ? ` [Kepentingan: ${teacher.interestNote}]` : ''}`
+    );
+  }
+  return {
+    admin,
+    teacher,
+    hasSuperAdminOverride: Boolean(admin?.isSuperAdminOverride || teacher?.isSuperAdminOverride),
+    summaryText: parts.length > 0 ? parts.join(' | ') : 'Belum divalidasi',
+  };
+}
+
+export function formatAttendanceInterestNote(
+  baseNotes: string,
+  interestNote?: string | null
+): string {
+  return formatSuperAdminInterestNote(baseNotes, interestNote);
+}
+
 /**
  * Indonesian Academic Year (Tahun Ajaran): Juli (bulan 7) s.d. Juni (bulan 6) tahun berikutnya.
  */

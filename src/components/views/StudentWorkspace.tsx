@@ -43,6 +43,7 @@ import {
   getEffectiveAttendanceStatus,
   MAX_ATTENDANCE_RADIUS_METERS,
   normalizeEditableTaskRole,
+  parseJournalValidatorInfo,
   resolveLocationAdminNames,
   resolveSuggestedTaskRole,
   sanitizeExternalHttpUrl,
@@ -2879,20 +2880,29 @@ export const StudentWorkspace: React.FC = () => {
 
                         {reviews.length > 0 && (
                           <div className="pt-3 border-t border-slate-100 space-y-2">
-                            {reviews.map((rev) => (
-                              <div key={rev.id} className="text-xs text-slate-700">
-                                <span className="font-semibold text-slate-900">
-                                  {rev.reviewerName} (
-                                  {rev.reviewerRole === 'guru' ? 'Guru' : 'Mentor Industri'}):
-                                </span>{' '}
-                                {rev.comment}
-                                {rev.followUpInstruction && (
-                                  <span className="block text-blue-800 mt-0.5">
-                                    Tindak lanjut: {rev.followUpInstruction}
-                                  </span>
-                                )}
-                              </div>
-                            ))}
+                            {reviews.map((rev) => {
+                              const info = parseJournalValidatorInfo(rev);
+                              return (
+                                <div key={rev.id} className="text-xs text-slate-700 space-y-0.5">
+                                  <div>
+                                    <span className="font-semibold text-slate-900">
+                                      {info.displayLabel}:
+                                    </span>{' '}
+                                    {info.cleanComment || '-'}
+                                  </div>
+                                  {info.interestNote && (
+                                    <div className="text-[11px] font-medium text-indigo-800 bg-indigo-50 border border-indigo-200 rounded px-2 py-0.5 inline-block">
+                                      Kepentingan Super Admin: {info.interestNote}
+                                    </div>
+                                  )}
+                                  {rev.followUpInstruction && (
+                                    <span className="block text-blue-800 mt-0.5">
+                                      Tindak lanjut: {rev.followUpInstruction}
+                                    </span>
+                                  )}
+                                </div>
+                              );
+                            })}
                           </div>
                         )}
 

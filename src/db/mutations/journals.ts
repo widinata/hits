@@ -5,6 +5,8 @@ import {
   canStudentEditJournal,
   evaluateStudentCvCompleteness,
   evaluateStudentJournalAndLockoutState,
+  formatSuperAdminInterestNote,
+  formatSuperAdminValidatorName,
   hasAdminValidatedJournal,
   sanitizeExternalHttpUrl,
 } from '../../domain/rules.ts';
@@ -327,12 +329,24 @@ export async function reviewJournalDb(
     starRating?: number;
     starNote?: string;
     verdict: 'Reviewed' | 'Revision Required' | 'Completed';
+    validateAsRole?: 'admin_industri' | 'guru';
+    interestNote?: string;
   }
 ): Promise<MutationResult> {
   try {
     if (!input.comment.trim()) {
       return { ok: false, message: 'Komentar review wajib diisi.' };
     }
+
+    const isSuperAdmin = actor.role === 'super_admin';
+    const cleanInterestNote = (input.interestNote ?? '').trim();
+    if (isSuperAdmin && cleanInterestNote.length < 5) {
+      return {
+        ok: false,
+        message: 'Catatan kepentingan Super Admin wajib diisi minimal 5 karakter agar tercatat di status cetak/rekap jurnal.',
+      };
+    }
+
     const [journal] = await db
       .select()
       .from(dailyJournals)
@@ -352,27 +366,35 @@ export async function reviewJournalDb(
       .from(journalReviews)
       .where(eq(journalReviews.journalId, journal.id));
 
-    if (
-      actor.role === 'guru' &&
-      !hasAdminValidatedJournal(
-        {
-          ...journal,
-          status: journal.status as DailyJournal['status'],
-          studentRevisionNote: journal.studentRevisionNote ?? undefined,
-        },
-        existingReviews.map((r) => ({
-          ...r,
-          reviewerRole: r.reviewerRole as JournalReview['reviewerRole'],
-          followUpInstruction: r.followUpInstruction ?? undefined,
-          starNote: r.starNote ?? undefined,
-          verdict: r.verdict as JournalReview['verdict'],
-        }))
-      )
-    ) {
+    const effectiveRole: 'admin_industri' | 'guru' = isSuperAdmin
+      ? input.validateAsRole === 'admin_industri'
+        ? 'admin_industri'
+        : 'guru'
+      : actor.role === 'guru'
+      ? 'guru'
+      : 'admin_industri';
+
+    const alreadyAdminValidated = hasAdminValidatedJournal(
+      {
+        ...journal,
+        status: journal.status as DailyJournal['status'],
+        studentRevisionNote: journal.studentRevisionNote ?? undefined,
+      },
+      existingReviews.map((r) => ({
+        ...r,
+        reviewerRole: r.reviewerRole as JournalReview['reviewerRole'],
+        followUpInstruction: r.followUpInstruction ?? undefined,
+        starNote: r.starNote ?? undefined,
+        verdict: r.verdict as JournalReview['verdict'],
+      }))
+    );
+
+    if (effectiveRole === 'guru' && !alreadyAdminValidated) {
       return {
         ok: false,
-        message:
-          'Jurnal harus divalidasi oleh Admin Tempat Praktik terlebih dahulu sebelum divalidasi oleh Guru Pembimbing.',
+        message: isSuperAdmin
+          ? 'Jurnal belum divalidasi Tahap 1 (Admin Tempat Praktik). Pilih peran validasi "Admin Tempat Praktik" terlebih dahulu atau tunggu validasi industri.'
+          : 'Jurnal harus divalidasi oleh Admin Tempat Praktik terlebih dahulu sebelum divalidasi oleh Guru Pembimbing.',
       };
     }
 
@@ -382,7 +404,7 @@ export async function reviewJournalDb(
       : 5;
     const starNote = input.starNote?.trim() || null;
 
-    const isTeacher = actor.role === 'guru' || actor.role === 'super_admin';
+    const isTeacher = effectiveRole === 'guru';
     const nextStatus: DailyJournal['status'] =
       input.verdict === 'Revision Required'
         ? 'Revision Required'
@@ -391,6 +413,13 @@ export async function reviewJournalDb(
         : isTeacher
         ? 'Reviewed by Teacher'
         : 'Reviewed by Admin';
+
+    const storedReviewerName = isSuperAdmin
+      ? formatSuperAdminValidatorName(actor.name)
+      : actor.name;
+    const storedComment = isSuperAdmin
+      ? formatSuperAdminInterestNote(input.comment.trim(), cleanInterestNote)
+      : input.comment.trim();
 
     await db
       .update(dailyJournals)
@@ -401,9 +430,9 @@ export async function reviewJournalDb(
       id: `jrev-${Date.now()}`,
       journalId: journal.id,
       reviewerUserId: actor.id,
-      reviewerRole: isTeacher ? 'guru' : 'admin_industri',
-      reviewerName: actor.name,
-      comment: input.comment.trim(),
+      reviewerRole: effectiveRole,
+      reviewerName: storedReviewerName,
+      comment: storedComment,
       followUpInstruction: input.followUpInstruction?.trim() || null,
       starRating,
       starNote,
@@ -413,17 +442,28 @@ export async function reviewJournalDb(
 
     await insertActivityLog(
       buildAuditEntry(actor, {
-        action: `Review Jurnal (${nextStatus} · ${starRating}★)`,
+        action: isSuperAdmin
+          ? `Validasi Jurnal oleh Super Admin a.n. ${isTeacher ? 'Guru' : 'Admin Industri'} (${nextStatus} · ${starRating}★)`
+          : `Review Jurnal (${nextStatus} · ${starRating}★)`,
         module: isTeacher ? 'Guru' : 'Jurnal',
         recordId: journal.id,
         beforeData: `Status: ${journal.status}`,
-        afterData: `Status: ${nextStatus} · Bintang: ${starRating}/5${starNote ? ` (${starNote})` : ''}`,
-        reason: input.comment.trim(),
+        afterData: `Status: ${nextStatus} · Validator: ${storedReviewerName} · Bintang: ${starRating}/5${starNote ? ` (${starNote})` : ''}${isSuperAdmin ? ` · Kepentingan: ${cleanInterestNote}` : ''}`,
+        reason: isSuperAdmin
+          ? `Kepentingan: ${cleanInterestNote} | ${input.comment.trim()}`
+          : input.comment.trim(),
         result: 'Berhasil',
+        isFlagged: isSuperAdmin ? true : undefined,
+        flagLabel: isSuperAdmin ? 'Validasi Super Admin' : undefined,
       })
     );
 
-    return { ok: true, message: `Review & tanda bintang (${starRating}★) tersimpan.` };
+    return {
+      ok: true,
+      message: isSuperAdmin
+        ? `Validasi Super Admin a.n. ${isTeacher ? 'Guru Pembimbing' : 'Admin Industri'} (${starRating}★) beserta catatan kepentingan berhasil disimpan.`
+        : `Review & tanda bintang (${starRating}★) tersimpan.`,
+    };
   } catch (error) {
     console.error('reviewJournalDb failed:', error);
     throw new Error('Gagal menyimpan review jurnal.', { cause: error });

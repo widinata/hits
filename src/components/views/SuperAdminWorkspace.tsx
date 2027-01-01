@@ -23,6 +23,7 @@ import {
   Search,
   Settings,
   ShieldAlert,
+  ShieldCheck,
   Trash2,
   Upload,
   Users,
@@ -38,6 +39,8 @@ import {
   formatPendingAdminConfirmationText,
   formatStudentClassAndMajor,
   getEffectiveAttendanceStatus,
+  hasAdminValidatedJournal,
+  parseJournalValidatorInfo,
   sanitizeExternalHttpUrl,
   STUDENT_CLASS_LEVELS,
   STUDENT_MAJOR_GROUPS,
@@ -140,6 +143,9 @@ export const SuperAdminWorkspace: React.FC = () => {
     deleteDailyJournalRecord,
     deleteValidationScore,
     deleteJournalReview,
+    reviewJournal,
+    validateAttendanceAndEvaluate,
+    validateAttendanceByTeacher,
     downloadUsersExport,
   } = useAppStore();
 
@@ -264,6 +270,27 @@ export const SuperAdminWorkspace: React.FC = () => {
   const [editingJournal, setEditingJournal] = useState<DailyJournal | null>(null);
   const [editingVal, setEditingVal] = useState<AttendanceValidation | null>(null);
   const [editingReview, setEditingReview] = useState<JournalReview | null>(null);
+
+  // Super Admin validation override modals
+  const [validatingJournal, setValidatingJournal] = useState<DailyJournal | null>(null);
+  const [saValRole, setSaValRole] = useState<'admin_industri' | 'guru'>('admin_industri');
+  const [saValVerdict, setSaValVerdict] = useState<'Reviewed' | 'Revision Required' | 'Completed'>('Reviewed');
+  const [saValStar, setSaValStar] = useState<number>(4);
+  const [saValComment, setSaValComment] = useState('');
+  const [saValStarNote, setSaValStarNote] = useState('');
+  const [saValInterestNote, setSaValInterestNote] = useState('');
+  const [saValSubmitting, setSaValSubmitting] = useState(false);
+
+  const [validatingAtt, setValidatingAtt] = useState<{
+    attendance: AttendanceRecord;
+    existingVal: AttendanceValidation | null;
+  } | null>(null);
+  const [saAttValStage, setSaAttValStage] = useState<'admin' | 'guru'>('admin');
+  const [saAttVerdict, setSaAttVerdict] = useState<'Valid' | 'Perlu Klarifikasi' | 'Tidak Valid'>('Valid');
+  const [saAttTeacherVerdict, setSaAttTeacherVerdict] = useState<'Valid' | 'Perlu Pembinaan' | 'Ditolak'>('Valid');
+  const [saAttNotes, setSaAttNotes] = useState('');
+  const [saAttInterestNote, setSaAttInterestNote] = useState('');
+  const [saAttSubmitting, setSaAttSubmitting] = useState(false);
 
   // Placement edit/bulk modal & confirmation state
   const [editingPlacement, setEditingPlacement] = useState<StudentPlacement | null>(null);
@@ -2235,6 +2262,24 @@ export const SuperAdminWorkspace: React.FC = () => {
                           <button
                             type="button"
                             disabled={isReadOnlyArchive}
+                            onClick={() => {
+                              const adminDone = hasAdminValidatedJournal(j, reviews);
+                              setValidatingJournal(j);
+                              setSaValRole(adminDone ? 'guru' : 'admin_industri');
+                              setSaValVerdict(adminDone ? 'Completed' : 'Reviewed');
+                              setSaValStar(4);
+                              setSaValComment('');
+                              setSaValStarNote('');
+                              setSaValInterestNote('');
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-indigo-800 border border-indigo-300 bg-indigo-50 hover:bg-indigo-100 rounded-lg disabled:opacity-50 cursor-pointer"
+                          >
+                            <ShieldCheck className="w-3 h-3" aria-hidden="true" />
+                            Validasi Super Admin
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isReadOnlyArchive}
                             onClick={() => setEditingJournal(j)}
                             className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-amber-800 border border-amber-300 bg-amber-50 hover:bg-amber-100 rounded-lg disabled:opacity-50"
                           >
@@ -2271,54 +2316,64 @@ export const SuperAdminWorkspace: React.FC = () => {
                       <p className="text-xs text-slate-700">{j.activities}</p>
                       {reviews.length > 0 && (
                         <div className="pt-2 border-t border-slate-100 space-y-1.5">
-                          {reviews.map((r) => (
-                            <div
-                              key={r.id}
-                              className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-700"
-                            >
-                              <span>
-                                <strong className="font-semibold text-slate-900">
-                                  {r.reviewerName}:
-                                </strong>{' '}
-                                {r.comment}{' '}
-                                <span className="font-mono text-amber-700">({r.starRating}★)</span>
-                              </span>
-                              <div className="flex items-center gap-2">
-                                <button
-                                  type="button"
-                                  disabled={isReadOnlyArchive}
-                                  onClick={() => setEditingReview(r)}
-                                  className="text-[11px] font-semibold text-amber-700 hover:underline disabled:opacity-50"
-                                >
-                                  Edit Nilai ★
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={isReadOnlyArchive}
-                                  onClick={() =>
-                                    setConfirmDialog({
-                                      title: 'Hapus Nilai Bintang Jurnal',
-                                      message: `Hapus ulasan dan tanda bintang dari ${r.reviewerName}?`,
-                                      confirmLabel: 'Ya, Hapus Nilai',
-                                      tone: 'danger',
-                                      withReason: true,
-                                      defaultReason: 'Dihapus oleh Super Admin',
-                                      onConfirm: async (reason) => {
-                                        const res = await deleteJournalReview(
-                                          r.id,
-                                          reason || 'Dihapus oleh Super Admin'
-                                        );
-                                        setFeedback({ ok: res.ok, message: res.message });
-                                      },
-                                    })
-                                  }
-                                  className="text-[11px] font-semibold text-red-700 hover:underline disabled:opacity-50"
-                                >
-                                  Hapus Nilai
-                                </button>
+                          {reviews.map((r) => {
+                            const info = parseJournalValidatorInfo(r);
+                            return (
+                              <div
+                                key={r.id}
+                                className="flex flex-wrap items-start justify-between gap-2 text-xs text-slate-700"
+                              >
+                                <div className="space-y-0.5">
+                                  <div>
+                                    <strong className="font-semibold text-slate-900">
+                                      {info.displayLabel}:
+                                    </strong>{' '}
+                                    {info.cleanComment || '-'}{' '}
+                                    <span className="font-mono text-amber-700">({r.starRating}★)</span>
+                                  </div>
+                                  {info.interestNote && (
+                                    <div className="text-[11px] font-medium text-indigo-800 bg-indigo-50 border border-indigo-200 rounded px-2 py-0.5 inline-block">
+                                      Kepentingan Super Admin: {info.interestNote}
+                                    </div>
+                                  )}
+                                </div>
+                                <div className="flex items-center gap-2">
+                                  <button
+                                    type="button"
+                                    disabled={isReadOnlyArchive}
+                                    onClick={() => setEditingReview(r)}
+                                    className="text-[11px] font-semibold text-amber-700 hover:underline disabled:opacity-50"
+                                  >
+                                    Edit Nilai ★
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isReadOnlyArchive}
+                                    onClick={() =>
+                                      setConfirmDialog({
+                                        title: 'Hapus Nilai Bintang Jurnal',
+                                        message: `Hapus ulasan dan tanda bintang dari ${info.displayLabel}?`,
+                                        confirmLabel: 'Ya, Hapus Nilai',
+                                        tone: 'danger',
+                                        withReason: true,
+                                        defaultReason: 'Dihapus oleh Super Admin',
+                                        onConfirm: async (reason) => {
+                                          const res = await deleteJournalReview(
+                                            r.id,
+                                            reason || 'Dihapus oleh Super Admin'
+                                          );
+                                          setFeedback({ ok: res.ok, message: res.message });
+                                        },
+                                      })
+                                    }
+                                    className="text-[11px] font-semibold text-red-700 hover:underline disabled:opacity-50"
+                                  >
+                                    Hapus Nilai
+                                  </button>
+                                </div>
                               </div>
-                            </div>
-                          ))}
+                            );
+                          })}
                         </div>
                       )}
                     </article>
@@ -2585,6 +2640,24 @@ export const SuperAdminWorkspace: React.FC = () => {
                               </td>
                               <td className="py-3 px-4 text-right whitespace-nowrap">
                                 <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                                  <button
+                                    type="button"
+                                    disabled={isReadOnlyArchive}
+                                    onClick={() => {
+                                      setValidatingAtt({
+                                        attendance: att,
+                                        existingVal: existingVal ?? null,
+                                      });
+                                      setSaAttValStage(existingVal ? 'guru' : 'admin');
+                                      setSaAttVerdict('Valid');
+                                      setSaAttTeacherVerdict('Valid');
+                                      setSaAttNotes('');
+                                      setSaAttInterestNote('');
+                                    }}
+                                    className="px-2 py-1 text-xs font-semibold text-indigo-800 border border-indigo-300 bg-indigo-50 hover:bg-indigo-100 rounded-lg disabled:opacity-50 cursor-pointer"
+                                  >
+                                    Validasi
+                                  </button>
                                   <button
                                     type="button"
                                     disabled={isReadOnlyArchive}
@@ -3890,6 +3963,380 @@ export const SuperAdminWorkspace: React.FC = () => {
         onCloseForce={() => setUrgentModalOpen(false)}
         onNavigateTab={setActiveTab}
       />
+
+      {/* Modal Validasi Jurnal oleh Super Admin */}
+      <Modal
+        open={Boolean(validatingJournal)}
+        onClose={() => setValidatingJournal(null)}
+        title="Validasi Jurnal oleh Super Admin"
+        subtitle={
+          validatingJournal
+            ? `${db.students.find((s) => s.id === validatingJournal.studentId)?.name ?? validatingJournal.studentId} · ${validatingJournal.date}`
+            : ''
+        }
+      >
+        {validatingJournal && (() => {
+          const jRevs = db.journalReviews.filter((r) => r.journalId === validatingJournal.id);
+          const adminValidated = hasAdminValidatedJournal(validatingJournal, jRevs);
+          return (
+            <form
+              className="space-y-3.5"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (saValSubmitting || saValInterestNote.trim().length < 5) return;
+                setSaValSubmitting(true);
+                try {
+                  const res = await reviewJournal({
+                    journalId: validatingJournal.id,
+                    validateAsRole: saValRole,
+                    verdict: saValVerdict,
+                    starRating: saValStar,
+                    starNote: saValStarNote.trim() || undefined,
+                    comment: saValComment.trim() || 'Divalidasi oleh Super Admin.',
+                    interestNote: saValInterestNote.trim(),
+                  });
+                  setFeedback({ ok: res.ok, message: res.message });
+                  if (res.ok) setValidatingJournal(null);
+                } finally {
+                  setSaValSubmitting(false);
+                }
+              }}
+            >
+              <div className="p-3 rounded-lg bg-indigo-50 border border-indigo-200 text-xs text-indigo-900">
+                Nama Anda akan tercatat sebagai{' '}
+                <strong>
+                  {currentUser?.name ?? 'Super Admin'} [Super Admin]
+                </strong>{' '}
+                dan catatan kepentingan ini akan tampil pada status cetak/rekap jurnal.
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Peran Validasi yang Diambil Alih
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSaValRole('admin_industri');
+                      setSaValVerdict('Reviewed');
+                    }}
+                    className={`px-3 py-2 text-xs font-semibold rounded-lg border cursor-pointer ${
+                      saValRole === 'admin_industri'
+                        ? 'bg-indigo-600 text-white border-indigo-700'
+                        : 'bg-white text-slate-700 border-slate-300'
+                    }`}
+                  >
+                    Tahap 1: Admin Industri
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!adminValidated}
+                    onClick={() => {
+                      setSaValRole('guru');
+                      setSaValVerdict('Completed');
+                    }}
+                    className={`px-3 py-2 text-xs font-semibold rounded-lg border cursor-pointer disabled:opacity-50 ${
+                      saValRole === 'guru'
+                        ? 'bg-indigo-600 text-white border-indigo-700'
+                        : 'bg-white text-slate-700 border-slate-300'
+                    }`}
+                  >
+                    Tahap 2: Guru Pembimbing
+                  </button>
+                </div>
+                {!adminValidated && (
+                  <p className="text-[11px] text-amber-800 mt-1">
+                    Tahap 2 (Guru) hanya aktif setelah Tahap 1 (Admin Industri) selesai divalidasi.
+                  </p>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="sa-jval-verdict" className="block text-xs font-semibold text-slate-700 mb-1">
+                    Keputusan Validasi
+                  </label>
+                  <select
+                    id="sa-jval-verdict"
+                    value={saValVerdict}
+                    onChange={(e) =>
+                      setSaValVerdict(
+                        e.target.value as 'Reviewed' | 'Revision Required' | 'Completed'
+                      )
+                    }
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                  >
+                    <option value="Reviewed">Disetujui Tahap 1 (Reviewed)</option>
+                    <option value="Revision Required">Perlu Revisi</option>
+                    <option value="Completed">Selesai / Sah (Completed)</option>
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="sa-jval-star" className="block text-xs font-semibold text-slate-700 mb-1">
+                    Penilaian Bintang (1–5)
+                  </label>
+                  <select
+                    id="sa-jval-star"
+                    value={saValStar}
+                    onChange={(e) => setSaValStar(Number(e.target.value))}
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                  >
+                    {[5, 4, 3, 2, 1].map((n) => (
+                      <option key={n} value={n}>
+                        {n} Bintang ({'★'.repeat(n)})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="sa-jval-interest" className="block text-xs font-semibold text-indigo-900 mb-1">
+                  Catatan Kepentingan Super Admin (Wajib min. 5 karakter)
+                </label>
+                <textarea
+                  id="sa-jval-interest"
+                  rows={2}
+                  required
+                  value={saValInterestNote}
+                  onChange={(e) => setSaValInterestNote(e.target.value)}
+                  placeholder="Mis. Admin industri berhalangan / pembukaan blokir absensi mendesak atas koordinasi sekolah"
+                  className="w-full px-3 py-2 text-xs border border-indigo-300 rounded-lg bg-white"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="sa-jval-comment" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Komentar Review Jurnal
+                </label>
+                <textarea
+                  id="sa-jval-comment"
+                  rows={2}
+                  value={saValComment}
+                  onChange={(e) => setSaValComment(e.target.value)}
+                  placeholder="Ulasan singkat hasil kerja siswa..."
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="sa-jval-starnote" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Catatan Bintang (Opsional)
+                </label>
+                <input
+                  id="sa-jval-starnote"
+                  type="text"
+                  value={saValStarNote}
+                  onChange={(e) => setSaValStarNote(e.target.value)}
+                  placeholder="Mis. Laporan sangat rapi dan lengkap"
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setValidatingJournal(null)}
+                  className="px-3.5 py-2 text-xs font-semibold text-slate-700 border border-slate-300 rounded-lg cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={saValSubmitting || saValInterestNote.trim().length < 5}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-indigo-700 hover:bg-indigo-800 rounded-lg disabled:opacity-50 cursor-pointer"
+                >
+                  {saValSubmitting && <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />}
+                  Simpan Validasi Super Admin
+                </button>
+              </div>
+            </form>
+          );
+        })()}
+      </Modal>
+
+      {/* Modal Validasi Absensi oleh Super Admin */}
+      <Modal
+        open={Boolean(validatingAtt)}
+        onClose={() => setValidatingAtt(null)}
+        title="Validasi Absensi oleh Super Admin"
+        subtitle={
+          validatingAtt
+            ? `${db.students.find((s) => s.id === validatingAtt.attendance.studentId)?.name ?? validatingAtt.attendance.studentId} · ${validatingAtt.attendance.date}`
+            : ''
+        }
+      >
+        {validatingAtt && (
+          <form
+            className="space-y-3.5"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (saAttSubmitting || saAttInterestNote.trim().length < 5) return;
+              setSaAttSubmitting(true);
+              try {
+                let res;
+                if (saAttValStage === 'admin') {
+                  res = await validateAttendanceAndEvaluate({
+                    attendanceId: validatingAtt.attendance.id,
+                    checkInVerdict: saAttVerdict,
+                    checkOutVerdict: validatingAtt.attendance.checkOutTime ? 'Valid' : 'Belum',
+                    finalAttendanceStatus: validatingAtt.attendance.attendanceStatus,
+                    activityAlignment: 'Sesuai',
+                    scores: validatingAtt.existingVal?.scores ?? {
+                      sikap: 4,
+                      disiplin: 4,
+                      keterampilan: 4,
+                      inisiatif: 4,
+                    },
+                    notes: saAttNotes.trim() || 'Divalidasi oleh Super Admin.',
+                    followUpFlag:
+                      saAttVerdict === 'Tidak Valid'
+                        ? 'Perlu perhatian'
+                        : saAttVerdict === 'Perlu Klarifikasi'
+                        ? 'Perlu bimbingan'
+                        : 'Aman',
+                    interestNote: saAttInterestNote.trim(),
+                  });
+                } else if (validatingAtt.existingVal) {
+                  res = await validateAttendanceByTeacher({
+                    validationId: validatingAtt.existingVal.id,
+                    verdict: saAttTeacherVerdict,
+                    notes: saAttNotes.trim() || 'Disahkan oleh Super Admin.',
+                    interestNote: saAttInterestNote.trim(),
+                  });
+                } else {
+                  res = { ok: false, message: 'Validasi Tahap 1 harus dilakukan terlebih dahulu.' };
+                }
+                setFeedback({ ok: res.ok, message: res.message });
+                if (res.ok) setValidatingAtt(null);
+              } finally {
+                setSaAttSubmitting(false);
+              }
+            }}
+          >
+            <div className="p-3 rounded-lg bg-indigo-50 border border-indigo-200 text-xs text-indigo-900">
+              Validasi dicatat atas nama{' '}
+              <strong>{currentUser?.name ?? 'Super Admin'} [Super Admin]</strong> beserta
+              catatan kepentingan dan audit trail.
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setSaAttValStage('admin')}
+                className={`px-3 py-2 text-xs font-semibold rounded-lg border cursor-pointer ${
+                  saAttValStage === 'admin'
+                    ? 'bg-indigo-600 text-white border-indigo-700'
+                    : 'bg-white text-slate-700 border-slate-300'
+                }`}
+              >
+                Tahap 1: Admin Industri
+              </button>
+              <button
+                type="button"
+                disabled={!validatingAtt.existingVal}
+                onClick={() => setSaAttValStage('guru')}
+                className={`px-3 py-2 text-xs font-semibold rounded-lg border cursor-pointer disabled:opacity-50 ${
+                  saAttValStage === 'guru'
+                    ? 'bg-indigo-600 text-white border-indigo-700'
+                    : 'bg-white text-slate-700 border-slate-300'
+                }`}
+              >
+                Tahap 2: Guru Pembimbing
+              </button>
+            </div>
+
+            {saAttValStage === 'admin' ? (
+              <div>
+                <label htmlFor="sa-aval-v" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Keputusan Admin Industri
+                </label>
+                <select
+                  id="sa-aval-v"
+                  value={saAttVerdict}
+                  onChange={(e) =>
+                    setSaAttVerdict(
+                      e.target.value as 'Valid' | 'Perlu Klarifikasi' | 'Tidak Valid'
+                    )
+                  }
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                >
+                  <option value="Valid">Valid</option>
+                  <option value="Perlu Klarifikasi">Perlu Klarifikasi</option>
+                  <option value="Tidak Valid">Tidak Valid</option>
+                </select>
+              </div>
+            ) : (
+              <div>
+                <label htmlFor="sa-tval-v" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Keputusan Guru Pembimbing
+                </label>
+                <select
+                  id="sa-tval-v"
+                  value={saAttTeacherVerdict}
+                  onChange={(e) =>
+                    setSaAttTeacherVerdict(
+                      e.target.value as 'Valid' | 'Perlu Pembinaan' | 'Ditolak'
+                    )
+                  }
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                >
+                  <option value="Valid">Valid</option>
+                  <option value="Perlu Pembinaan">Perlu Pembinaan</option>
+                  <option value="Ditolak">Ditolak</option>
+                </select>
+              </div>
+            )}
+
+            <div>
+              <label htmlFor="sa-aval-interest" className="block text-xs font-semibold text-indigo-900 mb-1">
+                Catatan Kepentingan Super Admin (Wajib min. 5 karakter)
+              </label>
+              <textarea
+                id="sa-aval-interest"
+                rows={2}
+                required
+                value={saAttInterestNote}
+                onChange={(e) => setSaAttInterestNote(e.target.value)}
+                placeholder="Mis. Verifikasi langsung via telepon dengan supervisor hotel"
+                className="w-full px-3 py-2 text-xs border border-indigo-300 rounded-lg bg-white"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="sa-aval-notes" className="block text-xs font-semibold text-slate-700 mb-1">
+                Catatan Validasi Tambahan
+              </label>
+              <input
+                id="sa-aval-notes"
+                type="text"
+                value={saAttNotes}
+                onChange={(e) => setSaAttNotes(e.target.value)}
+                placeholder="Catatan singkat..."
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setValidatingAtt(null)}
+                className="px-3.5 py-2 text-xs font-semibold text-slate-700 border border-slate-300 rounded-lg cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={saAttSubmitting || saAttInterestNote.trim().length < 5}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-indigo-700 hover:bg-indigo-800 rounded-lg disabled:opacity-50 cursor-pointer"
+              >
+                {saAttSubmitting && <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />}
+                Simpan Validasi
+              </button>
+            </div>
+          </form>
+        )}
+      </Modal>
     </LayoutShell>
   );
 };

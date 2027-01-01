@@ -7,6 +7,8 @@ import {
   evaluateGpsCheckIn,
   evaluateGpsCheckOut,
   evaluateStudentJournalAndLockoutState,
+  formatAttendanceInterestNote,
+  formatSuperAdminValidatorName,
   MAX_ATTENDANCE_RADIUS_METERS,
   MAX_JOURNAL_UNLOCK_COUNT,
   normalizeEditableTaskRole,
@@ -566,6 +568,7 @@ export async function validateAttendanceAndEvaluateDb(
     followUpFlag: AttendanceValidation['followUpFlag'];
     correctedTaskRole?: string;
     syncDivisionToPlacement?: boolean;
+    interestNote?: string;
   }
 ): Promise<MutationResult> {
   if (actor.role !== 'admin_industri' && actor.role !== 'super_admin') {
@@ -626,16 +629,22 @@ export async function validateAttendanceAndEvaluateDb(
       syncedDivision = true;
     }
 
+    const isSuperAdmin = actor.role === 'super_admin';
+    const cleanInterestNote = (input.interestNote ?? '').trim();
+    const storedNotes = isSuperAdmin && cleanInterestNote
+      ? formatAttendanceInterestNote(input.notes.trim(), cleanInterestNote)
+      : input.notes.trim();
+
     const valPayload = {
       id: valId,
       attendanceId: att.id,
-      validatorId: padm?.id ?? actor.id,
+      validatorId: padm?.id ?? (isSuperAdmin ? formatSuperAdminValidatorName(actor.name) : actor.id),
       checkInVerdict: input.checkInVerdict,
       checkOutVerdict: input.checkOutVerdict,
       finalAttendanceStatus: input.finalAttendanceStatus,
       activityAlignment: input.activityAlignment,
       scores: input.scores,
-      notes: input.notes.trim(),
+      notes: storedNotes,
       followUpFlag: input.followUpFlag,
       validatedAt: nowIso(),
     };
@@ -651,7 +660,9 @@ export async function validateAttendanceAndEvaluateDb(
 
     await insertActivityLog(
       buildAuditEntry(actor, {
-        action: taskRoleEdited
+        action: isSuperAdmin
+          ? 'Validasi & Penilaian Industri oleh Super Admin'
+          : taskRoleEdited
           ? 'Validasi & Koreksi Peran Tugas Industri'
           : 'Validasi & Penilaian Industri',
         module: 'Validasi',
@@ -659,6 +670,8 @@ export async function validateAttendanceAndEvaluateDb(
         beforeData: `Status: ${att.attendanceStatus} (${att.validationStatus}) · Peran: ${att.taskRole}`,
         afterData: `Status: ${input.finalAttendanceStatus} (${nextValidationStatus}) · Peran: ${effectiveTaskRole}${
           syncedDivision ? ' (Divisi penempatan diperbarui)' : ''
+        }${isSuperAdmin ? ` · Validator: ${formatSuperAdminValidatorName(actor.name)}` : ''}${
+          cleanInterestNote ? ` · Kepentingan: ${cleanInterestNote}` : ''
         } · Skor rata-rata ${
           Math.round(
             ((input.scores.sikap +
@@ -669,9 +682,11 @@ export async function validateAttendanceAndEvaluateDb(
               10
           ) / 10
         }/5`,
-        reason: input.notes.trim() || 'Validasi harian mentor tempat praktik',
+        reason: storedNotes || 'Validasi harian mentor tempat praktik',
         result: 'Berhasil',
         approvalId: valId,
+        isFlagged: isSuperAdmin ? true : undefined,
+        flagLabel: isSuperAdmin ? 'Validasi Super Admin' : undefined,
       })
     );
 
@@ -691,6 +706,7 @@ export async function validateAttendanceByTeacherDb(
     validationId: string;
     verdict: 'Valid' | 'Perlu Pembinaan' | 'Ditolak';
     notes?: string;
+    interestNote?: string;
   }
 ): Promise<MutationResult> {
   if (actor.role !== 'guru' && actor.role !== 'super_admin') {
@@ -731,7 +747,16 @@ export async function validateAttendanceByTeacherDb(
       .where(eq(teachers.userId, actor.id))
       .limit(1);
 
+    const isSuperAdmin = actor.role === 'super_admin';
     const cleanNotes = (input.notes ?? '').trim();
+    const cleanInterestNote = (input.interestNote ?? '').trim();
+    const storedTeacherNotes = isSuperAdmin && cleanInterestNote
+      ? formatAttendanceInterestNote(cleanNotes, cleanInterestNote)
+      : cleanNotes;
+    const storedTeacherValidatorName = isSuperAdmin
+      ? formatSuperAdminValidatorName(tch?.name ?? actor.name)
+      : tch?.name ?? actor.name;
+
     const verdict =
       input.verdict === 'Ditolak'
         ? 'Ditolak'
@@ -743,9 +768,9 @@ export async function validateAttendanceByTeacherDb(
       .update(attendanceValidations)
       .set({
         teacherValidatorId: tch?.id ?? actor.id,
-        teacherValidatorName: tch?.name ?? actor.name,
+        teacherValidatorName: storedTeacherValidatorName,
         teacherVerdict: verdict,
-        teacherNotes: cleanNotes || null,
+        teacherNotes: storedTeacherNotes || null,
         teacherValidatedAt: nowIso(),
       })
       .where(eq(attendanceValidations.id, existingVal.id));
@@ -768,16 +793,18 @@ export async function validateAttendanceByTeacherDb(
 
     await insertActivityLog(
       buildAuditEntry(actor, {
-        action: `Validasi Absensi Guru (${verdict})`,
+        action: isSuperAdmin
+          ? `Validasi Absensi oleh Super Admin a.n. Guru (${verdict})`
+          : `Validasi Absensi Guru (${verdict})`,
         module: 'Guru',
         recordId: att.id,
         beforeData: `Validasi Industri: ${existingVal.checkInVerdict} · Guru: ${existingVal.teacherVerdict ?? 'Belum'}`,
-        afterData: `Validasi Guru: ${verdict}${cleanNotes ? ` · ${cleanNotes}` : ''}`,
-        reason: cleanNotes || 'Pengesahan absensi oleh Guru Pembimbing pasca validasi industri',
+        afterData: `Validasi Guru: ${verdict} · Validator: ${storedTeacherValidatorName}${storedTeacherNotes ? ` · ${storedTeacherNotes}` : ''}`,
+        reason: storedTeacherNotes || 'Pengesahan absensi oleh Guru Pembimbing pasca validasi industri',
         result: 'Berhasil',
         approvalId: existingVal.id,
         isFlagged: true,
-        flagLabel: 'Validasi Guru',
+        flagLabel: isSuperAdmin ? 'Validasi Super Admin' : 'Validasi Guru',
       })
     );
 

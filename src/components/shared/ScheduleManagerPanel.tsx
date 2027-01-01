@@ -223,8 +223,12 @@ export const ScheduleManagerPanel: React.FC<{
   const {
     db,
     today,
+    currentUser,
+    isReadOnlyArchive,
     importMonthlySchedules,
     swapDailyShifts,
+    deleteDailySchedule,
+    deleteSchedulesBulk,
     saveLocationShift,
     deleteLocationShift,
   } = useAppStore();
@@ -307,6 +311,20 @@ export const ScheduleManagerPanel: React.FC<{
   const [swapIdB, setSwapIdB] = useState<string>('');
   const [swapReason, setSwapReason] = useState<string>('');
   const [pendingDeleteShift, setPendingDeleteShift] = useState<LocationShift | null>(null);
+  const [pendingDeleteSchedule, setPendingDeleteSchedule] = useState<PracticeSchedule | null>(null);
+  const [singleDeleteReason, setSingleDeleteReason] = useState('');
+  const [deletingSingle, setDeletingSingle] = useState(false);
+
+  // Bulk Delete Schedule Modal State
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
+  const [bulkDeleteMode, setBulkDeleteMode] = useState<'month' | 'range'>('month');
+  const [bulkDeleteMonth, setBulkDeleteMonth] = useState<string>(today.slice(0, 7));
+  const [bulkDeleteStart, setBulkDeleteStart] = useState<string>(today);
+  const [bulkDeleteEnd, setBulkDeleteEnd] = useState<string>(today);
+  const [bulkDeleteStudentId, setBulkDeleteStudentId] = useState<string>('all');
+  const [bulkDeleteLocId, setBulkDeleteLocId] = useState<string>(lockedLocationId ?? 'all');
+  const [bulkDeleteReason, setBulkDeleteReason] = useState('');
+  const [deletingBulk, setDeletingBulk] = useState(false);
 
   // Map student -> active placement -> location
   const activePlacementByStudent = useMemo(() => {
@@ -964,6 +982,24 @@ export const ScheduleManagerPanel: React.FC<{
             >
               <ArrowLeftRight className="w-3.5 h-3.5" aria-hidden="true" />
               Tukar Shift
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setBulkDeleteMode('month');
+                setBulkDeleteMonth(monthFilter || today.slice(0, 7));
+                setBulkDeleteStart(today);
+                setBulkDeleteEnd(today);
+                setBulkDeleteStudentId(studentFilter !== 'all' ? studentFilter : 'all');
+                setBulkDeleteLocId(lockedLocationId ?? locationFilter ?? 'all');
+                setBulkDeleteReason('');
+                setBulkDeleteOpen(true);
+              }}
+              disabled={isReadOnlyArchive || schedules.length === 0}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-rose-700 border border-rose-300 bg-rose-50 hover:bg-rose-100 rounded-lg min-h-[40px] disabled:opacity-50 cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+              Hapus Jadwal
             </button>
           </div>
         </div>
@@ -2245,6 +2281,19 @@ export const ScheduleManagerPanel: React.FC<{
                               >
                                 Tukar
                               </button>
+                              <button
+                                type="button"
+                                disabled={isReadOnlyArchive}
+                                onClick={() => {
+                                  setPendingDeleteSchedule(sch);
+                                  setSingleDeleteReason('');
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-rose-700 border border-rose-200 bg-rose-50 hover:bg-rose-100 rounded-lg disabled:opacity-50 cursor-pointer"
+                                title="Hapus jadwal tanggal ini"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                Hapus
+                              </button>
                             </td>
                           </tr>
                         );
@@ -2697,6 +2746,369 @@ export const ScheduleManagerPanel: React.FC<{
           setPendingDeleteShift(null);
         }}
       />
+
+      {/* Modal Hapus Jadwal Satuan */}
+      <Modal
+        open={Boolean(pendingDeleteSchedule)}
+        onClose={() => {
+          setPendingDeleteSchedule(null);
+          setSingleDeleteReason('');
+        }}
+        title="Hapus Jadwal Harian"
+        subtitle={
+          pendingDeleteSchedule
+            ? `${students.find((s) => s.id === pendingDeleteSchedule.studentId)?.name ?? pendingDeleteSchedule.studentId} · ${pendingDeleteSchedule.date}`
+            : ''
+        }
+      >
+        {pendingDeleteSchedule && (() => {
+          const existingAtt = resolvedAttendance.find(
+            (a) =>
+              a.studentId === pendingDeleteSchedule.studentId &&
+              a.date === pendingDeleteSchedule.date
+          );
+          return (
+            <form
+              className="space-y-3.5"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (deletingSingle || singleDeleteReason.trim().length < 5) return;
+                setDeletingSingle(true);
+                try {
+                  const res = await deleteDailySchedule(
+                    pendingDeleteSchedule.id,
+                    singleDeleteReason.trim()
+                  );
+                  onFeedback({ ok: res.ok, message: res.message });
+                  if (res.ok) {
+                    setPendingDeleteSchedule(null);
+                    setSingleDeleteReason('');
+                  }
+                } finally {
+                  setDeletingSingle(false);
+                }
+              }}
+            >
+              <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-700 space-y-1">
+                <p>
+                  Shift:{' '}
+                  <strong>
+                    {pendingDeleteSchedule.isHoliday
+                      ? 'Libur / Off Duty'
+                      : `${pendingDeleteSchedule.shiftName} (${pendingDeleteSchedule.startTime}–${pendingDeleteSchedule.endTime})`}
+                  </strong>
+                </p>
+                {pendingDeleteSchedule.taskRole && (
+                  <p>Peran tugas: {pendingDeleteSchedule.taskRole}</p>
+                )}
+              </div>
+              {existingAtt && (
+                <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900">
+                  Data absensi sudah tercatat pada tanggal ini (
+                  <strong>{existingAtt.attendanceStatus}</strong>). Absensi tetap
+                  tersimpan aman dan hanya jadwal shift yang akan dihapus.
+                </div>
+              )}
+              <div>
+                <label
+                  htmlFor="del-sch-single-rsn"
+                  className="block text-xs font-semibold text-slate-700 mb-1"
+                >
+                  Alasan Hapus Jadwal (Wajib min. 5 karakter)
+                </label>
+                <input
+                  id="del-sch-single-rsn"
+                  type="text"
+                  required
+                  value={singleDeleteReason}
+                  onChange={(e) => setSingleDeleteReason(e.target.value)}
+                  placeholder="Mis. Jadwal salah input / revisi rotasi shift"
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPendingDeleteSchedule(null);
+                    setSingleDeleteReason('');
+                  }}
+                  className="px-3.5 py-2 text-xs font-semibold text-slate-700 border border-slate-300 rounded-lg cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={deletingSingle || singleDeleteReason.trim().length < 5}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg disabled:opacity-50 cursor-pointer"
+                >
+                  {deletingSingle && (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                  )}
+                  Hapus Jadwal
+                </button>
+              </div>
+            </form>
+          );
+        })()}
+      </Modal>
+
+      {/* Modal Hapus Jadwal Masal */}
+      <Modal
+        open={bulkDeleteOpen}
+        onClose={() => setBulkDeleteOpen(false)}
+        title="Hapus Jadwal Masal"
+        subtitle="Hapus jadwal per bulan atau rentang tanggal dengan pencatatan audit."
+      >
+        {(() => {
+          const allowedSet = allowedStudentIds ? new Set(allowedStudentIds) : null;
+          const locScope =
+            lockedLocationId ??
+            (currentUser?.role === 'super_admin' && bulkDeleteLocId !== 'all'
+              ? bulkDeleteLocId
+              : null);
+          const candidateSchedules = schedules.filter((sch) => {
+            if (allowedSet && !allowedSet.has(sch.studentId)) return false;
+            const schLocId =
+              placementById.get(sch.placementId)?.locationId ??
+              activePlacementByStudent.get(sch.studentId)?.locationId;
+            if (locScope && schLocId !== locScope) return false;
+            if (bulkDeleteStudentId !== 'all' && sch.studentId !== bulkDeleteStudentId) {
+              return false;
+            }
+            if (bulkDeleteMode === 'month') {
+              return Boolean(bulkDeleteMonth) && sch.date.startsWith(bulkDeleteMonth);
+            }
+            return (
+              Boolean(bulkDeleteStart) &&
+              Boolean(bulkDeleteEnd) &&
+              sch.date >= bulkDeleteStart &&
+              sch.date <= bulkDeleteEnd
+            );
+          });
+          const overlapAttendanceCount = candidateSchedules.filter((sch) =>
+            resolvedAttendance.some(
+              (a) => a.studentId === sch.studentId && a.date === sch.date
+            )
+          ).length;
+
+          return (
+            <form
+              className="space-y-3.5"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (
+                  deletingBulk ||
+                  candidateSchedules.length === 0 ||
+                  bulkDeleteReason.trim().length < 5
+                ) {
+                  return;
+                }
+                setDeletingBulk(true);
+                try {
+                  const res = await deleteSchedulesBulk({
+                    month: bulkDeleteMode === 'month' ? bulkDeleteMonth : undefined,
+                    startDate: bulkDeleteMode === 'range' ? bulkDeleteStart : undefined,
+                    endDate: bulkDeleteMode === 'range' ? bulkDeleteEnd : undefined,
+                    studentId:
+                      bulkDeleteStudentId !== 'all' ? bulkDeleteStudentId : undefined,
+                    locationId: locScope ?? undefined,
+                    reason: bulkDeleteReason.trim(),
+                  });
+                  onFeedback({ ok: res.ok, message: res.message });
+                  if (res.ok) {
+                    setBulkDeleteOpen(false);
+                    setBulkDeleteReason('');
+                  }
+                } finally {
+                  setDeletingBulk(false);
+                }
+              }}
+            >
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setBulkDeleteMode('month')}
+                  className={`flex-1 px-3 py-2 text-xs font-semibold rounded-lg border cursor-pointer ${
+                    bulkDeleteMode === 'month'
+                      ? 'bg-rose-50 border-rose-300 text-rose-800'
+                      : 'bg-white border-slate-300 text-slate-700'
+                  }`}
+                >
+                  Per Bulan (YYYY-MM)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBulkDeleteMode('range')}
+                  className={`flex-1 px-3 py-2 text-xs font-semibold rounded-lg border cursor-pointer ${
+                    bulkDeleteMode === 'range'
+                      ? 'bg-rose-50 border-rose-300 text-rose-800'
+                      : 'bg-white border-slate-300 text-slate-700'
+                  }`}
+                >
+                  Rentang Tanggal
+                </button>
+              </div>
+
+              {bulkDeleteMode === 'month' ? (
+                <div>
+                  <label
+                    htmlFor="blk-del-month"
+                    className="block text-xs font-semibold text-slate-700 mb-1"
+                  >
+                    Bulan Jadwal
+                  </label>
+                  <input
+                    id="blk-del-month"
+                    type="month"
+                    value={bulkDeleteMonth}
+                    onChange={(e) => setBulkDeleteMonth(e.target.value)}
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                  />
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor="blk-del-start"
+                      className="block text-xs font-semibold text-slate-700 mb-1"
+                    >
+                      Dari Tanggal
+                    </label>
+                    <input
+                      id="blk-del-start"
+                      type="date"
+                      value={bulkDeleteStart}
+                      onChange={(e) => setBulkDeleteStart(e.target.value)}
+                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="blk-del-end"
+                      className="block text-xs font-semibold text-slate-700 mb-1"
+                    >
+                      Sampai Tanggal
+                    </label>
+                    <input
+                      id="blk-del-end"
+                      type="date"
+                      value={bulkDeleteEnd}
+                      onChange={(e) => setBulkDeleteEnd(e.target.value)}
+                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {currentUser?.role === 'super_admin' && !lockedLocationId && (
+                <div>
+                  <label
+                    htmlFor="blk-del-loc"
+                    className="block text-xs font-semibold text-slate-700 mb-1"
+                  >
+                    Filter Tempat Praktik
+                  </label>
+                  <select
+                    id="blk-del-loc"
+                    value={bulkDeleteLocId}
+                    onChange={(e) => setBulkDeleteLocId(e.target.value)}
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                  >
+                    <option value="all">Semua Tempat Praktik</option>
+                    {resolvedLocations.map((loc) => (
+                      <option key={loc.id} value={loc.id}>
+                        {loc.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div>
+                <label
+                  htmlFor="blk-del-stu"
+                  className="block text-xs font-semibold text-slate-700 mb-1"
+                >
+                  Filter Siswa
+                </label>
+                <select
+                  id="blk-del-stu"
+                  value={bulkDeleteStudentId}
+                  onChange={(e) => setBulkDeleteStudentId(e.target.value)}
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                >
+                  <option value="all">Semua Siswa dalam Cakupan</option>
+                  {students
+                    .filter((s) => !allowedSet || allowedSet.has(s.id))
+                    .map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name} ({s.className})
+                      </option>
+                    ))}
+                </select>
+              </div>
+
+              <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-900 space-y-1">
+                <p>
+                  Pratinjau:{' '}
+                  <strong>{candidateSchedules.length} baris jadwal</strong> akan
+                  dihapus.
+                </p>
+                {overlapAttendanceCount > 0 && (
+                  <p className="text-[11px] text-rose-800">
+                    Sebanyak <strong>{overlapAttendanceCount} hari</strong> sudah
+                    memiliki data absensi. Data absensi tersebut{' '}
+                    <strong>tetap tersimpan aman</strong> dan tidak ikut terhapus.
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label
+                  htmlFor="blk-del-rsn"
+                  className="block text-xs font-semibold text-slate-700 mb-1"
+                >
+                  Alasan Hapus Jadwal Masal (Wajib min. 5 karakter)
+                </label>
+                <input
+                  id="blk-del-rsn"
+                  type="text"
+                  required
+                  value={bulkDeleteReason}
+                  onChange={(e) => setBulkDeleteReason(e.target.value)}
+                  placeholder="Mis. Upload ulang jadwal bulan baru karena revisi DUDI"
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setBulkDeleteOpen(false)}
+                  className="px-3.5 py-2 text-xs font-semibold text-slate-700 border border-slate-300 rounded-lg cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={
+                    deletingBulk ||
+                    candidateSchedules.length === 0 ||
+                    bulkDeleteReason.trim().length < 5
+                  }
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg disabled:opacity-50 cursor-pointer"
+                >
+                  {deletingBulk && (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                  )}
+                  Hapus {candidateSchedules.length} Jadwal
+                </button>
+              </div>
+            </form>
+          );
+        })()}
+      </Modal>
     </div>
   );
 };

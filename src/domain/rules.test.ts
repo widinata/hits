@@ -19,7 +19,11 @@ import {
   computeProgressCountingSummary,
   computePublicMonthlyHighlights,
   formatRatioCounter,
+  formatSuperAdminInterestNote,
+  formatSuperAdminValidatorName,
   getRatioGapBreakdown,
+  parseJournalValidatorInfo,
+  summarizeJournalValidators,
   detectAutomaticWarnings,
   detectPlacementAndShiftConflict,
   doShiftTimesOverlap,
@@ -3486,4 +3490,66 @@ test('formatRatioCounter, getRatioGapBreakdown, and computeProgressCountingSumma
   const guruJrn = guruNotifs.find((n) => n.id === 'notif-guru-jrn');
   assert.ok(guruJrn?.ratioSummary);
   assert.equal(guruJrn.ratioSummary.value, '1/1/0/2');
+});
+
+test('Super Admin validator attribution helpers format, parse, and summarize override notes cleanly', () => {
+  assert.equal(
+    formatSuperAdminValidatorName('Dr. Wayan Admin'),
+    'Dr. Wayan Admin [Super Admin]'
+  );
+  assert.equal(
+    formatSuperAdminValidatorName('Dr. Wayan Admin [Super Admin]'),
+    'Dr. Wayan Admin [Super Admin]'
+  );
+  assert.equal(
+    formatSuperAdminInterestNote('Laporan rapi.', 'Pembukaan blokir mendesak'),
+    '[Kepentingan Super Admin: Pembukaan blokir mendesak] Laporan rapi.'
+  );
+
+  const reviews: JournalReview[] = [
+    {
+      id: 'rev-sa-adm',
+      journalId: 'jrn-1',
+      reviewerUserId: 'usr-sa-1',
+      reviewerName: formatSuperAdminValidatorName('I Kadek Wihendradinata'),
+      reviewerRole: 'admin_industri',
+      comment: formatSuperAdminInterestNote(
+        'Disetujui sementara.',
+        'Admin hotel sedang cuti'
+      ),
+      starRating: 4,
+      verdict: 'Reviewed',
+      createdAt: '2027-01-01T08:00:00Z',
+    },
+    {
+      id: 'rev-tch',
+      journalId: 'jrn-1',
+      reviewerUserId: 'usr-g-1',
+      reviewerName: 'I Gusti Bagus Sumarta',
+      reviewerRole: 'guru',
+      comment: 'Bagus dan lengkap.',
+      starRating: 5,
+      verdict: 'Completed',
+      createdAt: '2027-01-01T10:00:00Z',
+    },
+  ];
+
+  const parsedSa = parseJournalValidatorInfo(reviews[0]);
+  assert.equal(parsedSa.isSuperAdminOverride, true);
+  assert.equal(parsedSa.validatorName, 'I Kadek Wihendradinata');
+  assert.equal(parsedSa.stageLabel, 'Admin Industri');
+  assert.equal(parsedSa.interestNote, 'Admin hotel sedang cuti');
+  assert.equal(parsedSa.cleanComment, 'Disetujui sementara.');
+  assert.match(parsedSa.displayLabel, /Super Admin a\.n\. Admin Industri/);
+
+  const parsedGuru = parseJournalValidatorInfo(reviews[1]);
+  assert.equal(parsedGuru.isSuperAdminOverride, false);
+  assert.equal(parsedGuru.interestNote, null);
+  assert.equal(parsedGuru.cleanComment, 'Bagus dan lengkap.');
+
+  const summary = summarizeJournalValidators(reviews);
+  assert.equal(summary.hasSuperAdminOverride, true);
+  assert.match(summary.summaryText, /Admin: I Kadek Wihendradinata \(Super Admin a\.n\. Admin Industri\)/);
+  assert.match(summary.summaryText, /Kepentingan: Admin hotel sedang cuti/);
+  assert.match(summary.summaryText, /Guru: I Gusti Bagus Sumarta \(Guru Pembimbing\)/);
 });

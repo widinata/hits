@@ -12,6 +12,7 @@ import {
   MATRIX_SHIFT_CODES,
   resolveLocationShiftByCode,
   resolveShiftCodeFromSchedule,
+  summarizeJournalValidators,
   type AttendanceRecapSummary,
   type RecapSignatoryInfo,
 } from '../domain/rules';
@@ -1223,6 +1224,7 @@ export function buildJournalRecapExportRows(
       params.practiceAdmins.find((a) => a.locationId === j.locationId);
     const jRevs = params.reviews.filter((r) => r.journalId === j.id);
     const stars = computeJournalStarSummary(jRevs);
+    const validators = summarizeJournalValidators(jRevs);
     const pStart = j.periodStartDate || j.date;
     const pEnd = j.periodEndDate || addDaysIso(pStart, 4);
     const editLogs = editHistoryMap.get(j.id) ?? [];
@@ -1243,6 +1245,7 @@ export function buildJournalRecapExportRows(
       adminStar: stars.adminStar !== null ? `${stars.adminStar}/5` : '-',
       teacherStar: stars.teacherStar !== null ? `${stars.teacherStar}/5` : '-',
       avgStar: stars.avgStar !== null ? `${stars.avgStar}/5` : '-',
+      validatorStatus: validators.summaryText,
       statusId: JOURNAL_STATUS_ID[j.status] ?? j.status,
       editHistory: formatRecordEditHistoryText(editLogs),
     };
@@ -1271,6 +1274,7 @@ export function buildJournalRecapExcelSheets(
     'Bintang Admin',
     'Bintang Guru',
     'Rata-rata',
+    'Validator & Catatan Kepentingan',
     'Status',
     'Riwayat Perubahan (Asli → Baru)',
   ];
@@ -1291,6 +1295,7 @@ export function buildJournalRecapExcelSheets(
     r.adminStar,
     r.teacherStar,
     r.avgStar,
+    r.validatorStatus,
     r.statusId,
     r.editHistory,
   ]);
@@ -1319,7 +1324,7 @@ export function buildJournalRecapExcelSheets(
       rows:
         dataRows.length > 0
           ? dataRows
-          : [[1, '-', '-', '-', 'Tidak ada jurnal pada periode dan filter yang dipilih.', '', '', '', '', '', '', '', '', '', '', '', '']],
+          : [[1, '-', '-', '-', 'Tidak ada jurnal pada periode dan filter yang dipilih.', '', '', '', '', '', '', '', '', '', '', '', '', '']],
       footerRows: [
         [],
         makeSigRow('Mengetahui,', params.signPlaceDate),
@@ -1393,17 +1398,18 @@ export function downloadJournalRecapPdf(params: JournalRecapExportParams): strin
     styles: { fontSize: 6.3, cellPadding: 1.6, overflow: 'linebreak', textColor: [30, 41, 59] },
     headStyles: { fillColor: [17, 34, 56], textColor: 255, fontSize: 6.3 },
     columnStyles: {
-      0: { cellWidth: 7, halign: 'center' },
-      1: { cellWidth: 22 },
-      2: { cellWidth: 25 },
-      3: { cellWidth: 24 },
-      4: { cellWidth: 19 },
-      5: { cellWidth: 19 },
-      6: { cellWidth: 26 },
-      7: { cellWidth: 38 },
-      8: { cellWidth: 16, halign: 'center' },
-      9: { cellWidth: 20 },
-      10: { cellWidth: 'auto' },
+      0: { cellWidth: 6, halign: 'center' },
+      1: { cellWidth: 20 },
+      2: { cellWidth: 22 },
+      3: { cellWidth: 21 },
+      4: { cellWidth: 17 },
+      5: { cellWidth: 17 },
+      6: { cellWidth: 22 },
+      7: { cellWidth: 32 },
+      8: { cellWidth: 14, halign: 'center' },
+      9: { cellWidth: 38 },
+      10: { cellWidth: 18 },
+      11: { cellWidth: 'auto' },
     },
     head: [
       [
@@ -1416,6 +1422,7 @@ export function downloadJournalRecapPdf(params: JournalRecapExportParams): strin
         'Kompetensi',
         'Ringkasan Kegiatan',
         'Bintang (A/G)',
+        'Validator & Kepentingan',
         'Status',
         'Riwayat Perubahan (Asli → Baru)',
       ],
@@ -1432,10 +1439,11 @@ export function downloadJournalRecapPdf(params: JournalRecapExportParams): strin
             r.competency,
             r.activities.slice(0, 140),
             `A: ${r.adminStar}\nG: ${r.teacherStar}`,
+            r.validatorStatus,
             r.statusId,
             r.editHistory,
           ])
-        : [['-', '-', '-', 'Tidak ada jurnal pada periode dan filter yang dipilih.', '-', '-', '-', '-', '-', '-', '-']],
+        : [['-', '-', '-', 'Tidak ada jurnal pada periode dan filter yang dipilih.', '-', '-', '-', '-', '-', '-', '-', '-']],
   });
 
   // Signature Block (TTD Admin & Guru)

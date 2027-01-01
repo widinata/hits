@@ -6,6 +6,7 @@ import {
   Clock,
   Loader2,
   ShieldCheck,
+  Trash2,
 } from 'lucide-react';
 import { HOSPITALITY_TASK_ROLE_PRESETS } from '../../data/seedData';
 import { useAppStore } from '../../context/AppStore';
@@ -52,6 +53,7 @@ export const MatrixAttendanceModal: React.FC<MatrixAttendanceModalProps> = ({
     isReadOnlyArchive,
     manageAttendanceAndValidation,
     updateDailySchedule,
+    deleteDailySchedule,
   } = useAppStore();
 
   const role = currentUser?.role ?? 'siswa';
@@ -94,6 +96,8 @@ export const MatrixAttendanceModal: React.FC<MatrixAttendanceModalProps> = ({
   const [shTaskRole, setShTaskRole] = useState<string>(HOSPITALITY_TASK_ROLE_PRESETS[0]);
   const [shHoliday, setShHoliday] = useState(false);
   const [shReason, setShReason] = useState('');
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [deleteReason, setDeleteReason] = useState('');
 
   const [saving, setSaving] = useState(false);
   const initKeyRef = useRef<string | null>(null);
@@ -151,6 +155,8 @@ export const MatrixAttendanceModal: React.FC<MatrixAttendanceModalProps> = ({
     setShTaskRole(sch?.taskRole ?? HOSPITALITY_TASK_ROLE_PRESETS[0]);
     setShHoliday(Boolean(sch?.isHoliday));
     setShReason('');
+    setConfirmDeleteOpen(false);
+    setDeleteReason('');
   }, [target, canAdminValidate, canTeacherValidate, role, shiftChoices]);
 
   if (!target) return null;
@@ -200,6 +206,26 @@ export const MatrixAttendanceModal: React.FC<MatrixAttendanceModalProps> = ({
         isHoliday: shHoliday,
         reason: shReason.trim(),
       });
+      onFeedback({ ok: res.ok, message: res.message });
+      if (res.ok) onClose();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDeleteShift = async () => {
+    if (!target.schedule || saving || isReadOnlyArchive) return;
+    const cleanReason = deleteReason.trim();
+    if (cleanReason.length < 5) {
+      onFeedback({
+        ok: false,
+        message: 'Alasan hapus jadwal wajib diisi minimal 5 karakter.',
+      });
+      return;
+    }
+    setSaving(true);
+    try {
+      const res = await deleteDailySchedule(target.schedule.id, cleanReason);
       onFeedback({ ok: res.ok, message: res.message });
       if (res.ok) onClose();
     } finally {
@@ -615,22 +641,84 @@ export const MatrixAttendanceModal: React.FC<MatrixAttendanceModalProps> = ({
               />
             </div>
 
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={onClose}
-                className="px-3.5 py-2 text-xs font-semibold text-slate-700 border border-slate-300 rounded-lg cursor-pointer"
-              >
-                Batal
-              </button>
-              <button
-                type="submit"
-                disabled={saving || isReadOnlyArchive}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg disabled:opacity-50 cursor-pointer"
-              >
-                {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />}
-                {saving ? 'Menyimpan...' : 'Simpan Perubahan Shift'}
-              </button>
+            {confirmDeleteOpen && target.schedule && (
+              <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 space-y-2.5">
+                <p className="text-xs font-semibold text-rose-900">
+                  Hapus jadwal tanggal {target.date} untuk {target.student.name}?
+                </p>
+                {target.attendance && (
+                  <p className="text-[11px] text-rose-800">
+                    Catatan: Data absensi yang sudah tersimpan pada tanggal ini (
+                    <strong>{target.attendance.attendanceStatus}</strong>) tetap dipertahankan dan tidak ikut terhapus.
+                  </p>
+                )}
+                <input
+                  type="text"
+                  value={deleteReason}
+                  onChange={(e) => setDeleteReason(e.target.value)}
+                  placeholder="Alasan hapus jadwal (wajib min. 5 karakter)..."
+                  className="w-full px-3 py-2 text-xs border border-rose-300 rounded-lg bg-white"
+                />
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmDeleteOpen(false);
+                      setDeleteReason('');
+                    }}
+                    className="px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg cursor-pointer"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="button"
+                    disabled={saving || deleteReason.trim().length < 5}
+                    onClick={() => void handleDeleteShift()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg disabled:opacity-50 cursor-pointer"
+                  >
+                    {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />}
+                    Ya, Hapus Jadwal
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+              {target.schedule ? (
+                <button
+                  type="button"
+                  disabled={saving || isReadOnlyArchive}
+                  onClick={() => {
+                    setConfirmDeleteOpen(true);
+                    if (!deleteReason && shReason.trim()) {
+                      setDeleteReason(shReason.trim());
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-rose-700 border border-rose-200 bg-rose-50 hover:bg-rose-100 rounded-lg disabled:opacity-50 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  Hapus Jadwal
+                </button>
+              ) : (
+                <span />
+              )}
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="px-3.5 py-2 text-xs font-semibold text-slate-700 border border-slate-300 rounded-lg cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving || isReadOnlyArchive}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg disabled:opacity-50 cursor-pointer"
+                >
+                  {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />}
+                  {saving ? 'Menyimpan...' : 'Simpan Perubahan Shift'}
+                </button>
+              </div>
             </div>
           </form>
         )}

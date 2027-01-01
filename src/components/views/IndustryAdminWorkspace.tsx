@@ -39,6 +39,7 @@ import {
   getEffectiveAttendanceStatus,
   hasAdminValidatedJournal,
   normalizeEditableTaskRole,
+  parseJournalValidatorInfo,
   sanitizeExternalHttpUrl,
 } from '../../domain/rules';
 import { downloadExcelWorkbook } from '../../lib/excelAndPdf';
@@ -1945,29 +1946,41 @@ export const IndustryAdminWorkspace: React.FC = () => {
 
                   {reviews.length > 0 && (
                     <div className="pt-2 border-t border-slate-100 space-y-1.5">
-                      {reviews.map((r) => (
-                        <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-700">
-                          <span>
-                            <span className="font-semibold">{r.reviewerName}:</span> {r.comment}{' '}
-                            <span className="text-amber-700 font-mono">({r.starRating}★)</span>
-                          </span>
-                          <div className="flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              disabled={isReadOnlyArchive}
-                              onClick={() => setEditingReview(r)}
-                              className="text-[11px] font-semibold text-amber-700 hover:underline disabled:opacity-50"
-                            >
-                              Edit Nilai ★
-                            </button>
-                            <button
-                              type="button"
-                              disabled={isReadOnlyArchive}
-                              onClick={() =>
-                                setConfirmDialog({
-                                  title: 'Hapus Nilai Bintang Jurnal',
-                                  message: `Hapus ulasan dan tanda bintang dari ${r.reviewerName}?`,
-                                  confirmLabel: 'Ya, Hapus Nilai',
+                      {reviews.map((r) => {
+                        const info = parseJournalValidatorInfo(r);
+                        return (
+                          <div key={r.id} className="flex flex-wrap items-start justify-between gap-2 text-xs text-slate-700">
+                            <div className="space-y-0.5">
+                              <div>
+                                <span className="font-semibold text-slate-900">
+                                  {info.displayLabel}:
+                                </span>{' '}
+                                {info.cleanComment || '-'}{' '}
+                                <span className="text-amber-700 font-mono">({r.starRating}★)</span>
+                              </div>
+                              {info.interestNote && (
+                                <div className="text-[11px] font-medium text-indigo-800 bg-indigo-50 border border-indigo-200 rounded px-2 py-0.5 inline-block">
+                                  Kepentingan Super Admin: {info.interestNote}
+                                </div>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                disabled={isReadOnlyArchive}
+                                onClick={() => setEditingReview(r)}
+                                className="text-[11px] font-semibold text-amber-700 hover:underline disabled:opacity-50"
+                              >
+                                Edit Nilai ★
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isReadOnlyArchive}
+                                onClick={() =>
+                                  setConfirmDialog({
+                                    title: 'Hapus Nilai Bintang Jurnal',
+                                    message: `Hapus ulasan dan tanda bintang dari ${info.displayLabel}?`,
+                                    confirmLabel: 'Ya, Hapus Nilai',
                                   tone: 'danger',
                                   withReason: true,
                                   defaultReason: 'Dihapus oleh Admin Tempat Praktik',
@@ -1984,9 +1997,10 @@ export const IndustryAdminWorkspace: React.FC = () => {
                             >
                               Hapus Nilai
                             </button>
+                            </div>
                           </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
 

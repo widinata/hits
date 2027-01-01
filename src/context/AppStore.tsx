@@ -219,6 +219,8 @@ interface AppContextValue {
     starRating?: number;
     starNote?: string;
     verdict: 'Reviewed' | 'Revision Required' | 'Completed';
+    validateAsRole?: 'admin_industri' | 'guru';
+    interestNote?: string;
   }) => Promise<ActionResult>;
 
   // Industry Admin Validations & Evaluations
@@ -233,11 +235,13 @@ interface AppContextValue {
     followUpFlag: AttendanceValidation['followUpFlag'];
     correctedTaskRole?: string;
     syncDivisionToPlacement?: boolean;
+    interestNote?: string;
   }) => Promise<ActionResult>;
   validateAttendanceByTeacher: (input: {
     validationId: string;
     verdict: 'Valid' | 'Perlu Pembinaan' | 'Ditolak';
     notes?: string;
+    interestNote?: string;
   }) => Promise<ActionResult>;
   saveTeacherVisit: (input: {
     id?: string;
@@ -377,6 +381,15 @@ interface AppContextValue {
     endTime: string;
     taskRole: string;
     isHoliday: boolean;
+    reason: string;
+  }) => Promise<ActionResult>;
+  deleteDailySchedule: (scheduleId: string, reason: string) => Promise<ActionResult>;
+  deleteSchedulesBulk: (input: {
+    month?: string;
+    studentId?: string;
+    locationId?: string;
+    startDate?: string;
+    endDate?: string;
     reason: string;
   }) => Promise<ActionResult>;
   swapDailyShifts: (
@@ -1415,6 +1428,14 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
   const updateDailySchedule: AppContextValue['updateDailySchedule'] = (input) =>
     apiAction(`/api/actions/schedules/${input.scheduleId}`, 'PATCH', input);
 
+  const deleteDailySchedule: AppContextValue['deleteDailySchedule'] = (
+    scheduleId,
+    reason
+  ) => apiAction(`/api/actions/schedules/${scheduleId}`, 'DELETE', { reason });
+
+  const deleteSchedulesBulk: AppContextValue['deleteSchedulesBulk'] = (input) =>
+    apiAction('/api/actions/schedules/delete-bulk', 'POST', input);
+
   const swapDailyShifts: AppContextValue['swapDailyShifts'] = (
     scheduleIdA,
     scheduleIdB,
@@ -1655,6 +1676,8 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({
         bulkUpdatePlacementDivisions,
         importMonthlySchedules,
         updateDailySchedule,
+        deleteDailySchedule,
+        deleteSchedulesBulk,
         swapDailyShifts,
         updateSystemSettings,
         recordAcademicYearBackup,

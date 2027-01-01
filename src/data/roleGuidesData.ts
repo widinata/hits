@@ -1263,18 +1263,20 @@ export const ROLE_GUIDES: Record<RoleCode, RoleGuideSpec> = {
         details: [
           'Di menu Lokasi, Penempatan & Jadwal, kelola master lokasi, QR dinamis, dan konfirmasi penempatan (termasuk Buka Kunci Absen maks. 3x).',
           'Saat menyusun jadwal Excel, klik Template Excel dan pilih bulan target (termasuk Bulan Berikutnya / +2 Bulan) agar judul sheet dan kolom Bulan (YYYY-MM) terisi jelas.',
+          'Jika terjadi kesalahan penyusunan jadwal, gunakan tombol Hapus Jadwal (masal per bulan/rentang tanggal) atau tombol Hapus di baris/sel jadwal dengan alasan wajib minimal 5 karakter. Data absensi yang sudah tercatat tetap tersimpan aman.',
         ],
-        tip: 'Setiap mutasi tempat praktik maupun perubahan shift tercatat otomatis dalam Histori Ditandai.',
+        tip: 'Setiap mutasi tempat praktik maupun perubahan/penghapusan shift tercatat otomatis dalam Histori Ditandai.',
         targetTab: 'penempatan',
         targetLabel: 'Buka Lokasi & Penempatan',
       },
       {
         stepNumber: 4,
-        title: 'Awasi Jurnal 5 Hari, Absensi & Portofolio Siswa',
+        title: 'Awasi Jurnal 5 Hari, Validasi Super Admin & Portofolio Siswa',
         summary:
-          'Pantau kepatuhan presensi, bukti Tugas Luar saat offline/GPS error, serta kelengkapan laporan akhir.',
+          'Pantau kepatuhan presensi, bukti Tugas Luar saat offline/GPS error, validasi darurat atas nama Admin/Guru, serta kelengkapan laporan akhir.',
         details: [
           'Buka menu Jurnal, Absensi & Nilai untuk meninjau rekap cetak, kalender warna, status Alpa otomatis, dan melakukan koreksi resmi beralasan.',
+          'Super Admin dapat memvalidasi jurnal/absensi sebagai Tahap 1 (Admin Industri) maupun Tahap 2 (Guru Pembimbing) dengan wajib mengisi Catatan Kepentingan. Nama validator, label [Super Admin], dan catatan kepentingan tampil di aplikasi serta hasil cetak/rekap (CSV, Excel, PDF).',
           'Gunakan menu Portofolio Siswa untuk melihat dan mencetak rangkuman lengkap prestasi praktik siswa.',
         ],
         tip: 'Jangan lupa arahkan siswa melengkapi menu Identitas & CV agar data siap dipakai melamar kerja.',
@@ -1550,5 +1552,29 @@ export const COMMON_FAQS: FaqItem[] = [
       'Riwayat pembaruan lengkap (daftar versi & tanggal rilis) hanya dapat dilihat oleh Super Admin. Setiap rilis pembaruan mencantumkan nomor versi dan tanggal rilis secara resmi pada profil pengembang.',
     ],
     targetTabByRole: { siswa: 'panduan', admin_industri: 'panduan', guru: 'panduan', super_admin: 'panduan' },
+  },
+  {
+    id: 'faq-hapus-jadwal',
+    category: 'Jadwal Shift',
+    question: 'Apakah jadwal shift yang sudah dibuat dapat dihapus? Bagaimana dengan data absensinya?',
+    roles: ['admin_industri', 'guru', 'super_admin'],
+    answer: [
+      'Ya. Admin Industri (di lokasinya), Guru Pembimbing (untuk siswa bimbingannya), dan Super Admin dapat menghapus jadwal secara satuan (melalui tombol Hapus pada tabel jadwal atau tab Shift di sel matriks) maupun masal (tombol Hapus Jadwal berdasarkan bulan YYYY-MM atau rentang tanggal).',
+      'Setiap penghapusan wajib mencantumkan alasan minimal 5 karakter dan otomatis tercatat di Audit Trail (Histori Ditandai).',
+      'Data absensi yang sudah tersimpan pada tanggal yang dihapus tetap aman dan tidak ikut terhapus.',
+    ],
+    targetTabByRole: { admin_industri: 'jadwal', guru: 'jadwal', super_admin: 'penempatan' },
+  },
+  {
+    id: 'faq-validasi-super-admin',
+    category: 'Validasi & Nilai',
+    question: 'Apakah Super Admin dapat memvalidasi jurnal/absensi menggantikan Admin Industri atau Guru?',
+    roles: ['siswa', 'admin_industri', 'guru', 'super_admin'],
+    answer: [
+      'Ya. Pada menu Jurnal, Absensi & Nilai, Super Admin dapat menekan tombol Validasi Super Admin (jurnal) atau Validasi (absensi) lalu memilih Tahap 1 (Admin Industri) atau Tahap 2 (Guru Pembimbing).',
+      'Super Admin wajib mengisi Catatan Kepentingan (minimal 5 karakter). Identitas validator disertai label [Super Admin] dan catatan kepentingan tersebut akan tampil jelas pada kartu jurnal, rekap cetak, CSV, Excel, serta PDF agar transparan siapa yang memvalidasi.',
+      'Aturan pindah tempat praktik tetap menggunakan skema lama: sisa hari praktik di tempat lama wajib dilaporkan melalui jurnal penutup setelah pindah lokasi.',
+    ],
+    targetTabByRole: { siswa: 'jurnal', admin_industri: 'jurnal', guru: 'jurnal', super_admin: 'jurnal' },
   },
 ];
