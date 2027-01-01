@@ -5,6 +5,7 @@ import {
   Camera,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Loader2,
   Lock,
   LogOut,
@@ -32,6 +33,10 @@ import {
   PWAInstallButton,
 } from './shared/PwaConnectivityControls';
 import { ThemeSwitcher } from './shared/ThemeSwitcher';
+import {
+  SubMenuBalloonPickerModal,
+  type SubMenuBalloonItem,
+} from './shared/SubMenuBalloonBar';
 import { UserAvatar } from './shared/UserAvatar';
 
 export interface NavDestination {
@@ -42,6 +47,26 @@ export interface NavDestination {
   badgeCount?: number;
   locked?: boolean;
   group?: string;
+  /** Additional tab IDs that should highlight this item as active in nav */
+  matchTabIds?: string[];
+  /** Optional short 1-line description shown inside balloon menus */
+  description?: string;
+  /** Optional sub-menu items opened as a floating balloon picker on mobile bottom bar taps */
+  subItems?: SubMenuBalloonItem[];
+  /** Optional custom handler when a sub-item is picked (defaults to onSelectTab) */
+  onSubItemSelect?: (subId: string) => void;
+  /** Active sub-item id for highlighting inside the balloon picker */
+  activeSubItemId?: string;
+}
+
+export interface DrawerExtraItem {
+  id: string;
+  label: string;
+  description?: string;
+  icon: React.ComponentType<{ className?: string }>;
+  badgeCount?: number;
+  active?: boolean;
+  onClick: () => void;
 }
 
 const ROLE_DISPLAY: Record<RoleCode, string> = {
@@ -65,8 +90,28 @@ export const LayoutShell: React.FC<{
   destinations: NavDestination[];
   activeTab: string;
   onSelectTab: (id: string) => void;
+  /** Optional custom list of items for the mobile bottom tab bar (defaults to first 5 destinations). */
+  mobileBottomItems?: NavDestination[];
+  /** Hide global avatar reminder banner (e.g., on focused attendance-first student Beranda). */
+  hideGlobalAvatarReminder?: boolean;
+  /** Optional utility/extra menu items displayed cleanly in the mobile side drawer. */
+  mobileDrawerExtras?: DrawerExtraItem[];
+  /** When true, mobile drawer focuses strictly on profile + extra/utility menus without duplicating the 5 bottom bar destinations. */
+  mobileDrawerFocusedMode?: boolean;
+  /** Optional flag to hide the redundant top PWA button row on mobile (still available inside the drawer). */
+  hideMobileTopPwaBanner?: boolean;
   children: React.ReactNode;
-}> = ({ destinations, activeTab, onSelectTab, children }) => {
+}> = ({
+  destinations,
+  activeTab,
+  onSelectTab,
+  mobileBottomItems: customMobileBottomItems,
+  hideGlobalAvatarReminder = false,
+  mobileDrawerExtras,
+  mobileDrawerFocusedMode = false,
+  hideMobileTopPwaBanner = false,
+  children,
+}) => {
   const {
     db,
     currentUser,
@@ -84,6 +129,7 @@ export const LayoutShell: React.FC<{
   const [profileModalTab, setProfileModalTab] = useState<ProfileModalTab>('avatar');
   const [aboutModalOpen, setAboutModalOpen] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const [openBalloonItemId, setOpenBalloonItemId] = useState<string | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(readInitialSidebarCollapsed);
   const [showBackToTop, setShowBackToTop] = useState(false);
   const [railTooltip, setRailTooltip] = useState<{
@@ -151,15 +197,27 @@ export const LayoutShell: React.FC<{
 
   const quickUsers = canUseSimulationMode ? demoDirectory : [];
 
-  // Keep bottom bar to max 5 crisp thumb-zone items on mobile
-  const mobileBottomItems = destinations.slice(0, 5);
+  // Keep bottom bar to max 5 crisp thumb-zone items on mobile (supports custom 4-tab layout)
+  const mobileBottomItems = customMobileBottomItems ?? destinations.slice(0, 5);
+  const mobileBottomIdSet = new Set(mobileBottomItems.map((item) => item.id));
   const hasOverflowBadge = destinations
-    .slice(5)
+    .filter((item) => !mobileBottomIdSet.has(item.id))
     .some((item) => typeof item.badgeCount === 'number' && item.badgeCount > 0);
   const totalBadgeCount = destinations.reduce(
     (sum, item) => sum + (typeof item.badgeCount === 'number' ? item.badgeCount : 0),
     0
   );
+
+  const extraBadgeTotal = (mobileDrawerExtras ?? []).reduce(
+    (sum, item) => sum + (typeof item.badgeCount === 'number' ? item.badgeCount : 0),
+    0
+  );
+  const openBalloonItem =
+    openBalloonItemId
+      ? mobileBottomItems.find((item) => item.id === openBalloonItemId) ??
+        destinations.find((item) => item.id === openBalloonItemId) ??
+        null
+      : null;
 
   const handleSelectFromNav = (id: string) => {
     onSelectTab(id);
@@ -168,7 +226,7 @@ export const LayoutShell: React.FC<{
 
   const renderDrawerContent = () => (
     <>
-      <div className="px-4 py-4 border-b border-[#1E3554] flex items-center justify-between gap-2">
+      <div className="px-4 py-3 border-b border-[#1E3554] flex items-center justify-between gap-2 shrink-0">
         <BalineseBrandLockup variant="sidebar" />
         <button
           type="button"
@@ -180,8 +238,8 @@ export const LayoutShell: React.FC<{
         </button>
       </div>
 
-      {/* Profile Card */}
-      <div className="px-4 py-4 border-b border-[#1E3554]">
+      {/* Compact Profile Card */}
+      <div className="px-4 py-3 border-b border-[#1E3554] shrink-0">
         <div className="flex items-center gap-3">
           <UserAvatar
             name={currentUser.name}
@@ -205,71 +263,129 @@ export const LayoutShell: React.FC<{
             setMobileDrawerOpen(false);
             setProfileModalOpen(true);
           }}
-          className="mt-3 w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-200 bg-[#182E4B] hover:bg-[#1F3A5E] border border-[#2B486E] rounded-lg transition-colors disabled:opacity-50 cursor-pointer"
+          className="mt-2.5 w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-200 bg-[#182E4B] hover:bg-[#1F3A5E] border border-[#2B486E] rounded-xl transition-colors disabled:opacity-50 min-h-[38px] cursor-pointer"
         >
           <Camera className="w-3.5 h-3.5 text-[#E6C77A]" aria-hidden="true" />
-          Profil &amp; Kata Sandi
+          Foto Profil, Medsos &amp; Kata Sandi
         </button>
       </div>
 
-      {/* Complete Navigation List */}
-      <nav aria-label="Menu navigasi mobile" className="flex-1 overflow-y-auto px-3 py-3 space-y-1">
-        {destinations.map((item, idx) => {
-          const Icon = item.icon;
-          const isActive = item.id === activeTab;
-          const prevGroup = idx > 0 ? destinations[idx - 1].group : undefined;
-          const showGroupHeader = Boolean(item.group && item.group !== prevGroup);
-          return (
-            <React.Fragment key={item.id}>
-              {showGroupHeader && (
-                <div
-                  className={`px-3 pb-1 text-[10px] font-bold uppercase tracking-[0.14em] text-[#E6C77A]/80 ${
-                    idx > 0 ? 'pt-4 mt-2 border-t border-[#1E3554]' : 'pt-1'
+      {/* Navigation / Extra Menu List */}
+      <nav
+        aria-label={mobileDrawerFocusedMode ? 'Menu tambahan' : 'Menu navigasi mobile'}
+        className="flex-1 overflow-y-auto px-3 py-2.5 space-y-1.5"
+      >
+        {mobileDrawerFocusedMode ? (
+          <>
+            <div className="px-1.5 pt-0.5 pb-1 text-[10px] font-bold uppercase tracking-[0.14em] text-[#E6C77A]/85">
+              Menu Tambahan
+            </div>
+            {(mobileDrawerExtras ?? []).map((extra) => {
+              const Icon = extra.icon;
+              return (
+                <button
+                  key={extra.id}
+                  type="button"
+                  onClick={() => {
+                    setMobileDrawerOpen(false);
+                    extra.onClick();
+                  }}
+                  aria-current={extra.active ? 'page' : undefined}
+                  className={`w-full text-left flex items-start gap-3 p-2.5 rounded-xl border transition-colors min-h-[52px] cursor-pointer ${
+                    extra.active
+                      ? 'bg-[#1C3557] border-[#C99A3B]/60 text-[#F5DC93]'
+                      : 'bg-[#162A44]/85 hover:bg-[#1C3557] border-[#243E63] text-slate-100'
                   }`}
                 >
-                  {item.group}
-                </div>
-              )}
-              <button
-                type="button"
-                onClick={() => handleSelectFromNav(item.id)}
-                aria-current={isActive ? 'page' : undefined}
-                className={`relative w-full flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors min-h-[44px] cursor-pointer ${
-                  isActive
-                    ? 'bg-[#1C3557] text-[#F5DC93] font-semibold border border-[#C99A3B]/45 shadow-xs'
-                    : 'text-slate-300 hover:bg-[#182E4B] hover:text-white border border-transparent'
-                }`}
-              >
-                {isActive && (
-                  <span
-                    aria-hidden="true"
-                    className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-[#E6C77A]"
-                  />
-                )}
-                <span className="flex items-center gap-2.5 min-w-0">
-                  <Icon
-                    className={`w-4 h-4 shrink-0 ${
-                      isActive ? 'text-[#E6C77A]' : 'text-slate-400'
-                    }`}
-                    aria-hidden="true"
-                  />
-                  <span className="truncate">{item.label}</span>
-                </span>
-                {item.locked ? (
-                  <Lock className="w-3.5 h-3.5 text-[#E6C77A] shrink-0" aria-label="Terkunci" />
-                ) : typeof item.badgeCount === 'number' && item.badgeCount > 0 ? (
-                  <span className="px-1.5 py-0.5 rounded-md bg-[#C99A3B]/20 border border-[#C99A3B]/40 text-[11px] font-mono tabular-nums font-semibold text-[#F5DC93] shrink-0">
-                    {item.badgeCount}
+                  <span className="w-8 h-8 rounded-lg bg-[#112238] border border-[#2B486E] flex items-center justify-center shrink-0 mt-0.5">
+                    <Icon
+                      className={`w-4 h-4 ${extra.active ? 'text-[#E6C77A]' : 'text-[#E6C77A]/85'}`}
+                      aria-hidden="true"
+                    />
                   </span>
-                ) : null}
-              </button>
-            </React.Fragment>
-          );
-        })}
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold leading-tight truncate">
+                        {extra.label}
+                      </span>
+                      {typeof extra.badgeCount === 'number' && extra.badgeCount > 0 && (
+                        <span className="px-1.5 py-0.5 rounded-md bg-[#C99A3B]/25 border border-[#C99A3B]/45 text-[10px] font-mono tabular-nums font-bold text-[#F5DC93] shrink-0">
+                          {extra.badgeCount}
+                        </span>
+                      )}
+                    </span>
+                    {extra.description && (
+                      <span className="block text-[11px] text-slate-300/90 leading-snug mt-0.5">
+                        {extra.description}
+                      </span>
+                    )}
+                  </span>
+                </button>
+              );
+            })}
+            <p className="px-1.5 pt-2 text-[11px] text-slate-400 leading-snug">
+              5 menu utama (Beranda, Jadwal, Jurnal, Laporan, History) selalu aktif di bilah navigasi bawah.
+            </p>
+          </>
+        ) : (
+          destinations.map((item, idx) => {
+            const Icon = item.icon;
+            const isActive =
+              item.id === activeTab || Boolean(item.matchTabIds?.includes(activeTab));
+            const prevGroup = idx > 0 ? destinations[idx - 1].group : undefined;
+            const showGroupHeader = Boolean(item.group && item.group !== prevGroup);
+            return (
+              <React.Fragment key={item.id}>
+                {showGroupHeader && (
+                  <div
+                    className={`px-3 pb-1 text-[10px] font-bold uppercase tracking-[0.14em] text-[#E6C77A]/80 ${
+                      idx > 0 ? 'pt-3 mt-1.5 border-t border-[#1E3554]' : 'pt-0.5'
+                    }`}
+                  >
+                    {item.group}
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={() => handleSelectFromNav(item.id)}
+                  aria-current={isActive ? 'page' : undefined}
+                  className={`relative w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl text-sm font-medium transition-colors min-h-[42px] cursor-pointer ${
+                    isActive
+                      ? 'bg-[#1C3557] text-[#F5DC93] font-semibold border border-[#C99A3B]/45 shadow-xs'
+                      : 'text-slate-300 hover:bg-[#182E4B] hover:text-white border border-transparent'
+                  }`}
+                >
+                  {isActive && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-[#E6C77A]"
+                    />
+                  )}
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <Icon
+                      className={`w-4 h-4 shrink-0 ${
+                        isActive ? 'text-[#E6C77A]' : 'text-slate-400'
+                      }`}
+                      aria-hidden="true"
+                    />
+                    <span className="truncate">{item.label}</span>
+                  </span>
+                  {item.locked ? (
+                    <Lock className="w-3.5 h-3.5 text-[#E6C77A] shrink-0" aria-label="Terkunci" />
+                  ) : typeof item.badgeCount === 'number' && item.badgeCount > 0 ? (
+                    <span className="px-1.5 py-0.5 rounded-md bg-[#C99A3B]/20 border border-[#C99A3B]/40 text-[11px] font-mono tabular-nums font-semibold text-[#F5DC93] shrink-0">
+                      {item.badgeCount}
+                    </span>
+                  ) : null}
+                </button>
+              </React.Fragment>
+            );
+          })
+        )}
       </nav>
 
-      {/* Drawer Footer */}
-      <div className="p-4 border-t border-[#1E3554] space-y-3">
+      {/* Compact Drawer Footer */}
+      <div className="p-3 border-t border-[#1E3554] space-y-2 shrink-0">
         {canUseSimulationMode && quickUsers.length > 0 && (
           <div>
             <label
@@ -492,7 +608,8 @@ export const LayoutShell: React.FC<{
         >
           {destinations.map((item, idx) => {
             const Icon = item.icon;
-            const isActive = item.id === activeTab;
+            const isActive =
+              item.id === activeTab || Boolean(item.matchTabIds?.includes(activeTab));
             const hasBadge = typeof item.badgeCount === 'number' && item.badgeCount > 0;
             const prevGroup = idx > 0 ? destinations[idx - 1].group : undefined;
             const showGroupBreak = Boolean(item.group && item.group !== prevGroup);
@@ -767,19 +884,19 @@ export const LayoutShell: React.FC<{
           sidebarCollapsed ? 'lg:pl-[78px]' : 'lg:pl-72'
         }`}
       >
-        {/* Compact Mobile Header with Hamburger Menu Button */}
-        <header className="lg:hidden sticky top-0 z-30 h-[58px] bg-white/95 backdrop-blur-md border-b border-[#E7E0D3] px-2.5 flex items-center justify-between gap-2 print:hidden">
+        {/* Compact Mobile Header with Hamburger Menu Button (54px) */}
+        <header className="lg:hidden sticky top-0 z-30 h-[54px] bg-white/95 backdrop-blur-md border-b border-[#E7E0D3] px-2.5 flex items-center justify-between gap-2 print:hidden">
           <div className="flex items-center gap-2 min-w-0 flex-1">
             <button
               type="button"
               onClick={() => setMobileDrawerOpen(true)}
-              aria-label="Buka menu navigasi"
+              aria-label="Buka menu tambahan"
               aria-expanded={mobileDrawerOpen}
               aria-controls="mobile-nav-drawer"
               className="relative min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-[#112238] text-[#F5DC93] hover:bg-[#1B3352] shadow-xs shrink-0 transition-colors cursor-pointer"
             >
               <Menu className="w-5 h-5" aria-hidden="true" />
-              {(hasOverflowBadge || totalBadgeCount > 0) && (
+              {(hasOverflowBadge || totalBadgeCount > 0 || extraBadgeTotal > 0) && (
                 <span
                   aria-hidden="true"
                   className="absolute top-1.5 right-1.5 w-2.5 h-2.5 rounded-full bg-amber-400 ring-2 ring-[#112238]"
@@ -838,7 +955,9 @@ export const LayoutShell: React.FC<{
                 /
               </span>
               <span className="truncate text-slate-700">
-                {destinations.find((d) => d.id === activeTab)?.label ?? 'Ringkasan'}
+                {destinations.find(
+                  (d) => d.id === activeTab || Boolean(d.matchTabIds?.includes(activeTab))
+                )?.label ?? 'Ringkasan'}
               </span>
             </div>
           </div>
@@ -878,9 +997,11 @@ export const LayoutShell: React.FC<{
 
         {/* Scrollable Content Viewport */}
         <main className="flex-1 p-4 sm:p-6 lg:p-8 pb-24 lg:pb-10 max-w-7xl w-full mx-auto print:p-0 print:max-w-none">
-          <div className="lg:hidden mb-3 flex flex-wrap items-center justify-end gap-2 print:hidden">
-            <PWAInstallButton variant="compact" />
-          </div>
+          {!hideMobileTopPwaBanner && (
+            <div className="lg:hidden mb-3 flex flex-wrap items-center justify-end gap-2 print:hidden">
+              <PWAInstallButton variant="compact" />
+            </div>
+          )}
           <div className="print:hidden">
             <OfflineConnectivityBanner />
           </div>
@@ -930,7 +1051,7 @@ export const LayoutShell: React.FC<{
             </div>
           )}
 
-          {!isReadOnlyArchive && !currentUser.avatarUrl?.trim() && (
+          {!hideGlobalAvatarReminder && !isReadOnlyArchive && !currentUser.avatarUrl?.trim() && (
             <div className="mb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3 rounded-xl bg-amber-50 border border-amber-300 border-l-4 border-l-amber-600 text-xs print:hidden">
               <div className="flex items-start gap-2.5 text-amber-950">
                 <Camera className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
@@ -977,30 +1098,71 @@ export const LayoutShell: React.FC<{
           {children}
         </main>
 
-        {/* Mobile Bottom Tab Bar */}
+        {/* Mobile Bottom Tab Bar (max 5 items, opens balloon sub-menu when item has subItems) */}
         <nav
           aria-label="Navigasi bawah"
-          className="lg:hidden fixed bottom-0 left-0 right-0 z-40 h-14 bg-white/95 backdrop-blur-md border-t border-[#E7E0D3] grid print:hidden"
+          className="lg:hidden fixed bottom-0 left-0 right-0 z-40 h-[58px] bg-white/95 backdrop-blur-md border-t border-[#E7E0D3] grid print:hidden"
           style={{
             gridTemplateColumns: `repeat(${mobileBottomItems.length}, minmax(0, 1fr))`,
           }}
         >
           {mobileBottomItems.map((item) => {
             const Icon = item.icon;
-            const isActive = item.id === activeTab;
+            const isActive =
+              item.id === activeTab || Boolean(item.matchTabIds?.includes(activeTab));
+            const hasSubMenu = Boolean(item.subItems && item.subItems.length > 0);
+            const isBalloonOpen = openBalloonItemId === item.id;
             return (
               <button
                 key={item.id}
                 type="button"
-                onClick={() => onSelectTab(item.id)}
-                className={`flex flex-col items-center justify-center min-h-[44px] px-1 transition-colors cursor-pointer ${
-                  isActive ? 'text-[#112238] font-semibold' : 'text-slate-500'
+                onClick={() => {
+                  if (hasSubMenu) {
+                    setOpenBalloonItemId((prev) => (prev === item.id ? null : item.id));
+                  } else {
+                    setOpenBalloonItemId(null);
+                    onSelectTab(item.id);
+                  }
+                }}
+                aria-current={isActive ? 'page' : undefined}
+                aria-expanded={hasSubMenu ? isBalloonOpen : undefined}
+                className={`relative flex flex-col items-center justify-center min-h-[44px] px-1 transition-colors cursor-pointer ${
+                  isActive || isBalloonOpen
+                    ? 'text-[#112238] font-bold'
+                    : 'text-slate-500 font-medium'
                 }`}
               >
-                <Icon
-                  className={`w-5 h-5 ${isActive ? 'text-[#B6862C]' : ''}`}
-                  aria-hidden="true"
-                />
+                {(isActive || isBalloonOpen) && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-0 inset-x-3 h-[2.5px] rounded-b-full bg-[#C99A3B]"
+                  />
+                )}
+                <span className="relative flex items-center justify-center">
+                  <Icon
+                    className={`w-5 h-5 ${
+                      isActive || isBalloonOpen ? 'text-[#B6862C]' : ''
+                    }`}
+                    aria-hidden="true"
+                  />
+                  {item.locked ? (
+                    <Lock
+                      className="w-3 h-3 text-amber-700 absolute -top-1 -right-2"
+                      aria-label="Terkunci"
+                    />
+                  ) : hasSubMenu ? (
+                    <ChevronUp
+                      className={`w-2.5 h-2.5 absolute -top-0.5 -right-2.5 transition-transform ${
+                        isBalloonOpen
+                          ? 'text-[#112238] rotate-180'
+                          : isActive
+                          ? 'text-[#B6862C]'
+                          : 'text-slate-400'
+                      }`}
+                      aria-hidden="true"
+                    />
+                  ) : null}
+                </span>
                 <span className="text-[11px] leading-tight mt-0.5 truncate max-w-full">
                   {item.shortLabel}
                 </span>
@@ -1009,6 +1171,26 @@ export const LayoutShell: React.FC<{
           })}
         </nav>
       </div>
+
+      {/* Floating Balloon Sub-menu Picker triggered from Mobile Bottom Bar */}
+      <SubMenuBalloonPickerModal
+        open={Boolean(openBalloonItem && openBalloonItem.subItems?.length)}
+        title={openBalloonItem?.label ?? ''}
+        subtitle={
+          openBalloonItem?.description ??
+          'Pilih salah satu balon menu di bawah untuk membuka detail.'
+        }
+        items={openBalloonItem?.subItems ?? []}
+        activeItemId={openBalloonItem?.activeSubItemId ?? activeTab}
+        onSelect={(subId) => {
+          if (openBalloonItem?.onSubItemSelect) {
+            openBalloonItem.onSubItemSelect(subId);
+          } else {
+            onSelectTab(subId);
+          }
+        }}
+        onClose={() => setOpenBalloonItemId(null)}
+      />
 
       {showBackToTop && (
         <button

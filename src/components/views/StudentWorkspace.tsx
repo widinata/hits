@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Bell,
   BookOpen,
+  Building2,
   Calendar,
   CalendarClock,
   Camera,
@@ -14,6 +16,7 @@ import {
   Eye,
   FileText,
   FolderKanban,
+  History,
   Home,
   IdCard,
   Lightbulb,
@@ -32,6 +35,7 @@ import { HOSPITALITY_TASK_ROLE_PRESETS } from '../../data/seedData';
 import {
   addDaysIso,
   buildRecordEditHistoryMap,
+  buildRoleNotificationItems,
   calculateAttendanceSummary,
   calculateHaversineDistanceMeters,
   canStudentEditJournal,
@@ -57,7 +61,11 @@ import type {
   DailyJournal,
   LeaveOrSickRequest,
 } from '../../domain/types';
-import { LayoutShell, type NavDestination } from '../LayoutShell';
+import {
+  LayoutShell,
+  type DrawerExtraItem,
+  type NavDestination,
+} from '../LayoutShell';
 import { AttendanceRadiusMap } from '../shared/AttendanceRadiusMap';
 import { EmptyState } from '../shared/EmptyState';
 import { AttendanceEditBadge, EDITED_ATTENDANCE_ROW_CLASS } from '../shared/AttendanceEditBadge';
@@ -89,6 +97,11 @@ import { ProfilePhotoModal } from '../shared/ProfilePhotoModal';
 import { StudentCvProfilePanel } from '../shared/StudentCvProfilePanel';
 import { StudentJournalReminderModal } from '../shared/StudentJournalReminderModal';
 import { StudentPortfolioRecapPanel } from '../shared/StudentPortfolioRecapPanel';
+import { StudentPracticeHistoryPanel } from '../shared/StudentPracticeHistoryPanel';
+import {
+  SubMenuBalloonHeader,
+  type SubMenuBalloonItem,
+} from '../shared/SubMenuBalloonBar';
 import {
   compareTableValues,
   SortableTh,
@@ -114,6 +127,8 @@ export const StudentWorkspace: React.FC = () => {
   } = useAppStore();
 
   const [activeTab, setActiveTab] = useState<string>('dashboard');
+  const [notifModalOpen, setNotifModalOpen] = useState(false);
+  const [rekapLaporanKind, setRekapLaporanKind] = useState<'absen' | 'jurnal'>('absen');
   const [feedback, setFeedback] = useState<FeedbackBanner | null>(null);
   const [profilePhotoModalOpen, setProfilePhotoModalOpen] = useState(false);
   const attEditHistoryMap = useMemo(
@@ -217,6 +232,32 @@ export const StudentWorkspace: React.FC = () => {
     () => evaluateStudentCvCompleteness(student, currentUser),
     [student, currentUser]
   );
+
+  const studentNotifItems = useMemo(() => {
+    if (!currentUser) return [];
+    return buildRoleNotificationItems({
+      role: currentUser.role,
+      userId: currentUser.id,
+      today,
+      data: db,
+    });
+  }, [currentUser, db, today]);
+
+  const urgentNotifCount = studentNotifItems.filter(
+    (n) => n.severity === 'high' || n.severity === 'medium'
+  ).length;
+
+  const formattedTodayId = useMemo(() => {
+    const dt = new Date(`${today}T12:00:00Z`);
+    if (Number.isNaN(dt.getTime())) return today;
+    return dt.toLocaleDateString('id-ID', {
+      weekday: 'long',
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+      timeZone: 'Asia/Makassar',
+    });
+  }, [today]);
 
   const [detailLocationId, setDetailLocationId] = useState<string | null>(null);
 
@@ -938,38 +979,233 @@ export const StudentWorkspace: React.FC = () => {
   // Warning response state
   const [warningReplyMap, setWarningReplyMap] = useState<Record<string, string>>({});
 
-  const destinations: NavDestination[] = [
-    { id: 'dashboard', label: 'Absen & Beranda', shortLabel: 'Beranda', icon: Home, group: 'Harian' },
-    { id: 'izin', label: 'Izin & Sakit', shortLabel: 'Izin/Sakit', icon: FileText, group: 'Harian' },
-    { id: 'jadwal', label: 'Jadwal & Lokasi', shortLabel: 'Jadwal', icon: MapPin, group: 'Jadwal & Absensi' },
-    { id: 'kalender', label: 'Kalender Bulanan', shortLabel: 'Kalender', icon: Calendar, group: 'Jadwal & Absensi' },
-    { id: 'absensi', label: 'Riwayat & Rekap Absen', shortLabel: 'Absensi', icon: ClipboardCheck, group: 'Jadwal & Absensi' },
+  const isScheduleGroupTab =
+    activeTab === 'jadwal' ||
+    activeTab === 'kalender' ||
+    activeTab === 'absensi' ||
+    activeTab === 'izin';
+
+  const isProfileReportGroupTab =
+    activeTab === 'cv' ||
+    activeTab === 'tempat' ||
+    activeTab === 'rekap_laporan' ||
+    activeTab === 'perkembangan' ||
+    activeTab === 'portofolio';
+
+  const scheduleSubItems: SubMenuBalloonItem[] = [
     {
-      id: 'jurnal',
-      label: 'Jurnal Praktik',
-      shortLabel: 'Jurnal',
+      id: 'jadwal',
+      label: 'Jadwal & Shift',
+      description: 'Jam masuk, pulang & peran bertugas harian',
+      icon: CalendarClock,
+    },
+    {
+      id: 'kalender',
+      label: 'Kalender Bulanan',
+      description: 'Cek status hadir, izin, sakit & libur per tanggal',
+      icon: Calendar,
+    },
+    {
+      id: 'absensi',
+      label: 'Rekap & Koreksi',
+      description: 'Riwayat absen & ajukan koreksi lupa pulang',
+      icon: ClipboardCheck,
+    },
+    {
+      id: 'izin',
+      label: 'Izin & Sakit',
+      description: 'Kirim pengajuan izin atau sakit dengan tautan surat',
+      icon: FileText,
+    },
+  ];
+
+  const journalSubItems: SubMenuBalloonItem[] = [
+    {
+      id: 'form',
+      label: 'Tulis & Daftar Jurnal',
+      description: 'Isi jurnal 5 harian & pantau validasi pembimbing',
       icon: BookOpen,
-      locked: !cvCompleteness.complete,
-      group: 'Laporan & Nilai',
+    },
+    {
+      id: 'recap',
+      label: 'Rekap & Cetak Jurnal',
+      description: 'Ringkasan laporan jurnal siap cetak atau unduh',
+      icon: Printer,
+    },
+    {
+      id: 'portfolio',
+      label: 'Portofolio PKL',
+      description: 'Kumpulan foto & aktivitas terbaik praktik Anda',
+      icon: FolderKanban,
+    },
+  ];
+
+  const reportSubItems: SubMenuBalloonItem[] = [
+    {
+      id: 'cv',
+      label: 'Identitas & CV',
+      description: 'Foto profil, data wajib, medsos & CV siswa',
+      icon: IdCard,
+      badgeCount: cvCompleteness.complete ? 0 : 1,
+    },
+    {
+      id: 'tempat',
+      label: 'Tempat Praktik',
+      description: 'Profil lokasi aktif, peta & kontak pembimbing',
+      icon: Building2,
+    },
+    {
+      id: 'rekap_laporan',
+      label: 'Rekap Absen & Jurnal',
+      description: 'Gabungan cetak laporan kehadiran dan jurnal',
+      icon: Printer,
     },
     {
       id: 'perkembangan',
       label: 'Nilai & Warning',
-      shortLabel: 'Nilai',
+      description: 'Pantau nilai kompetensi & catatan pembinaan',
       icon: TrendingUp,
-      badgeCount: openWarningsCount,
-      group: 'Laporan & Nilai',
+      badgeCount: openWarningsCount > 0 ? openWarningsCount : 0,
     },
-    { id: 'portofolio', label: 'Portofolio PKL', shortLabel: 'Portofolio', icon: FolderKanban, group: 'Laporan & Nilai' },
+  ];
+
+  const destinations: NavDestination[] = [
+    {
+      id: 'dashboard',
+      label: '01. Absen Lokasi',
+      shortLabel: 'Beranda',
+      icon: Home,
+      group: 'Menu Utama',
+      description: 'Jam otomatis, shift hari ini & tombol ambil absen',
+    },
+    {
+      id: 'jadwal',
+      label: '02. Jadwal & Kehadiran',
+      shortLabel: 'Jadwal',
+      icon: Calendar,
+      group: 'Menu Utama',
+      matchTabIds: ['jadwal', 'kalender', 'absensi', 'izin'],
+      description: 'Jadwal shift, kalender, rekap koreksi & izin/sakit',
+      subItems: scheduleSubItems,
+    },
+    {
+      id: 'jurnal',
+      label: '03. Jurnal Praktik',
+      shortLabel: 'Jurnal',
+      icon: BookOpen,
+      locked: !cvCompleteness.complete,
+      group: 'Menu Utama',
+      description: 'Jurnal 5 harian, rekap cetak & portofolio PKL',
+      subItems: cvCompleteness.complete ? journalSubItems : undefined,
+      activeSubItemId: journalSubView,
+      onSubItemSelect: (subId) => {
+        setJournalSubView(subId as 'form' | 'recap' | 'portfolio');
+        setActiveTab('jurnal');
+      },
+    },
     {
       id: 'cv',
-      label: 'Identitas & CV',
-      shortLabel: 'Profil & CV',
+      label: '04. Profil & Laporan',
+      shortLabel: 'Laporan',
       icon: IdCard,
-      badgeCount: cvCompleteness.complete ? 0 : 1,
-      group: 'Profil & Bantuan',
+      badgeCount: openWarningsCount > 0 ? openWarningsCount : cvCompleteness.complete ? 0 : 1,
+      group: 'Menu Utama',
+      matchTabIds: ['cv', 'tempat', 'rekap_laporan', 'perkembangan', 'portofolio'],
+      description: 'Identitas & CV, tempat praktik, rekap & nilai',
+      subItems: reportSubItems,
     },
-    { id: 'panduan', label: 'Panduan & Mind Map', shortLabel: 'Panduan', icon: Compass, group: 'Profil & Bantuan' },
+    {
+      id: 'history',
+      label: '05. History Praktik',
+      shortLabel: 'History',
+      icon: History,
+      group: 'Menu Utama',
+      description: 'Jejak semua tempat praktik, kehadiran & nilai',
+    },
+    {
+      id: 'panduan',
+      label: 'Panduan & QnA',
+      shortLabel: 'Panduan',
+      icon: Compass,
+      group: 'Bantuan',
+      description: 'Tutorial penggunaan & tanya jawab siswa',
+    },
+  ];
+
+  const mobileBottomItems: NavDestination[] = [
+    {
+      id: 'dashboard',
+      label: '01. Absen Lokasi',
+      shortLabel: 'Beranda',
+      icon: Home,
+      description: 'Jam otomatis, shift hari ini & tombol ambil absen',
+    },
+    {
+      id: 'jadwal',
+      label: '02. Jadwal & Kehadiran',
+      shortLabel: 'Jadwal',
+      icon: Calendar,
+      matchTabIds: ['jadwal', 'kalender', 'absensi', 'izin'],
+      description: 'Pilih salah satu menu waktu, kalender, atau pengajuan izin.',
+      subItems: scheduleSubItems,
+    },
+    {
+      id: 'jurnal',
+      label: '03. Jurnal Praktik',
+      shortLabel: 'Jurnal',
+      icon: BookOpen,
+      locked: !cvCompleteness.complete,
+      description: 'Pilih bagian jurnal 5 harian, rekap cetak, atau portofolio.',
+      subItems: cvCompleteness.complete ? journalSubItems : undefined,
+      activeSubItemId: journalSubView,
+      onSubItemSelect: (subId) => {
+        setJournalSubView(subId as 'form' | 'recap' | 'portfolio');
+        setActiveTab('jurnal');
+      },
+    },
+    {
+      id: 'cv',
+      label: '04. Profil & Laporan',
+      shortLabel: 'Laporan',
+      icon: IdCard,
+      matchTabIds: ['cv', 'tempat', 'rekap_laporan', 'perkembangan', 'portofolio'],
+      description: 'Pilih identitas CV, info lokasi, rekap laporan, atau nilai.',
+      subItems: reportSubItems,
+    },
+    {
+      id: 'history',
+      label: '05. History Praktik',
+      shortLabel: 'History',
+      icon: History,
+      description: 'Jejak perjalanan semua tempat praktik Anda.',
+    },
+  ];
+
+  const mobileDrawerExtras: DrawerExtraItem[] = [
+    {
+      id: 'notifikasi',
+      label: 'Notifikasi Siswa',
+      description: 'Pengingat jurnal, validasi & informasi penting',
+      icon: Bell,
+      badgeCount: studentNotifItems.length,
+      onClick: () => setNotifModalOpen(true),
+    },
+    {
+      id: 'portofolio-extra',
+      label: 'Portofolio PKL',
+      description: 'Kumpulan dokumentasi & kegiatan terbaik Anda',
+      icon: FolderKanban,
+      active: activeTab === 'portofolio',
+      onClick: () => setActiveTab('portofolio'),
+    },
+    {
+      id: 'panduan',
+      label: 'Panduan & QnA',
+      description: 'Tutorial alur aplikasi & jawaban pertanyaan',
+      icon: Compass,
+      active: activeTab === 'panduan',
+      onClick: () => setActiveTab('panduan'),
+    },
   ];
 
   if (!student) {
@@ -978,6 +1214,9 @@ export const StudentWorkspace: React.FC = () => {
         destinations={destinations}
         activeTab={activeTab}
         onSelectTab={setActiveTab}
+        mobileBottomItems={mobileBottomItems}
+        mobileDrawerExtras={mobileDrawerExtras}
+        mobileDrawerFocusedMode
       >
         <EmptyState
           title="Profil Siswa Belum Terhubung"
@@ -992,65 +1231,83 @@ export const StudentWorkspace: React.FC = () => {
       destinations={destinations}
       activeTab={activeTab}
       onSelectTab={setActiveTab}
+      mobileBottomItems={mobileBottomItems}
+      mobileDrawerExtras={mobileDrawerExtras}
+      mobileDrawerFocusedMode
+      hideMobileTopPwaBanner={activeTab === 'dashboard'}
+      hideGlobalAvatarReminder={activeTab === 'dashboard'}
     >
       <ToastBanner feedback={feedback} onDismiss={() => setFeedback(null)} />
 
-      {/* 1. DASHBOARD */}
+      {/* Balon sub-menu untuk 02. Jadwal & Kehadiran (tanpa geser samping) */}
+      {isScheduleGroupTab && (
+        <SubMenuBalloonHeader
+          groupLabel="02. Jadwal & Kehadiran"
+          items={scheduleSubItems}
+          activeItemId={activeTab}
+          onSelect={setActiveTab}
+        />
+      )}
+
+      {/* Balon sub-menu untuk 04. Profil & Laporan (tanpa geser samping) */}
+      {isProfileReportGroupTab && (
+        <SubMenuBalloonHeader
+          groupLabel="04. Profil & Laporan"
+          items={reportSubItems}
+          activeItemId={activeTab}
+          onSelect={setActiveTab}
+          quickLink={{
+            label: 'Lihat History Praktik',
+            icon: History,
+            onClick: () => setActiveTab('history'),
+          }}
+        />
+      )}
+
+      {/* 1. BERANDA — ABSEN LOKASI (BEBAS CAMPURAN NOTIFIKASI) */}
       {activeTab === 'dashboard' && (
         <div className="space-y-6">
-          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-            <div>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="min-w-0">
               <p className="text-xs text-slate-600">
                 {student.className} · {student.major} · NIS {student.nis}
               </p>
-              <h1 className="text-2xl font-bold text-slate-900 mt-1">
-                Selamat Bertugas, {student.name}
+              <h1 className="text-2xl font-bold text-slate-900 mt-0.5 truncate">
+                {student.name}
               </h1>
             </div>
-            <div className="bg-white border border-slate-200 rounded-xl px-4 py-2.5 sm:text-right shadow-2xs">
-              <div
-                aria-label="Jam digital saat ini"
-                className="text-3xl sm:text-4xl font-bold font-mono tabular-nums tracking-tight text-slate-900 leading-none"
-              >
-                {nowClock.replace(/\./g, ':')}
-              </div>
-              <div className="text-xs text-slate-600 tabular-nums mt-1.5">
-                Tanggal aktif: <span className="font-mono font-semibold text-slate-900">{today}</span>
-              </div>
-            </div>
-          </div>
-
-          <NotificationAlertPanel
-            onNavigateTab={setActiveTab}
-            onFeedback={setFeedback}
-          />
-
-          {!cvCompleteness.complete && (
-            <div className="rounded-xl border border-[#C99A3B] bg-[#FBF5E8] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="space-y-1 min-w-0">
-                <div className="text-xs font-bold text-[#112238] flex items-center gap-1.5">
-                  <IdCard className="w-4 h-4 text-[#9A6B16] shrink-0" aria-hidden="true" />
-                  Identitas &amp; Data Curriculum Vitae (CV) Belum Lengkap ({cvCompleteness.percentage}%)
+            <div className="flex items-center gap-3 self-start sm:self-auto">
+              <div className="bg-white border border-slate-200 rounded-xl px-4 py-2 text-left sm:text-right">
+                <div
+                  aria-label="Jam digital saat ini"
+                  className="text-2xl sm:text-3xl font-bold font-mono tabular-nums tracking-tight text-slate-900 leading-none"
+                >
+                  {nowClock.replace(/\./g, ':')}
                 </div>
-                <p className="text-xs text-[#6B4A10]">
-                  Lengkapi{' '}
-                  <span className="font-semibold">
-                    {cvCompleteness.missingFields.length} kolom wajib
-                  </span>{' '}
-                  ({cvCompleteness.missingFields.slice(0, 4).map((f) => f.label).join(', ')}
-                  {cvCompleteness.missingFields.length > 4 ? ', dll.' : ''}) agar data Anda bisa diunduh
-                  menjadi CV PDF resmi.
-                </p>
+                <div className="text-[11px] text-slate-600 mt-1 whitespace-nowrap">
+                  {formattedTodayId}
+                </div>
               </div>
               <button
                 type="button"
-                onClick={() => setActiveTab('cv')}
-                className="px-4 py-2 text-xs font-semibold text-white bg-[#112238] hover:bg-[#1B3352] rounded-lg shrink-0 min-h-[40px] cursor-pointer"
+                onClick={() => setNotifModalOpen(true)}
+                aria-label="Buka pusat notifikasi"
+                className={`relative min-h-[48px] px-3.5 rounded-xl border inline-flex items-center gap-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  urgentNotifCount > 0
+                    ? 'bg-amber-50 border-amber-300 text-amber-950 hover:bg-amber-100'
+                    : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                }`}
               >
-                Lengkapi Identitas &amp; CV
+                <Bell className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span className="hidden sm:inline">Notifikasi</span>
+                {studentNotifItems.length > 0 && (
+                  <span className="font-mono tabular-nums font-bold">
+                    ({studentNotifItems.length})
+                  </span>
+                )}
               </button>
             </div>
-          )}
+          </div>
 
           {(!student.teacherId || !placement) && (
             <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-900">
@@ -1778,36 +2035,36 @@ export const StudentWorkspace: React.FC = () => {
                 </div>
               )}
 
-              <div className="mt-4 flex flex-wrap gap-3">
+              <div className="mt-5 flex flex-wrap gap-3">
                 {!todayAttendance?.checkInTime ? (
                   <button
                     type="button"
                     onClick={handleCheckIn}
                     disabled={!canSubmitCheckIn}
-                    className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="flex-1 min-h-[52px] inline-flex items-center justify-center gap-2 px-6 py-3 text-base font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-xl transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                   >
-                    <MapPin className="w-4 h-4" aria-hidden="true" />
+                    <MapPin className="w-5 h-5" aria-hidden="true" />
                     {attendanceType === 'tugas_luar'
-                      ? 'Simpan Absen Tugas Luar'
-                      : 'Check-in & Konfirmasi Peran'}
+                      ? 'Ambil Absen Tugas Luar'
+                      : 'Ambil Absen Masuk'}
                   </button>
                 ) : !todayAttendance.checkOutTime ? (
                   <button
                     type="button"
                     onClick={handleCheckOut}
                     disabled={isReadOnlyArchive}
-                    className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-amber-600 hover:bg-amber-700 rounded-lg transition-colors disabled:opacity-50"
+                    className="flex-1 min-h-[52px] inline-flex items-center justify-center gap-2 px-6 py-3 text-base font-semibold text-white bg-amber-600 hover:bg-amber-700 rounded-xl transition-colors disabled:opacity-50 cursor-pointer"
                   >
-                    <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
-                    Check-out Selesai Praktik
+                    <CheckCircle2 className="w-5 h-5" aria-hidden="true" />
+                    Absen Pulang Selesai Praktik
                   </button>
                 ) : (
                   <button
                     type="button"
                     onClick={() => setActiveTab('jurnal')}
-                    className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors"
+                    className="flex-1 min-h-[52px] inline-flex items-center justify-center gap-2 px-6 py-3 text-sm font-semibold text-blue-800 bg-blue-50 hover:bg-blue-100 rounded-xl transition-colors cursor-pointer"
                   >
-                    <BookOpen className="w-4 h-4" aria-hidden="true" />
+                    <BookOpen className="w-5 h-5" aria-hidden="true" />
                     Tulis / Cek Jurnal Hari Ini
                   </button>
                 )}
@@ -1892,9 +2149,13 @@ export const StudentWorkspace: React.FC = () => {
             </aside>
           </div>
 
-          {/* 4-column KPI Strip */}
+          {/* 4-column KPI Strip (Clickable Shortcuts) */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="bg-white border border-slate-200 rounded-xl p-4">
+            <button
+              type="button"
+              onClick={() => setActiveTab('absensi')}
+              className="text-left bg-white border border-slate-200 hover:border-slate-300 rounded-xl p-4 transition-colors cursor-pointer"
+            >
               <span className="text-xs text-slate-600 block">Persentase Kehadiran</span>
               <span className="text-2xl font-bold font-mono tabular-nums text-slate-900 mt-1 block">
                 {summary.attendancePercentage}%
@@ -1902,71 +2163,86 @@ export const StudentWorkspace: React.FC = () => {
               <span className="text-xs text-slate-500 mt-1 block">
                 {summary.hadir} hadir · {summary.terlambat} terlambat
               </span>
-            </div>
-            <div className="bg-white border border-slate-200 rounded-xl p-4">
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('jurnal')}
+              className="text-left bg-white border border-slate-200 hover:border-slate-300 rounded-xl p-4 transition-colors cursor-pointer"
+            >
               <span className="text-xs text-slate-600 block">Jurnal Terkirim</span>
               <span className="text-2xl font-bold font-mono tabular-nums text-slate-900 mt-1 block">
                 {studentJournals.filter((j) => j.status !== 'Draft').length}/{studentJournals.length}
               </span>
               <span className="text-xs text-slate-500 mt-1 block">
-                Dokumentasi kegiatan praktik
+                Dokumentasi 5 harian
               </span>
-            </div>
-            <div className="bg-white border border-slate-200 rounded-xl p-4">
-              <span className="text-xs text-slate-600 block">Rata-rata Evaluasi</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('perkembangan')}
+              className="text-left bg-white border border-slate-200 hover:border-slate-300 rounded-xl p-4 transition-colors cursor-pointer"
+            >
+              <span className="text-xs text-slate-600 block">Rata-rata Nilai</span>
               <span className="text-2xl font-bold font-mono tabular-nums text-slate-900 mt-1 block">
                 {competencyAvg.overall > 0 ? `${competencyAvg.overall}/5` : '—'}
               </span>
               <span className="text-xs text-slate-500 mt-1 block">
                 Dari {competencyAvg.count} penilaian mentor
               </span>
-            </div>
-            <div className="bg-white border border-slate-200 rounded-xl p-4">
-              <span className="text-xs text-slate-600 block">Peringatan Aktif</span>
-              <span
-                className={`text-2xl font-bold font-mono tabular-nums mt-1 block ${
-                  openWarningsCount > 0 ? 'text-amber-700' : 'text-emerald-700'
-                }`}
-              >
-                {openWarningsCount}
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('history')}
+              className="text-left bg-white border border-slate-200 hover:border-slate-300 rounded-xl p-4 transition-colors cursor-pointer"
+            >
+              <span className="text-xs text-slate-600 block">History Praktik</span>
+              <span className="text-2xl font-bold font-mono tabular-nums text-slate-900 mt-1 block">
+                {new Set(db.placements.filter((p) => p.studentId === student.id).map((p) => p.locationId)).size}
               </span>
               <span className="text-xs text-slate-500 mt-1 block">
-                {openWarningsCount > 0 ? 'Perlu tindak lanjut' : 'Semua aman'}
+                {openWarningsCount > 0 ? `${openWarningsCount} catatan aktif` : 'Lihat perjalanan PKL'}
               </span>
-            </div>
+            </button>
           </div>
 
-          {/* Open warnings preview if any */}
-          {openWarningsCount > 0 && (
-            <section className="bg-white border border-amber-300 rounded-xl p-5">
-              <div className="flex items-center justify-between gap-4">
-                <div className="flex items-center gap-2">
-                  <AlertTriangle className="w-4 h-4 text-amber-700" aria-hidden="true" />
-                  <h2 className="text-sm font-semibold text-slate-900">
-                    Catatan &amp; Peringatan yang Memerlukan Respons
-                  </h2>
+          {/* Ringkasan Pengingat (terpisah dari area absen) */}
+          {(!cvCompleteness.complete || studentNotifItems.length > 0 || openWarningsCount > 0) && (
+            <section className="bg-slate-50 border border-slate-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-1 min-w-0 text-xs text-slate-700">
+                <div className="font-semibold text-slate-900">
+                  Ringkasan Pengingat &amp; Kelengkapan
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('perkembangan')}
-                  className="text-xs font-semibold text-blue-700 hover:underline whitespace-nowrap"
-                >
-                  Lihat Semua
-                </button>
+                <p>
+                  {!cvCompleteness.complete
+                    ? `Identitas & CV ${cvCompleteness.percentage}% lengkap (${cvCompleteness.missingFields.length} kolom wajib perlu diisi untuk membuka Jurnal & CV).`
+                    : 'Identitas & CV sudah lengkap.'}
+                  {studentNotifItems.length > 0
+                    ? ` · ${studentNotifItems.length} notifikasi tersedia di Pusat Notifikasi.`
+                    : ''}
+                  {openWarningsCount > 0
+                    ? ` · ${openWarningsCount} warning memerlukan tanggapan.`
+                    : ''}
+                </p>
               </div>
-              <div className="mt-3 divide-y divide-slate-100">
-                {studentWarnings
-                  .filter((w) => w.status !== 'Resolved' && w.status !== 'Closed')
-                  .slice(0, 2)
-                  .map((w) => (
-                    <div key={w.id} className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                      <div>
-                        <div className="text-sm font-medium text-slate-900">{w.title}</div>
-                        <div className="text-xs text-slate-600">{w.description}</div>
-                      </div>
-                      <StatusLabel value={w.status} />
-                    </div>
-                  ))}
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {!cvCompleteness.complete && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('cv')}
+                    className="px-3.5 py-2 text-xs font-semibold text-white bg-[#112238] hover:bg-[#1B3352] rounded-lg min-h-[40px] whitespace-nowrap cursor-pointer"
+                  >
+                    Lengkapi Profil &amp; CV
+                  </button>
+                )}
+                {studentNotifItems.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setNotifModalOpen(true)}
+                    className="px-3.5 py-2 text-xs font-semibold text-slate-800 bg-white border border-slate-300 hover:bg-slate-100 rounded-lg min-h-[40px] whitespace-nowrap cursor-pointer"
+                  >
+                    Lihat Notifikasi ({studentNotifItems.length})
+                  </button>
+                )}
               </div>
             </section>
           )}
@@ -1982,33 +2258,63 @@ export const StudentWorkspace: React.FC = () => {
       {/* 2. ABSENSI & KOREKSI */}
       {activeTab === 'absensi' && (
         <div className="space-y-6">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 print:hidden">
+          <div className="print:hidden space-y-3">
             <div>
               <h1 className="text-xl font-bold text-slate-900">Riwayat Absensi &amp; Koreksi</h1>
-              <p className="text-sm text-slate-600 mt-1">
-                Data asli tetap tersimpan dalam jejak audit. Gunakan tombol Ajukan Koreksi jika
-                terjadi lupa check-out atau kendala GPS, atau buka Rekap &amp; Cetak Absen.
+              <p className="text-xs sm:text-sm text-slate-600 mt-1">
+                Data asli tetap tersimpan dalam jejak audit. Pilih balon tampilan di bawah ini.
               </p>
             </div>
-            <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg self-start">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <button
                 type="button"
                 onClick={() => setAbsensiSubView('list')}
-                className={`px-3 py-1.5 text-xs font-semibold rounded-md cursor-pointer ${
-                  absensiSubView === 'list' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+                className={`text-left flex items-start gap-3 p-3 rounded-2xl border min-h-[58px] transition-colors cursor-pointer ${
+                  absensiSubView === 'list'
+                    ? 'bg-[#FBF5E8] border-[#C99A3B] text-[#112238]'
+                    : 'bg-white border-[#E7E0D3] hover:border-[#C99A3B]/60 text-slate-900'
                 }`}
               >
-                Riwayat &amp; Koreksi
+                <span
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                    absensiSubView === 'list'
+                      ? 'bg-[#112238] text-[#F5DC93]'
+                      : 'bg-[#FAF8F4] border border-[#E7E0D3] text-[#112238]'
+                  }`}
+                >
+                  <ClipboardCheck className="w-4 h-4" aria-hidden="true" />
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-xs font-bold text-[#112238]">Riwayat &amp; Koreksi</span>
+                  <span className="block text-[11px] text-slate-600 mt-0.5 leading-snug">
+                    Daftar absen harian &amp; tombol ajukan koreksi
+                  </span>
+                </span>
               </button>
               <button
                 type="button"
                 onClick={() => setAbsensiSubView('recap')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md cursor-pointer ${
-                  absensiSubView === 'recap' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+                className={`text-left flex items-start gap-3 p-3 rounded-2xl border min-h-[58px] transition-colors cursor-pointer ${
+                  absensiSubView === 'recap'
+                    ? 'bg-[#FBF5E8] border-[#C99A3B] text-[#112238]'
+                    : 'bg-white border-[#E7E0D3] hover:border-[#C99A3B]/60 text-slate-900'
                 }`}
               >
-                <Printer className="w-3.5 h-3.5" aria-hidden="true" />
-                Rekap &amp; Cetak Absen
+                <span
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                    absensiSubView === 'recap'
+                      ? 'bg-[#112238] text-[#F5DC93]'
+                      : 'bg-[#FAF8F4] border border-[#E7E0D3] text-[#112238]'
+                  }`}
+                >
+                  <Printer className="w-4 h-4" aria-hidden="true" />
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-xs font-bold text-[#112238]">Rekap &amp; Cetak Absen</span>
+                  <span className="block text-[11px] text-slate-600 mt-0.5 leading-snug">
+                    Ringkasan kehadiran siap unduh atau dicetak
+                  </span>
+                </span>
               </button>
             </div>
           </div>
@@ -2429,45 +2735,12 @@ export const StudentWorkspace: React.FC = () => {
 
       {activeTab === 'jurnal' && cvCompleteness.complete && (
         <div className="space-y-5">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 print:hidden">
-            <div>
-              <h1 className="text-xl font-bold text-slate-900">Jurnal Harian &amp; Rekap Praktik</h1>
-              <p className="text-xs text-slate-600 mt-0.5">
-                Sertakan tautan foto kegiatan Google Drive atau media sosial, pantau tanda bintang pembimbing, dan cetak rekap mingguan/bulanan.
-              </p>
-            </div>
-            <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg self-start">
-              <button
-                type="button"
-                onClick={() => setJournalSubView('form')}
-                className={`px-3 py-1.5 text-xs font-semibold rounded-md ${
-                  journalSubView === 'form' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
-                }`}
-              >
-                Tulis &amp; Daftar Jurnal
-              </button>
-              <button
-                type="button"
-                onClick={() => setJournalSubView('recap')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md ${
-                  journalSubView === 'recap' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
-                }`}
-              >
-                <Printer className="w-3.5 h-3.5" aria-hidden="true" />
-                Rekap &amp; Cetak Jurnal
-              </button>
-              <button
-                type="button"
-                onClick={() => setJournalSubView('portfolio')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md ${
-                  journalSubView === 'portfolio' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
-                }`}
-              >
-                <Printer className="w-3.5 h-3.5" aria-hidden="true" />
-                Portofolio Saya
-              </button>
-            </div>
-          </div>
+          <SubMenuBalloonHeader
+            groupLabel="03. Jurnal Praktik"
+            items={journalSubItems}
+            activeItemId={journalSubView}
+            onSelect={(subId) => setJournalSubView(subId as 'form' | 'recap' | 'portfolio')}
+          />
 
           {journalSubView === 'recap' ? (
             <JournalRecapPanel
@@ -3429,6 +3702,263 @@ export const StudentWorkspace: React.FC = () => {
         </div>
       )}
 
+      {activeTab === 'tempat' && (
+        <div className="space-y-5">
+          <div>
+            <h1 className="text-xl font-bold text-slate-900">Identitas Tempat Praktik Aktif</h1>
+            <p className="text-sm text-slate-600 mt-1">
+              Informasi lengkap industri tempat Anda bertugas, jadwal shift lokasi, mentor industri, dan guru pembimbing.
+            </p>
+          </div>
+          {!location || !anyPlacement ? (
+            <EmptyState
+              title="Belum Ada Tempat Praktik Aktif"
+              description="Penempatan tempat praktik akan tampil setelah ditetapkan Guru Pembimbing atau Super Admin."
+            />
+          ) : (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+              <section className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-5 sm:p-6 space-y-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <p className="text-xs text-slate-500">{location.industrySector}</p>
+                    <h2 className="text-lg font-bold text-slate-900 mt-0.5 flex items-center gap-2">
+                      <Building2 className="w-5 h-5 text-slate-500 shrink-0" aria-hidden="true" />
+                      {location.name}
+                    </h2>
+                    <p className="text-xs text-slate-600 mt-1">{location.address}</p>
+                  </div>
+                  <StatusLabel value={anyPlacement.status} />
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-slate-100 text-xs">
+                  <div>
+                    <span className="text-slate-500 block">Periode Penempatan</span>
+                    <span className="font-mono tabular-nums font-semibold text-slate-900 mt-0.5 block">
+                      {anyPlacement.startDate} s.d. {anyPlacement.endDate}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 block">Divisi / Bagian</span>
+                    <span className="font-semibold text-slate-900 mt-0.5 block">
+                      {anyPlacement.assignedDivision || 'Konfirmasi harian saat check-in'}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 block">Shift Standar</span>
+                    <span className="font-mono tabular-nums font-semibold text-slate-900 mt-0.5 block">
+                      {anyPlacement.shiftName} ({anyPlacement.checkInStart} – {anyPlacement.checkOutEnd})
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 block">Radius GPS Admin</span>
+                    <span className="font-mono tabular-nums font-semibold text-slate-900 mt-0.5 block">
+                      {adminRadiusMeters} meter
+                    </span>
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setDetailLocationId(location.id)}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#112238] text-white text-xs font-semibold hover:bg-[#1B3352] min-h-[40px] cursor-pointer"
+                  >
+                    <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                    Lihat Profil Lengkap Lokasi
+                  </button>
+                  {location.googleViewUrl && (
+                    <a
+                      href={location.googleViewUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-slate-300 bg-white text-slate-800 text-xs font-semibold hover:bg-slate-50 min-h-[40px]"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                      Buka Google Maps
+                    </a>
+                  )}
+                </div>
+              </section>
+              <aside className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-5 sm:p-6 space-y-4">
+                <h2 className="text-base font-semibold text-slate-900">Pendamping Praktik</h2>
+                <div className="divide-y divide-slate-100 text-xs">
+                  <div className="pb-3">
+                    <span className="text-slate-500 block">Admin / Mentor Industri</span>
+                    <span className="text-sm font-semibold text-slate-900 mt-0.5 block">
+                      {mentor?.name ?? 'Belum ditetapkan'}
+                    </span>
+                    {mentor?.position && <span className="text-slate-600">{mentor.position}</span>}
+                  </div>
+                  <div className="pt-3">
+                    <span className="text-slate-500 block">Guru Pembimbing</span>
+                    <span className="text-sm font-semibold text-slate-900 mt-0.5 block">
+                      {teacher?.name ?? 'Belum ditetapkan'}
+                    </span>
+                    {teacher && (
+                      <span className="text-slate-600">
+                        NIP {teacher.nip} · {teacher.department}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </aside>
+            </div>
+          )}
+        </div>
+      )}
+
+      {activeTab === 'rekap_laporan' && (
+        <div className="space-y-5">
+          <div className="print:hidden space-y-3">
+            <div>
+              <h1 className="text-xl font-bold text-slate-900">Rekap Absen &amp; Jurnal</h1>
+              <p className="text-xs sm:text-sm text-slate-600 mt-1">
+                Pilih balon laporan di bawah untuk melihat, mencetak, atau mengunduh rekap.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => setRekapLaporanKind('absen')}
+                className={`text-left flex items-start gap-3 p-3 rounded-2xl border min-h-[58px] transition-colors cursor-pointer ${
+                  rekapLaporanKind === 'absen'
+                    ? 'bg-[#FBF5E8] border-[#C99A3B] text-[#112238]'
+                    : 'bg-white border-[#E7E0D3] hover:border-[#C99A3B]/60 text-slate-900'
+                }`}
+              >
+                <span
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                    rekapLaporanKind === 'absen'
+                      ? 'bg-[#112238] text-[#F5DC93]'
+                      : 'bg-[#FAF8F4] border border-[#E7E0D3] text-[#112238]'
+                  }`}
+                >
+                  <ClipboardCheck className="w-4 h-4" aria-hidden="true" />
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-xs font-bold text-[#112238]">Rekap Absen</span>
+                  <span className="block text-[11px] text-slate-600 mt-0.5 leading-snug">
+                    Laporan kehadiran harian, terlambat, izin &amp; alpa
+                  </span>
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setRekapLaporanKind('jurnal')}
+                className={`text-left flex items-start gap-3 p-3 rounded-2xl border min-h-[58px] transition-colors cursor-pointer ${
+                  rekapLaporanKind === 'jurnal'
+                    ? 'bg-[#FBF5E8] border-[#C99A3B] text-[#112238]'
+                    : 'bg-white border-[#E7E0D3] hover:border-[#C99A3B]/60 text-slate-900'
+                }`}
+              >
+                <span
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                    rekapLaporanKind === 'jurnal'
+                      ? 'bg-[#112238] text-[#F5DC93]'
+                      : 'bg-[#FAF8F4] border border-[#E7E0D3] text-[#112238]'
+                  }`}
+                >
+                  <BookOpen className="w-4 h-4" aria-hidden="true" />
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-xs font-bold text-[#112238]">Rekap Jurnal</span>
+                  <span className="block text-[11px] text-slate-600 mt-0.5 leading-snug">
+                    Kumpulan jurnal 5 harian &amp; tanda validasi pembimbing
+                  </span>
+                </span>
+              </button>
+            </div>
+          </div>
+
+          {rekapLaporanKind === 'absen' ? (
+            <AttendanceRecapPanel
+              attendanceRecords={studentAttendance}
+              students={[student]}
+              teachers={db.teachers.filter(
+                (t) =>
+                  t.id === student.teacherId ||
+                  db.placements.some((p) => p.studentId === student.id && p.teacherId === t.id)
+              )}
+              practiceAdmins={db.practiceAdmins.filter((a) =>
+                db.placements.some(
+                  (p) =>
+                    p.studentId === student.id &&
+                    (p.practiceAdminId === a.id || p.locationId === a.locationId)
+                )
+              )}
+              locations={db.practiceLocations.filter((l) =>
+                db.placements.some((p) => p.studentId === student.id && p.locationId === l.id) ||
+                studentAttendance.some((r) => r.locationId === l.id)
+              )}
+              placements={db.placements.filter((p) => p.studentId === student.id)}
+              activityLogs={db.activityLogs}
+              today={today}
+              title={`Rekapitulasi Absensi — ${student.name}`}
+              onFeedback={setFeedback}
+            />
+          ) : !cvCompleteness.complete ? (
+            <div className="bg-amber-50 border border-amber-300 rounded-xl p-5 text-sm text-amber-950 space-y-3">
+              <div className="font-semibold">
+                Rekap Jurnal Terkunci Sementara
+              </div>
+              <p className="text-xs text-amber-900">
+                Lengkapi Identitas &amp; CV terlebih dahulu ({cvCompleteness.percentage}%) untuk mengakses dan mencetak rekap jurnal Anda.
+              </p>
+              <button
+                type="button"
+                onClick={() => setActiveTab('cv')}
+                className="px-4 py-2 text-xs font-semibold text-white bg-[#112238] hover:bg-[#1B3352] rounded-lg min-h-[40px] cursor-pointer"
+              >
+                Lengkapi Identitas &amp; CV
+              </button>
+            </div>
+          ) : (
+            <JournalRecapPanel
+              journals={studentJournals}
+              reviews={db.journalReviews}
+              students={[student]}
+              teachers={db.teachers.filter(
+                (t) =>
+                  t.id === student.teacherId ||
+                  db.placements.some((p) => p.studentId === student.id && p.teacherId === t.id)
+              )}
+              practiceAdmins={db.practiceAdmins.filter((a) =>
+                db.placements.some(
+                  (p) =>
+                    p.studentId === student.id &&
+                    (p.practiceAdminId === a.id || p.locationId === a.locationId)
+                )
+              )}
+              locations={db.practiceLocations.filter(
+                (l) =>
+                  db.placements.some((p) => p.studentId === student.id && p.locationId === l.id) ||
+                  studentJournals.some((j) => j.locationId === l.id)
+              )}
+              placements={db.placements.filter((p) => p.studentId === student.id)}
+              activityLogs={db.activityLogs}
+              today={today}
+              title={`Rekapitulasi Jurnal — ${student.name}`}
+              defaultStudentId={student.id}
+              onFeedback={setFeedback}
+            />
+          )}
+        </div>
+      )}
+
+      {activeTab === 'history' && (
+        <StudentPracticeHistoryPanel
+          placements={db.placements.filter((p) => p.studentId === student.id)}
+          locations={db.practiceLocations}
+          teachers={db.teachers}
+          practiceAdmins={db.practiceAdmins}
+          attendanceRecords={studentAttendance}
+          attendanceValidations={db.attendanceValidations}
+          dailyJournals={studentJournals}
+          journalReviews={db.journalReviews}
+          settings={db.settings}
+          today={today}
+          onInspectLocation={(id) => setDetailLocationId(id)}
+        />
+      )}
+
       {activeTab === 'panduan' && (
         <RoleTutorialAndMindMapPage
           defaultRole="siswa"
@@ -3676,6 +4206,22 @@ export const StudentWorkspace: React.FC = () => {
             </div>
           </div>
         )}
+      </Modal>
+
+      <Modal
+        open={notifModalOpen}
+        onClose={() => setNotifModalOpen(false)}
+        title="Pusat Notifikasi Siswa"
+        subtitle="Pengingat jurnal, validasi, dan informasi penting terpisah dari halaman absen lokasi."
+        maxWidth="max-w-3xl"
+      >
+        <NotificationAlertPanel
+          onNavigateTab={(tabId) => {
+            setNotifModalOpen(false);
+            setActiveTab(tabId);
+          }}
+          onFeedback={setFeedback}
+        />
       </Modal>
 
       <LocationDetailModal
