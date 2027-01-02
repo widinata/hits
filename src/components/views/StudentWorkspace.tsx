@@ -353,6 +353,8 @@ export const StudentWorkspace: React.FC = () => {
   const [gpsLoading, setGpsLoading] = useState<boolean>(false);
   const [gpsErrorMsg, setGpsErrorMsg] = useState<string>('');
   const countdownTimerRef = useRef<number | null>(null);
+  const gpsWatchIdRef = useRef<number | null>(null);
+  const bestGpsSampleRef = useRef<{ lat: number; lng: number; acc: number } | null>(null);
   const externalDetailRef = useRef<HTMLTextAreaElement | null>(null);
   const selfieInputRef = useRef<HTMLInputElement | null>(null);
   const [selfieDataUrl, setSelfieDataUrl] = useState<string | null>(null);
@@ -417,6 +419,9 @@ export const StudentWorkspace: React.FC = () => {
       if (countdownTimerRef.current !== null) {
         window.clearInterval(countdownTimerRef.current);
       }
+      if (gpsWatchIdRef.current !== null && navigator.geolocation) {
+        navigator.geolocation.clearWatch(gpsWatchIdRef.current);
+      }
     };
   }, []);
 
@@ -440,11 +445,29 @@ export const StudentWorkspace: React.FC = () => {
     return liveDistance <= adminRadiusMeters;
   }, [liveDistance, adminRadiusMeters]);
 
+  const stopGpsWatch = () => {
+    if (gpsWatchIdRef.current !== null && navigator.geolocation) {
+      navigator.geolocation.clearWatch(gpsWatchIdRef.current);
+      gpsWatchIdRef.current = null;
+    }
+  };
+
+  const applyBestGpsSample = (lat: number, lng: number, acc: number) => {
+    const prev = bestGpsSampleRef.current;
+    if (!prev || acc <= prev.acc) {
+      bestGpsSampleRef.current = { lat, lng, acc };
+      setStudentLat(lat);
+      setStudentLng(lng);
+      setStudentAcc(acc);
+    }
+  };
+
   const startGpsCountdownLock = (lat: number, lng: number, acc: number) => {
     if (countdownTimerRef.current !== null) {
       window.clearInterval(countdownTimerRef.current);
       countdownTimerRef.current = null;
     }
+    bestGpsSampleRef.current = { lat, lng, acc };
     setStudentLat(lat);
     setStudentLng(lng);
     setStudentAcc(acc);
@@ -460,19 +483,33 @@ export const StudentWorkspace: React.FC = () => {
           window.clearInterval(countdownTimerRef.current);
           countdownTimerRef.current = null;
         }
+        stopGpsWatch();
+        const finalSample = bestGpsSampleRef.current ?? { lat, lng, acc };
+        setStudentLat(finalSample.lat);
+        setStudentLng(finalSample.lng);
+        setStudentAcc(finalSample.acc);
         setGpsCountdown(null);
         setGpsLocked(true);
         const dist = location
-          ? calculateHaversineDistanceMeters(lat, lng, location.latitude, location.longitude)
+          ? calculateHaversineDistanceMeters(
+              finalSample.lat,
+              finalSample.lng,
+              location.latitude,
+              location.longitude
+            )
           : 0;
         const okRadius = dist <= adminRadiusMeters;
+        const coarseNote =
+          finalSample.acc > 100
+            ? ` (Akurasi GPS masih kasar ±${finalSample.acc}m — cek izin Lokasi Tepat & matikan Hemat Daya)`
+            : '';
         setFeedback({
           ok: attendanceType === 'tugas_luar' || okRadius,
           message: okRadius
-            ? `GPS terkunci (${dist}m dari ${location?.name ?? 'lokasi'}, batas ${adminRadiusMeters}m).`
+            ? `GPS terkunci (${dist}m dari ${location?.name ?? 'lokasi'}, batas ${adminRadiusMeters}m, akurasi ±${finalSample.acc}m).`
             : attendanceType === 'tugas_luar'
-            ? `GPS tercatat (${dist}m). Mode Tugas Luar aktif — silakan lengkapi detail kegiatan.`
-            : `Posisi Anda ${dist}m di luar batas zona merah admin (${adminRadiusMeters}m). Tidak dapat melakukan absen di tempat.`,
+            ? `GPS tercatat (${dist}m, akurasi ±${finalSample.acc}m). Mode Tugas Luar aktif — silakan lengkapi detail kegiatan.`
+            : `Posisi Anda ${dist}m di luar batas zona merah admin (${adminRadiusMeters}m). Tidak dapat melakukan absen di tempat.${coarseNote}`,
         });
       } else {
         setGpsCountdown(rem);
@@ -486,29 +523,55 @@ export const StudentWorkspace: React.FC = () => {
       setFeedback({ ok: false, message: 'Browser tidak mendukung Geolocation API.' });
       return;
     }
+    stopGpsWatch();
+    if (countdownTimerRef.current !== null) {
+      window.clearInterval(countdownTimerRef.current);
+      countdownTimerRef.current = null;
+    }
+    bestGpsSampleRef.current = null;
     setGpsLoading(true);
     setGpsLocked(false);
     setGpsErrorMsg('');
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
+
+    let lockStarted = false;
+    const onPosSuccess = (pos: GeolocationPosition) => {
+      const lat = Number(pos.coords.latitude.toFixed(6));
+      const lng = Number(pos.coords.longitude.toFixed(6));
+      const acc = Math.max(1, Math.round(pos.coords.accuracy));
+      if (!lockStarted) {
+        lockStarted = true;
         setGpsLoading(false);
-        startGpsCountdownLock(
-          Number(pos.coords.latitude.toFixed(6)),
-          Number(pos.coords.longitude.toFixed(6)),
-          Math.round(pos.coords.accuracy)
-        );
-      },
-      (err) => {
-        setGpsLoading(false);
-        const msg =
-          err.code === 1
-            ? 'Izin akses lokasi/GPS browser ditolak. Aktifkan izin lokasi pada browser lalu coba kunci ulang.'
-            : 'Gagal membaca sinyal GPS terkini perangkat. Pastikan layanan lokasi aktif lalu coba kembali.';
-        setGpsErrorMsg(msg);
-        setFeedback({ ok: false, message: msg });
-      },
-      { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 }
-    );
+        startGpsCountdownLock(lat, lng, acc);
+      } else {
+        applyBestGpsSample(lat, lng, acc);
+      }
+    };
+
+    const onPosError = (err: GeolocationPositionError) => {
+      if (lockStarted) return;
+      stopGpsWatch();
+      setGpsLoading(false);
+      const msg =
+        err.code === 1
+          ? 'Izin akses lokasi/GPS browser ditolak. Aktifkan izin lokasi pada browser (pilih Lokasi Tepat/Precise) lalu coba kunci ulang.'
+          : 'Gagal membaca sinyal GPS terkini perangkat. Pastikan layanan lokasi aktif lalu coba kembali.';
+      setGpsErrorMsg(msg);
+      setFeedback({ ok: false, message: msg });
+    };
+
+    try {
+      gpsWatchIdRef.current = navigator.geolocation.watchPosition(
+        onPosSuccess,
+        onPosError,
+        { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+      );
+    } catch {
+      navigator.geolocation.getCurrentPosition(onPosSuccess, onPosError, {
+        enableHighAccuracy: true,
+        timeout: 8000,
+        maximumAge: 0,
+      });
+    }
   };
 
   const compressSelfieToDataUrl = async (file: File): Promise<string> => {
@@ -1878,11 +1941,19 @@ export const StudentWorkspace: React.FC = () => {
                         radiusMeters={adminRadiusMeters}
                         studentLat={studentLat}
                         studentLng={studentLng}
+                        studentAccuracyMeters={studentAcc}
                         distanceMeters={liveDistance}
                         withinRadius={withinAdminRadius}
                         gpsLocked={gpsLocked}
                         countdownSeconds={gpsCountdown}
                       />
+
+                      {gpsLocked && studentAcc !== null && studentAcc > 100 && (
+                        <div className="text-xs text-amber-950 bg-amber-50 border border-amber-300 rounded-lg px-3 py-2 leading-relaxed">
+                          <strong className="font-semibold">Akurasi GPS HP ini masih kasar (±{studentAcc}m):</strong>{' '}
+                          Titik merah <strong>HP Anda</strong> kemungkinan bergeser karena izin lokasi browser masih <em>Perkiraan</em>, mode <em>Hemat Baterai</em> aktif, atau sinyal satelit belum mengunci di dalam ruangan. Aktifkan <strong>Lokasi Tepat (Precise)</strong>, matikan hemat daya, lalu kunci ulang GPS di area lebih terbuka.
+                        </div>
+                      )}
 
                       {attendanceType === 'tugas_luar' && hasGpsCoordsLocked && liveDistance !== null && (
                         <div className="text-xs text-indigo-900 bg-indigo-50 border border-indigo-200 rounded-lg px-3 py-2 font-medium">
@@ -2258,65 +2329,32 @@ export const StudentWorkspace: React.FC = () => {
       {/* 2. ABSENSI & KOREKSI */}
       {activeTab === 'absensi' && (
         <div className="space-y-6">
-          <div className="print:hidden space-y-3">
+          <div className="print:hidden space-y-2">
             <div>
               <h1 className="text-xl font-bold text-slate-900">Riwayat Absensi &amp; Koreksi</h1>
               <p className="text-xs sm:text-sm text-slate-600 mt-1">
-                Data asli tetap tersimpan dalam jejak audit. Pilih balon tampilan di bawah ini.
+                Data asli tetap tersimpan dalam jejak audit.
               </p>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={() => setAbsensiSubView('list')}
-                className={`text-left flex items-start gap-3 p-3 rounded-2xl border min-h-[58px] transition-colors cursor-pointer ${
-                  absensiSubView === 'list'
-                    ? 'bg-[#FBF5E8] border-[#C99A3B] text-[#112238]'
-                    : 'bg-white border-[#E7E0D3] hover:border-[#C99A3B]/60 text-slate-900'
-                }`}
-              >
-                <span
-                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                    absensiSubView === 'list'
-                      ? 'bg-[#112238] text-[#F5DC93]'
-                      : 'bg-[#FAF8F4] border border-[#E7E0D3] text-[#112238]'
-                  }`}
-                >
-                  <ClipboardCheck className="w-4 h-4" aria-hidden="true" />
-                </span>
-                <span className="min-w-0">
-                  <span className="block text-xs font-bold text-[#112238]">Riwayat &amp; Koreksi</span>
-                  <span className="block text-[11px] text-slate-600 mt-0.5 leading-snug">
-                    Daftar absen harian &amp; tombol ajukan koreksi
-                  </span>
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setAbsensiSubView('recap')}
-                className={`text-left flex items-start gap-3 p-3 rounded-2xl border min-h-[58px] transition-colors cursor-pointer ${
-                  absensiSubView === 'recap'
-                    ? 'bg-[#FBF5E8] border-[#C99A3B] text-[#112238]'
-                    : 'bg-white border-[#E7E0D3] hover:border-[#C99A3B]/60 text-slate-900'
-                }`}
-              >
-                <span
-                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                    absensiSubView === 'recap'
-                      ? 'bg-[#112238] text-[#F5DC93]'
-                      : 'bg-[#FAF8F4] border border-[#E7E0D3] text-[#112238]'
-                  }`}
-                >
-                  <Printer className="w-4 h-4" aria-hidden="true" />
-                </span>
-                <span className="min-w-0">
-                  <span className="block text-xs font-bold text-[#112238]">Rekap &amp; Cetak Absen</span>
-                  <span className="block text-[11px] text-slate-600 mt-0.5 leading-snug">
-                    Ringkasan kehadiran siap unduh atau dicetak
-                  </span>
-                </span>
-              </button>
-            </div>
+            <SubMenuBalloonHeader
+              groupLabel="Tampilan Absensi"
+              activeItemId={absensiSubView}
+              onSelect={(id) => setAbsensiSubView(id as 'list' | 'recap')}
+              items={[
+                {
+                  id: 'list',
+                  label: 'Riwayat & Koreksi',
+                  description: 'Daftar absen & ajukan koreksi',
+                  icon: ClipboardCheck,
+                },
+                {
+                  id: 'recap',
+                  label: 'Rekap & Cetak',
+                  description: 'Laporan siap unduh atau cetak',
+                  icon: Printer,
+                },
+              ]}
+            />
           </div>
 
           {absensiSubView === 'recap' ? (
@@ -3553,6 +3591,7 @@ export const StudentWorkspace: React.FC = () => {
                   radiusMeters={adminRadiusMeters}
                   studentLat={studentLat}
                   studentLng={studentLng}
+                  studentAccuracyMeters={studentAcc}
                   distanceMeters={liveDistance}
                   withinRadius={withinAdminRadius}
                   gpsLocked={gpsLocked}
@@ -3807,65 +3846,33 @@ export const StudentWorkspace: React.FC = () => {
 
       {activeTab === 'rekap_laporan' && (
         <div className="space-y-5">
-          <div className="print:hidden space-y-3">
+          <div className="print:hidden space-y-2">
             <div>
               <h1 className="text-xl font-bold text-slate-900">Rekap Absen &amp; Jurnal</h1>
               <p className="text-xs sm:text-sm text-slate-600 mt-1">
-                Pilih balon laporan di bawah untuk melihat, mencetak, atau mengunduh rekap.
+                Pilih laporan untuk melihat, mencetak, atau mengunduh rekap.
               </p>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={() => setRekapLaporanKind('absen')}
-                className={`text-left flex items-start gap-3 p-3 rounded-2xl border min-h-[58px] transition-colors cursor-pointer ${
-                  rekapLaporanKind === 'absen'
-                    ? 'bg-[#FBF5E8] border-[#C99A3B] text-[#112238]'
-                    : 'bg-white border-[#E7E0D3] hover:border-[#C99A3B]/60 text-slate-900'
-                }`}
-              >
-                <span
-                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                    rekapLaporanKind === 'absen'
-                      ? 'bg-[#112238] text-[#F5DC93]'
-                      : 'bg-[#FAF8F4] border border-[#E7E0D3] text-[#112238]'
-                  }`}
-                >
-                  <ClipboardCheck className="w-4 h-4" aria-hidden="true" />
-                </span>
-                <span className="min-w-0">
-                  <span className="block text-xs font-bold text-[#112238]">Rekap Absen</span>
-                  <span className="block text-[11px] text-slate-600 mt-0.5 leading-snug">
-                    Laporan kehadiran harian, terlambat, izin &amp; alpa
-                  </span>
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setRekapLaporanKind('jurnal')}
-                className={`text-left flex items-start gap-3 p-3 rounded-2xl border min-h-[58px] transition-colors cursor-pointer ${
-                  rekapLaporanKind === 'jurnal'
-                    ? 'bg-[#FBF5E8] border-[#C99A3B] text-[#112238]'
-                    : 'bg-white border-[#E7E0D3] hover:border-[#C99A3B]/60 text-slate-900'
-                }`}
-              >
-                <span
-                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                    rekapLaporanKind === 'jurnal'
-                      ? 'bg-[#112238] text-[#F5DC93]'
-                      : 'bg-[#FAF8F4] border border-[#E7E0D3] text-[#112238]'
-                  }`}
-                >
-                  <BookOpen className="w-4 h-4" aria-hidden="true" />
-                </span>
-                <span className="min-w-0">
-                  <span className="block text-xs font-bold text-[#112238]">Rekap Jurnal</span>
-                  <span className="block text-[11px] text-slate-600 mt-0.5 leading-snug">
-                    Kumpulan jurnal 5 harian &amp; tanda validasi pembimbing
-                  </span>
-                </span>
-              </button>
-            </div>
+            <SubMenuBalloonHeader
+              groupLabel="Jenis Laporan"
+              activeItemId={rekapLaporanKind}
+              onSelect={(id) => setRekapLaporanKind(id as 'absen' | 'jurnal')}
+              items={[
+                {
+                  id: 'absen',
+                  label: 'Rekap Absen',
+                  description: 'Kehadiran, terlambat, izin & alpa',
+                  icon: ClipboardCheck,
+                },
+                {
+                  id: 'jurnal',
+                  label: 'Rekap Jurnal',
+                  description: 'Jurnal 5 harian & tanda validasi',
+                  icon: BookOpen,
+                  locked: !cvCompleteness.complete,
+                },
+              ]}
+            />
           </div>
 
           {rekapLaporanKind === 'absen' ? (

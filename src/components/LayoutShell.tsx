@@ -51,8 +51,10 @@ export interface NavDestination {
   matchTabIds?: string[];
   /** Optional short 1-line description shown inside balloon menus */
   description?: string;
-  /** Optional sub-menu items opened as a floating balloon picker on mobile bottom bar taps */
+  /** Optional sub-menu items shown inside the destination or balloon picker */
   subItems?: SubMenuBalloonItem[];
+  /** When true, tapping this item on the mobile bottom bar opens a floating popup picker instead of navigating directly. */
+  openSubMenuAsPopup?: boolean;
   /** Optional custom handler when a sub-item is picked (defaults to onSelectTab) */
   onSubItemSelect?: (subId: string) => void;
   /** Active sub-item id for highlighting inside the balloon picker */
@@ -1110,14 +1112,16 @@ export const LayoutShell: React.FC<{
             const Icon = item.icon;
             const isActive =
               item.id === activeTab || Boolean(item.matchTabIds?.includes(activeTab));
-            const hasSubMenu = Boolean(item.subItems && item.subItems.length > 0);
+            const hasSubMenuPopup = Boolean(
+              item.openSubMenuAsPopup && item.subItems && item.subItems.length > 0
+            );
             const isBalloonOpen = openBalloonItemId === item.id;
             return (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => {
-                  if (hasSubMenu) {
+                  if (hasSubMenuPopup) {
                     setOpenBalloonItemId((prev) => (prev === item.id ? null : item.id));
                   } else {
                     setOpenBalloonItemId(null);
@@ -1125,7 +1129,7 @@ export const LayoutShell: React.FC<{
                   }
                 }}
                 aria-current={isActive ? 'page' : undefined}
-                aria-expanded={hasSubMenu ? isBalloonOpen : undefined}
+                aria-expanded={hasSubMenuPopup ? isBalloonOpen : undefined}
                 className={`relative flex flex-col items-center justify-center min-h-[44px] px-1 transition-colors cursor-pointer ${
                   isActive || isBalloonOpen
                     ? 'text-[#112238] font-bold'
@@ -1150,7 +1154,7 @@ export const LayoutShell: React.FC<{
                       className="w-3 h-3 text-amber-700 absolute -top-1 -right-2"
                       aria-label="Terkunci"
                     />
-                  ) : hasSubMenu ? (
+                  ) : hasSubMenuPopup ? (
                     <ChevronUp
                       className={`w-2.5 h-2.5 absolute -top-0.5 -right-2.5 transition-transform ${
                         isBalloonOpen

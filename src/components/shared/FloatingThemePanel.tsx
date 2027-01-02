@@ -41,7 +41,7 @@ export const FloatingThemePanel: React.FC<{ hasBottomNav?: boolean }> = ({
 
   return (
     <div
-      className={`fixed right-4 z-[85] print:hidden flex flex-col items-end gap-2.5 ${
+      className={`fixed right-4 z-30 print:hidden flex flex-col items-end gap-2.5 ${
         hasBottomNav ? 'bottom-20 lg:bottom-5' : 'bottom-4 lg:bottom-5'
       }`}
     >
